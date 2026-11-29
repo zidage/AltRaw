@@ -1380,6 +1380,8 @@ QVariantList LibraryTileLayer::markedOffsets(int first, int count,
     const auto index   = display->index(first + k, 0);
     const auto element = display->data(index, AlbumThumbnailModel::ElementId).toUInt();
     if (display->data(index, AlbumThumbnailModel::IsEdited).toBool() ||
+        display->data(index, AlbumThumbnailModel::PhotoFlagRole).toInt() ==
+            static_cast<int>(PhotoFlag::kPicked) ||
         display->data(index, LibraryDisplayModel::StackTotal).toLongLong() > 1 ||
         (element != 0 && markedElementIds.contains(QString::number(element)))) {
       out.push_back(k);
@@ -1499,7 +1501,7 @@ QVariantMap LibraryTileLayer::tileState(int index) const {
   state.insert(QStringLiteral("error"), item != nullptr && !photo && !loading && !ready &&
                                             !item->thumb_missing_source &&
                                             !item->thumb_error_text.isEmpty());
-  state.insert(QStringLiteral("deleteMark"), item != nullptr && item->delete_mark);
+  state.insert(QStringLiteral("deleteMark"), item != nullptr && item->photo_flag == PhotoFlag::kMarkedForDeletion);
   state.insert(QStringLiteral("selected"),
                item != nullptr && module->selection()->IsSelected(item->element_id));
   return state;
@@ -1944,7 +1946,7 @@ auto LibraryTileLayer::updatePaintNode(QSGNode* old_node, UpdatePaintNodeData*) 
     } else if (index >= 0 && index == focused_index_) {
       bits += kTileFocused;
     }
-    if (item->delete_mark) {
+    if (item->photo_flag == PhotoFlag::kMarkedForDeletion) {
       bits += kTileDelete;
     }
     const bool ready = !item->thumb_url.isEmpty();

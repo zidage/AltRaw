@@ -289,7 +289,7 @@ TEST_F(PhotoStackStoreTest, CoverAndMemberMovePreserveImageHistoryMarksAndAlbumL
   const auto stack        = Create({0, 1, 2}, 0);
   const auto before_photo = project->GetAlbumBrowseService()->ReadAlbumFileRows(Files({0, 1, 2}));
   ASSERT_EQ(before_photo.at(0).color_labels_, ColorLabelBit(ColorLabel::kRed));
-  ASSERT_TRUE(before_photo.at(0).delete_mark_);
+  ASSERT_TRUE(before_photo.at(0).photo_flag_ == PhotoFlag::kMarkedForDeletion);
   std::vector<root_id_t>          history_roots;
   std::vector<head_commit_hash_t> history_heads;
   for (const auto id : Files({0, 1, 2})) {
@@ -314,7 +314,7 @@ TEST_F(PhotoStackStoreTest, CoverAndMemberMovePreserveImageHistoryMarksAndAlbumL
     EXPECT_EQ(after_photo[i].image_id_, before_photo[i].image_id_);
     EXPECT_EQ(after_photo[i].rating_, before_photo[i].rating_);
     EXPECT_EQ(after_photo[i].color_labels_, before_photo[i].color_labels_);
-    EXPECT_EQ(after_photo[i].delete_mark_, before_photo[i].delete_mark_);
+    EXPECT_EQ(after_photo[i].photo_flag_, before_photo[i].photo_flag_);
     auto       session = project->GetStorage()->OpenSession();
     const auto label   = session.CommitGraph().GetMaterializedHistoryLabel(files[i]).value();
     EXPECT_EQ(label.root_id, history_roots[i]);

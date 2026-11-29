@@ -112,11 +112,11 @@ TEST_F(PhotoStackPackageTest, Version011ProjectGainsEmptyStackTablesAndKeepsRoot
   const auto rows = project->GetAlbumBrowseService()->ReadAlbumFileRows(files);
   ASSERT_EQ(rows.size(), files.size());
   EXPECT_EQ(rows[0].color_labels_, ColorLabelBit(ColorLabel::kGreen));
-  EXPECT_TRUE(rows[0].delete_mark_);
+  EXPECT_TRUE(rows[0].photo_flag_ == PhotoFlag::kMarkedForDeletion);
   project->SaveProject(meta_path);
   EXPECT_EQ(
       nlohmann::json::parse(std::ifstream(meta_path, std::ios::binary)).at("project_file_version"),
-      "0.16.0");
+      "0.17.0");
   Reopen();
   EXPECT_TRUE(StackRows().empty());
   test::ExpectStorageInvariants(*project->GetStorage());
@@ -169,7 +169,7 @@ TEST_F(PhotoStackPackageTest, Version013ProjectKeepsStackMembershipOnSave) {
   project->SaveProject(meta_path);
   EXPECT_EQ(
       nlohmann::json::parse(std::ifstream(meta_path, std::ios::binary)).at("project_file_version"),
-      "0.16.0");
+      "0.17.0");
 }
 
 TEST_F(PhotoStackPackageTest, Version015ProjectKeepsDuplicateFileNamesAndGainsStackTables) {

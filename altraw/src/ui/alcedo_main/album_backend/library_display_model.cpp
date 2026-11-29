@@ -54,6 +54,7 @@ auto LoadingValue(int role) -> QVariant {
     case AlbumThumbnailModel::Iso:
     case AlbumThumbnailModel::Rating:
     case AlbumThumbnailModel::ColorLabels:
+    case AlbumThumbnailModel::PhotoFlagRole:
     case AlbumThumbnailModel::AspectRatio:
     case LibraryDisplayModel::SavedCoverId:
     case LibraryDisplayModel::StackTotal:

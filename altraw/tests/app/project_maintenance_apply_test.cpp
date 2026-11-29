@@ -126,7 +126,7 @@ TEST_F(ProjectMaintenanceApplyTest, SuccessfulMaintenancePreservesCompleteHistor
     duckorm::execute(
         guard.conn_,
         duckorm::expr::raw(std::format(
-            "UPDATE Image SET color_labels=5,delete_mark=true WHERE id=(SELECT image_id FROM "
+            "UPDATE Image SET color_labels=5,photo_flag=2 WHERE id=(SELECT image_id FROM "
             "FileImage WHERE file_id={})",
             *removals_.front().retained_id)));
   }
@@ -156,7 +156,7 @@ TEST_F(ProjectMaintenanceApplyTest, SuccessfulMaintenancePreservesCompleteHistor
   EXPECT_EQ(Count(StorageTestAccess::GetDatabase(reopened), "Image"), 1);
   EXPECT_EQ(Count(StorageTestAccess::GetDatabase(reopened), "PipelineRoot"), 1);
   EXPECT_EQ(
-      Count(StorageTestAccess::GetDatabase(reopened), "Image WHERE color_labels=5 AND delete_mark"),
+      Count(StorageTestAccess::GetDatabase(reopened), "Image WHERE color_labels=5 AND photo_flag=2"),
       1);
   ProjectMaintenanceService repeat;
   ASSERT_TRUE(repeat.Scan(reopened.GetProjectMaintenanceStore()));
@@ -501,7 +501,7 @@ TEST_F(ProjectMaintenanceApplyTest, ReviewThenDeletionMarkPreventsSelectedRemova
   {
     auto lock = guard.Lock();
     duckorm::execute(guard.conn_, duckorm::expr::raw(std::format(
-                                      "UPDATE Image SET delete_mark=true WHERE id=(SELECT image_id "
+                                      "UPDATE Image SET photo_flag=2 WHERE id=(SELECT image_id "
                                       "FROM FileImage WHERE file_id={})",
                                       ids_.front())));
   }

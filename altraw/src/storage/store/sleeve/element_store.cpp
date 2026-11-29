@@ -132,7 +132,7 @@ auto CountRows(duckorm::Connection conn, const std::string& from_where,
 constexpr const char* kSearchResultColumns =
     "e.id, fi.image_id, i.file_name, i.camera_model, i.lens, "
     "CAST(i.capture_date AS VARCHAR), i.rating, CAST(epoch(e.added_time) AS BIGINT), "
-    "i.color_labels, i.delete_mark";
+    "i.color_labels, i.photo_flag";
 using album_query_rows::kMatchSetResultColumns;
 using album_query_rows::SearchResultDbRow;
 using album_query_rows::ToSearchResultRow;
@@ -220,7 +220,7 @@ class MatchSetTable {
     const std::vector<duckorm::SqlFragment> projection{
         expr::raw("e.id AS file_id, fi.image_id, i.file_name, i.camera_model, i.lens, "
                   "i.capture_date, i.capture_at, i.rating, e.added_time, i.color_labels, "
-                  "i.delete_mark"),
+                  "i.photo_flag"),
         duckorm::clause::as(stats_dimension::ImportDayValue(import_day_time_zone), "import_day"),
         duckorm::clause::as(expr::raw(scope.joins_relevance_ ? "CAST(rel.relevance AS DOUBLE)"
                                                              : "CAST(NULL AS DOUBLE)"),
@@ -292,7 +292,7 @@ struct StatsBucketRow {
                                       &StatsBucketRow::count>;
 };
 
-/// Photos of each color label code (in ColorLabel order) and photos with the Delete mark.
+/// Photos of each color label code and photo flag, in enum order.
 struct MarkCountRow {
   int64_t red         = 0;
   int64_t orange      = 0;
@@ -301,14 +301,17 @@ struct MarkCountRow {
   int64_t blue        = 0;
   int64_t purple      = 0;
   int64_t gray        = 0;
+  int64_t unflagged   = 0;
+  int64_t picked      = 0;
   int64_t delete_mark = 0;
   using Columns =
       duckorm::RowColumns<&MarkCountRow::red, &MarkCountRow::orange, &MarkCountRow::yellow,
                           &MarkCountRow::green, &MarkCountRow::blue, &MarkCountRow::purple,
-                          &MarkCountRow::gray, &MarkCountRow::delete_mark>;
+                          &MarkCountRow::gray, &MarkCountRow::unflagged, &MarkCountRow::picked,
+                          &MarkCountRow::delete_mark>;
 };
-static_assert(MarkCountRow::Columns::kCount == kColorLabelCount + 1,
-              "MarkCountRow has one column for each color label code and one for the Delete mark");
+static_assert(MarkCountRow::Columns::kCount == kColorLabelCount + kPhotoFlagCount,
+              "MarkCountRow has one column for each color label code and each flag state");
 static_assert(static_cast<int>(ColorLabel::kRed) == 0 && static_cast<int>(ColorLabel::kGray) == 6,
               "MarkCountRow lists the color label codes in code order");
 
@@ -382,7 +385,7 @@ void ReadMatchSetBuckets(duckorm::Connection conn, FolderStatsView& out, bool re
   }
 }
 
-/// Photos of each color label code and photos with the Delete mark in the match set, in one scan.
+/// Photos of each color label code and flag state in the match set, in one scan.
 /// A photo counts once for each code it holds.
 void ReadMatchSetMarkCounts(duckorm::Connection conn, FolderStatsView& out) {
   using stats_dimension::BucketPredicate;
@@ -395,13 +398,15 @@ void ReadMatchSetMarkCounts(duckorm::Connection conn, FolderStatsView& out) {
     return count;
   };
   std::vector<duckorm::SqlFragment> count_columns;
-  count_columns.reserve(kColorLabelCount + 1);
+  count_columns.reserve(kColorLabelCount + kPhotoFlagCount);
   for (int code = 0; code < kColorLabelCount; ++code) {
     count_columns.push_back(count_of(StatsBucketCondition{
         .dimension = StatsDimensionId::kColorLabel, .key = static_cast<ColorLabel>(code)}));
   }
-  count_columns.push_back(
-      count_of(StatsBucketCondition{.dimension = StatsDimensionId::kDeleteMark, .key = {}}));
+  for (int code = 0; code < kPhotoFlagCount; ++code) {
+    count_columns.push_back(count_of(StatsBucketCondition{.dimension = StatsDimensionId::kPhotoFlag,
+                                                          .key = static_cast<PhotoFlag>(code)}));
+  }
   const auto query = duckorm::clause::select_query(
       count_columns, duckorm::expr::raw(std::format("FROM {} s", kMatchSetTable)));
   // An aggregate without GROUP BY returns one row, also for an empty match set.
@@ -411,7 +416,8 @@ void ReadMatchSetMarkCounts(duckorm::Connection conn, FolderStatsView& out) {
   for (size_t code = 0; code < counts.size(); ++code) {
     out.color_label_counts_[code] = static_cast<int>(counts[code]);
   }
-  out.delete_mark_count_ = static_cast<int>(row.delete_mark);
+  out.photo_flag_counts_ = {static_cast<int>(row.unflagged), static_cast<int>(row.picked),
+                            static_cast<int>(row.delete_mark)};
 }
 
 /// Semantic label buckets of the match set for the active model: files for each canonical

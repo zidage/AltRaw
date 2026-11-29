@@ -1055,6 +1055,31 @@ Item {
         return items
     }
 
+    function nextPhotoFlagPosition(elementId) {
+        const index = loadedIndexForElement(elementId)
+        return index >= 0 && index + 1 < root.modelTotalCount() ? index + 1 : -1
+    }
+
+    function nextPhotoForFlag(elementId) {
+        const index = nextPhotoFlagPosition(elementId)
+        const next = index >= 0 ? selectionItemForIndex(index) : null
+        return next ? next.elementId : 0
+    }
+
+    function advanceAfterFlag(elementId) {
+        const index = loadedIndexForElement(elementId)
+        const item = index >= 0 ? selectionItemForIndex(index) : null
+        if (!item)
+            return false
+        root.replaceSelection([item])
+        root.updateSelectionAnchor(index)
+        const photo = root.layoutRect(index)
+        if (photo && (photo.y < root.view.contentY
+                      || photo.y + photo.height > root.view.contentY + root.view.height))
+            root.scrollToIndexAtTop(index)
+        return true
+    }
+
     function loadedIndexForElement(elementId) {
         return root.occurrences.rowByElementId(Number(elementId))
     }

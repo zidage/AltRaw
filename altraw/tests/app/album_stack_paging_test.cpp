@@ -316,7 +316,7 @@ TEST_F(AlbumStackPagingTest, RawSelectionAndStatisticsDoNotDependOnExpansion) {
     EXPECT_EQ(buckets(out.statistics_->rating_stats_),
               buckets(collapsed.statistics_->rating_stats_));
     EXPECT_EQ(out.statistics_->color_label_counts_, collapsed.statistics_->color_label_counts_);
-    EXPECT_EQ(out.statistics_->delete_mark_count_, collapsed.statistics_->delete_mark_count_);
+    EXPECT_EQ(out.statistics_->photo_flag_counts_, collapsed.statistics_->photo_flag_counts_);
     for (size_t i = 0; i < out.groups_.size(); ++i) {
       EXPECT_EQ(out.groups_[i].photo_count_, collapsed.groups_[i].photo_count_);
       EXPECT_EQ(out.groups_[i].first_occurrence_, collapsed.groups_[i].first_occurrence_);

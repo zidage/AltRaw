@@ -379,6 +379,8 @@ auto LibraryGridLayoutModel::WantsSlot(int photo) const -> bool {
   }
   const auto index = model->index(photo, 0);
   if (model->data(index, AlbumThumbnailModel::IsEdited).toBool() ||
+      model->data(index, AlbumThumbnailModel::PhotoFlagRole).toInt() ==
+            static_cast<int>(PhotoFlag::kPicked) ||
       model->data(index, LibraryDisplayModel::StackTotal).toLongLong() > 1) {
     return true;
   }
@@ -766,7 +768,8 @@ void LibraryGridLayoutModel::OnSourceDataChanged(const QModelIndex& top_left,
   if (tiles_changed) {
     UpdateWindow(WindowChange::kTiles);
   } else if (marked_photos_only_ &&
-             (roles.isEmpty() || roles.contains(AlbumThumbnailModel::IsEdited))) {
+             (roles.isEmpty() || roles.contains(AlbumThumbnailModel::IsEdited) ||
+              roles.contains(AlbumThumbnailModel::PhotoFlagRole))) {
     // An edit mark that comes or goes gives or takes the slot of its photo.
     UpdateWindow(WindowChange::kViewport);
   }

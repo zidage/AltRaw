@@ -251,7 +251,7 @@ class LibraryModule final : public QObject, public IAlbumCatalog {
   void               UpdateItemRating(sl_element_id_t elementId, image_id_t imageId, int rating);
   /// Patch the color labels and the Delete mark of the rows of @p elementId in both models.
   void               UpdateItemMarks(sl_element_id_t elementId, image_id_t imageId,
-                                     ColorLabelMask colorLabels, bool deleteMark);
+                                     ColorLabelMask colorLabels, PhotoFlag flag);
   /// Patch the thumbnail state of the rows of @p elementId in both models. Returns true when a
   /// row changed.
   bool               UpdateItemThumbnailState(sl_element_id_t elementId, const QString& thumbUrl,
@@ -413,7 +413,7 @@ class LibraryModule final : public QObject, public IAlbumCatalog {
    *        the search reads a mark, refresh the library; otherwise read only the statistics of
    *        the accepted query, as NoteRatingsChanged does. UI thread only.
    */
-  void                   NoteMarksChanged();
+  void                   NoteMarksChanged(StatsDimensionId dimension);
 
   /// Read the rating and the marks of the selected photos into selectionMarks once in this
   /// event loop turn. Runs after each selection change and from NoteRatingsChanged and
@@ -552,7 +552,7 @@ class LibraryModule final : public QObject, public IAlbumCatalog {
   auto               PresentationReadsRating() const -> bool;
   /// True when the accepted Inspector filter or search reads a library mark (see
   /// NoteMarksChanged).
-  auto               PresentationReadsMarks() const -> bool;
+  auto               PresentationReadsMarks(StatsDimensionId dimension) const -> bool;
   /// Refresh the library when @p reads_changed_column, else read only the statistics.
   void               RefreshAfterColumnWrite(bool reads_changed_column);
   /// Read the rating and the marks of the selected photos on the worker into selection_marks_.
