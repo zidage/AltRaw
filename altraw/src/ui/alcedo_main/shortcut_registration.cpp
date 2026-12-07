@@ -35,7 +35,7 @@ void AddSpec(ShortcutRegistry* registry, const char* id, const char* group, cons
   registry->Register(std::move(spec));
 }
 
-// Each workspace can bind a different key for the same photo action.
+// Library and Editor share defaults and register their commands in separate scopes.
 void RegisterPhotoFlagShortcuts(ShortcutRegistry* registry, bool editor) {
   struct PhotoShortcut {
     const char*           library_id;
@@ -46,13 +46,13 @@ void RegisterPhotoFlagShortcuts(ShortcutRegistry* registry, bool editor) {
   };
   static constexpr PhotoShortcut actions[]{
       {"library.pickPhoto", "editor.pickPhoto", QT_TRANSLATE_NOOP("ShortcutRegistry", "Pick photo"),
-       Qt::Key_P, Qt::NoModifier},
+       Qt::Key_K, Qt::NoModifier},
       {"library.clearPhotoFlag", "editor.clearPhotoFlag",
        QT_TRANSLATE_NOOP("ShortcutRegistry", "Clear photo flag"), Qt::Key_U, Qt::NoModifier},
       {"library.markPhotoForDeletion", "editor.markPhotoForDeletion",
        QT_TRANSLATE_NOOP("ShortcutRegistry", "Mark photo for deletion"), Qt::Key_X, Qt::NoModifier},
       {"library.pickPhotoAndAdvance", "editor.pickPhotoAndAdvance",
-       QT_TRANSLATE_NOOP("ShortcutRegistry", "Pick photo and advance"), Qt::Key_P,
+       QT_TRANSLATE_NOOP("ShortcutRegistry", "Pick photo and advance"), Qt::Key_K,
        Qt::ShiftModifier},
       {"library.clearPhotoFlagAndAdvance", "editor.clearPhotoFlagAndAdvance",
        QT_TRANSLATE_NOOP("ShortcutRegistry", "Clear photo flag and advance"), Qt::Key_U,
