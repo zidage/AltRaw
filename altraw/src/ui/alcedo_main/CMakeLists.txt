@@ -513,6 +513,7 @@ target_link_libraries(AlbumBackendLib
         EditorNodeGraphDraft
         PipelineHistoryApplier
         EditorMiniGitMaterializer
+        ProjectRecoveryOpen
         ThumbnailService
         MaskThumbnailService
         SemanticGenerationService
