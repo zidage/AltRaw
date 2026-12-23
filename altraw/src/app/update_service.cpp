@@ -41,6 +41,17 @@ namespace {
 
 constexpr auto   kTrustedSequenceKey    = "updates/" ALCEDO_UPDATE_CHANNEL "/highestTrustedSequence";
 
+QString PrivacySettingsFile() {
+  QDir folder(QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation));
+  // A test run of a development or beta build must not accept the first stable
+  // release's notice on behalf of an existing user.
+#ifdef QT_DEBUG
+  return folder.filePath(QStringLiteral("privacy-debug.ini"));
+#else
+  return folder.filePath(QStringLiteral("privacy-" ALCEDO_UPDATE_CHANNEL ".ini"));
+#endif
+}
+
 auto SafePackageName(const QUrl& url) -> QString {
   const QString suffix = QFileInfo(url.path()).suffix().toLower();
   if (suffix == QStringLiteral("exe") || suffix == QStringLiteral("zip")) {
@@ -100,6 +111,7 @@ auto FormatEta(qint64 downloaded, qint64 total, qint64 bytes_per_second) -> QStr
 
 UpdateService::UpdateService(DownloadService& downloads, QObject* parent)
     : QObject(parent),
+      privacy_(PrivacySettingsFile(), network_),
       downloads_(downloads),
       public_key_(QByteArray::fromBase64(QByteArrayLiteral(ALCEDO_UPDATE_PUBLIC_KEY_BASE64),
                                          QByteArray::AbortOnBase64DecodingErrors)),
@@ -112,6 +124,9 @@ UpdateService::UpdateService(DownloadService& downloads, QObject* parent)
     state_       = State::Disabled;
     status_text_ = tr("Updates are disabled in this build.");
   }
+  connect(&privacy_, &UpdatePrivacy::automaticCheckRequested, this, [this] {
+    if (unchecked()) CheckForUpdates();
+  });
   connect(&downloads_, &DownloadService::ProgressChanged, this,
           [this](const DownloadProgress& download) {
             if (state_ != State::Downloading || download.id != download_request_id_) {

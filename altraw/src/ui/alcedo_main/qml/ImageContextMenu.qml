@@ -232,21 +232,13 @@ AppContextMenu {
     Instantiator {
         // Construct the submenu only for Library stack actions. Menu.visible controls popup
         // opening, so it must not be used to show or hide the top-level entry.
-        model: root.stackMenuActions.length > 0 ? 1 : 0
+        active: root.stackMenuActions.length > 0
+        model: 1
         delegate: AppContextMenu {
             id: stackMenu
             objectName: "imageContextStackMenu"
             title: qsTr("Stack")
-            // Use actual row geometry, including its resolved font, state gutter, and padding.
-            readonly property real commandWidth: {
-                let widest = 0
-                for (let i = 0; i < stackMenu.count; ++i) {
-                    const row = stackMenu.itemAt(i)
-                    if (row) widest = Math.max(widest, row.implicitWidth)
-                }
-                return widest
-            }
-            width: Math.ceil(Math.max(implicitWidth, commandWidth + padding * 2))
+            fitRowWidth: true
             Instantiator {
                 model: root.stackMenuActions
                 delegate: AppMenuItem {
@@ -267,7 +259,8 @@ AppContextMenu {
             }
         }
         onObjectAdded: function(index, object) { root.insertMenu(2, object) }
-        onObjectRemoved: function(index, object) { root.removeMenu(object) }
+        // The Instantiator owns the submenu and destroys it after this signal.
+        onObjectRemoved: function(index, object) { root.takeMenu(2) }
     }
 
     AppMenuSeparator {}

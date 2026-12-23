@@ -31,6 +31,7 @@ Item {
     property alias deleteConfirmDialog: deleteConfirmDialogObj
     property alias editorCloseConfirmDialog: editorCloseConfirmDialogObj
     property alias welcomeDialog: welcomeDialogObj
+    property alias privacyDialog: privacyDialogObj
     property alias welcomePreviewAdapter: welcomePreviewAdapterObj
     property alias globalSearchDialog: globalSearchDialogObj
     property alias backgroundTasksDialog: backgroundTasksDialogObj
@@ -506,6 +507,12 @@ Item {
         thumbnailMaxEdge: host.libraryThumbnailMaxEdge
     }
 
+    UpdatePrivacyDialog {
+        id: privacyDialogObj
+        updates: appModules.updates
+        onClosed: root.host.startProjectLaunch()
+    }
+
     WelcomeDialog {
         id: welcomeDialogObj
         objectName: "welcomeDialog"
@@ -519,7 +526,6 @@ Item {
         currentLanguageIndex: host.languageIndexForCode(languageManager.currentLanguageCode)
         acceleratorWarning: appModules.project.acceleratorWarning
         serviceMessage: appModules.project.serviceMessage
-        updateService: appModules.updates
         // A row previews that project under the welcome surface; the upper
         // area shows the skeleton until the load completes.
         onPreviewRequested: function(projectPath) {
@@ -551,6 +557,7 @@ Item {
     // shortcut admission check (formerly selectionShortcutBlocked).
     function anyDialogOpened() {
         return settingsDialogObj.opened
+               || privacyDialogObj.visible
                || adjustmentTransferDialogObj.opened
                || applyPresetDialogObj.opened
                || nikonHeRecoveryDialogObj.opened

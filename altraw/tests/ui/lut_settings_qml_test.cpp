@@ -331,7 +331,7 @@ auto Text(QQuickItem* item) -> QString {
 
 // ── Tests ───────────────────────────────────────────────────────────────────
 
-TEST(LutSettingsQmlTest, SettingsOpenChecksOnceAndStartupDoesNotCheck) {
+TEST(LutSettingsQmlTest, OnlyShowingTheLutPageChecksItsFeedOncePerOpening) {
   LutSettingsHarness harness;
   ASSERT_NE(harness.dialog(), nullptr) << harness.warnings_.join('\n').toStdString();
 
@@ -341,6 +341,10 @@ TEST(LutSettingsQmlTest, SettingsOpenChecksOnceAndStartupDoesNotCheck) {
   EXPECT_FALSE(harness.packages()->checked());
 
   harness.Open(0);
+  harness.dialog()->setProperty("currentCategory", 6);
+  ProcessEvents(100);
+  EXPECT_EQ(harness.feed_->manifest_requests, 0);
+  harness.dialog()->setProperty("currentCategory", kLutCategory);
   ASSERT_TRUE(harness.WaitForCheck());
   EXPECT_EQ(harness.feed_->manifest_requests, 1);
   EXPECT_EQ(harness.feed_->signature_requests, 1);

@@ -65,6 +65,7 @@ Dialog {
     // The AI Models page checks the signed AI model feed once per Settings opening, when it is
     // first shown (AI Models plan, P6).
     property bool aiModelFeedCheckedThisOpening: false
+    property bool lutFeedCheckedThisOpening: false
     readonly property bool canCompleteSettings: appModules.interactionPolicy.canRunSemanticGeneration
 
     signal messageRequested(string message)
@@ -74,16 +75,14 @@ Dialog {
         if (visible) {
             resetPendingValues()
             aiModelFeedCheckedThisOpening = false
+            lutFeedCheckedThisOpening = false
             currentCategory = requestedCategory
             if (revealColorLabelsOnOpen) {
                 revealColorLabelsOnOpen = false
                 Qt.callLater(revealColorLabels)
             }
-            // Each Settings opening checks the signed LUT package list once; the
-            // application never checks it at startup (plan L6B).
-            if (appModules.lutPackages)
-                appModules.lutPackages.checkPackages()
-            // Settings can open on the AI Models page; no category change follows then.
+            // Reopening on the same page does not trigger a category change.
+            showLutPage()
             showAiModelsPage()
         }
     }
@@ -96,6 +95,14 @@ Dialog {
         const rowY = colorLabelsRow.mapToItem(flick.contentItem, 0, 0).y
         const maxY = Math.max(0, flick.contentHeight - flick.height)
         flick.contentY = Math.max(0, Math.min(maxY, rowY - 26))
+    }
+
+    function showLutPage() {
+        if (visible && currentCategory === lutCategory && !lutFeedCheckedThisOpening
+                && appModules.lutPackages) {
+            lutFeedCheckedThisOpening = true
+            appModules.lutPackages.checkPackages()
+        }
     }
 
     function showAiModelsPage() {
@@ -114,12 +121,15 @@ Dialog {
             cachePanel.refreshStats()
         } else if (currentCategory === 3) {
             appModules.semanticGeneration.RefreshAlbumSummary()
+        } else if (currentCategory === lutCategory) {
+            showLutPage()
         } else if (currentCategory === aiModelsCategory) {
             showAiModelsPage()
         }
     }
 
     function resetPendingValues() {
+        updatesPage.resetPending()
         pendingThemeIndex = appTheme.currentThemeIndex
         pendingLanguageCode = languageManager.currentLanguageCode
         pendingSemanticImportPreference = appModules.semanticGeneration.importPreference
@@ -236,6 +246,10 @@ Dialog {
     }
 
     function applySettings() {
+        if (!updatesPage.applyPending()) {
+            currentCategory = updatesCategory
+            return
+        }
         if (appTheme.currentThemeIndex !== pendingThemeIndex) {
             appTheme.currentThemeIndex = pendingThemeIndex
         }
@@ -1072,6 +1086,7 @@ Dialog {
                             clip: true
 
                             UpdatesSettingsPanel {
+                                id: updatesPage
                                 Layout.fillWidth: true
                                 updateService: appModules.updates
                                 textColor: dialog.textColor

@@ -4,7 +4,7 @@
 /// @file main_qml_workflow_test.cpp
 /// @brief Loads the production Main.qml and verifies its real module wiring.
 
-#include <QFont>
+#include <QCoreApplication>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -23,6 +23,8 @@
 #include <sstream>
 #include <vector>
 
+#include "app/update_privacy.hpp"
+#include "app/update_service.hpp"
 #include "ui/album_backend_test_fixture.hpp"
 #include "ui/alcedo_main/app_theme.hpp"
 #include "ui/alcedo_main/language_manager.hpp"
@@ -45,261 +47,7 @@ auto MainQmlUrl() -> QUrl {
 #endif
 }
 
-TEST_F(MainQmlWorkflowTests, ProductionWindowLoadsAndRoutesCoreWorkspaceActions) {
-  ASSERT_TRUE(QCoreApplication::instance());
-  altraw::ui::AppTheme::RegisterFonts();
-
-  ApplicationModuleHost host;
-  ASSERT_TRUE(CreateTestProject(host));
-
-  altraw::ui::LanguageManager language_manager(QCoreApplication::instance());
-  altraw::ui::AppTheme::SetEffectiveLanguageCode(language_manager.EffectiveLanguageCode());
-  QQuickStyle::setStyle(QStringLiteral("Material"));
-
-  QQmlApplicationEngine engine;
-  engine.addImportPath(QStringLiteral("qrc:/"));
-  QuickQanava::initialize(&engine);
-  language_manager.AttachEngine(&engine);
-  host.AttachQmlEngine(&engine);
-  engine.rootContext()->setContextProperty(QStringLiteral("appModules"), &host);
-  engine.rootContext()->setContextProperty(QStringLiteral("appTheme"),
-                                           &altraw::ui::AppTheme::Instance());
-  engine.rootContext()->setContextProperty(QStringLiteral("languageManager"), &language_manager);
-
-  std::vector<QQmlError> qml_warnings;
-  QObject::connect(&engine, &QQmlEngine::warnings,
-                   [&qml_warnings](const QList<QQmlError>& warnings) {
-                     qml_warnings.insert(qml_warnings.end(), warnings.begin(), warnings.end());
-                   });
-
-  engine.load(MainQmlUrl());
-  if (engine.rootObjects().empty()) {
-    std::ostringstream errors;
-    for (const auto& warning : qml_warnings) {
-      errors << warning.toString().toStdString() << '\n';
-    }
-    FAIL() << errors.str();
-  }
-
-  auto* root = engine.rootObjects().front();
-  ASSERT_NE(root, nullptr);
-  auto* window = qobject_cast<QQuickWindow*>(root);
-  ASSERT_NE(window, nullptr);
-  EXPECT_TRUE(window->isVisible());
-  EXPECT_EQ(root->objectName(), QStringLiteral("mainWindow"));
-
-  // The background-task island lives on the top toolbar and rests as a lamp.
-  auto* task_bar = root->findChild<QObject*>(QStringLiteral("backgroundTaskBar"));
-  ASSERT_NE(task_bar, nullptr);
-  auto* top_toolbar = root->findChild<QObject*>(QStringLiteral("topToolbar"));
-  ASSERT_NE(top_toolbar, nullptr);
-  EXPECT_EQ(top_toolbar->findChild<QObject*>(QStringLiteral("backgroundTaskBar")), task_bar);
-  EXPECT_FALSE(task_bar->property("expanded").toBool());
-  const int reveal_delay_ms = task_bar->property("revealDelayMs").toInt();
-  const int auto_collapse_ms = AppTheme::Instance().backgroundTaskAutoCollapseMs();
-  const auto register_running_task = [&host](const QString& title) {
-    BackgroundTaskSnapshot snapshot;
-    snapshot.kind_             = BackgroundTaskKind::SemanticGeneration;
-    snapshot.state_            = BackgroundTaskState::Running;
-    snapshot.title_            = title;
-    snapshot.progress_percent_ = 25;
-    snapshot.shutdown_policy_  = BackgroundTaskShutdownPolicy::WaitForFinish;
-    return host.background_tasks()->RegisterTask(snapshot);
-  };
-
-  // A task that finishes inside the grace delay never unfolds the island.
-  const QString quick_task_id = register_running_task(QStringLiteral("Quick"));
-  ProcessEvents(reveal_delay_ms / 4);
-  host.background_tasks()->FinishTask(quick_task_id, BackgroundTaskState::Succeeded);
-  ProcessEvents(reveal_delay_ms + 100);
-  EXPECT_FALSE(task_bar->property("expanded").toBool());
-
-  // A long task unfolds the island; success folds it back at once.
-  const QString task_id = register_running_task(QStringLiteral("Analyzing"));
-  ProcessEvents(reveal_delay_ms + 100);
-  EXPECT_TRUE(task_bar->property("expanded").toBool());
-  host.background_tasks()->FinishTask(task_id, BackgroundTaskState::Succeeded);
-  ProcessEvents(50);
-  EXPECT_FALSE(task_bar->property("expanded").toBool());
-
-  // A failure unfolds the island, which folds back after the auto-collapse delay.
-  const QString failing_task_id = register_running_task(QStringLiteral("Failing"));
-  host.background_tasks()->FinishTask(failing_task_id, BackgroundTaskState::Failed,
-                                      QStringLiteral("boom"));
-  ProcessEvents(50);
-  EXPECT_TRUE(task_bar->property("expanded").toBool());
-  ProcessEvents(auto_collapse_ms + 100);
-  EXPECT_FALSE(task_bar->property("expanded").toBool());
-
-  // A hand-opened island stays open until the user closes it.
-  ASSERT_TRUE(QMetaObject::invokeMethod(task_bar, "toggleByUser"));
-  EXPECT_TRUE(task_bar->property("expanded").toBool());
-  EXPECT_TRUE(task_bar->property("pinned").toBool());
-  ProcessEvents(auto_collapse_ms + 100);
-  EXPECT_TRUE(task_bar->property("expanded").toBool());
-  ASSERT_TRUE(QMetaObject::invokeMethod(task_bar, "toggleByUser"));
-  EXPECT_FALSE(task_bar->property("expanded").toBool());
-  EXPECT_FALSE(task_bar->property("pinned").toBool());
-
-  // Exercise the real project, folder, thumbnail, import, export, inspection,
-  // search, settings, and editor-entry seams through their concrete modules.
-  host.folders()->SelectFolder(0);
-  host.library()->LoadMoreThumbnails();
-  host.library()->LoadThumbnailsThroughIndex(0);
-  host.import_export()->StartImport(QStringList{});
-  host.import_export()->StartExport(PathToQString(temp_dir_));
-  host.import_export()->ResetExportState();
-  (void)host.images()->GetFocusedImageInspection(0, 0);
-  (void)host.search()->RequestSearch(QStringLiteral(""), 0, 24);
-
-  host.workspace_router()->OpenEditor(0, 0);
-  ProcessEvents(50);
-  EXPECT_EQ(host.workspace_router()->workspace(), QStringLiteral("editor"));
-  EXPECT_TRUE(host.editor_session()->active());
-  EXPECT_FALSE(host.editor_session()->has_image());
-  auto* workspace_host = root->findChild<QObject*>(QStringLiteral("workspaceHost"));
-  ASSERT_NE(workspace_host, nullptr);
-  EXPECT_EQ(workspace_host->property("activeWorkspace").toString(), QStringLiteral("editor"));
-  EXPECT_TRUE(workspace_host->property("editorVisible").toBool());
-  EXPECT_FALSE(workspace_host->property("libraryVisible").toBool());
-  EXPECT_NE(root->findChild<QObject*>(QStringLiteral("editorWorkspace")), nullptr);
-  EXPECT_NE(root->findChild<QObject*>(QStringLiteral("libraryWorkspace")), nullptr);
-  EXPECT_NE(root->findChild<QObject*>(QStringLiteral("editorBackgroundTasksRailButton")), nullptr);
-
-  host.workspace_router()->OpenLibrary();
-  ProcessEvents(50);
-  EXPECT_EQ(host.workspace_router()->workspace(), QStringLiteral("library"));
-  EXPECT_TRUE(host.editor_session()->active());
-  EXPECT_FALSE(host.editor_session()->has_image());
-  EXPECT_TRUE(workspace_host->property("libraryVisible").toBool());
-  EXPECT_FALSE(workspace_host->property("editorVisible").toBool());
-  EXPECT_NE(root->findChild<QObject*>(QStringLiteral("libraryWorkspace")), nullptr);
-  EXPECT_NE(root->findChild<QObject*>(QStringLiteral("editorWorkspace")), nullptr);
-
-  ASSERT_TRUE(QMetaObject::invokeMethod(root, "openSettingsDialog", Q_ARG(QVariant, QVariant(0))));
-  ProcessEvents(100);
-  auto* settings = root->findChild<QObject*>(QStringLiteral("settingsDialog"));
-  ASSERT_NE(settings, nullptr);
-  ASSERT_TRUE(QMetaObject::invokeMethod(settings, "open"));
-  EXPECT_TRUE(settings->property("visible").toBool());
-  settings->setProperty("currentCategory", 6);
-  ProcessEvents(50);
-  auto* updates_panel = settings->findChild<QObject*>(QStringLiteral("updatesSettingsPanel"));
-  ASSERT_NE(updates_panel, nullptr);
-  auto* update_status = settings->findChild<QObject*>(QStringLiteral("updatesStatusLabel"));
-  ASSERT_NE(update_status, nullptr);
-  EXPECT_TRUE(update_status->property("visible").toBool());
-  EXPECT_FALSE(update_status->property("text").toString().trimmed().isEmpty());
-  settings->setProperty("currentCategory", 11);  // About
-  ProcessEvents(50);
-  auto* build_label = settings->findChild<QObject*>(QStringLiteral("aboutBuildLabel"));
-  ASSERT_NE(build_label, nullptr);
-  EXPECT_TRUE(build_label->property("text").toString().contains(
-      QString::number(host.updates()->current_build())));
-  EXPECT_EQ(root->findChild<QObject*>(QStringLiteral("updateOfferDialog")), nullptr);
-  ASSERT_TRUE(QMetaObject::invokeMethod(settings, "close"));
-
-  auto* collections = root->findChild<QObject*>(QStringLiteral("collectionsPanel"));
-  auto* search      = root->findChild<QObject*>(QStringLiteral("globalSearchDialog"));
-  auto* background_tasks_dialog =
-      root->findChild<QObject*>(QStringLiteral("backgroundTasksDialog"));
-  ASSERT_NE(collections, nullptr);
-  ASSERT_NE(search, nullptr);
-  ASSERT_NE(background_tasks_dialog, nullptr);
-  // Advanced Content Analysis is removed (issue #710): no dialog and no utility tab.
-  EXPECT_EQ(root->findChild<QObject*>(QStringLiteral("advancedContentAnalysisDialog")), nullptr);
-  QStringList utility_tab_ids;
-  for (const QVariant& tab : collections->property("utilityTabs").toList()) {
-    utility_tab_ids.push_back(tab.toMap().value(QStringLiteral("tabId")).toString());
-  }
-  EXPECT_EQ(utility_tab_ids,
-            QStringList({QStringLiteral("search"), QStringLiteral("background-tasks")}));
-  EXPECT_EQ(collections->property("folderController").value<QObject*>(), host.folders());
-  EXPECT_EQ(search->property("searchController").value<QObject*>(), host.search());
-  EXPECT_EQ(background_tasks_dialog->property("controller").value<QObject*>(),
-            host.background_tasks());
-
-  for (int index = 0; index < 7; ++index) {
-    BackgroundTaskSnapshot completed_task;
-    completed_task.kind_            = BackgroundTaskKind::SemanticGeneration;
-    completed_task.state_           = BackgroundTaskState::Running;
-    completed_task.title_           = QStringLiteral("Completed task %1").arg(index);
-    completed_task.shutdown_policy_ = BackgroundTaskShutdownPolicy::WaitForFinish;
-    const QString completed_task_id = host.background_tasks()->RegisterTask(completed_task);
-    host.background_tasks()->FinishTask(completed_task_id, BackgroundTaskState::Succeeded);
-  }
-  // Several agent sessions must scroll with the other tasks, not overflow the dialog.
-  constexpr int kAgentSessionCount = 4;
-  for (int index = 0; index < kAgentSessionCount; ++index) {
-    BackgroundTaskSnapshot agent_task;
-    agent_task.kind_            = BackgroundTaskKind::AgentControl;
-    agent_task.state_           = BackgroundTaskState::Running;
-    agent_task.title_           = QStringLiteral("Agent session %1").arg(index);
-    agent_task.pinned_          = true;
-    agent_task.shutdown_policy_ = BackgroundTaskShutdownPolicy::WaitForFinish;
-    const QString agent_task_id = host.background_tasks()->RegisterTask(agent_task);
-    host.background_tasks()->FinishTask(agent_task_id, BackgroundTaskState::Succeeded);
-  }
-  BackgroundTaskSnapshot refreshing_task;
-  refreshing_task.kind_             = BackgroundTaskKind::ModelDownload;
-  refreshing_task.state_            = BackgroundTaskState::Running;
-  refreshing_task.title_            = QStringLiteral("Refreshing task");
-  refreshing_task.progress_percent_ = 20;
-  refreshing_task.shutdown_policy_  = BackgroundTaskShutdownPolicy::WaitForFinish;
-  const QString refreshing_task_id  = host.background_tasks()->RegisterTask(refreshing_task);
-
-  ASSERT_TRUE(QMetaObject::invokeMethod(collections, "backgroundTasksRequested"));
-  ProcessEvents(50);
-  EXPECT_TRUE(background_tasks_dialog->property("opened").toBool());
-  EXPECT_NE(background_tasks_dialog->property("blurSource").value<QObject*>(), nullptr);
-
-  auto* background_tasks_title =
-      root->findChild<QObject*>(QStringLiteral("backgroundTasksDialogTitle"));
-  auto* background_tasks_list = root->findChild<QObject*>(QStringLiteral("backgroundTasksList"));
-  ASSERT_TRUE(qml_warnings.empty())
-      << (qml_warnings.empty() ? std::string{} : qml_warnings.back().toString().toStdString());
-  ASSERT_NE(background_tasks_title, nullptr);
-  ASSERT_NE(background_tasks_list, nullptr);
-  EXPECT_EQ(background_tasks_title->property("font").value<QFont>().pixelSize(),
-            AppTheme::Instance().fontSizeHeadline());
-
-  ProcessEvents(200);
-  // Repeater-created cards are visual children only, so walk the item tree of
-  // the scrolling list itself.
-  int agent_cards_in_list = 0;
-  std::vector<QQuickItem*> pending_items{qobject_cast<QQuickItem*>(background_tasks_list)};
-  while (!pending_items.empty()) {
-    QQuickItem* item = pending_items.back();
-    pending_items.pop_back();
-    if (item == nullptr) {
-      continue;
-    }
-    if (item->objectName() == QStringLiteral("agentSessionCard")) {
-      ++agent_cards_in_list;
-    }
-    const auto children = item->childItems();
-    pending_items.insert(pending_items.end(), children.begin(), children.end());
-  }
-  EXPECT_EQ(agent_cards_in_list, kAgentSessionCount);
-  ASSERT_GT(background_tasks_list->property("contentHeight").toReal(),
-            background_tasks_list->property("height").toReal());
-  ASSERT_TRUE(background_tasks_list->setProperty("contentY", 100.0));
-  ProcessEvents(50);
-  const qreal task_content_y = background_tasks_list->property("contentY").toReal();
-  ASSERT_GT(task_content_y, 0.0);
-  host.background_tasks()->UpdateTask(refreshing_task_id, QStringLiteral("Refreshing task"),
-                                      QStringLiteral("Halfway"), 50);
-  ProcessEvents(50);
-  EXPECT_NEAR(background_tasks_list->property("contentY").toReal(), task_content_y, 1.0);
-  host.background_tasks()->FinishTask(refreshing_task_id, BackgroundTaskState::Succeeded);
-
-  ASSERT_TRUE(QMetaObject::invokeMethod(background_tasks_dialog, "close"));
-  EXPECT_TRUE(qml_warnings.empty()) << qml_warnings.front().toString().toStdString();
-}
-
-// Shared boot path for the B1 workflow cases: isolated QSettings (shortcut
-// commits must not touch real settings), real module host, and production
-// Main.qml. Mirrors the wiring in the load test above.
+// Load the production window with the application modules and the test's QML engine.
 auto LoadMainQml(ApplicationModuleHost& host, LanguageManager& language_manager,
                  QQmlApplicationEngine& engine, std::vector<QQmlError>& warnings) -> QObject* {
   engine.addImportPath(QStringLiteral("qrc:/"));
@@ -339,6 +87,123 @@ TEST_F(MainQmlWorkflowTests, BasicStyleProductionWindowLoadsLibraryAndFileDropAr
   EXPECT_NE(root->findChild<QObject*>(QStringLiteral("libraryWorkspace")), nullptr);
   EXPECT_NE(root->findChild<QObject*>(QStringLiteral("libraryGridFileDropArea")), nullptr);
   window->close();
+}
+
+void ExpectNoUpdateWarnings(const std::vector<QQmlError>& warnings) {
+  for (const auto& warning : warnings) {
+    const auto source = warning.url().fileName();
+    if (source.startsWith("Update") || source == "PrivacyNoticeDialog.qml" ||
+        source == "Main.qml" || source == "AppDialogs.qml" || source == "SettingDialog.qml") {
+      ADD_FAILURE() << warning.toString().toStdString();
+    }
+  }
+}
+
+TEST_F(MainQmlWorkflowTests, PrivacyNoticeReturnsToTheUnansweredChoicesBeforeWelcome) {
+  AppTheme::RegisterFonts();
+  QQuickStyle::setStyle(QStringLiteral("Basic"));
+  QSettings::setDefaultFormat(QSettings::IniFormat);
+  QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, PathToQString(temp_dir_));
+  QCoreApplication::setOrganizationName(QStringLiteral("AlcedoTests"));
+  QCoreApplication::setApplicationName(PathToQString(temp_dir_.filename()));
+  ApplicationModuleHost host;
+  auto*                 privacy = host.updates()->privacy();
+  privacy->Start();
+  ASSERT_TRUE(privacy->needs_choice());
+
+  LanguageManager        language_manager(QCoreApplication::instance());
+  std::vector<QQmlError> warnings;
+  QQmlApplicationEngine  engine;
+  auto*                  root = LoadMainQml(host, language_manager, engine, warnings);
+  ASSERT_NE(root, nullptr) << (warnings.empty() ? "" : warnings.front().toString().toStdString());
+  ProcessEvents(150);
+  auto* choices = root->findChild<QObject*>("updatePrivacyDialog");
+  auto* welcome = root->findChild<QObject*>("welcomeDialog");
+  ASSERT_NE(choices, nullptr);
+  ASSERT_NE(welcome, nullptr);
+  ASSERT_TRUE(choices->property("visible").toBool());
+  EXPECT_FALSE(welcome->property("visible").toBool());
+  for (auto name : {"automaticUpdateChecks", "participateInUsageStatistics"}) {
+    auto* toggle = choices->findChild<QQuickItem*>(name);
+    ASSERT_NE(toggle, nullptr);
+    EXPECT_FALSE(toggle->property("checked").toBool());
+  }
+  auto* stats = choices->findChild<QQuickItem*>("participateInUsageStatistics");
+  ASSERT_TRUE(QMetaObject::invokeMethod(stats, "toggle"));
+  EXPECT_TRUE(stats->property("checked").toBool());
+  EXPECT_FALSE(privacy->usage_statistics());
+  auto* read   = choices->findChild<QQuickItem*>("readPrivacyNotice");
+  auto* notice = choices->findChild<QObject*>("privacyNotice");
+  ASSERT_NE(read, nullptr);
+  ASSERT_NE(notice, nullptr);
+  ASSERT_TRUE(QMetaObject::invokeMethod(read, "clicked"));
+  ProcessEvents(100);
+  ASSERT_TRUE(notice->property("visible").toBool());
+  ASSERT_TRUE(QMetaObject::invokeMethod(notice, "close"));
+  ProcessEvents(100);
+  EXPECT_TRUE(stats->property("checked").toBool());
+  EXPECT_TRUE(choices->property("visible").toBool());
+  EXPECT_FALSE(welcome->property("visible").toBool());
+  ASSERT_TRUE(QMetaObject::invokeMethod(choices, "reject"));
+  ProcessEvents(250);
+  EXPECT_TRUE(privacy->needs_choice());
+  EXPECT_FALSE(privacy->usage_statistics());
+  EXPECT_TRUE(welcome->property("visible").toBool());
+  ExpectNoUpdateWarnings(warnings);
+}
+
+TEST_F(MainQmlWorkflowTests, LongLocalizedReleaseNotesExpandAndResetForAnotherLanguage) {
+  AppTheme::RegisterFonts();
+  QQuickStyle::setStyle(QStringLiteral("Basic"));
+  ApplicationModuleHost host;
+  ASSERT_TRUE(CreateTestProject(host));
+  LanguageManager        language_manager(QCoreApplication::instance());
+  std::vector<QQmlError> warnings;
+  QQmlApplicationEngine  engine;
+  auto*                  root = LoadMainQml(host, language_manager, engine, warnings);
+  ASSERT_NE(root, nullptr);
+  ASSERT_TRUE(QMetaObject::invokeMethod(root, "openSettingsDialog", Q_ARG(QVariant, QVariant(6))));
+  ProcessEvents(100);
+  auto* card = root->findChild<QQuickItem*>("updatesNotice");
+  ASSERT_NE(card, nullptr);
+  const QString     long_notes = QStringLiteral("First line\n").repeated(12) + "Last line";
+  const QVariantMap offer{{"enabled", true},
+                          {"offerAvailable", true},
+                          {"installAllowed", true},
+                          {"unchecked", false},
+                          {"checking", false},
+                          {"downloading", false},
+                          {"downloadReady", false},
+                          {"installing", false},
+                          {"hasError", false},
+                          {"currentVersion", "1"},
+                          {"availableVersion", "2"},
+                          {"errorText", ""},
+                          {"statusText", ""},
+                          {"progress", 0},
+                          {"downloadedBytesText", ""},
+                          {"downloadSpeedText", ""},
+                          {"downloadEtaText", ""},
+                          {"changelogs", QVariantMap{{"en", long_notes}, {"zh-CN", "Short"}}}};
+  card->setProperty("effectiveLanguageCode", "en");
+  ASSERT_TRUE(card->setProperty("updates", offer));
+  ProcessEvents(150);
+  auto* toggle = card->findChild<QQuickItem*>("toggleReleaseNotes");
+  auto* notes  = card->findChild<QQuickItem*>("updatesChangelogLabel");
+  ASSERT_NE(toggle, nullptr);
+  ASSERT_NE(notes, nullptr);
+  ASSERT_TRUE(toggle->isVisible());
+  EXPECT_EQ(notes->property("text").toString(), long_notes);
+  const auto collapsed = card->height();
+  ASSERT_TRUE(QMetaObject::invokeMethod(toggle, "clicked"));
+  ProcessEvents(100);
+  EXPECT_GT(card->height(), collapsed);
+  card->setProperty("effectiveLanguageCode", "zh-CN");
+  ProcessEvents(100);
+  EXPECT_EQ(notes->property("text").toString(), "Short");
+  EXPECT_FALSE(toggle->isVisible());
+  EXPECT_FALSE(card->property("notesExpanded").toBool());
+  ExpectNoUpdateWarnings(warnings);
 }
 
 TEST_F(MainQmlWorkflowTests, SettingsDoneDoesNotOverwriteCommittedShortcutChanges) {

@@ -38,7 +38,6 @@ Dialog {
     property string acceleratorWarning: ""
     property bool acceleratorWarningShown: false
     property string serviceMessage: ""
-    property var updateService: null
     // Match the host window's corner radius so the modal backdrop doesn't bleed past rounded corners.
     property real cornerRadius: 0
     // "overview" or "form". The empty layout follows from the adapter state.
@@ -286,21 +285,11 @@ Dialog {
         }
     }
 
-    background: Item {}
+    background: Rectangle { color: "transparent" }
 
     contentItem: Item {
         implicitWidth: dialog.width
         implicitHeight: dialog.height
-
-        Timer {
-            interval: 700
-            repeat: false
-            running: dialog.visible
-                     && dialog.updateService
-                     && dialog.updateService.enabled
-                     && dialog.updateService.unchecked
-            onTriggered: dialog.updateService.CheckForUpdates()
-        }
 
         WindowBackdropDragArea {
             host: dialog.windowHost

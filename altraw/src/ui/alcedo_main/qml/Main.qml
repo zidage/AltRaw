@@ -532,9 +532,16 @@ ApplicationWindow {
         imageActionsController.adjustmentTransferDialog = appDialogs.adjustmentTransferDialog
         imageActionsController.applyPresetDialog = appDialogs.applyPresetDialog
         imageActionsController.deleteConfirmDialog = appDialogs.deleteConfirmDialog
+        root.collectionsWorkspaceObservationReady = true
+        if (!root.automationModeEnabled && appModules.updates.privacy.needsChoice)
+            appDialogs.privacyDialog.open()
+        else
+            root.startProjectLaunch()
+    }
+
+    function startProjectLaunch() {
         projectLaunchController.welcomeDialog = appDialogs.welcomeDialog
         projectLaunchController.start()
-        root.collectionsWorkspaceObservationReady = true
         Qt.callLater(savedAiKeysReminder.showIfSavedKeys)
     }
 
