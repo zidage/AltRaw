@@ -67,9 +67,15 @@ struct ThemeColors {
   QColor control_border;
 };
 
-auto BrandBlueBase() -> QColor { return QColor(104, 146, 185); }
-auto BrandBlueHover() -> QColor { return QColor(118, 160, 199); }
-auto BrandBluePressed() -> QColor { return QColor(86, 127, 165); }
+auto WithAlpha(const QColor& color, int alpha) -> QColor {
+  QColor tinted(color);
+  tinted.setAlpha(std::clamp(alpha, 0, 255));
+  return tinted;
+}
+
+auto BrandBlueBase() -> QColor { return QColor(0x35, 0x7D, 0xED); }
+auto BrandBlueHover() -> QColor { return QColor(0x55, 0x96, 0xFF); }
+auto BrandBluePressed() -> QColor { return QColor(0x27, 0x76, 0xED); }
 
 // Theme 0: Alcedo — deep matte surfaces with tight steps (little lift between
 // canvas / panel / base / deep). The previous ladder peaked at bg_deep 0x2E and
@@ -93,7 +99,7 @@ auto MakePuerhTheme() -> ThemeColors {
       .icon                 = QColor(0xFF, 0xFF, 0xFF),
       .accent_secondary     = BrandBlueHover(),  // hover / secondary blue
       .danger_tint          = QColor(138, 58, 58, 80),
-      .selected_tint        = QColor(104, 146, 185, 46),
+      .selected_tint        = WithAlpha(BrandBlueBase(), 46),
       .hover                = QColor(0x1A, 0x1A, 0x1A),
       .divider              = QColor(200, 200, 200, 14),
       .glass_panel          = QColor(0x11, 0x11, 0x11),
@@ -325,12 +331,6 @@ auto MakeFont(const QStringList& family_stack, qreal point_size, QFont::Weight w
 auto Hex(const QColor& color) -> QString { return color.name(QColor::HexRgb); }
 
 auto Rgba(const QColor& color) -> QString { return color.name(QColor::HexArgb); }
-
-auto WithAlpha(const QColor& color, int alpha) -> QColor {
-  QColor tinted(color);
-  tinted.setAlpha(std::clamp(alpha, 0, 255));
-  return tinted;
-}
 
 auto Blend(const QColor& a, const QColor& b, qreal ratio) -> QColor {
   const qreal t    = std::clamp(ratio, 0.0, 1.0);

@@ -140,6 +140,14 @@
         <translation>AI 模型的许可证与训练数据</translation>
     </message>
     <message>
+        <source>App icon rendering</source>
+        <translation>应用图标渲染</translation>
+    </message>
+    <message>
+        <source>AI Denoise</source>
+        <translation>AI 降噪</translation>
+    </message>
+    <message>
         <source>Film simulation LUTs</source>
         <translation>胶片模拟 LUT</translation>
     </message>

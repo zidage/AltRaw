@@ -209,6 +209,10 @@ updating its height binding.
 Semantic colors follow the active theme (`currentThemeIndex` 0 AltRaw / 1 Classic)
 and notify via `ThemeChanged`.
 
+The AltRaw wordmark and default accent use BlueBar blue (`#357DED`). Accent buttons
+use `accentSecondaryColor` (`#5596FF`) on hover and `toneSteel` (`#2776ED`) when
+pressed. Use `bgCanvasColor` (`#0C0C0C`) for text and icons on all three blue fills.
+
 ### Monochrome selection and restrained theme blue
 
 **Product direction, 2026-09-16:** keep application chrome predominantly
@@ -2062,10 +2066,11 @@ is the wordmark of the welcome dialog (`headlineFontFamily`, `fontSizeHeadline`,
 value rows; Sponsor, GitHub, and Docs with `heart.svg`, `github.svg`, and `book.svg`, Docs as the
 light button) beside a `CountTile` with the version and the build. Row 2 holds the rows Logs
 (Open Log Folder, the only log control of Settings), AI model download statement (View), and
-Third-party licenses (View all opens a two-column list in the tile). Row 3 lists the
-acknowledgements and components of README.md "Acknowledgments": the subject on one line in
+Third-party licenses (View all opens a two-column list in the tile). Row 3 lists application
+credits and components. Each row shows the subject on one line in
 `fontSizeBody` (236 px column) and its source links in muted Manrope `fontSizeBody` with
-`↗`, then the trademark notice. `SettingsAboutQmlTest` fails when a README link is missing.
+`↗`, then the trademark notice. `SettingsAboutQmlTest` checks the application credits in the
+README. Credits for project contributions and screenshot photos belong only in the README.
 
 - **Count tile** (`CountTile.qml`, 190 px wide): the name in muted Manrope `fontSizeSection`
   Medium, the count in Manrope `fontSizeDisplay` (72) ExtraLight with tabular figures, centered.

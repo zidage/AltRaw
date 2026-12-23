@@ -928,7 +928,7 @@ if(WIN32)
         # in the root CMakeLists.txt (NSIS) and scripts/verify_windows_install_tree.ps1.
         install(FILES "${ALCEDO_MAIN_ICON_ICO}"
             DESTINATION "${CMAKE_INSTALL_BINDIR}"
-            RENAME "altraw_porcelain.ico"
+            RENAME "${ALTRAW_SHORTCUT_ICON}"
         )
         add_custom_command(TARGET alcedo_main POST_BUILD
             COMMAND powershell -NoProfile -ExecutionPolicy Bypass

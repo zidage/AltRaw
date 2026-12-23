@@ -492,7 +492,9 @@ Popup {
                     }
                     contentItem: Label {
                         text: convertButton.text
-                        color: convertButton.enabled ? root.buttonTextColor : root.mutedTextColor
+                        color: !convertButton.enabled ? root.mutedTextColor
+                               : convertButton.down && appTheme.currentThemeIndex === 1
+                                 ? root.buttonTextColor : appTheme.bgCanvasColor
                         font: convertButton.font
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter

@@ -192,7 +192,7 @@ for icon_size in 16 24 32 48 64 128 256 512; do
   cp "${repo_root}/altraw/src/config/ICON/AltRaw-Porcelain/PNG/AltRaw-${icon_size}.png" \
     "${icon_dir}/alcedo-studio.png"
 done
-# linuxdeploy takes the AppImage icon (.DirIcon) from this file.
+# Give linuxdeploy the largest launcher icon. It can link .DirIcon to another hicolor size.
 icon_file="${app_dir}/usr/share/icons/hicolor/512x512/apps/alcedo-studio.png"
 
 mkdir -p "$tools_dir"

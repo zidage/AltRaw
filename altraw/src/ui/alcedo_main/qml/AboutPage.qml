@@ -10,9 +10,8 @@ import QtQuick.Layouts
 //   the Sponsor, GitHub, and Docs buttons, and the Version tile (CountTile) with the build.
 // - Row 2: Open Log Folder (the only log control of Settings), the AI model download statement
 //   (read-only), and the third-party licenses, which open as a list in the same tile.
-// - Row 3: the acknowledgements and components of README.md "Acknowledgments", one row per
-//   subject with its source links, and the trademark notice. AboutAcknowledgementsTest checks
-//   that every link of that README section is on this page.
+// - Row 3: application credits, components and the trademark notice. The README separately
+//   credits project contributors and the photographers of the screenshots.
 // Software updates live in UpdatesSettingsPanel.qml.
 ColumnLayout {
     id: page
@@ -48,6 +47,12 @@ ColumnLayout {
             { name: "S3OD", url: "https://github.com/KupynOrest/s3od" },
             { name: "s3od-synth weights", url: "https://huggingface.co/okupyn/s3od-synth" },
             { name: "DINOv3", url: "https://github.com/facebookresearch/dinov3" } ] },
+        { subject: qsTr("App icon rendering"), links: [
+            { name: "Blender", detail: "Cycles", url: "https://www.blender.org/" } ] },
+        { subject: qsTr("AI Denoise"), links: [
+            { name: "alcedo-denoise-lab", url: "https://github.com/zidage/alcedo-denoise-lab" },
+            { name: "RawNIND", detail: "CC BY 4.0", url: "https://github.com/trougnouf/rawnind_jddc" },
+            { name: "Raw Natural Image Noise Dataset", url: "https://doi.org/10.14428/DVN/DEQCIM" } ] },
         { subject: qsTr("Camera color matrices"), links: [
             { name: "rawtoaces-data", url: "https://github.com/AcademySoftwareFoundation/rawtoaces-data" } ] },
         { subject: qsTr("Neural demosaicing"), links: [

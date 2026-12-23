@@ -21,12 +21,12 @@
           "name": "Ruby"
         },
         {
-          "image-name": "Emerald.svg",
-          "name": "Emerald"
-        },
-        {
           "image-name": "Cobalt.svg",
           "name": "Cobalt"
+        },
+        {
+          "image-name": "Emerald.svg",
+          "name": "Emerald"
         }
       ],
       "shadow": {

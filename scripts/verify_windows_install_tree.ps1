@@ -53,10 +53,11 @@ foreach ($developmentDir in @('include', 'lib', 'share')) {
     }
 }
 
+$shortcutIconName = 'altraw_bluebar_02.ico'
 $requiredFiles = @(
     'alcedo_main.exe',
     'alcedo-cli.exe',
-    'altraw_porcelain.ico',
+    $shortcutIconName,
     'alcedo_mind.exe',
     'DirectML.dll',
     'onnxruntime.dll',
@@ -191,11 +192,11 @@ $committedIco = (Resolve-Path -LiteralPath (
 if ($LASTEXITCODE -ne 0) {
     throw "Windows EXE PE icon does not match the committed ICO."
 }
-$shortcutIco = Join-Path $binDir 'altraw_porcelain.ico'
+$shortcutIco = Join-Path $binDir $shortcutIconName
 if ((Get-FileHash -LiteralPath $shortcutIco).Hash -ne (Get-FileHash -LiteralPath $committedIco).Hash) {
     throw "The shortcut icon is not the committed ICO: $shortcutIco"
 }
-foreach ($retiredIco in @('alcedo_studio_ao.ico', 'alcedo_studio_or.ico', 'alcedo_icon.ico')) {
+foreach ($retiredIco in @('altraw_porcelain.ico', 'alcedo_studio_ao.ico', 'alcedo_studio_or.ico', 'alcedo_icon.ico')) {
     $retiredPath = Join-Path $binDir $retiredIco
     if (Test-Path -LiteralPath $retiredPath) {
         throw "A retired app icon is in the install tree: $retiredPath"
