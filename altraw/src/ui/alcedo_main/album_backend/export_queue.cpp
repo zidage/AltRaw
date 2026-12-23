@@ -28,6 +28,8 @@ ExportQueue::ExportQueue(ProjectModule* project, ImportExportHandler* import_exp
     connect(project, &ProjectModule::ProjectChanged, this, &ExportQueue::Clear);
   }
   if (import_export != nullptr) {
+    connect(import_export, &ImportExportHandler::EditorSelectionQueued, this,
+            &ExportQueue::AddTargets);
     connect(import_export, &ImportExportHandler::ExportStateChanged, this, [this]() {
       if (import_export_ != nullptr) {
         ApplyExportState(import_export_->ExportRunId(), import_export_->ExportItemStatuses());

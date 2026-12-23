@@ -237,13 +237,17 @@ auto EditorSessionRenderSchedulerPort::AcquireGpuResourceRelease(
   // The single worker runs this after the frame or job in flight; every later one reads the
   // holders on the worker and renders nothing.
   EnsurePipelineScheduler()->ScheduleWork(
-      [executor = std::move(executor), on_released = std::move(on_released),
+      [executor = std::move(executor), on_released = std::move(on_released), holder,
        holder_name = QString::fromUtf8(EditorGpuReleaseHolderName(holder))] {
         EditorGpuResourceRelease release;
         try {
           if (executor) {
             release.device_bytes_before = executor->DeviceResourceBytes();
-            executor->ReleaseBinding();
+            if (holder == EditorGpuReleaseHolder::Export) {
+              executor->ReleaseInteractiveGpuCaches();
+            } else {
+              executor->ReleaseBinding();
+            }
             // DirectML uses the GPU memory of the editor resources too (integration plan, 2.3).
             executor->ReleaseAiDenoiseSession();
             release.device_bytes_after = executor->DeviceResourceBytes();

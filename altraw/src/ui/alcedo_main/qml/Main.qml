@@ -1059,7 +1059,10 @@ ApplicationWindow {
 
     // Workspace-scoped commands: the registry scope string tracks the router's
     // active workspace, so Ctrl+A / Ctrl+S resolve to exactly one owner.
-    readonly property string activeShortcutScope: "workspace." + root.activeWorkspace
+    readonly property string activeShortcutScope: root.activeWorkspace === "editor"
+                                                   && workspaceHost.editorItem
+                                                   && workspaceHost.editorItem.exportOpen
+                                                 ? "" : "workspace." + root.activeWorkspace
 
     RegisteredShortcut {
         objectName: "librarySelectAllShortcut"

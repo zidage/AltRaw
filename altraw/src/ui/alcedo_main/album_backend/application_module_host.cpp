@@ -685,13 +685,21 @@ ApplicationModuleHost::ApplicationModuleHost(QObject* parent, LifecycleObserver 
     editor_session_scheduler_->SetPresentationRegistry(editor_session_->presentation_registry());
   }
   // An export and semantic generation render on their own executors. The editor releases its GPU
-  // resources before either allocates, and allocates them again on its next frame after the last
-  // of them ends.
+  // resources before either allocates. An editor export also requests an interactive render
+  // after the last user of the GPU releases it.
   const auto editor_gpu_release_hooks = [this](EditorGpuReleaseHolder holder) {
     return EditorGpuResourceReleaseHooks{
         .release =
             [this, holder](EditorGpuResourceReleaseHooks::ReleaseCompletion on_released) {
               const auto scheduler = editor_session_scheduler_;
+              const bool editor_export =
+                  holder == EditorGpuReleaseHolder::Export && import_export_->EditorExportActive();
+              if (editor_export &&
+                  (!scheduler || !editor_session_runtime_ || !editor_session_runtime_->service)) {
+                import_export_->FinishEditorRestore({});
+                on_released(false, "The editor render service is unavailable");
+                return;
+              }
               if (!scheduler) {
                 on_released(true, {});
                 return;
@@ -699,7 +707,22 @@ ApplicationModuleHost::ApplicationModuleHost(QObject* parent, LifecycleObserver 
               // Queued on the session owner before the port refuses its first frame, so the
               // owner records every refused frame and routes it again only after the release.
               if (editor_session_runtime_ && editor_session_runtime_->service) {
-                editor_session_runtime_->service->SetSuspendedForGpuRelease(true);
+                std::function<void(std::string)> restored;
+                if (editor_export) {
+                  restored = [handler = QPointer<ImportExportHandler>(import_export_.get())](
+                                 std::string error) {
+                    if (handler) {
+                      QMetaObject::invokeMethod(
+                          handler,
+                          [handler, error = std::move(error)] {
+                            if (handler) handler->FinishEditorRestore(error);
+                          },
+                          Qt::QueuedConnection);
+                    }
+                  };
+                }
+                editor_session_runtime_->service->SetSuspendedForGpuRelease(true,
+                                                                            std::move(restored));
               }
               (void)scheduler->AcquireGpuResourceRelease(
                   holder,

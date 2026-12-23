@@ -1738,11 +1738,11 @@ void EditorSessionController::SyncViewportDisplayConfig() {
   }
 }
 
-void EditorSessionController::SyncAlbumHdrFlagFromSnapshot() {
-  if (!album_catalog_ || element_id_ == 0 || image_id_ == 0) {
-    return;
-  }
+auto EditorSessionController::hdr_output() const -> bool {
+  return SnapshotHdrFlag().value_or(false);
+}
 
+auto EditorSessionController::SnapshotHdrFlag() const -> std::optional<bool> {
   const QVariantMap wrapper = adjustment_snapshot_.value(QStringLiteral("odt")).toMap();
   QVariantMap       odt     = wrapper.value(QStringLiteral("odt")).toMap();
   if (odt.isEmpty()) {
@@ -1750,12 +1750,20 @@ void EditorSessionController::SyncAlbumHdrFlagFromSnapshot() {
   }
   const QString eotf_text = odt.value(QStringLiteral("encoding_eotf")).toString();
   if (eotf_text.isEmpty()) {
+    return std::nullopt;
+  }
+  const auto eotf = ColorUtils::EOTFFromString(eotf_text.toStdString());
+  return eotf == ColorUtils::EOTF::ST2084 || eotf == ColorUtils::EOTF::HLG;
+}
+
+void EditorSessionController::SyncAlbumHdrFlagFromSnapshot() {
+  if (!album_catalog_ || element_id_ == 0 || image_id_ == 0) {
     return;
   }
-  const auto eotf   = ColorUtils::EOTFFromString(eotf_text.toStdString());
-  const bool is_hdr = eotf == ColorUtils::EOTF::ST2084 || eotf == ColorUtils::EOTF::HLG;
-  album_catalog_->PersistImageHdrFlag(static_cast<sl_element_id_t>(element_id_),
-                                      static_cast<image_id_t>(image_id_), is_hdr);
+  if (const auto is_hdr = SnapshotHdrFlag()) {
+    album_catalog_->PersistImageHdrFlag(static_cast<sl_element_id_t>(element_id_),
+                                        static_cast<image_id_t>(image_id_), *is_hdr);
+  }
 }
 
 void EditorSessionController::SyncAlbumEditStateFromHistory() {
@@ -2062,6 +2070,8 @@ auto ReasonName(altraw::EditorRenderReason reason) -> const char* {
       return "CurveInputHistogramRequested";
     case R::PipelinePointSampleRequested:
       return "PipelinePointSampleRequested";
+    case R::RestoreAfterExport:
+      return "RestoreAfterExport";
     case R::ComparisonSourcesChanged:
       return "ComparisonSourcesChanged";
   }

@@ -607,6 +607,84 @@ auto ExportRefusalMessage() -> std::string {
   return std::string(kPresentationSuspendedMessage) + "an export is running";
 }
 
+TEST_F(EditorSessionRenderControllerTest,
+       IdleEditorRebuildsInteractionResultsWithoutPresentingAfterExport) {
+  OpenImage();
+  PresentFirstFrame();
+  lifecycle_->MarkFirstFrameReady();
+  const auto identity  = lifecycle_->identity();
+  const auto load      = lifecycle_->active_image_load_request();
+  const auto state     = lifecycle_->state();
+  auto*      scheduler = dynamic_cast<EditorSessionBootstrapSchedulerPort*>(scheduler_.get());
+  ASSERT_NE(scheduler, nullptr);
+  const auto                 before = scheduler->scheduled().size();
+  std::optional<std::string> restored;
+  render_->SetSuspendedForGpuRelease(true, identity, load, state,
+                                     [&](std::string error) { restored = std::move(error); });
+  render_->SetSuspendedForGpuRelease(false, identity, load, state);
+  ASSERT_EQ(scheduler->scheduled().size(), before + 1);
+  const auto request = scheduler->scheduled().back();
+  EXPECT_EQ(request.intent.reason, EditorRenderReason::RestoreAfterExport);
+  EXPECT_EQ(request.intent.frame_role, FrameRole::InteractivePrimary);
+  EXPECT_FALSE(request.intent.present_frame);
+  EXPECT_FALSE(ScopeUpdateAllowedForReason(request.intent.reason));
+  EXPECT_FALSE(restored);
+  coordinator_->NotifySchedulerCompleted(request.request_id, true);
+  ASSERT_TRUE(restored);
+  EXPECT_TRUE(restored->empty());
+  EXPECT_EQ(scheduler->scheduled().size(), before + 1);
+}
+
+TEST_F(EditorSessionRenderControllerTest,
+       MinimizedExportWaitsForRefusedFrameThenReportsRestoreFailure) {
+  OpenImage();
+  PresentFirstFrame();
+  lifecycle_->MarkFirstFrameReady();
+  const auto identity  = lifecycle_->identity();
+  const auto load      = lifecycle_->active_image_load_request();
+  const auto state     = lifecycle_->state();
+  auto*      scheduler = dynamic_cast<EditorSessionBootstrapSchedulerPort*>(scheduler_.get());
+  ASSERT_NE(scheduler, nullptr);
+  std::optional<std::string> restored;
+  render_->SetSuspendedForGpuRelease(true, identity, load, state,
+                                     [&](std::string error) { restored = std::move(error); });
+  render_->SetPresentationSuspended(true, identity, load, state);
+  const auto id = render_->RouteInitialRender(MakeCommand(EditorRenderReason::SettledAdjustment),
+                                              identity, load);
+  coordinator_->NotifySchedulerCompleted(id, false, ExportRefusalMessage());
+  const auto before = scheduler->scheduled().size();
+  render_->SetSuspendedForGpuRelease(false, identity, load, state);
+  EXPECT_EQ(scheduler->scheduled().size(), before);
+  render_->SetPresentationSuspended(false, identity, load, state);
+  ASSERT_EQ(scheduler->scheduled().size(), before + 1);
+  EXPECT_TRUE(scheduler->scheduled().back().intent.present_frame);
+  coordinator_->NotifySchedulerCompleted(scheduler->scheduled().back().request_id, true);
+  ASSERT_EQ(scheduler->scheduled().size(), before + 2);
+  EXPECT_FALSE(scheduler->scheduled().back().intent.present_frame);
+  EXPECT_FALSE(restored);
+  coordinator_->NotifySchedulerCompleted(scheduler->scheduled().back().request_id, false,
+                                         "GPU error");
+  ASSERT_TRUE(restored);
+  EXPECT_EQ(*restored, "GPU error");
+}
+
+TEST_F(EditorSessionRenderControllerTest, ClosingPhotoDuringExportDiscardsItsPendingRestore) {
+  OpenImage();
+  PresentFirstFrame();
+  lifecycle_->MarkFirstFrameReady();
+  const auto identity    = lifecycle_->identity();
+  const auto load        = lifecycle_->active_image_load_request();
+  const auto state       = lifecycle_->state();
+  int        completions = 0;
+  render_->SetSuspendedForGpuRelease(true, identity, load, state,
+                                     [&](std::string) { ++completions; });
+  const auto before = coordinator_->diagnostics().accepted_count;
+  render_->ResetForNewImage();
+  render_->SetSuspendedForGpuRelease(false, identity, load, state);
+  EXPECT_EQ(completions, 1);
+  EXPECT_EQ(coordinator_->diagnostics().accepted_count, before);
+}
+
 TEST_F(EditorSessionRenderControllerTest, EditRefusedDuringExportRendersOnceWhenTheExportEnds) {
   OpenImage();
   PresentFirstFrame();

@@ -20,36 +20,55 @@
 #include <gtest/gtest.h>
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
+#include <QFileInfo>
 #include <QMetaObject>
 #include <QPoint>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QScopeGuard>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QString>
 #include <QStringList>
 #include <QTest>
 #include <QVariant>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <thread>
 #include <vector>
 
+#include "../support/storage_test_access.hpp"
+#include "app/editor_render_coordinator.hpp"
+#include "app/editor_render_intent.hpp"
+#include "app/pipeline_service.hpp"
 #include "app/project_service.hpp"
+#include "edit/graph/color_grade_node_model.hpp"
+#include "edit/graph/pipeline_graph_snapshot.hpp"
+#include "edit/operators/models/builtin_type_ids.hpp"
 #include "sleeve/storage.hpp"
+#include "support/harness_completing_pipeline_scheduler_port.hpp"
 #include "ui/album_backend_populated_project_fixture.hpp"
 #include "ui/alcedo_main/album_backend/editor_session_controller.hpp"
+#include "ui/alcedo_main/album_backend/export_queue.hpp"
+#include "ui/alcedo_main/album_backend/import_export.hpp"
 #include "ui/alcedo_main/album_backend/library_module.hpp"
+#include "ui/alcedo_main/album_backend/library_selection.hpp"
+#include "ui/alcedo_main/album_backend/project_handler.hpp"
+#include "ui/alcedo_main/album_backend/project_module.hpp"
 #include "ui/alcedo_main/album_backend/search_controller.hpp"
 #include "ui/alcedo_main/album_backend/workspace_router.hpp"
 #include "ui/alcedo_main/app_theme.hpp"
+#include "ui/edit_viewer/frame_sink.hpp"
 #include "ui/editor_rhi/editor_interaction_controller.hpp"
 #include "ui/main_qml_test_fixture.hpp"
-#include "../support/storage_test_access.hpp"
 
 namespace altraw::ui::test {
 namespace {
@@ -124,6 +143,180 @@ auto WaitUntil(const std::function<bool()>& predicate, int timeoutMs = 15000) ->
     ProcessEvents(20);
   }
   return predicate();
+}
+
+// Exercise the production actions directly. No offscreen pointer or focus events are needed.
+TEST_F(EditorWorkspaceSwitchQmlTest, ExportKeepsTheViewportAndLibraryQueueUntilEditingIsReady) {
+  const auto raw   = std::filesystem::path(TEST_IMG_PATH) / "raw" / "om1.dng";
+  const auto other = raw.parent_path() / "linear_dng" / "mfzoty.dng";
+  if (!std::filesystem::is_regular_file(raw) || !std::filesystem::is_regular_file(other)) {
+    GTEST_SKIP() << "Requires om1.dng and mfzoty.dng";
+  }
+  const auto folder = PathToQString(temp_dir_ / "export");
+  ASSERT_TRUE(QDir().mkpath(folder));
+  const auto old_format = QSettings::defaultFormat();
+  QSettings::setDefaultFormat(QSettings::IniFormat);
+  QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, PathToQString(temp_dir_));
+  const auto       restore = qScopeGuard([old_format] { QSettings::setDefaultFormat(old_format); });
+  std::atomic<int> restores{0};
+  auto             loaded = LoadMainWindow(false);
+  ASSERT_NE(loaded, nullptr);
+  ASSERT_NE(loaded->window, nullptr);
+  auto& host = loaded->host;
+  host.project()->SetRuntimeAcceleratorPreference(AcceleratorBackendPreference::Vulkan);
+  ASSERT_TRUE(CreateTestProject(host));
+  ASSERT_TRUE(ImportAndWait(host, {raw, other}));
+  ASSERT_EQ(host.library()->model().count(), 2);
+
+  // The offscreen window has no native Vulkan presentation. Observe the editor's requests
+  // through its scheduler port. The export service renders the actual file on Vulkan.
+  auto port = std::make_shared<altraw::test::HarnessCompletingPipelineSchedulerPort>();
+  port->SetSinkResolver([&host] { return host.editor_session()->presentation_frame_sink(); });
+  port->SetFrameProducer([&restores](IFrameSink*, const EditorRenderRequest& request) {
+    if (request.intent.reason == EditorRenderReason::RestoreAfterExport) {
+      EXPECT_FALSE(request.intent.present_frame);
+      ++restores;
+    }
+    return true;
+  });
+  host.editor_render_coordinator()->SetPipelineSchedulerPort(std::move(port));
+  auto* queue = host.export_queue();
+  queue->AddTargets({host.library()->model().getItemAt(1)});
+  const auto queued = queue->Targets();
+  ASSERT_EQ(queued.size(), 1);
+  const auto photo   = host.library()->model().getItemAt(0);
+  const auto element = photo.value("elementId").toUInt();
+  const auto image   = photo.value("imageId").toUInt();
+  host.workspace_router()->OpenEditor(element, image);
+  auto* session = host.editor_session();
+  ASSERT_TRUE(WaitUntil([&] { return session->can_edit() && session->image_id() == image; }, 60000))
+      << session->last_error().toStdString() << AppQmlWarnings(*loaded).toStdString();
+  auto* action = loaded->window->findChild<QQuickItem*>("editorExportAction");
+  auto* stack  = loaded->window->findChild<QQuickItem*>("editorAdjustmentStack");
+  ASSERT_NE(action, nullptr);
+  ASSERT_NE(stack, nullptr);
+  ASSERT_TRUE(WaitUntil([&] {
+    return action->isVisible() && action->isEnabled() && action->width() > 0;
+  })) << AppQmlWarnings(*loaded).toStdString();
+  EXPECT_EQ(stack->parentItem(), action->parentItem());
+  EXPECT_EQ(stack->width(), action->width());
+  EXPECT_LT(stack->y() + stack->height(), action->y());
+  auto* sink = session->presentation_frame_sink();
+  ASSERT_NE(sink, nullptr);
+  auto* handler = host.import_export();
+  handler->SaveExportFolder(folder);
+  ASSERT_TRUE(QMetaObject::invokeMethod(action, "clicked"));
+  auto* back = action->parentItem()->findChild<QQuickItem*>("editorExportBack");
+  ASSERT_NE(back, nullptr) << AppQmlWarnings(*loaded).toStdString();
+  ASSERT_TRUE(back->isVisible() && back->isEnabled());
+  EXPECT_FALSE(stack->isEnabled());
+  EXPECT_EQ(queue->Targets(), queued);
+  ASSERT_TRUE(QMetaObject::invokeMethod(back, "clicked"));
+  ASSERT_TRUE(stack->isEnabled());
+  EXPECT_FALSE(handler->ExportInFlight());
+  EXPECT_EQ(restores.load(), 0);
+
+  ASSERT_TRUE(session->submitPatch("exposure", R"({"value":1.25})", true));
+  ASSERT_TRUE(QMetaObject::invokeMethod(action, "clicked"));
+  ASSERT_TRUE(action->isEnabled()) << AppQmlWarnings(*loaded).toStdString();
+  // Inspect the same committed state that the service reads at enqueue, before the GPU work.
+  bool    queued_latest_edit = false;
+  QObject observer;
+  QObject::connect(handler, &ImportExportHandler::ExportStateChanged, &observer, [&] {
+    if (queued_latest_edit || !handler->EditorExportActive()) return;
+    const auto& pipelines = host.project()->handler().pipeline_service();
+    const auto  snapshot  = pipelines->AcquireCommittedSnapshot(element);
+    const auto  exposure =
+        snapshot->Document().PrimaryGrade()->FindAdjustmentByType(type_ids::Exposure());
+    ASSERT_NE(exposure, nullptr);
+    EXPECT_NEAR(exposure->ToJson().at("exposure_ev").get<double>(), 1.25, 1e-5);
+    queued_latest_edit = true;
+  });
+  QSignalSpy finished(handler, &ImportExportHandler::ExportFinished);
+  ASSERT_TRUE(QMetaObject::invokeMethod(action, "clicked"));
+  ASSERT_TRUE(WaitUntil([&] { return !finished.empty(); }, 120000))
+      << session->last_error().toStdString() << handler->ExportStatus().toStdString()
+      << AppQmlWarnings(*loaded).toStdString();
+  EXPECT_TRUE(queued_latest_edit);
+  EXPECT_EQ(handler->ExportSucceeded(), 1) << handler->ExportErrorSummary().toStdString();
+  const auto files = QDir(folder).entryList(QDir::Files);
+  ASSERT_EQ(files.size(), 1);
+  EXPECT_TRUE(
+      files.front().startsWith(QFileInfo(photo.value("fileName").toString()).completeBaseName()));
+  ASSERT_TRUE(
+      WaitUntil([&] { return stack->isEnabled() && !handler->EditorRestorePending(); }, 60000));
+  EXPECT_TRUE(handler->EditorRestoreError().isEmpty())
+      << handler->EditorRestoreError().toStdString();
+  EXPECT_EQ(restores.load(), 1);
+  EXPECT_EQ(session->presentation_frame_sink(), sink);
+  EXPECT_EQ(session->image_id(), image);
+  EXPECT_TRUE(session->can_edit());
+  EXPECT_EQ(queue->Targets(), queued);
+
+  // The second photo is already queued. The unrelated entry must survive both runs.
+  const auto batch_folder = PathToQString(temp_dir_ / "selection");
+  ASSERT_TRUE(QDir().mkpath(batch_folder));
+  handler->SaveExportFolder(batch_folder);
+  queue->AddTargets(
+      {QVariantMap{{"elementId", 90001}, {"imageId", 90002}, {"fileName", "unselected.dng"}}});
+  const auto before = queue->Targets();
+  ASSERT_EQ(before.size(), 2);
+  auto* selection = host.library()->selection();
+  selection->Replace(QVariantList{photo, host.library()->model().getItemAt(1)});
+  const auto label = QCoreApplication::translate("EditorWorkspace", "Export %1 Files").arg(2);
+  EXPECT_EQ(action->property("text").toString(), label);
+  ASSERT_TRUE(QMetaObject::invokeMethod(action, "clicked"));
+  EXPECT_EQ(action->property("text").toString(), label);
+  EXPECT_EQ(queue->Targets(), before);
+  back = action->parentItem()->findChild<QQuickItem*>("editorExportBack");
+  ASSERT_NE(back, nullptr);
+  ASSERT_TRUE(QMetaObject::invokeMethod(back, "clicked"));
+  EXPECT_EQ(queue->Targets(), before);
+
+  for (const bool cancel : {true, false}) {
+    finished.clear();
+    const auto previous_run = handler->ExportRunId();
+    ASSERT_TRUE(QMetaObject::invokeMethod(action, "clicked"));
+    ASSERT_TRUE(action->isEnabled());
+    ASSERT_TRUE(QMetaObject::invokeMethod(action, "clicked"));
+    ASSERT_TRUE(WaitUntil([&] { return handler->EditorExportActive(); }, 60000))
+        << handler->ExportStatus().toStdString() << AppQmlWarnings(*loaded).toStdString();
+    EXPECT_EQ(handler->ExportRunId(), previous_run + 1);
+    EXPECT_EQ(handler->ExportTotal(), 2);
+    EXPECT_EQ(queue->Targets().size(), 3);
+    if (cancel) {
+      back = action->parentItem()->findChild<QQuickItem*>("editorExportBack");
+      ASSERT_NE(back, nullptr);
+      ASSERT_TRUE(QMetaObject::invokeMethod(back, "clicked"));
+    }
+    ASSERT_TRUE(WaitUntil(
+        [&] { return !finished.empty() && stack->isEnabled() && !handler->EditorRestorePending(); },
+        120000))
+        << handler->ExportStatus().toStdString() << AppQmlWarnings(*loaded).toStdString();
+    EXPECT_EQ(handler->ExportFailed(), 0) << handler->ExportErrorSummary().toStdString();
+    EXPECT_EQ(handler->ExportSucceeded(), cancel ? 0 : 2);
+    EXPECT_EQ(handler->ExportSkipped(), cancel ? 2 : 0);
+    EXPECT_EQ(QDir(batch_folder).entryList(QDir::Files).size(), cancel ? 0 : 2);
+    EXPECT_EQ(restores.load(), cancel ? 2 : 3);
+    EXPECT_EQ(session->presentation_frame_sink(), sink);
+    EXPECT_TRUE(session->can_edit());
+    if (cancel) {
+      EXPECT_EQ(queue->Targets().size(), 3);
+      const auto statuses = handler->ExportItemStatuses();
+      ASSERT_EQ(statuses.size(), 2);
+      for (const auto& status : statuses) EXPECT_EQ(status.toString(), "queued");
+    }
+  }
+  EXPECT_EQ(queue->Targets(), QVariantList{before.back()});
+  selection->Clear();
+  EXPECT_EQ(action->property("text").toString(),
+            QCoreApplication::translate("EditorWorkspace", "Export…"));
+  for (const auto& warning : loaded->qml_warnings) {
+    const auto file = warning.url().fileName();
+    EXPECT_FALSE(file == "EditorWorkspace.qml" || file == "ExportInspectorPanel.qml" ||
+                 file == "ShellSignals.qml" || file == "Main.qml")
+        << warning.toString().toStdString();
+  }
 }
 
 TEST_F(EditorWorkspaceSwitchQmlTest, OpeningPhotoOnNextLibraryPageRevealsItsFilmstripTile) {

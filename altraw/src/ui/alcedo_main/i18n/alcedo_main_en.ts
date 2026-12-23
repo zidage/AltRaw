@@ -1605,6 +1605,14 @@ AltRaw uses %2 instead.</translation>
         <source>The folder &quot;%1&quot; could not be moved. An application uses a file in it, or the folder is read-only.</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Export cancelled.</source>
+        <translation>Export cancelled.</translation>
+    </message>
+    <message>
+        <source>Export cancelled. Written %1 of %2 image(s).</source>
+        <translation>Export cancelled. Written %1 of %2 image(s).</translation>
+    </message>
 </context>
 <context>
     <name>AgentSessionCard</name>
@@ -4301,6 +4309,38 @@ Original source files on disk will be kept.</source>
         <source>Compare before and after</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Could not restore editing: %1</source>
+        <translation>Could not restore editing: %1</translation>
+    </message>
+    <message>
+        <source>Export…</source>
+        <translation>Export…</translation>
+    </message>
+    <message>
+        <source>Preparing export…</source>
+        <translation>Preparing export…</translation>
+    </message>
+    <message>
+        <source>Cancelling…</source>
+        <translation>Cancelling…</translation>
+    </message>
+    <message>
+        <source>Exporting…</source>
+        <translation>Exporting…</translation>
+    </message>
+    <message>
+        <source>Restoring editing…</source>
+        <translation>Restoring editing…</translation>
+    </message>
+    <message>
+        <source>Export 1 File</source>
+        <translation>Export 1 File</translation>
+    </message>
+    <message>
+        <source>Export %1 Files</source>
+        <translation>Export %1 Files</translation>
+    </message>
 </context>
 <context>
     <name>EditorWorkspaceNavigation</name>
@@ -4713,6 +4753,22 @@ Original source files on disk will be kept.</source>
     <message>
         <source>Turn Off AI Denoise</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The photo is not ready to export.</source>
+        <translation>The photo is not ready to export.</translation>
+    </message>
+    <message>
+        <source>Export</source>
+        <translation>Export</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>Back to editing</source>
+        <translation>Back to editing</translation>
     </message>
 </context>
 <context>
@@ -7725,6 +7781,13 @@ The verified backup was restored and reopened.</translation>
     <message>
         <source>Could not open the files in Photoshop.</source>
         <translation>Could not open the files in Photoshop.</translation>
+    </message>
+</context>
+<context>
+    <name>altraw::ui::ExportRecipeBuilder</name>
+    <message>
+        <source>Cannot export this photo now.</source>
+        <translation>Cannot export this photo now.</translation>
     </message>
 </context>
 <context>

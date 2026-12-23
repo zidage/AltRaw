@@ -139,7 +139,12 @@ Item {
         }
         function onExportFinished(succeeded, failed, skipped) {
             if (root.host) {
-                root.host.showSnackbar(qsTr("Exported %1 image(s).").arg(succeeded))
+                if (appModules.importExport.exportRunIsEditor && failed > 0)
+                    root.host.showSnackbar(appModules.importExport.exportErrorSummary || appModules.importExport.exportStatus)
+                else if (appModules.importExport.exportRunIsEditor && skipped > 0)
+                    root.host.showSnackbar(appModules.importExport.exportStatus)
+                else
+                    root.host.showSnackbar(qsTr("Exported %1 image(s).").arg(succeeded))
             }
         }
     }

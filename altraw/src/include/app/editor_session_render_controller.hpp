@@ -189,7 +189,8 @@ class EditorSessionRenderController final {
   /// viewport meanwhile; after the release ends, the refused frames are routed again as on a
   /// viewport resume, unless the viewport is still suspended.
   void SetSuspendedForGpuRelease(bool suspended, const EditorSessionIdentity& identity,
-                                 ImageLoadRequestId image_load_request, EditorSessionState state);
+                                 ImageLoadRequestId image_load_request, EditorSessionState state,
+                                 std::function<void(std::string)> on_restored = {});
   [[nodiscard]] auto suspended_for_gpu_release() const -> bool;
 
   /// Route the initial render for a new image. Accepts the session identity,
@@ -411,6 +412,15 @@ class EditorSessionRenderController final {
   void SetSuspension(bool EditorSessionRenderController::* reason, bool suspended,
                      const EditorSessionIdentity& identity, ImageLoadRequestId image_load_request,
                      EditorSessionState state);
+  // Session owner only. The editor export waits for a non-presenting interaction render after
+  // both suspensions and any deferred visible frames. A new photo no longer needs this work.
+  std::function<void(std::string)> export_restored_;
+  bool                             restoring_export_ = false;
+  void                             TryRestoreAfterExport(const EditorSessionIdentity& identity,
+                                                         ImageLoadRequestId image_load_request, EditorSessionState state);
+  void                             FinishExportRestore(std::string error);
+  void HandleFrameResult(const EditorRenderResult& result, const EditorSessionIdentity& identity,
+                         ImageLoadRequestId image_load_request, EditorSessionState state);
   /// Last suspension reported by the viewport owner.
   bool                                                 presentation_suspended_ = false;
   /// An export or semantic generation holds the GPU resources the editor released.

@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -993,6 +994,43 @@ auto HandoffTask(sl_element_id_t element_id, image_id_t image_id, const std::fil
   return task;
 }
 }  // namespace
+
+TEST_F(ExportServiceTests, SinglePhotoReturnsGpuBeforeEncodingAndCancellationLeavesNoOutput) {
+  const auto path = std::filesystem::path(TEST_IMG_PATH) / "raw" / "linear_dng" / "mfzoty.dng";
+  if (!std::filesystem::exists(path)) {
+    GTEST_SKIP() << "Sample DNG file is missing";
+  }
+  ProjectService project(db_path_, meta_path_);
+  auto           pipelines = std::make_shared<PipelineMgmtService>(project.GetStorage(),
+                                                                   test::kDefaultDocumentRenderBackend);
+  const auto     ids       = ImportOnePhoto(project, pipelines, path);
+  ASSERT_TRUE(ids);
+  ExportService service(project.GetSleeveService(), project.GetImagePoolService(), pipelines);
+  for (bool cancel : {true, false}) {
+    const auto        output = temp_dir_ / (cancel ? "cancelled.tif" : "completed.tif");
+    auto              task   = HandoffTask(ids->first, ids->second, output);
+    std::atomic<bool> cancelled{false};
+    task.cancel_requested_ = [&] { return cancelled.load(); };
+    service.EnqueueExportTask(task);
+    std::promise<std::shared_ptr<std::vector<ExportResult>>> done;
+    auto                                                     future   = done.get_future();
+    int                                                      releases = 0;
+    service.ExportAll(
+        {}, [&](auto results) { done.set_value(results); },
+        [&] {
+          ++releases;
+          EXPECT_FALSE(std::filesystem::exists(output));
+          cancelled.store(cancel);
+        });
+    ASSERT_EQ(future.wait_for(180s), std::future_status::ready);
+    const auto results = future.get();
+    ASSERT_EQ(results->size(), 1u);
+    EXPECT_EQ(releases, 1);
+    EXPECT_EQ(results->front().success_, !cancel) << results->front().message_;
+    EXPECT_EQ(std::filesystem::exists(output), !cancel);
+    if (cancel) EXPECT_EQ(results->front().failed_stage_, "cancelled");
+  }
+}
 
 // HO1, Done when: a handoff writes a 16-bit TIFF whose embedded profile is the Display P3 profile
 // of its encoding, from an SDR document.

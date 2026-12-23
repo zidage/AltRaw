@@ -188,8 +188,8 @@ class ExportRecipeBuilder final : public QObject {
   /// imageId) through ImportExportHandler::StartExportWithRecipeOptionsForTargets. Returns the
   /// rejected option, or the handler status (field `export`) when the handler did not start
   /// the export. Returns nothing when the export runs.
-  auto                      Start(const ExportRecipeOptions& options, const QVariantList& targets)
-      -> std::optional<ExportRecipeError>;
+  auto                      Start(const ExportRecipeOptions& options, const QVariantList& targets,
+                                  bool from_editor = false) -> std::optional<ExportRecipeError>;
 
   /// `~/.alcedo/photoshop`, next to the default LUT library `~/.alcedo/luts` (HP1). The handoff
   /// creates it.
@@ -245,6 +245,8 @@ class ExportRecipeBuilder final : public QObject {
   /// The user export of the export panel: `{started, field, message}` of Start for the map form
   /// of the options. Refused with `started: false` and the reason in `message` while an
   /// automation agent holds control. The automation command calls Start.
+  Q_INVOKABLE QVariantMap  StartEditorExport(const QVariantMap&  options,
+                                             const QVariantList& targets);
   Q_INVOKABLE QVariantMap  StartExport(const QVariantMap& options, const QVariantList& targets);
 
  signals:

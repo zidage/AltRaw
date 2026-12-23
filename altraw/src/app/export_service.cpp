@@ -201,10 +201,17 @@ void ExportService::EnqueueMissingPhotoTask(sl_element_id_t sleeve_id, image_id_
   export_queue_.push_back(std::move(queued));
 }
 
-auto ExportService::RunExportRenderTask(const QueuedExport& queued) -> ExportResult {
+auto ExportService::RunExportRenderTask(const QueuedExport&          queued,
+                                        const std::function<void()>& downloaded) -> ExportResult {
   const auto&  task = queued.task_;
   ExportResult result;
-  const auto   missing_photo = [&result, &task]() {
+  const auto   cancelled = [&task] { return task.cancel_requested_ && task.cancel_requested_(); };
+  // A waiting file can be cancelled before it needs any source I/O or GPU work.
+  if (cancelled()) {
+    result.failed_stage_ = "cancelled";
+    return result;
+  }
+  const auto missing_photo = [&result, &task]() {
     result.source_missing_ = true;
     result.failed_stage_   = "load-source";
     result.message_        = "ExportService: the photo " + std::to_string(task.sleeve_id_) +
@@ -285,6 +292,7 @@ auto ExportService::RunExportRenderTask(const QueuedExport& queued) -> ExportRes
     // So we create a dummy Image object with only the path set
     render_task.input_desc_           = std::make_shared<Image>(img_src_path, ImageType::DEFAULT);
     render_task.snapshot_             = queued.snapshot_;
+    render_task.cancel_requested_     = task.cancel_requested_;
     // The render takes this service's executor for the whole task and returns it when the task
     // ends on any path.
     auto executor_index                     = std::make_shared<std::optional<std::size_t>>();
@@ -313,12 +321,16 @@ auto ExportService::RunExportRenderTask(const QueuedExport& queued) -> ExportRes
     // Schedule the render task
     render_scheduler_.ScheduleTask(std::move(render_task));
 
-    std::shared_ptr<ImageBuffer> rendered_image;
-    try {
-      // Wait for the render to complete
-      rendered_image = render_future.get();
-    } catch (...) {
-      throw;
+    const auto rendered_image = render_future.get();
+    if (downloaded) {
+      downloaded();
+    }
+    if (cancelled()) {
+      result.failed_stage_ = "cancelled";
+      return result;
+    }
+    if (!rendered_image) {
+      throw std::runtime_error("Export render produced no host pixels");
     }
 
     stage = "prepare-output";
@@ -339,6 +351,11 @@ auto ExportService::RunExportRenderTask(const QueuedExport& queued) -> ExportRes
       throw std::runtime_error("ExportService: encoded temporary file is missing or empty");
     }
 
+    if (cancelled()) {
+      std::filesystem::remove(temporary_path);
+      result.failed_stage_ = "cancelled";
+      return result;
+    }
     stage = "commit";
     CommitExportFile(temporary_path, final_path, recipe.collision_);
     result.success_                        = true;
@@ -372,7 +389,8 @@ void ExportService::ExportAll(
 
 void ExportService::ExportAll(
     std::function<void(const ExportProgress&)>                      progress_callback,
-    std::function<void(std::shared_ptr<std::vector<ExportResult>>)> callback) {
+    std::function<void(std::shared_ptr<std::vector<ExportResult>>)> callback,
+    std::function<void()>                                           on_gpu_released) {
   auto                      results = std::make_shared<std::vector<ExportResult>>();
   std::vector<QueuedExport> tasks;
 
@@ -403,7 +421,8 @@ void ExportService::ExportAll(
     auto queued = std::move(tasks[task_index]);
     // Export in thread pool
     export_thread_pool_.Submit([this, queued = std::move(queued), results, progress_callback,
-                                callback, completed, succeeded, failed, queue_size, task_index]() {
+                                callback, completed, succeeded, failed, queue_size, task_index,
+                                on_gpu_released]() {
       const auto& task = queued.task_;
       if (progress_callback) {
         try {
@@ -421,9 +440,18 @@ void ExportService::ExportAll(
       }
 
       ExportResult result;
-      // Do export, this call will block until done
+      bool                  released = false;
+      std::function<void()> downloaded;
+      if (queue_size == 1 && on_gpu_released) {
+        downloaded = [&] {
+          // The result promise can precede on_complete_. Wait for the executor to be returned.
+          executors_.ReleaseBindings();
+          released = true;
+          on_gpu_released();
+        };
+      }
       try {
-        result = RunExportRenderTask(queued);
+        result = RunExportRenderTask(queued, downloaded);
       } catch (const std::exception& e) {
         result.success_ = false;
         result.message_ = e.what();
@@ -445,7 +473,7 @@ void ExportService::ExportAll(
 
       if (export_ok) {
         succeeded->fetch_add(1, std::memory_order_acq_rel);
-      } else {
+      } else if (failed_stage != "cancelled") {
         failed->fetch_add(1, std::memory_order_acq_rel);
       }
 
@@ -471,7 +499,9 @@ void ExportService::ExportAll(
       }
       if (finished == queue_size) {
         // The Vulkan exports of the queue kept their device memory for the next export (#1283).
-        executors_.ReleaseBindings();
+        if (!released) {
+          executors_.ReleaseBindings();
+        }
         try {
           callback(results);
         } catch (...) {

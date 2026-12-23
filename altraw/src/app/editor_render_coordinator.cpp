@@ -54,6 +54,8 @@ auto ReasonLabel(const EditorRenderReason reason) -> const char* {
       return "CurveInputHistogramRequested";
     case EditorRenderReason::PipelinePointSampleRequested:
       return "PipelinePointSampleRequested";
+    case EditorRenderReason::RestoreAfterExport:
+      return "RestoreAfterExport";
     case EditorRenderReason::ComparisonSourcesChanged:
       return "ComparisonSourcesChanged";
   }

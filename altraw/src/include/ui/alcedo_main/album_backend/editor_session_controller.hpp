@@ -138,6 +138,7 @@ class EditorSessionController final : public QObject, public IEditorAdjustmentSu
   Q_PROPERTY(QString cameraModel READ camera_model NOTIFY ImageExifChanged)
   /// File name of the open image, the name that the Library rows show. Empty without an image.
   /// Same lifetime as exifLineText.
+  Q_PROPERTY(bool hdrOutput READ hdr_output NOTIFY AdjustmentSnapshotChanged)
   Q_PROPERTY(QString imageFileName READ image_file_name NOTIFY ImageExifChanged)
   /// Lens model of the image EXIF, for the photo strip. Empty when the EXIF has no lens.
   /// Same lifetime as exifLineText.
@@ -262,6 +263,7 @@ class EditorSessionController final : public QObject, public IEditorAdjustmentSu
   [[nodiscard]] auto       pipeline_document() const
       -> std::shared_ptr<const altraw::PipelineDocument>;
   // Phase 6C-7: load panel state from the backend adjustment snapshot.
+  [[nodiscard]] auto       hdr_output() const -> bool;
   [[nodiscard]] auto       adjustment_snapshot() const -> QVariantMap;
   [[nodiscard]] auto       history_snapshot() const -> altraw::EditorHistorySnapshot;
   [[nodiscard]] auto       actions() -> EditorActionAvailabilityModel* { return &actions_; }
@@ -643,6 +645,7 @@ class EditorSessionController final : public QObject, public IEditorAdjustmentSu
   /// comparison pair or the editor document after a comparison arrived (#1326 step 3).
   void                     OnPhotoSlotGeometryChanged(editor_rhi::EditorViewportItem* item,
                                                       int                             slot);
+  [[nodiscard]] auto       SnapshotHdrFlag() const -> std::optional<bool>;
   void                     SyncAlbumHdrFlagFromSnapshot();
   /// Show the open photo's edit state (head commit time and name of the active Version) on
   /// its Library card and filmstrip tile. Runs once per history revision, so a commit, an

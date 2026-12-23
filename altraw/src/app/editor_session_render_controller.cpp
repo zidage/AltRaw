@@ -84,6 +84,11 @@ auto EditorSessionRenderController::MakeRenderIntent(const EditorRenderCommand& 
   intent.requested_height      = presentation_height_;
   intent.presentation_sink_id  = presentation_sink_id_;
   intent.cancellation          = std::make_shared<EditorRenderCancellationToken>();
+  if (command.reason == EditorRenderReason::RestoreAfterExport) {
+    // No presentation or scope, Mask, histogram and point-sample side effects.
+    intent.present_frame = false;
+    return intent;
+  }
   intent.present_frame         = command.reason != EditorRenderReason::PipelinePointSampleRequested;
   {
     std::scoped_lock lock(mutex_);
@@ -232,7 +237,10 @@ auto EditorSessionRenderController::presentation_suspended() const -> bool {
 
 void EditorSessionRenderController::SetSuspendedForGpuRelease(
     bool suspended, const EditorSessionIdentity& identity, ImageLoadRequestId image_load_request,
-    EditorSessionState state) {
+    EditorSessionState state, std::function<void(std::string)> on_restored) {
+  if (on_restored) {
+    export_restored_ = std::move(on_restored);
+  }
   SetSuspension(&EditorSessionRenderController::suspended_for_gpu_release_, suspended, identity,
                 image_load_request, state);
 }
@@ -259,6 +267,40 @@ void EditorSessionRenderController::SetSuspension(bool EditorSessionRenderContro
     suspended_refresh_routed_ = false;
   }
   RouteSuspendedRefresh(identity, image_load_request, state);
+  TryRestoreAfterExport(identity, image_load_request, state);
+}
+
+void EditorSessionRenderController::FinishExportRestore(std::string error) {
+  restoring_export_ = false;
+  if (auto done = std::exchange(export_restored_, {})) {
+    done(std::move(error));
+  }
+}
+
+void EditorSessionRenderController::TryRestoreAfterExport(const EditorSessionIdentity& identity,
+                                                          ImageLoadRequestId image_load_request,
+                                                          EditorSessionState state) {
+  if (!export_restored_ || restoring_export_ || suspended_for_gpu_release() ||
+      presentation_suspended() || CoordinatorBusy()) {
+    return;
+  }
+  if (state != EditorSessionState::Interactive || !image_load_request.valid()) {
+    FinishExportRestore({});
+    return;
+  }
+  EditorRenderCommand command;
+  command.reason = EditorRenderReason::RestoreAfterExport;
+  auto intent    = MakeRenderIntent(command, identity, image_load_request);
+  if (!intent || !deps_.render || !PresentationTargetReady()) {
+    FinishExportRestore("Editor render target unavailable after export");
+    return;
+  }
+  restoring_export_ = true;
+  const auto result = deps_.render->Submit(*intent);
+  if (result.kind != EditorRenderResultKind::RequestAccepted) {
+    FinishExportRestore(result.message.empty() ? "Editor render rejected after export"
+                                               : result.message);
+  }
 }
 
 void EditorSessionRenderController::NoteSuspendedPresentation(
@@ -688,6 +730,42 @@ auto EditorSessionRenderController::RouteViewChange(const EditorRenderCommand&  
 void EditorSessionRenderController::NotifyRenderResult(
     const EditorRenderResult& render_result, const EditorSessionIdentity& identity,
     ImageLoadRequestId image_load_request, EditorSessionState state) {
+  if (render_result.intent.reason != EditorRenderReason::RestoreAfterExport) {
+    HandleFrameResult(render_result, identity, image_load_request, state);
+    TryRestoreAfterExport(identity, image_load_request, state);
+    return;
+  }
+  if (!restoring_export_ || render_result.intent.image_load_request_id != image_load_request) {
+    return;
+  }
+  switch (render_result.kind) {
+    case EditorRenderResultKind::FrameReady:
+      if (suspended_for_gpu_release()) {
+        restoring_export_ = false;
+      } else {
+        FinishExportRestore({});
+      }
+      break;
+    case EditorRenderResultKind::PresentationSuspended:
+      restoring_export_ = false;
+      TryRestoreAfterExport(identity, image_load_request, state);
+      break;
+    case EditorRenderResultKind::Failed:
+    case EditorRenderResultKind::Cancelled:
+    case EditorRenderResultKind::Replaced:
+      FinishExportRestore(render_result.message.empty() ? "Could not restore editing after export"
+                                                        : render_result.message);
+      break;
+    default:
+      break;
+  }
+  NotifyBusyIfChanged(0, identity, state);
+}
+
+void EditorSessionRenderController::HandleFrameResult(const EditorRenderResult&    render_result,
+                                                      const EditorSessionIdentity& identity,
+                                                      ImageLoadRequestId image_load_request,
+                                                      EditorSessionState state) {
   if (render_result.intent.image_load_request_id.valid() &&
       render_result.intent.image_load_request_id != image_load_request) {
     return;
@@ -879,6 +957,7 @@ void EditorSessionRenderController::ClearComparisonDocuments() {
 }
 
 void EditorSessionRenderController::ResetForNewImage() {
+  FinishExportRestore({});
   // Drop prior image render inputs before the new open/switch binds a context.
   if (deps_.render) {
     deps_.render->ClearSessionRenderContext();

@@ -57,14 +57,40 @@ Item {
     // commands are disabled, and the viewport keeps pan and zoom.
     readonly property bool userCanChangeState: !interactionPolicy
                                                || interactionPolicy.canChangeStateAsUser
+    readonly property bool exportOpen: exportLoader.active
+    readonly property bool exportBusy: !!(exportLoader.item && exportLoader.item.photoBusy)
     readonly property bool editorEditControlsEnabled: editorControlsEnabled && userCanChangeState
+                                                      && !exportOpen
+
+    function closeExport() {
+        exportLoader.active = false
+        viewportInteractionLayer.forceActiveFocus()
+    }
+
+    onFocusedImageIdChanged: {
+        if (exportOpen)
+            closeExport()
+    }
+
+    // Wait for both the file and the non-presenting interaction render, in either order.
+    readonly property bool exportingPhoto: appModules.importExport.editorExportActive
+                                          || appModules.importExport.editorRestorePending
+    onExportingPhotoChanged: {
+        if (!exportingPhoto && exportOpen) {
+            const error = appModules.importExport.editorRestoreError
+            if (error)
+                Qt.callLater(() => root.host.showSnackbar(qsTr("Could not restore editing: %1").arg(error)))
+            closeExport()
+        }
+    }
     // View navigation and the viewport pointer. The AI Mask edit lease blocks document edits
     // (canEdit is false), but its prompts and pan/zoom stay available (SM9 section 1).
     // A presented comparison pair keeps zoom and pan too (#1326 step 3).
-    readonly property bool viewportInputEnabled: editorControlsEnabled
+    readonly property bool viewportInputEnabled: !exportBusy && (!exportOpen || !editorInteraction.cropToolEnabled)
+                                                 && (editorControlsEnabled
                                                  || !!(root.hasImage && aiMaskTool
                                                        && aiMaskTool.active)
-                                                 || (root.hasImage && root.comparisonShown)
+                                                 || (root.hasImage && root.comparisonShown))
     readonly property var maskCreation: editorSession ? editorSession.maskCreation : null
     // The AI Mask tool takes the left button for its Point, Box, or Path prompt tool while its
     // edit is open; the middle button and the wheel keep pan and zoom.
@@ -151,6 +177,7 @@ Item {
             // objectName is set inside the component (editorWorkspaceRail).
             EditorWorkspaceRail {
                 id: historyVersionsRail
+                enabled: !root.exportOpen
                 Layout.fillHeight: true
                 theme: root.theme
                 host: root.host
@@ -381,6 +408,7 @@ Item {
                                 && editorViewportItem.presentationAvailable
                                 && root.editorSession
                                 && root.editorSession.renderBusy
+                                && !root.exportBusy
                                 && !root.adjustmentRenderBusy
                                 && !renderProgress.showing
                         running: visible
@@ -952,7 +980,7 @@ Item {
                             buttonWidth: contentItem.implicitWidth + 2 * appTheme.spaceMd
                             font.pixelSize: appTheme.fontSizeBody
                             text: qsTr("Compare")
-                            enabled: !!(root.comparison && root.comparison.canOpen)
+                            enabled: !root.exportOpen && !!(root.comparison && root.comparison.canOpen)
                             Accessible.name: qsTr("Compare before and after")
                             Accessible.description: compareReason.reason
                             onClicked: root.comparison.openBeforeAfter()
@@ -1017,7 +1045,8 @@ Item {
                                 // 1:1 (actual pixels).
                                 editorInteraction.zoomToActualPixels()
                                 event.accepted = true
-                            } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                            } else if (!root.exportOpen
+                                       && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
                                 // Geometry: Enter leaves the panel for Tone.
                                 if (typeof adjustmentStack.returnFromGeometryToTone === "function"
                                         && adjustmentStack.returnFromGeometryToTone()) {
@@ -1287,6 +1316,7 @@ Item {
 
                 EditorFilmstrip {
                     id: editorFilmstrip
+                    enabled: !root.exportOpen
                     Layout.fillWidth: true
                     Layout.preferredHeight: editorFilmstrip.dockHeight
                     theme: root.theme
@@ -1312,24 +1342,98 @@ Item {
                 }
             }
 
-            // Right: docked Inspect cards (#1588) + adjustment navbar + panel stack.
-            EditorAdjustmentStack {
-                id: adjustmentStack
+            // The button belongs to the workspace. Both panels end above it.
+            Item {
+                id: rightColumn
                 Layout.fillHeight: true
-                theme: root.theme
-                editorSession: root.editorSession
-                interaction: editorInteraction
-                nodeController: historyVersionsRail.nodeController
-                comparison: root.comparison
-                inspectPeer: historyVersionsRail.inspectCardsItem
-                host: root.host
-                aiDenoise: root.aiDenoise
-                controlsEnabled: root.editorEditControlsEnabled
-                expanded: !root.host || root.host.editorAdjustmentStackExpanded !== false
-                // Mirror of the rail's cap, with the rail's requested width (#1401).
-                maximumPanelWidth: editorDesktopRow.width - historyVersionsRail.railWidth
-                                   - historyVersionsRail.requestedRevealWidth
-                                   - root.minimumViewportWidth - editorDesktopRow.spacing * 2
+                Layout.preferredWidth: adjustmentStack.stackWidth
+                Layout.minimumWidth: adjustmentStack.foldAtRestExpanded ? adjustmentStack.minimumPanelWidth : 0
+                Layout.maximumWidth: adjustmentStack.preferredPanelWidth
+                clip: true
+                EditorAdjustmentStack {
+                    id: adjustmentStack
+                    anchors.fill: parent
+                    anchors.bottomMargin: exportAction.visible ? exportAction.height + appTheme.spaceSm : 0
+                    enabled: adjustmentStack.expanded && !root.exportOpen
+                    theme: root.theme
+                    editorSession: root.editorSession
+                    interaction: editorInteraction
+                    nodeController: historyVersionsRail.nodeController
+                    comparison: root.comparison
+                    inspectPeer: historyVersionsRail.inspectCardsItem
+                    host: root.host
+                    aiDenoise: root.aiDenoise
+                    controlsEnabled: root.editorEditControlsEnabled
+                    expanded: !root.host || root.host.editorAdjustmentStackExpanded !== false
+                    // Mirror of the rail's cap, with the rail's requested width (#1401).
+                    maximumPanelWidth: editorDesktopRow.width - historyVersionsRail.railWidth
+                                       - historyVersionsRail.requestedRevealWidth
+                                       - root.minimumViewportWidth - editorDesktopRow.spacing * 2
+                }
+
+                Rectangle {
+                    anchors.fill: adjustmentStack
+                    visible: root.exportOpen
+                    radius: root.panelRadius
+                    color: root.colCardSurface
+                    border.color: root.colCardBorder
+                    border.width: 1
+                    Loader {
+                        id: exportLoader
+                        anchors.fill: parent
+                        anchors.margins: appTheme.spaceXs
+                        active: false
+                        sourceComponent: ExportInspectorPanel {
+                            editorSession: root.editorSession
+                            selectionState: root.host.selectionState
+                            onBackRequested: root.closeExport()
+                            onMessageRequested: message => root.host.showSnackbar(message)
+                        }
+                    }
+                }
+
+                DialogActionButton {
+                    id: exportAction
+                    objectName: "editorExportAction"
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    buttonHeight: 44
+                    buttonRadius: root.controlRadius
+                    opacity: adjustmentStack.stackExpandProgress
+                    visible: root.hasImage
+                    iconSource: "qrc:/panel_icons/export.svg"
+                    kind: root.exportOpen ? "light" : "normal"
+                    readonly property var page: exportLoader.item
+                    enabled: adjustmentStack.expanded && root.editorControlsEnabled
+                             && root.userCanChangeState && !root.comparisonActive
+                             && !root.maskEditScopeActive && !root.eyedropperOwnsLeftButton
+                             && !root.editorSession.persistInFlight && !root.editorSession.closeInFlight
+                             && !appModules.importExport.exportInFlight && !root.exportingPhoto
+                             && (!root.exportOpen || (page && page.settingsValid && !page.photoBusy))
+                    readonly property int fileCount: page ? page.editorSelection.length
+                                                           : root.host.selectedCount
+                    text: page && page.preparingPhoto ? qsTr("Preparing export…")
+                          : page && page.cancelling && page.runningPhoto ? qsTr("Cancelling…")
+                          : page && page.runningPhoto ? qsTr("Exporting…")
+                          : page && page.restoringPhoto ? qsTr("Restoring editing…")
+                          : fileCount > 1 ? qsTr("Export %1 Files").arg(fileCount)
+                          : page ? qsTr("Export 1 File") : qsTr("Export…")
+                    background: Rectangle {
+                        radius: exportAction.buttonRadius
+                        color: root.exportOpen
+                               ? root.theme.filledActionFill(exportAction.enabled, exportAction.hovered, exportAction.down)
+                               : root.theme.secondaryButtonFill(exportAction.enabled, exportAction.hovered, exportAction.down)
+                        border.width: root.exportOpen ? 0 : 1
+                        border.color: root.theme.colButtonSecondaryBorder
+                    }
+                    onClicked: {
+                        if (page)
+                            page.startPhoto()
+                        else
+                            exportLoader.active = true
+                    }
+                }
             }
         }
 
@@ -1347,7 +1451,7 @@ Item {
         id: adjustmentStackResizeHandle
         objectName: "editorAdjustmentStackResizeHandle"
         shown: adjustmentStack.foldAtRestExpanded
-        x: editorDesktopRow.x + adjustmentStack.x - editorDesktopRow.spacing / 2 - width / 2
+        x: editorDesktopRow.x + rightColumn.x - editorDesktopRow.spacing / 2 - width / 2
         y: editorDesktopRow.y
         height: editorDesktopRow.height
         growDirection: -1
@@ -1361,6 +1465,12 @@ Item {
         onWidthRequested: function(width) { adjustmentStack.setPanelWidth(width) }
         onFoldRequested: root.host.editorAdjustmentStackExpanded = false
         onOpenRequested: root.host.editorAdjustmentStackExpanded = true
+    }
+
+    Shortcut {
+        sequence: "Escape"
+        enabled: root.visible && root.exportOpen && !root.exportBusy
+        onActivated: root.closeExport()
     }
 
     // Mask editing commands live at workspace scope so the viewport, Nodes

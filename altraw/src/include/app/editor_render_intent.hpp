@@ -64,6 +64,7 @@ enum class EditorRenderReason : std::uint8_t {
   // A consumer asked for a pipeline point sample (eyedropper, issue #1457): one Quality render of
   // the whole frame samples it. The photo pixels do not change; no history change.
   PipelinePointSampleRequested,
+  RestoreAfterExport,
   // The editor comparison opened, its sources changed, or it renders its pair again after a
   // failure (#1326 step 3): one Quality render of both documents of the pair into their photo
   // slots. No history change.
@@ -180,9 +181,9 @@ struct EditorRenderIntent {
   // The point that this frame also samples, and the receiver of the sample (issue #1457).
   // Presentation state in no key; only a render of the whole frame samples it.
   std::optional<PipelinePointSampleRequest>      pipeline_point_sample;
-  // Whether the render presents its photo frame. False only for a render whose reason is
-  // PipelinePointSampleRequested (issue #1457): its full frame is newer than the Detail patch of
-  // a zoomed view and would hide that sharper patch until the next view change. The coordinator
+  // Whether the render presents its photo frame. False for
+  // PipelinePointSampleRequested or RestoreAfterExport. A newer full frame hides the Detail patch
+  // of a zoomed view and would hide that sharper patch until the next view change. The coordinator
   // sets it again when such an intent replaces an intent that presents.
   bool                                           present_frame = true;
   // Receives the steps of the render when it reads the RAW file or runs the AI Denoise model
@@ -225,6 +226,7 @@ struct EditorRenderResult {
     case EditorRenderReason::ImageSwitch:
     case EditorRenderReason::Retry:
       return EditorRenderPriority::High;
+    case EditorRenderReason::RestoreAfterExport:
     case EditorRenderReason::InteractiveAdjustment:
     case EditorRenderReason::ZoomPan:
     case EditorRenderReason::Resize:
@@ -268,6 +270,7 @@ struct EditorRenderResult {
     case EditorRenderReason::ComparisonSourcesChanged:
       return EditorRenderQuality::Quality;
     case EditorRenderReason::InitialFrame:
+    case EditorRenderReason::RestoreAfterExport:
     case EditorRenderReason::InteractiveAdjustment:
     case EditorRenderReason::ZoomPan:
     case EditorRenderReason::Resize:
@@ -295,6 +298,7 @@ struct EditorRenderResult {
          reason != EditorRenderReason::DetailRefresh &&
          reason != EditorRenderReason::MaskCoverageProbeChanged &&
          reason != EditorRenderReason::CurveInputHistogramRequested &&
+         reason != EditorRenderReason::RestoreAfterExport &&
          reason != EditorRenderReason::PipelinePointSampleRequested;
 }
 

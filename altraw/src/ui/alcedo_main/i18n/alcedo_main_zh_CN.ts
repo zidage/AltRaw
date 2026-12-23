@@ -2453,6 +2453,14 @@ AltRaw 改用 %2。</translation>
         <source>The folder &quot;%1&quot; could not be moved. An application uses a file in it, or the folder is read-only.</source>
         <translation>无法移动文件夹“%1”。有应用程序正在使用其中的文件，或文件夹为只读。</translation>
     </message>
+    <message>
+        <source>Export cancelled.</source>
+        <translation>已取消导出。</translation>
+    </message>
+    <message>
+        <source>Export cancelled. Written %1 of %2 image(s).</source>
+        <translation>已取消导出。已写入 %1 张，共 %2 张。</translation>
+    </message>
 </context>
 <context>
     <name>AgentSessionCard</name>
@@ -6849,6 +6857,38 @@ Refresh the library afterwards; they are listed under the User category. Import 
         <source>Compare before and after</source>
         <translation>对比前后</translation>
     </message>
+    <message>
+        <source>Could not restore editing: %1</source>
+        <translation>无法恢复编辑：%1</translation>
+    </message>
+    <message>
+        <source>Export…</source>
+        <translation>导出…</translation>
+    </message>
+    <message>
+        <source>Preparing export…</source>
+        <translation>正在准备导出…</translation>
+    </message>
+    <message>
+        <source>Cancelling…</source>
+        <translation>正在取消…</translation>
+    </message>
+    <message>
+        <source>Exporting…</source>
+        <translation>正在导出…</translation>
+    </message>
+    <message>
+        <source>Restoring editing…</source>
+        <translation>正在恢复编辑…</translation>
+    </message>
+    <message>
+        <source>Export 1 File</source>
+        <translation>导出 1 个文件</translation>
+    </message>
+    <message>
+        <source>Export %1 Files</source>
+        <translation>导出 %1 个文件</translation>
+    </message>
 </context>
 <context>
     <name>EditorWorkspaceNavigation</name>
@@ -7292,6 +7332,22 @@ Refresh the library afterwards; they are listed under the User category. Import 
     <message>
         <source>Turn Off AI Denoise</source>
         <translation>关闭 AI 降噪</translation>
+    </message>
+    <message>
+        <source>The photo is not ready to export.</source>
+        <translation>照片尚未就绪，暂时无法导出。</translation>
+    </message>
+    <message>
+        <source>Export</source>
+        <translation>导出</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Back to editing</source>
+        <translation>返回编辑</translation>
     </message>
 </context>
 <context>
@@ -12024,6 +12080,13 @@ The verified backup was restored and reopened.</source>
     <message>
         <source>Could not open the files in Photoshop.</source>
         <translation>无法在 Photoshop 中打开文件。</translation>
+    </message>
+</context>
+<context>
+    <name>altraw::ui::ExportRecipeBuilder</name>
+    <message>
+        <source>Cannot export this photo now.</source>
+        <translation>当前无法导出这张照片。</translation>
     </message>
 </context>
 <context>

@@ -2651,13 +2651,15 @@ void EditorSessionService::SetPresentationSuspended(bool suspended) {
                                    lifecycle_.active_image_load_request(), lifecycle_.state());
 }
 
-void EditorSessionService::SetSuspendedForGpuRelease(bool suspended) {
+void EditorSessionService::SetSuspendedForGpuRelease(bool                             suspended,
+                                                     std::function<void(std::string)> on_restored) {
   if (!InOwnerReduction()) {
     EditorSessionCommand command;
     command.kind                      = EditorSessionCommandKind::SetSuspendedForGpuRelease;
     command.suspended_for_gpu_release = suspended;
-    (void)SubmitCommand(std::move(command), [this](const EditorSessionCommand& queued) {
-      SetSuspendedForGpuRelease(queued.suspended_for_gpu_release);
+    (void)SubmitCommand(std::move(command), [this, on_restored = std::move(on_restored)](
+                                                const EditorSessionCommand& queued) mutable {
+      SetSuspendedForGpuRelease(queued.suspended_for_gpu_release, std::move(on_restored));
       EditorSessionResult accepted;
       accepted.kind     = EditorSessionResultKind::Accepted;
       accepted.state    = lifecycle_.state();
@@ -2670,7 +2672,8 @@ void EditorSessionService::SetSuspendedForGpuRelease(bool suspended) {
     return;
   }
   render_.SetSuspendedForGpuRelease(suspended, lifecycle_.identity(),
-                                lifecycle_.active_image_load_request(), lifecycle_.state());
+                                    lifecycle_.active_image_load_request(), lifecycle_.state(),
+                                    std::move(on_restored));
 }
 
 auto EditorSessionService::SetAdjustmentProjectionNode(const NodeId& node_id)

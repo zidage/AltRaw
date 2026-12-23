@@ -16,15 +16,74 @@ Item {
     property var selectionState: null
     property int selectedCount: 0
     property bool pageActive: false
+    property var editorSession: null
+    readonly property bool inEditor: !!editorSession
+    // Keep the files shown at panel open through the asynchronous save of the current edit.
+    property var editorSelection: []
+    readonly property bool singlePhoto: inEditor && editorSelection.length === 0
+    property bool preparingPhoto: false
+    property bool cancelling: false
+    signal backRequested()
+    readonly property bool runningPhoto: inEditor && appModules.importExport.editorExportActive
+    readonly property bool restoringPhoto: inEditor && appModules.importExport.editorRestorePending
+    readonly property bool photoBusy: preparingPhoto || runningPhoto || restoringPhoto
+    readonly property bool savePending: inEditor && editorSession.persistInFlight
+    readonly property string sessionKey: inEditor ? editorSession.viewportIdentityKey : ""
+
+    onSessionKeyChanged: {
+        if (preparingPhoto)
+            preparingPhoto = false
+    }
+
+    function startPhoto() {
+        if (!inEditor || photoBusy || exportBusy || !settingsValid
+                || !editorSession.canEdit || savePending || editorSession.closeInFlight)
+            return
+        // PersistCurrentImage seals queued slider and Mask input on the session owner.
+        // Only the completed checkpoint may be read by the committed export path.
+        preparingPhoto = true
+        editorSession.PersistCurrentImage()
+        Qt.callLater(startSavedPhoto)
+    }
+
+    onSavePendingChanged: {
+        if (preparingPhoto && !savePending)
+            Qt.callLater(startSavedPhoto)
+    }
+
+    function startSavedPhoto() {
+        if (!preparingPhoto || savePending)
+            return
+        preparingPhoto = false
+        if (!visible || !editorSession.hasImage || editorSession.closeInFlight
+                || editorSession.sessionState !== "Interactive" || editorSession.lastError) {
+            messageRequested(editorSession.lastError || qsTr("The photo is not ready to export."))
+            return
+        }
+        const targets = singlePhoto ? [{ elementId: editorSession.elementId,
+                                        imageId: editorSession.imageId }] : editorSelection
+        const result = exportRecipe.StartEditorExport(recipeOptions(), targets)
+        if (!result.started) {
+            messageRequested(result.message)
+            return
+        }
+        persistLastUsedOptions()
+        appModules.importExport.SaveExportFolder(outDirText)
+    }
+
+    onPhotoBusyChanged: {
+        if (!photoBusy && inEditor && !preparingPhoto)
+            cancelling = false
+    }
 
     // The queue, defaults, limits, and checks are C++ owners shared with automation.
     readonly property var exportQueue: appModules.exportQueue
     readonly property var exportRecipe: appModules.exportRecipe
     readonly property var recipeDefaults: exportRecipe.DefaultOptions()
     readonly property int exportQueueCount: exportQueue.count
-    readonly property var exportPreviewRows: exportQueue.previewRows
+    readonly property var exportPreviewRows: inEditor ? [] : exportQueue.previewRows
     readonly property bool exportBusy: appModules.importExport.exportInFlight
-    readonly property bool controlsEnabled: !exportBusy
+    readonly property bool controlsEnabled: !exportBusy && !photoBusy
 
     property string sdrFormat: recipeDefaults.format
     property int sdrBitDepth: recipeDefaults.bit_depth
@@ -64,10 +123,14 @@ Item {
     readonly property int queueListMaxHeight: 180
     readonly property bool settingsValid: exportRecipe.ValidateOptions(root.recipeOptions()).valid
     readonly property string namingSampleSource: {
+        if (inEditor)
+            return singlePhoto ? editorSession.imageFileName : editorSelection[0].fileName
         const rows = root.exportPreviewRows || []
         return rows.length > 0 && rows[0].label ? String(rows[0].label) : "DSCF2074"
     }
     readonly property bool namingSampleIsHdr: {
+        if (inEditor)
+            return singlePhoto ? editorSession.hdrOutput : editorSelection[0].isHdr
         const rows = root.exportPreviewRows || []
         return rows.length > 0 && rows[0].isHdr === true
     }
@@ -243,7 +306,8 @@ Item {
         if (outDirText.length === 0)
             outDirText = appModules.importExport.LoadExportFolder()
         ensureValidBitDepthSelection()
-        appModules.importExport.ResetExportState()
+        if (!inEditor)
+            appModules.importExport.ResetExportState()
         sdrQualityModel.enabled = root.controlsEnabled && root.sdrFormat === "JPEG"
         ultraHdrQualityModel.enabled = root.controlsEnabled
         pngLevelModel.enabled = root.controlsEnabled && root.sdrFormat === "PNG"
@@ -334,7 +398,14 @@ Item {
             persistLastUsedOptions()
     }
 
-    Component.onCompleted: applyOptions(exportRecipe.LastUsedOptionsMap())
+    Component.onCompleted: {
+        applyOptions(exportRecipe.LastUsedOptionsMap())
+        if (inEditor) {
+            if (selectionState.selectedCount > 1)
+                editorSelection = selectionState.currentSelectedItems()
+            preparePage()
+        }
+    }
 
     EditorAdjustmentValueModel {
         id: sdrQualityModel
@@ -390,6 +461,51 @@ Item {
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
+
+        RowLayout {
+            visible: root.inEditor
+            Layout.fillWidth: true
+            Layout.margins: appTheme.spaceMd
+            spacing: appTheme.spaceSm
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: appTheme.spaceXs
+                Label {
+                    text: qsTr("Export")
+                    font.family: appTheme.uiFontFamily
+                    font.pixelSize: appTheme.fontSizeSection
+                    font.weight: appTheme.fontWeightHeading
+                    color: appTheme.textColor
+                }
+                Label {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    visible: root.singlePhoto
+                    text: root.singlePhoto ? root.editorSession.imageFileName : ""
+                    elide: Text.ElideMiddle
+                    color: appTheme.textMutedColor
+                    font.family: appTheme.uiFontFamily
+                    font.pixelSize: appTheme.fontSizeBody
+                }
+            }
+            DialogActionButton {
+                objectName: "editorExportBack"
+                text: root.runningPhoto ? qsTr("Cancel") : qsTr("Back to editing")
+                buttonWidth: contentItem.implicitWidth + 2 * appTheme.spaceMd
+                buttonHeight: appTheme.iconButtonHitSizeCompact
+                font.pixelSize: appTheme.fontSizeBody
+                enabled: !root.cancelling && (!root.photoBusy || root.runningPhoto)
+                onClicked: {
+                    if (root.runningPhoto) {
+                        root.cancelling = true
+                        appModules.importExport.CancelEditorExport()
+                    } else {
+                        root.backRequested()
+                    }
+                }
+            }
+        }
 
         Flickable {
             id: settingsScroll
@@ -640,6 +756,7 @@ Item {
                 // ── SDR Export ───────────────────────────────────────
                 CollapsibleSection {
                     id: sdrSection
+                    visible: !root.singlePhoto || !root.namingSampleIsHdr
                     Layout.fillWidth: true
                     Layout.leftMargin: appTheme.spaceSm
                     Layout.rightMargin: appTheme.spaceSm
@@ -1019,6 +1136,7 @@ Item {
                 // ── HDR Export ───────────────────────────────────────
                 CollapsibleSection {
                     id: hdrSection
+                    visible: !root.singlePhoto || root.namingSampleIsHdr
                     Layout.fillWidth: true
                     Layout.leftMargin: appTheme.spaceSm
                     Layout.rightMargin: appTheme.spaceSm
@@ -1090,6 +1208,7 @@ Item {
                 // ── Export Queue (scrollable) ────────────────────────
                 CollapsibleSection {
                     id: queueSection
+                    visible: !root.inEditor
                     Layout.fillWidth: true
                     Layout.leftMargin: appTheme.spaceSm
                     Layout.rightMargin: appTheme.spaceSm
@@ -1303,12 +1422,14 @@ Item {
         }
 
         Rectangle {
+            visible: !root.inEditor || root.runningPhoto
             Layout.fillWidth: true
             Layout.preferredHeight: 1
             color: appTheme.dividerColor
         }
 
         ColumnLayout {
+            visible: !root.inEditor || root.runningPhoto
             Layout.fillWidth: true
             Layout.leftMargin: appTheme.spaceMd
             Layout.rightMargin: appTheme.spaceMd
@@ -1346,7 +1467,8 @@ Item {
                 active: root.exportBusy
                 progressValue: root.exportProgressPercent
                 indeterminate: root.exportBusy
-                               && appModules.importExport.exportTotal <= 0
+                               && ((root.singlePhoto && root.runningPhoto)
+                                   || appModules.importExport.exportTotal <= 0)
                 fillColor: root.exportBusy
                            ? appTheme.backgroundTaskWorkingColor
                            : appTheme.backgroundTaskFinishedColor

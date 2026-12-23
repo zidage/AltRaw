@@ -38,6 +38,8 @@ struct ExportTask {
   ExportFormatOptions                  options_;
   std::optional<ExportRecipe>          recipe_;
   std::optional<ExportFileNameContext> file_name_context_;
+  /// A user cancellation stops the render or discards its temporary output before commit.
+  std::function<bool()>                cancel_requested_;
 };
 
 struct ExportResult {
@@ -162,7 +164,8 @@ class ExportService {
   // Keep this last so worker threads are joined before other members are torn down.
   ThreadPool                           export_thread_pool_{4};
 
-  auto RunExportRenderTask(const QueuedExport& queued) -> ExportResult;
+  auto RunExportRenderTask(const QueuedExport& queued, const std::function<void()>& downloaded)
+      -> ExportResult;
 
  public:
   ExportService() = delete;
@@ -233,7 +236,10 @@ class ExportService {
   };
 
   void ExportAll(std::function<void(std::shared_ptr<std::vector<ExportResult>>)> callback);
+  /// For a single photo, on_gpu_released lets the editor render while the file encodes.
+  /// If the task stops before download, the final callback returns the GPU as usual.
   void ExportAll(std::function<void(const ExportProgress&)>                      progress_callback,
-                 std::function<void(std::shared_ptr<std::vector<ExportResult>>)> callback);
+                 std::function<void(std::shared_ptr<std::vector<ExportResult>>)> callback,
+                 std::function<void()> on_gpu_released = {});
 };
 };  // namespace altraw

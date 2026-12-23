@@ -597,8 +597,8 @@ void ExportRecipeBuilder::SaveLastUsedOptions(const ExportRecipeOptions& options
   QSettings{}.setValue(QLatin1String(kLastUsedOptionsKey), PresetOptionsMap(options));
 }
 
-auto ExportRecipeBuilder::Start(const ExportRecipeOptions& options, const QVariantList& targets)
-    -> std::optional<ExportRecipeError> {
+auto ExportRecipeBuilder::Start(const ExportRecipeOptions& options, const QVariantList& targets,
+                                bool from_editor) -> std::optional<ExportRecipeError> {
   if (auto error = Validate(options)) {
     return error;
   }
@@ -615,7 +615,7 @@ auto ExportRecipeBuilder::Start(const ExportRecipeOptions& options, const QVaria
       OutputFolder(options), resize_enabled, long_edge,
       static_cast<int>(options.ultra_hdr_long_edge), options.format, options.quality,
       options.bit_depth, options.png_level, options.tiff_compression, options.ultra_hdr_quality,
-      options.ultra_hdr_dither, HandlerRecipeOptions(options), targets);
+      options.ultra_hdr_dither, HandlerRecipeOptions(options), targets, from_editor);
   if (import_export_->export_inflight()) {
     return std::nullopt;
   }
@@ -794,6 +794,20 @@ void ExportRecipeBuilder::SaveLastUsedOptionsMap(const QVariantMap& options) {
 
 void ExportRecipeBuilder::SetInteractionPolicy(InteractionPolicyController* interaction_policy) {
   interaction_policy_ = interaction_policy;
+}
+
+auto ExportRecipeBuilder::StartEditorExport(const QVariantMap& options, const QVariantList& targets)
+    -> QVariantMap {
+  if (const QString refusal = UserStateChangeRefusal(interaction_policy_); !refusal.isEmpty()) {
+    return ErrorMap(ExportRecipeError{QString(), refusal}, QStringLiteral("started"));
+  }
+  if (targets.isEmpty() || !import_export_ || import_export_->ExportInFlight() ||
+      import_export_->EditorRestorePending()) {
+    return ErrorMap(
+        ExportRecipeError{QStringLiteral("export"), tr("Cannot export this photo now.")},
+        QStringLiteral("started"));
+  }
+  return ErrorMap(Start(FromVariantMap(options), targets, true), QStringLiteral("started"));
 }
 
 auto ExportRecipeBuilder::StartExport(const QVariantMap& options, const QVariantList& targets)

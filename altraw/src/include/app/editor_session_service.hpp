@@ -303,7 +303,8 @@ class IEditorSessionBackend {
   /// The editor GPU resources were released for an export or semantic generation (true), or the
   /// last holder of that release ended (false). Frames the render port refused meanwhile are
   /// rendered again when it ends. Backends without a GPU renderer may ignore it.
-  virtual void SetSuspendedForGpuRelease(bool /*suspended*/) {}
+  virtual void SetSuspendedForGpuRelease(bool /*suspended*/,
+                                         std::function<void(std::string)> /*on_restored*/ = {}) {}
   /**
    * @brief Reproject load-only panel values from @p node_id.
    *
@@ -1160,7 +1161,8 @@ class EditorSessionService final : public IEditorSessionBackend {
   void SetPresentationSize(int width, int height) override;
   void SetGeometryOverlayActive(bool active) override;
   void SetPresentationSuspended(bool suspended) override;
-  void SetSuspendedForGpuRelease(bool suspended) override;
+  void SetSuspendedForGpuRelease(bool                             suspended,
+                                 std::function<void(std::string)> on_restored = {}) override;
 
   auto Open(sl_element_id_t element_id, image_id_t image_id) -> EditorSessionResult override;
   auto Switch(sl_element_id_t element_id, image_id_t image_id) -> EditorSessionResult override;
