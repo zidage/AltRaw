@@ -8,7 +8,7 @@
 // outside the selection acts on that image alone.
 // Issue 1135: opening the menu resolves no targets; each command resolves them when it runs.
 //
-// The controller runs with the production LibraryMutationOperations and LibrarySelection; the
+// The controller runs with LibraryMutationOperations, LibrarySelection and FolderController. The
 // other appModules objects are stand-ins that these tests do not drive. ImageController has
 // upper-case invokables, which a QML object cannot declare, so its stand-in is a C++ object.
 
@@ -31,6 +31,7 @@
 #include <filesystem>
 #include <memory>
 
+#include "ui/alcedo_main/album_backend/folder_controller.hpp"
 #include "ui/alcedo_main/album_backend/library_mutation_operations.hpp"
 #include "ui/alcedo_main/album_backend/library_selection.hpp"
 
@@ -62,6 +63,7 @@ QtObject {
     property QtObject workspaceRouter: QtObject { property string workspace: "editor" }
     property QtObject library: QtObject {
         property bool queryUpdating: false
+        property QtObject editorPhotos: null
         property QtObject thumbnailModel: QtObject {
             property bool loading: false
             property int count: 0
@@ -71,7 +73,7 @@ QtObject {
     property QtObject interactionPolicy: QtObject {
         property int focusedElementId: 0
     }
-    property QtObject folders: QtObject { property int currentFolderId: 0 }
+    property QtObject folders: null
     property QtObject libraryMutations: null
     property QtObject adjustmentTransfer: QtObject {}
 }
@@ -147,6 +149,7 @@ class ImageContextMenuHarness {
       return;
     }
     modules_->setProperty("libraryMutations", QVariant::fromValue<QObject*>(&mutations_));
+    modules_->setProperty("folders", QVariant::fromValue<QObject*>(&folders_));
     modules_->setProperty("images", QVariant::fromValue<QObject*>(&images_));
     engine_.rootContext()->setContextProperty(QStringLiteral("appModules"), modules_.get());
     QQmlComponent component(
@@ -195,6 +198,7 @@ class ImageContextMenuHarness {
   // Members are destroyed in reverse order: the QML objects go before the engine, and the
   // engine before the C++ objects that the QML objects reference.
   LibrarySelection          selection_{nullptr};
+  FolderController          folders_{nullptr, nullptr, nullptr};
   LibraryMutationOperations mutations_{nullptr, &selection_, nullptr, nullptr, nullptr};
   FakeImages                images_;
   QQmlEngine                engine_;

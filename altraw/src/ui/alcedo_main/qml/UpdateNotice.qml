@@ -134,17 +134,8 @@ Rectangle {
         return qsTr("Same as installed")
     }
 
-    readonly property color lampColor: {
-        if (!updates)
-            return appTheme.textMutedColor
-        if (updates.hasError)
-            return appTheme.backgroundTaskFailedColor
-        if (updates.checking || updates.downloading || updates.installing)
-            return appTheme.backgroundTaskWorkingColor
-        if (root.hasOffer || root.upToDate)
-            return appTheme.backgroundTaskFinishedColor
-        return appTheme.textMutedColor
-    }
+    property bool notesExpanded: false
+    onReleaseNotesTextChanged: notesExpanded = false
 
     function runPrimaryAction() {
         if (!updates || !enabledUpdates)
@@ -168,18 +159,7 @@ Rectangle {
 
         RowLayout {
             Layout.fillWidth: true
-            spacing: appTheme.spaceSm
-
-            Rectangle {
-                Layout.preferredWidth: appTheme.spaceSm
-                Layout.preferredHeight: appTheme.spaceSm
-                Layout.alignment: Qt.AlignVCenter
-                radius: width / 2
-                color: root.lampColor
-                Accessible.name: root.headlineText
-                Accessible.role: Accessible.Indicator
-            }
-
+            visible: !root.hasOffer
             Label {
                 objectName: "updatesStatusLabel"
                 Layout.fillWidth: true
@@ -194,7 +174,7 @@ Rectangle {
 
         Label {
             Layout.fillWidth: true
-            visible: root.nextStepText.length > 0
+            visible: root.nextStepText.length > 0 && (!root.updates.offerAvailable || !root.updates.installAllowed)
             text: root.nextStepText
             color: appTheme.textMutedColor
             font.family: appTheme.uiFontFamily
@@ -207,6 +187,7 @@ Rectangle {
         Label {
             Layout.fillWidth: true
             visible: root.updates
+                     && !root.hasOffer && !root.updates.unchecked
                      && root.updates.statusText.length > 0
                      && root.updates.statusText !== root.headlineText
             text: root.statusDetailText
@@ -231,27 +212,19 @@ Rectangle {
                 objectName: "updatesAvailableVersionTile"
                 label: root.hasOffer ? qsTr("Available") : qsTr("Latest")
                 value: root.availableVersionText
-                emphasized: root.hasOffer
             }
-        }
-
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: appTheme.spaceSm
 
             DialogActionButton {
                 objectName: "updatesActionButton"
                 Layout.alignment: Qt.AlignVCenter
-                enabled: root.enabledUpdates && root.updates && !root.updates.checking
+                buttonHeight: appTheme.iconButtonHitSize
+                buttonWidth: implicitContentWidth + appTheme.spaceXl
+                enabled: root.enabledUpdates && !root.updates.checking && !root.updates.installing
                 text: root.primaryLabel
                 kind: root.updates
                       && (root.updates.offerAvailable || root.updates.downloadReady)
-                      ? "accent" : "normal"
+                      ? "light" : "normal"
                 onClicked: root.runPrimaryAction()
-            }
-
-            Item {
-                Layout.fillWidth: true
             }
         }
 
@@ -285,41 +258,67 @@ Rectangle {
             visible: root.hasOffer && root.releaseNotesText.length > 0
             spacing: appTheme.spaceSm
 
-            Label {
+            RowLayout {
                 Layout.fillWidth: true
-                text: qsTr("What's new in %1").arg(root.availableVersionText)
-                color: appTheme.textColor
-                font.family: appTheme.uiFontFamily
-                font.pixelSize: appTheme.fontSizeBody
-                font.weight: appTheme.fontWeightStrong
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Release notes")
+                    color: appTheme.textColor
+                    font.family: appTheme.uiFontFamily
+                    font.pixelSize: appTheme.fontSizeTitle
+                    font.weight: appTheme.fontWeightStrong
+                }
+                WelcomeActionButton {
+                    objectName: "toggleReleaseNotes"
+                    visible: changelogText.lineCount > 8
+                    compact: true
+                    kind: "quiet"
+                    text: root.notesExpanded ? qsTr("Collapse") : qsTr("Show all")
+                    onClicked: root.notesExpanded = !root.notesExpanded
+                }
             }
 
             Rectangle {
                 Layout.fillWidth: true
-                Layout.preferredHeight: changelogText.implicitHeight + appTheme.spaceMd * 2
+                Layout.preferredHeight: (root.notesExpanded ? changelogText.implicitHeight
+                    : Math.min(changelogText.implicitHeight, appTheme.lineHeightBody * 8))
+                    + appTheme.spaceMd * 2
                 color: appTheme.bgBaseColor
                 radius: appTheme.controlRadiusSmall
                 border.width: 1
                 border.color: appTheme.dividerColor
 
-                Label {
-                    id: changelogText
-                    objectName: "updatesChangelogLabel"
+                Item {
                     anchors.fill: parent
                     anchors.margins: appTheme.spaceMd
-                    text: root.releaseNotesText
-                    textFormat: Text.PlainText
-                    color: appTheme.textColor
-                    font.family: appTheme.uiFontFamily
-                    font.pixelSize: appTheme.fontSizeBody
-                    font.weight: appTheme.fontWeightRegular
-                    wrapMode: Text.WordWrap
-                    lineHeightMode: Text.FixedHeight
-                    lineHeight: appTheme.lineHeightBody
-                    Accessible.role: Accessible.StaticText
-                    Accessible.name: qsTr("Release notes for %1").arg(root.availableVersionText)
+                    clip: true
+                    Label {
+                        id: changelogText
+                        objectName: "updatesChangelogLabel"
+                        width: parent.width
+                        text: root.releaseNotesText
+                        textFormat: Text.PlainText
+                        color: appTheme.textColor
+                        font.family: appTheme.uiFontFamily
+                        font.pixelSize: appTheme.fontSizeBody
+                        font.weight: appTheme.fontWeightRegular
+                        wrapMode: Text.Wrap
+                        lineHeightMode: Text.FixedHeight
+                        lineHeight: appTheme.lineHeightBody
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: qsTr("Release notes for %1").arg(root.availableVersionText)
+                    }
                 }
             }
+        }
+
+        WelcomeActionButton {
+            Layout.alignment: Qt.AlignRight
+            visible: root.enabledUpdates && root.updates.offerAvailable && root.updates.installAllowed
+            text: qsTr("Check again")
+            compact: true
+            kind: "quiet"
+            onClicked: root.updates.CheckForUpdates()
         }
     }
 
@@ -328,13 +327,12 @@ Rectangle {
 
         property string label: ""
         property string value: ""
-        property bool emphasized: false
 
         implicitHeight: tileColumn.implicitHeight + appTheme.spaceMd * 2
         radius: appTheme.controlRadiusSmall
         color: appTheme.bgBaseColor
         border.width: 1
-        border.color: tile.emphasized ? appTheme.accentSecondaryColor : appTheme.dividerColor
+        border.color: appTheme.dividerColor
 
         ColumnLayout {
             id: tileColumn
@@ -358,7 +356,7 @@ Rectangle {
                 Layout.fillWidth: true
                 text: tile.value
                 color: appTheme.textColor
-                font.family: appTheme.dataFontFamily
+                font.family: appTheme.headlineFontFamily
                 font.pixelSize: appTheme.fontSizeBody
                 font.weight: appTheme.fontWeightStrong
                 wrapMode: Text.WordWrap

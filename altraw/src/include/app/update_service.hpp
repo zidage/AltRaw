@@ -18,6 +18,7 @@
 #include "app/download_service.hpp"
 #include "app/signed_feed_fetch.hpp"
 #include "app/update_manifest.hpp"
+#include "app/update_privacy.hpp"
 
 class QNetworkReply;
 
@@ -28,6 +29,7 @@ class UpdateService final : public QObject {
   Q_OBJECT
   Q_PROPERTY(State state READ state NOTIFY changed)
   Q_PROPERTY(bool enabled READ enabled CONSTANT)
+  Q_PROPERTY(QObject* privacy READ privacy CONSTANT)
   Q_PROPERTY(bool installAllowed READ install_allowed CONSTANT)
   Q_PROPERTY(QString channel READ channel CONSTANT)
   Q_PROPERTY(QString currentVersion READ current_version CONSTANT)
@@ -69,6 +71,8 @@ class UpdateService final : public QObject {
 
   explicit UpdateService(DownloadService& downloads, QObject* parent = nullptr);
   ~UpdateService() override;
+
+  [[nodiscard]] UpdatePrivacy* privacy() { return &privacy_; }
 
   [[nodiscard]] State   state() const { return state_; }
   [[nodiscard]] bool    enabled() const { return public_key_.size() == 32; }
@@ -125,6 +129,7 @@ class UpdateService final : public QObject {
   [[nodiscard]] QString CurrentInstallPath() const;
 
   QNetworkAccessManager               network_;
+  UpdatePrivacy                       privacy_;
   QPointer<QNetworkReply>             active_reply_;
   DownloadService&                    downloads_;
   std::optional<UpdateManifest>       manifest_;

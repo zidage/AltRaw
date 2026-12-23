@@ -41,6 +41,12 @@ gtest_discover_tests(UpdateManifestTest TEST_PREFIX "UpdateManifestTest."
     PROPERTIES LABELS "ci_core_flow")
 alcedo_register_test_target(UpdateManifestTest app ci_core)
 
+add_executable(UpdatePrivacyTest ${ALCEDO_TEST_ROOT}/app/update_privacy_test.cpp)
+target_include_directories(UpdatePrivacyTest PRIVATE ${ALCEDO_INCLUDE_DIR})
+target_link_libraries(UpdatePrivacyTest PRIVATE UpdateService GTest::gtest_main)
+gtest_discover_tests(UpdatePrivacyTest TEST_PREFIX "UpdatePrivacyTest.")
+alcedo_register_test_target(UpdatePrivacyTest app)
+
 # Mounted folder scan change list (mounted_folder_plan.md, MF3): each rule of section 2.4 on a
 # fake directory listing and a fake fingerprint function.
 add_executable(MountScanChangeListTest ${ALCEDO_TEST_ROOT}/app/mount_scan_change_list_test.cpp)

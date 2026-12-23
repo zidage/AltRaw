@@ -277,9 +277,9 @@ The next start also retires content directories that no receipt names.
 
 ## 7. Settings and application packages
 
-Settings > LUTs shows the library folder and the two official packages. Each opening of the
-Settings dialog calls `CheckPackages()` once; moving between Settings pages, opening the LUT
-browser, and application startup do not. Each package row offers one action from its status
+Settings > LUTs shows the library folder and the two official packages. The first visit to
+the LUT page in each Settings session calls `CheckPackages()` once. Opening other pages, the
+LUT browser or the application does not check the feed. Each package row offers one action from its status
 (`LutPackageActionFor`): Not installed -> Download, Update available -> Update, Repair required ->
 Repair, a failed or canceled action -> Retry; Current and the transfer stages offer none. The row
 of the running action offers Cancel. `Check again` repeats the feed check.

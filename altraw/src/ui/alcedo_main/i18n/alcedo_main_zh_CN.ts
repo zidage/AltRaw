@@ -9781,6 +9781,9 @@ CLIP / SigLIP 这类视觉语言模型会把图像和文字映射到同一语义
 </context>
 <context>
     <name>UpdateNotice</name>
+    <message><source>Release notes</source><translation>更新日志</translation></message>
+    <message><source>Show all</source><translation>展开全部</translation></message>
+    <message><source>Collapse</source><translation>收起</translation></message>
     <message>
         <location filename="../qml/UpdateNotice.qml" line="+55"/>
         <source>Updates are unavailable</source>
@@ -12022,5 +12025,34 @@ The verified backup was restored and reopened.</source>
         <source>Could not open the files in Photoshop.</source>
         <translation>无法在 Photoshop 中打开文件。</translation>
     </message>
+</context>
+<context>
+    <name>UpdatePrivacyRows</name>
+    <message><source>Automatically check for updates at startup</source><translation>启动时自动检查更新</translation></message>
+    <message><source>Participate in usage statistics</source><translation>参与使用统计</translation></message>
+    <message><source>Privacy notice</source><translation>隐私声明</translation></message>
+    <message><source>Read</source><translation>阅读</translation></message>
+    <message><source>Could not save your privacy choices. Check write access and try again.</source><translation>无法保存隐私选项。请检查写入权限后重试。</translation></message>
+</context>
+<context>
+    <name>UpdatePrivacyDialog</name>
+    <message><source>Updates and privacy</source><translation>更新与隐私</translation></message>
+    <message><source>Save and continue</source><translation>保存并继续</translation></message>
+</context>
+<context>
+    <name>PrivacyNoticeDialog</name>
+    <message><source>Privacy notice</source><translation>隐私声明</translation></message>
+    <message><source>Back</source><translation>返回</translation></message>
+    <message><source>Software updates</source><translation>软件更新</translation></message>
+    <message><source>Allow startup checks to receive version notifications. You can always check manually when updates are available in this build. Download and installation each require your confirmation.</source><translation>开启自动检查后，AltRaw 会在启动时检查新版本。支持更新的版本也可以手动检查。下载和安装分别需要你确认。</translation></message>
+    <message><source>Both checks request a release list and its signature from static.aoraw.org. The address includes your platform and release channel. Checks do not send photos, file paths, EXIF or edits.</source><translation>两种检查都会从 static.aoraw.org 获取版本清单和签名。请求地址包含系统平台和更新通道。检查时不会发送照片、文件路径、EXIF 或编辑记录。</translation></message>
+    <message><source>Usage statistics</source><translation>使用统计</translation></message>
+    <message><source>If you opt in, AltRaw sends a count to metrics.aoraw.org when you open or return to the app, at most once per UTC day. The message marks the first use of the day, week (starting Monday) and month. AltRaw stores the last attempt date locally and creates no device or user ID.</source><translation>开启后，打开或切回 AltRaw 时，软件每天最多向 metrics.aoraw.org 发送一次计数请求。请求只标记当天、本周（周一起算）和本月中哪些时段需要计数，按 UTC 划分。上次尝试的日期保存在本机，不生成设备或用户标识符。</translation></message>
+    <message><source>The counter stores the date and three totals until the project deletes them. It stores no IP addresses or individual reports. Turning statistics off stops future reports. Individual counts cannot be removed from existing totals.</source><translation>计数库只保存日期和三个汇总数字，直至项目方删除，不保存 IP 地址或单次报告。关闭后停止发送，已经汇总的数字无法单独撤回。</translation></message>
+    <message><source>Network services</source><translation>网络服务</translation></message>
+    <message><source>Cloudflare processes IP addresses and request information for delivery and abuse prevention. Manual checks, downloads and opening the LUT or AI model catalog also use the network. Disabling statistics does not stop these requests.</source><translation>Cloudflare 会处理 IP 地址和请求信息，用于分发和防止滥用。手动检查更新、下载文件、打开 LUT 或 AI 模型列表也需要联网。关闭使用统计不会阻止这些请求。</translation></message>
+    <message><source>Separate analysis of update and download requests can still use a code derived from the IP address to estimate usage. The statistics switch controls only the daily count.</source><translation>独立的更新和下载日志分析仍可能使用由 IP 地址生成的代号估算使用量。使用统计开关只控制每日计数请求。</translation></message>
+    <message><source>Your choices</source><translation>你的选择</translation></message>
+    <message><source>Change either choice in Settings → Updates. Both are optional. You can manage, edit and export photos locally with both off. For questions, contact the maintainers at github.com/zidage/AltRaw/discussions. Do not post private data there.</source><translation>在“设置 → 更新”中可随时更改这两项选择。两项都关闭也能在本地管理、编辑和导出照片。如有疑问，请到 github.com/zidage/AltRaw/discussions 联系维护者，请勿公开个人信息。</translation></message>
 </context>
 </TS>

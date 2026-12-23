@@ -1245,8 +1245,8 @@ ApplicationModuleHost::~ApplicationModuleHost() {
   ReportSurvivingProjectServices(project_services);
   RemovePendingWorkspace();
   destroy(camera_profiles_, "CameraProfileLibraryService");
-  destroy(lut_packages_, "LutPackageService");
   destroy(preset_library_, "PresetLibraryService");
+  destroy(lut_packages_, "LutPackageService");
   destroy(lut_library_, "LutLibraryService");
   destroy(updates_, "UpdateService");
   destroy(model_download_service_, "ModelDownloadService");

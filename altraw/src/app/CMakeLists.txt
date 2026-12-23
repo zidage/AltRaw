@@ -114,6 +114,8 @@ def_library(DetachedSignature
 def_library(UpdateService
     SOURCES
         "${ALCEDO_APP_ROOT}/update_manifest.cpp"
+        "${ALCEDO_APP_ROOT}/update_privacy.cpp"
+        "${ALCEDO_INCLUDE_ROOT}/app/update_privacy.hpp"
         "${ALCEDO_APP_ROOT}/update_service.cpp"
         "${ALCEDO_INCLUDE_ROOT}/app/update_manifest.hpp"
         "${ALCEDO_INCLUDE_ROOT}/app/update_service.hpp"

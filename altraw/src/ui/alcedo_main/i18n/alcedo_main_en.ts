@@ -6347,6 +6347,9 @@ CLIP / SigLIP 这类视觉语言模型会把图像和文字映射到同一语义
 </context>
 <context>
     <name>UpdateNotice</name>
+    <message><source>Release notes</source><translation>Release notes</translation></message>
+    <message><source>Show all</source><translation>Show all</translation></message>
+    <message><source>Collapse</source><translation>Collapse</translation></message>
     <message>
         <location filename="../qml/UpdateNotice.qml" line="+55"/>
         <source>Updates are unavailable</source>
@@ -7723,5 +7726,34 @@ The verified backup was restored and reopened.</translation>
         <source>Could not open the files in Photoshop.</source>
         <translation>Could not open the files in Photoshop.</translation>
     </message>
+</context>
+<context>
+    <name>UpdatePrivacyRows</name>
+    <message><source>Automatically check for updates at startup</source><translation>Automatically check for updates at startup</translation></message>
+    <message><source>Participate in usage statistics</source><translation>Participate in usage statistics</translation></message>
+    <message><source>Privacy notice</source><translation>Privacy notice</translation></message>
+    <message><source>Read</source><translation>Read</translation></message>
+    <message><source>Could not save your privacy choices. Check write access and try again.</source><translation>Could not save your privacy choices. Check write access and try again.</translation></message>
+</context>
+<context>
+    <name>UpdatePrivacyDialog</name>
+    <message><source>Updates and privacy</source><translation>Updates and privacy</translation></message>
+    <message><source>Save and continue</source><translation>Save and continue</translation></message>
+</context>
+<context>
+    <name>PrivacyNoticeDialog</name>
+    <message><source>Privacy notice</source><translation>Privacy notice</translation></message>
+    <message><source>Back</source><translation>Back</translation></message>
+    <message><source>Software updates</source><translation>Software updates</translation></message>
+    <message><source>Allow startup checks to receive version notifications. You can always check manually when updates are available in this build. Download and installation each require your confirmation.</source><translation>Allow startup checks to receive version notifications. You can always check manually when updates are available in this build. Download and installation each require your confirmation.</translation></message>
+    <message><source>Both checks request a release list and its signature from static.aoraw.org. The address includes your platform and release channel. Checks do not send photos, file paths, EXIF or edits.</source><translation>Both checks request a release list and its signature from static.aoraw.org. The address includes your platform and release channel. Checks do not send photos, file paths, EXIF or edits.</translation></message>
+    <message><source>Usage statistics</source><translation>Usage statistics</translation></message>
+    <message><source>If you opt in, AltRaw sends a count to metrics.aoraw.org when you open or return to the app, at most once per UTC day. The message marks the first use of the day, week (starting Monday) and month. AltRaw stores the last attempt date locally and creates no device or user ID.</source><translation>If you opt in, AltRaw sends a count to metrics.aoraw.org when you open or return to the app, at most once per UTC day. The message marks the first use of the day, week (starting Monday) and month. AltRaw stores the last attempt date locally and creates no device or user ID.</translation></message>
+    <message><source>The counter stores the date and three totals until the project deletes them. It stores no IP addresses or individual reports. Turning statistics off stops future reports. Individual counts cannot be removed from existing totals.</source><translation>The counter stores the date and three totals until the project deletes them. It stores no IP addresses or individual reports. Turning statistics off stops future reports. Individual counts cannot be removed from existing totals.</translation></message>
+    <message><source>Network services</source><translation>Network services</translation></message>
+    <message><source>Cloudflare processes IP addresses and request information for delivery and abuse prevention. Manual checks, downloads and opening the LUT or AI model catalog also use the network. Disabling statistics does not stop these requests.</source><translation>Cloudflare processes IP addresses and request information for delivery and abuse prevention. Manual checks, downloads and opening the LUT or AI model catalog also use the network. Disabling statistics does not stop these requests.</translation></message>
+    <message><source>Separate analysis of update and download requests can still use a code derived from the IP address to estimate usage. The statistics switch controls only the daily count.</source><translation>Separate analysis of update and download requests can still use a code derived from the IP address to estimate usage. The statistics switch controls only the daily count.</translation></message>
+    <message><source>Your choices</source><translation>Your choices</translation></message>
+    <message><source>Change either choice in Settings → Updates. Both are optional. You can manage, edit and export photos locally with both off. For questions, contact the maintainers at github.com/zidage/AltRaw/discussions. Do not post private data there.</source><translation>Change either choice in Settings → Updates. Both are optional. You can manage, edit and export photos locally with both off. For questions, contact the maintainers at github.com/zidage/AltRaw/discussions. Do not post private data there.</translation></message>
 </context>
 </TS>

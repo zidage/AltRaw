@@ -11,6 +11,8 @@ ColumnLayout {
     objectName: "updatesSettingsPanel"
 
     property var updateService: null
+    function resetPending() { privacyRows.reset() }
+    function applyPending() { return !privacyRows.dirty || privacyRows.save() }
     property color textColor: appTheme.textColor
     property color mutedTextColor: appTheme.textMutedColor
     property color dividerColor: appTheme.cardBorderColor
@@ -36,6 +38,12 @@ ColumnLayout {
             updates: page.updateService
             effectiveLanguageCode: page.effectiveLanguageCode
             showWhenUnchecked: true
+        }
+
+        UpdatePrivacyRows {
+            id: privacyRows
+            Layout.fillWidth: true
+            updates: page.updateService
         }
     }
 

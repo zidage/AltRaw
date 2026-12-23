@@ -4,6 +4,7 @@
 #include <QApplication>
 #include <QCoreApplication>
 #include <QDebug>
+#include <QDateTime>
 #include <QFont>
 #include <QFontDatabase>
 #include <QGuiApplication>
@@ -38,6 +39,8 @@
 #include "ui/alcedo_main/album_backend/application_module_host.hpp"
 #include "ui/alcedo_main/album_backend/error_record_service.hpp"
 #include "alcedo_version.hpp"
+#include "app/update_privacy.hpp"
+#include "app/update_service.hpp"
 #include "automation/automation_session_file.hpp"
 #include "ui/alcedo_main/application_module_qml_types.hpp"
 #include "ui/alcedo_main/app_theme.hpp"
@@ -413,6 +416,14 @@ int main(int argc, char* argv[]) {
   bool scene_graph_failed = false;
   {
     altraw::ui::ApplicationModuleHost app_modules;
+    auto* privacy = app_modules.updates()->privacy();
+    privacy->Start();
+    QObject::connect(&app, &QGuiApplication::applicationStateChanged, privacy,
+                     [privacy](Qt::ApplicationState state) {
+                       if (state == Qt::ApplicationActive) {
+                         privacy->ReportActivity(QDateTime::currentDateTimeUtc().date());
+                       }
+                     });
     app_modules.library()->SetStackDisplayEnabled(true);
     app_modules.project()->SetRuntimeAcceleratorPreference(
         altraw::AcceleratorBackendPreference::Vulkan);

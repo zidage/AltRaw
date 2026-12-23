@@ -341,7 +341,7 @@ Dialog {
         }
     }
 
-    background: Item {}
+    background: Rectangle { color: "transparent" }
 
     contentItem: Item {
         id: canvas

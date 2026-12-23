@@ -7,6 +7,23 @@ R2 is the source of truth for both automatic updates and website downloads.
 GitHub Releases are a public archive of an already-live stable pair. The archive
 workflow does not publish an update.
 
+## First launch and network preferences
+
+The first stable build with these controls asks both new and upgrading users to
+choose before the welcome screen. Both switches start off. Saving both off records
+the choice. Dismissing the dialog leaves it unanswered for the next launch. A
+previously verified manifest does not count as permission. Debug, beta and stable
+preferences are separate and apply across projects.
+
+Settings > Updates always allows a manual check in builds with an update feed.
+Startup checks never download or install a package. The separate usage switch
+allows a POST to `https://metrics.aoraw.org/v1/active` on launch or foreground
+activation. The body contains only `daily: true` and, when applicable, `weekly: true`
+and `monthly: true`. The client records the UTC day before sending, with weeks
+starting on Monday. There are no retries, missed-day reports or profile IDs.
+Counts can miss failed requests and can repeat after a local settings reset.
+Update and download requests still reach Cloudflare independently of these counts.
+
 ## One-time key setup
 
 Build the signer, then generate a key pair on a trusted computer. If a public key
@@ -366,8 +383,8 @@ replace the `.app` in place.
    with Finder **Open** (right-click) and confirm. Note the build number printed
    by the package script.
 
-2. Start installed A. Open Settings > About. Confirm the Updates row has readable
-   text and says it is on the beta channel before/while checking.
+2. Start installed A. Save both privacy switches off when prompted. Open
+   Settings > Updates and confirm that the app has not checked for updates.
 
 3. Package B. This intentionally replaces the same-version package files in the
    fixed package directory:
@@ -401,11 +418,11 @@ replace the `.app` in place.
      --private-key /Volumes/secure/alcedo-update-private.seed
    ```
 
-6. In installed A, open Settings > About and click Check for updates. Verify all
-   of these behaviors directly in the About page:
+6. In installed A, open Settings > Updates and click Check for updates. Verify all
+   of these behaviors directly on the Updates page:
 
    - the installed and available versions include their build numbers;
-   - the changelog and release notes are readable without opening another dialog;
+   - long release notes expand and collapse without opening another dialog;
    - Download update shows percentage, transferred bytes, speed, and remaining time;
    - Cancel download reports a user cancellation, and a later check and download
      can start normally and resume the partial package;

@@ -371,6 +371,7 @@ class AiModelsPanelHarness {
   AiModelsPanelHarness() {
     AppTheme::RegisterFonts();
     QQuickStyle::setStyle(QStringLiteral("Basic"));
+    RegisterShortcutRegistryQmlType();
     QObject::connect(&engine_, &QQmlEngine::warnings, [this](const QList<QQmlError>& emitted) {
       for (const auto& warning : emitted) warnings_.push_back(warning.toString());
     });
@@ -426,6 +427,10 @@ TEST(AiModelsSettingsQmlTest, PageOpenChecksTheFeedOnceAndStartupDoesNotCheck) {
   EXPECT_EQ(harness.feed_->manifest_requests, 0);
   harness.Open(0);
   EXPECT_EQ(harness.feed_->manifest_requests, 0);
+  harness.dialog()->setProperty("currentCategory", 6);
+  ProcessEvents(100);
+  EXPECT_EQ(harness.feed_->manifest_requests, 0);
+  EXPECT_EQ(harness.feed_->signature_requests, 0);
 
   // The AI Models page checks the signed feed when it opens.
   harness.dialog()->setProperty("currentCategory", kAiModelsCategory);
