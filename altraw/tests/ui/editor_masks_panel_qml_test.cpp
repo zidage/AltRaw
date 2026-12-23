@@ -30,6 +30,7 @@
 
 #include "ui/alcedo_main/album_backend/editor_adjustment_models.hpp"
 #include "ui/alcedo_main/app_theme.hpp"
+#include "ui/alcedo_main/shortcut_registry.hpp"
 
 namespace altraw::ui::test {
 namespace {
@@ -148,6 +149,7 @@ class MasksPanelHarness {
     static bool registered = false;
     if (!registered) {
       RegisterEditorAdjustmentQmlTypes();
+      RegisterShortcutRegistryQmlType();
       registered = true;
     }
     AppTheme::RegisterFonts();

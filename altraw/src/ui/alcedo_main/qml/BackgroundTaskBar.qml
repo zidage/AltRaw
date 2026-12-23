@@ -28,8 +28,8 @@ import QtQuick.Layouts
 // auto-collapse delay unless a task still runs.
 //
 // Motion: the pill width, the surface opacity, and the text fade all follow one
-// `reveal` value. While a task runs, a gradient turns around the whole outline
-// of the pill; a known progress shows as a percentage. Hovering an
+// `reveal` value. While a task runs, a small grid takes the place of the lamp
+// in the open pill. Known progress shows as a percentage. Hovering an
 // automatically opened island keeps it open.
 Item {
     id: root
@@ -311,8 +311,7 @@ Item {
         height: root.pillHeight
         radius: height / 2
         color: appTheme.cardSurfaceColor
-        // A running task draws its outline with RotatingTaskBorder instead.
-        border.width: root.primaryActive ? 0 : 1
+        border.width: 1
         border.color: Qt.rgba(root.lampColor.r, root.lampColor.g, root.lampColor.b, 0.2)
         opacity: Math.min(1, Math.max(0, root.reveal) * 1.6)
 
@@ -321,15 +320,6 @@ Item {
             ColorAnimation {
                 duration: appTheme.motionFoldOpenMs
             }
-        }
-
-        RotatingTaskBorder {
-            objectName: "backgroundTaskBarWorkingBorder"
-            anchors.fill: parent
-            radius: surface.radius
-            visible: root.primaryActive && root.reveal > 0
-            running: visible
-            color: root.lampColor
         }
     }
 
@@ -348,15 +338,27 @@ Item {
             width: Math.max(0, parent.width - root.contentLeftInset - appTheme.spaceMd)
             spacing: appTheme.spaceSm
 
-            // Status lamp: it pops once when the task ends.
+            // The task mark replaces the lamp until the task ends.
             Item {
                 Layout.preferredWidth: root.lampBoxSize
                 Layout.preferredHeight: root.lampBoxSize
                 Layout.alignment: Qt.AlignVCenter
                 Accessible.ignored: true
 
+                StaggeredGridMark {
+                    id: taskMark
+                    objectName: "backgroundTaskBarActivity"
+                    anchors.centerIn: parent
+                    width: appTheme.spaceLg
+                    height: width
+                    taskActivity: true
+                    visible: root.primaryActive && root.reveal > 0
+                    Accessible.ignored: true
+                }
+
                 Rectangle {
                     id: lamp
+                    visible: !taskMark.visible
                     objectName: "backgroundTaskBarLamp"
                     anchors.centerIn: parent
                     width: appTheme.spaceSm

@@ -344,7 +344,13 @@ auto Blend(const QColor& a, const QColor& b, qreal ratio) -> QColor {
 
 }  // namespace
 
-AppTheme::AppTheme(QObject* parent) : QObject(parent) {}
+AppTheme::AppTheme(QObject* parent) : QObject(parent) {
+  loading_wave_.timer_.setInterval(loadingWaveFrameMs());
+  connect(&loading_wave_.timer_, &QTimer::timeout, this, &AppTheme::AdvanceLoadingWave);
+  task_activity_.timer_.setTimerType(Qt::PreciseTimer);
+  task_activity_.timer_.setSingleShot(true);
+  connect(&task_activity_.timer_, &QTimer::timeout, this, &AppTheme::AdvanceTaskActivity);
+}
 
 auto AppTheme::Instance() -> AppTheme& {
   static AppTheme instance;
@@ -1398,57 +1404,65 @@ auto AppTheme::skeletonCycleMs() const -> int { return 1200; }
 // under reduceMotion holds nothing and draws its tiles at rest.
 auto AppTheme::loadingWaveCycleMs() const -> int { return 1200; }
 auto AppTheme::loadingWaveFrameMs() const -> int { return 33; }
-auto AppTheme::loadingWavePhase() const -> qreal { return loading_wave_phase_; }
+auto AppTheme::loadingWavePhase() const -> qreal { return loading_wave_.phase_; }
 auto AppTheme::loadingWaveHolders() const -> int {
-  return static_cast<int>(loading_wave_holders_.size());
+  return static_cast<int>(loading_wave_.holders_.size());
+}
+
+auto AppTheme::ActivityClock::SetHolder(QObject* holder, bool holds) -> bool {
+  if (!holder || holds == holders_.contains(holder)) {
+    return false;
+  }
+  if (holds) {
+    holders_.insert(holder, QObject::connect(holder, &QObject::destroyed, &timer_,
+                                             [this, holder] { SetHolder(holder, false); }));
+    if (holders_.size() == 1) {
+      if (!elapsed_.isValid()) {
+        elapsed_.start();
+      }
+      return true;
+    }
+  } else {
+    QObject::disconnect(holders_.take(holder));
+    if (holders_.isEmpty()) {
+      timer_.stop();
+    }
+  }
+  return false;
 }
 
 void AppTheme::setLoadingWaveHolder(QObject* holder, bool holds) {
-  if (holder == nullptr) {
-    return;
+  if (loading_wave_.SetHolder(holder, holds)) {
+    loading_wave_.timer_.start();
+    AdvanceLoadingWave();
   }
-  const auto it = loading_wave_holders_.find(holder);
-  if (holds && it == loading_wave_holders_.end()) {
-    loading_wave_holders_.insert(holder,
-                                 connect(holder, &QObject::destroyed, this, [this, holder]() {
-                                   loading_wave_holders_.remove(holder);
-                                   UpdateLoadingWaveTimer();
-                                 }));
-  } else if (!holds && it != loading_wave_holders_.end()) {
-    disconnect(it.value());
-    loading_wave_holders_.erase(it);
-  }
-  UpdateLoadingWaveTimer();
-}
-
-void AppTheme::UpdateLoadingWaveTimer() {
-  const bool run = !loading_wave_holders_.isEmpty();
-  if (!run) {
-    if (loading_wave_timer_ != nullptr) {
-      loading_wave_timer_->stop();
-    }
-    return;
-  }
-  if (loading_wave_timer_ == nullptr) {
-    loading_wave_timer_ = new QTimer(this);
-    loading_wave_timer_->setInterval(loadingWaveFrameMs());
-    connect(loading_wave_timer_, &QTimer::timeout, this, &AppTheme::AdvanceLoadingWave);
-  }
-  if (loading_wave_timer_->isActive()) {
-    return;
-  }
-  if (!loading_wave_clock_.isValid()) {
-    loading_wave_clock_.start();
-  }
-  AdvanceLoadingWave();
-  loading_wave_timer_->start();
 }
 
 void AppTheme::AdvanceLoadingWave() {
-  const auto cycle = static_cast<qint64>(loadingWaveCycleMs());
-  loading_wave_phase_ =
-      static_cast<qreal>(loading_wave_clock_.elapsed() % cycle) / static_cast<qreal>(cycle);
+  const auto cycle     = loadingWaveCycleMs();
+  loading_wave_.phase_ = static_cast<qreal>(loading_wave_.elapsed_.elapsed() % cycle) / cycle;
   emit LoadingWavePhaseChanged();
+}
+
+auto AppTheme::taskActivityCycleMs() const -> int { return 2400; }
+auto AppTheme::taskActivityPhase() const -> qreal { return task_activity_.phase_; }
+
+void AppTheme::setTaskActivityHolder(QObject* holder, bool holds) {
+  if (task_activity_.SetHolder(holder, holds)) {
+    AdvanceTaskActivity();
+  }
+}
+
+void AppTheme::AdvanceTaskActivity() {
+  // Schedule the next 60 Hz boundary from the same clock as the animation. Skip missed frames.
+  constexpr int kUpdatesPerSecond = 60;
+  const auto    elapsed           = task_activity_.elapsed_.elapsed();
+  const auto    cycle             = taskActivityCycleMs();
+  task_activity_.phase_           = static_cast<qreal>(elapsed % cycle) / cycle;
+  const auto next                 = elapsed * kUpdatesPerSecond / 1000 + 1;
+  const auto due                  = (next * 1000 + kUpdatesPerSecond - 1) / kUpdatesPerSecond;
+  task_activity_.timer_.start(static_cast<int>(due - elapsed));
+  emit TaskActivityPhaseChanged();
 }
 
 auto AppTheme::lineHeightCaption() const -> int { return 14; }

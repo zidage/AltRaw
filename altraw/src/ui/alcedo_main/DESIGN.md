@@ -1044,7 +1044,7 @@ on every page and with the Inspect cards alone; the stack in the gap before its 
 | Edge | `spaceSm` wide, size-horizontal cursor; a 1 px `textMutedColor` line, `panelRadius` short of the ends, fades in on hover and while dragged |
 | Widths | Three: the left panel on the LUT page (default `editorLutBrowserPanelWidth`, minimum `editorLutBrowserPanelWidthMin`), the left panel on every other page (default `editorSidePanelWidth`, minimum `editorSidePanelWidthMin`), the stack (the same two tokens). The main window keeps them for the session, as it keeps the collections sidebar width |
 | Maximum | The row width less the rail, the other side's requested width, the 360 px viewport minimum, and the gaps. Each side reads the other's requested width, not its clamped one, so the clamps do not depend on each other |
-| Drag | The width follows the pointer and stops at the minimum. A drag `editorSidePanelFoldDistance` past the minimum folds the panel with the fold motion: the left panel closes its page and the Inspect area, the stack folds as the title-bar button does. A drag back out in the same gesture opens what it folded. A release while folded keeps the width from the start of the drag |
+| Drag | The width follows the pointer and stops at the minimum. A drag `editorSidePanelFoldDistance` past the minimum folds the panel with the fold motion: the left panel closes its page and the Inspect area, the stack folds as the title-bar button does. Dragging back before release reopens the panel. A release while folded keeps the width from the start of the drag |
 | Double click | Restores the default width of the shown page |
 
 ### Photo strip
@@ -1699,12 +1699,10 @@ panel has no section captions and no busy text. From top to bottom:
 9. One full-width Confirm `DialogActionButton` ("normal", the Browse LUTs
    style) stays below the scroll area. There is no Cancel button: Close in the
    header cancels.
-10. While an operation runs (after `motionFadeMs`, so Undo does not flash), a
-    `RotatingTaskBorder` in `backgroundTaskWorkingColor` turns around the whole
-    panel and a `ThemedProgressBar` at the bottom shows the stage. The stage
-    label names the step (`Starting the AI runtime`, `Loading the models`,
-    `Running the model`, ...) with a separate `n/5` data label for the Open
-    stages. A model run without stages uses the indeterminate bar.
+10. After `motionFadeMs`, show the compact task grid beside the stage label and a
+    static 1 px panel outline in `backgroundTaskWorkingColor` at 20% opacity.
+    Show the separate `n/5` label and `ThemedProgressBar` only for the five steps
+    of opening an edit. A model run or a mask update shows only the grid and label.
 
 The panel uses `cardSurfaceColor`. Icon actions use the raised control fills
 (`controlFillColor`, hovered, pressed); a selected action (People while People
@@ -1984,20 +1982,33 @@ Visible strings are product language only. Ban developer placeholders such as
 
 ## Motion
 
-Quiet desktop language. No bounce, overshoot, perpetual animation, or input
-blocking. Session identity is never recreated by a fold. The one approved
-perpetual animations are the `SkeletonBlock` content placeholder and the
-`StaggeredGridLoader` Library loading grid (table below).
+Keep motion quiet. Avoid bounce and overshoot, and leave input available.
+A fold keeps the same session. Only the loading indicators listed below may
+repeat, and only while the associated work is active and visible.
 
 | Token | Value | Use |
 | --- | --- | --- |
 | `motionFoldOpenMs` | 200 | Opening fold (emphasized); also capsule thumb slide floor |
 | `motionFoldCloseMs` | 160 | Closing fold (slightly faster) |
-| `motionFadeMs` | 120 | Short fades; project-load overlay hold before fade-out |
+| `motionFadeMs` | 120 | Short fades and the AI Mask activity delay |
 | `motionEasing` | `QEasingCurve::OutCubic` (QML `Easing.OutCubic`) | Fold and fade easing. Bind `easing.type: appTheme.motionEasing` |
 | `backgroundTaskAutoCollapseMs` | 3000 | Time the task summary remains expanded after a task state changes |
+| `taskActivityCycleMs` | 2400 | One pass of the task grid |
 | `skeletonCycleMs` | 1200 | One sweep of the `SkeletonBlock` highlight band (`Easing.InOutSine`) |
 | `reduceMotion` | `QSettings("ui/reduceMotion")` | When true, all fold/fade/slide durations resolve to **0**; final state unchanged |
+
+**Task activity**
+
+The expanded background task pill uses a static 1 px outline and replaces the lamp
+with a `spaceLg` (16 px) `StaggeredGridMark` while work runs. AI Mask uses the same
+mark. The nine tiles light up diagonally from 24% to 100% of
+`backgroundTaskWorkingColor` over `cardSurfaceColor`. With reduced motion the tiles
+stay at 80%.
+
+The task pill and AI Mask share `taskActivityPhase`.
+Elapsed time sets the phase. The clock requests 60 updates per second, skips missed
+frames and stops with the last visible indicator. Photo marks keep their own 33 ms
+clock.
 
 **Monochrome selection motion:**
 

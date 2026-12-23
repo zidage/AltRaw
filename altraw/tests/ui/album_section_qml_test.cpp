@@ -53,6 +53,7 @@
 #include "ui/album_backend_populated_project_fixture.hpp"
 #include "ui/album_backend_test_fixture.hpp"
 #include "ui/alcedo_main/album_backend/album_thumbnail_model.hpp"
+#include "ui/alcedo_main/album_backend/background_task_controller.hpp"
 #include "ui/alcedo_main/album_backend/image_controller.hpp"
 #include "ui/alcedo_main/album_backend/library_module.hpp"
 #include "ui/alcedo_main/album_backend/library_mutation_operations.hpp"
@@ -946,6 +947,83 @@ TEST_F(AlbumSectionQmlTests, StaggeredGridMarkHoldsTheSharedWaveClockOnlyWhileIt
   }
   EXPECT_TRUE(AlbumWarnings(view.warnings()).empty()) << Joined(view.warnings());
   theme.setReduceMotion(reduce_motion_before);
+}
+
+TEST_F(AlbumSectionQmlTests, BackgroundTaskGridReplacesTheLampOnlyDuringExpandedWork) {
+  ApplicationModuleHost backend;
+  LoadedComponent       view(backend, "BackgroundTaskBar.qml", 320);
+  ASSERT_TRUE(WaitUntil([&] { return view.loaded() != nullptr; })) << Joined(view.warnings());
+  auto* mark = view.Find("backgroundTaskBarActivity");
+  auto* lamp = view.Find("backgroundTaskBarLamp");
+  ASSERT_NE(mark, nullptr);
+  ASSERT_NE(lamp, nullptr);
+  EXPECT_FALSE(mark->property("visible").toBool());
+  EXPECT_TRUE(lamp->property("visible").toBool());
+
+  BackgroundTaskSnapshot task;
+  task.kind_       = BackgroundTaskKind::Export;
+  task.state_      = BackgroundTaskState::Running;
+  task.title_      = QStringLiteral("Export photos");
+  auto*      tasks = backend.background_tasks();
+  const auto id    = tasks->RegisterTask(task);
+  EXPECT_FALSE(mark->property("visible").toBool());
+  ASSERT_TRUE(WaitUntil([&] { return mark->property("visible").toBool(); }, 2000));
+  EXPECT_TRUE(mark->property("taskActivity").toBool());
+  EXPECT_FALSE(lamp->property("visible").toBool());
+  tasks->FinishTask(id, BackgroundTaskState::Succeeded);
+  EXPECT_FALSE(mark->property("visible").toBool());
+  EXPECT_TRUE(lamp->property("visible").toBool());
+}
+
+TEST_F(AlbumSectionQmlTests, TaskGridFollowsElapsedTimeAndStopsWhenItHasNoWork) {
+  auto&      theme    = AppTheme::Instance();
+  const bool previous = theme.reduceMotion();
+  theme.setReduceMotion(false);
+  ApplicationModuleHost backend;
+  LoadedComponent       view(backend, "StaggeredGridMark.qml", 16);
+  ASSERT_TRUE(WaitUntil([&] { return view.loaded() != nullptr; })) << Joined(view.warnings());
+  auto* mark = view.loaded();
+  EXPECT_EQ(theme.taskActivityCycleMs(), 2400);
+  mark->setProperty("taskActivity", true);
+  QSignalSpy ticks(&theme, &AppTheme::TaskActivityPhaseChanged);
+  ASSERT_TRUE(WaitUntil([&] { return !ticks.isEmpty(); }, 1000));
+  const auto    start = mark->property("phase").toReal();
+  QElapsedTimer elapsed;
+  elapsed.start();
+  ticks.clear();
+  // A blocked GUI thread must skip missed frames without changing the speed of the wave.
+  QTest::qSleep(125);
+  ProcessEvents(400);
+  const auto ms      = elapsed.elapsed();
+  const auto advance = std::fmod(mark->property("phase").toReal() - start + 1.0, 1.0);
+  EXPECT_NEAR(advance, std::fmod(ms / double(theme.taskActivityCycleMs()), 1.0), 0.03);
+  EXPECT_GT(ticks.count(), 5);
+  EXPECT_LE(ticks.count(), (ms - 125) * 60 / 1000 + 3);
+  EXPECT_DOUBLE_EQ(mark->property("phase").toReal(), theme.taskActivityPhase());
+  RecordProperty("task_updates", static_cast<int>(ticks.count()));
+
+  auto expect_stopped = [&] {
+    ticks.clear();
+    ProcessEvents(75);
+    EXPECT_TRUE(ticks.isEmpty());
+    EXPECT_DOUBLE_EQ(mark->property("phase").toReal(), 0);
+  };
+  mark->setProperty("running", false);
+  expect_stopped();
+  mark->setProperty("running", true);
+  mark->setProperty("visible", false);
+  expect_stopped();
+  mark->setProperty("visible", true);
+  theme.setReduceMotion(true);
+  expect_stopped();
+  theme.setReduceMotion(false);
+  EXPECT_TRUE(mark->property("taskRunning").toBool());
+  view.window()->setProperty("loaderActive", false);
+  ProcessEvents(50);
+  ticks.clear();
+  ProcessEvents(75);
+  EXPECT_TRUE(ticks.isEmpty());
+  theme.setReduceMotion(previous);
 }
 
 // A zoom to a smaller thumbnail tier keeps the larger pin of a card that already shows a larger

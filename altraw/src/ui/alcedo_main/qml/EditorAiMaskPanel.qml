@@ -7,9 +7,8 @@ import QtQuick.Layouts
 // the AI Mask edit is open; the Range section of the Mask panel stays above it (#564). Every value and action is EditorAiMaskTool's; the panel keeps no session
 // state. Controls are icon buttons with tooltips: the four tasks, the People list, the prompt
 // tools Point / Box / Path with Add / Subtract, the click level, Feather, Expand, and the
-// temporary Undo / Redo. A running operation shows the working border around the whole panel
-// and the stage progress at its bottom; there is no busy text. Without a usable installed AI
-// Mask model set (AI Models plan, AM5) the panel shows only that state and "Open AI Models".
+// temporary Undo / Redo. A running operation shows the grid beside the stage at the bottom.
+// Without a usable AI Mask model set the panel shows its state and "Open AI Models".
 Rectangle {
     id: root
     objectName: "editorAiMaskPanel"
@@ -27,12 +26,16 @@ Rectangle {
     readonly property color colText: appTheme.textColor
     readonly property color colMuted: appTheme.textMutedColor
     // Short operations (Undo, an edge step) end before the working border would be noticed;
-    // the border and progress show only after this delay.
+    // the task mark and progress show only after this delay.
     readonly property int busyRevealDelayMs: appTheme.motionFadeMs
     property bool busyShown: false
 
     color: appTheme.cardSurfaceColor
     radius: appTheme.controlRadius
+    border.width: root.busyShown ? 1 : 0
+    border.color: Qt.rgba(appTheme.backgroundTaskWorkingColor.r,
+                          appTheme.backgroundTaskWorkingColor.g,
+                          appTheme.backgroundTaskWorkingColor.b, 0.2)
     Accessible.role: Accessible.Pane
     Accessible.name: qsTr("AI Mask")
 
@@ -599,8 +602,7 @@ Rectangle {
             onClicked: root.tool.commit()
         }
 
-        // Stage progress of the running operation: the Open stages advance the bar, a model
-        // run without stages moves it as indeterminate.
+        // Only opening the edit reports a step count. Other operations show the grid and stage.
         ColumnLayout {
             objectName: "editorAiMaskProgress"
             Layout.fillWidth: true
@@ -610,6 +612,14 @@ Rectangle {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: appTheme.spaceSm
+                StaggeredGridMark {
+                    objectName: "editorAiMaskActivity"
+                    Layout.preferredWidth: appTheme.spaceLg
+                    Layout.preferredHeight: appTheme.spaceLg
+                    taskActivity: true
+                    running: root.busyShown
+                    Accessible.ignored: true
+                }
                 Label {
                     objectName: "editorAiMaskStage"
                     Layout.fillWidth: true
@@ -632,21 +642,11 @@ Rectangle {
             ThemedProgressBar {
                 Layout.fillWidth: true
                 active: root.busyShown
-                indeterminate: !(root.tool && root.tool.busyStepCount > 0)
+                visible: !!(root.tool && root.tool.busyStepCount > 0)
                 progressValue: root.tool && root.tool.busyStepCount > 0
                                ? (root.tool.busyStep - 0.5) / root.tool.busyStepCount * 100
                                : 0
             }
         }
-    }
-
-    // Working border around the whole panel while an operation runs.
-    RotatingTaskBorder {
-        objectName: "editorAiMaskWorkingBorder"
-        anchors.fill: parent
-        radius: root.radius
-        visible: root.busyShown
-        running: visible
-        z: 1
     }
 }
