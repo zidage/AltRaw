@@ -26,7 +26,8 @@ AppContextMenu {
     signal collectionRequested(int folderId)
 
     // Rating, Flag, "Add to", Stack, separator; the other dynamic actions follow.
-    readonly property int dynamicActionOffset: stackMenuActions.length > 0 ? 5 : 4
+    readonly property int stackMenuIndex: 3
+    readonly property int dynamicActionOffset: stackMenuIndex + (stackMenuActions.length > 0 ? 2 : 1)
 
     function starText(value) {
         let text = ""
@@ -71,6 +72,7 @@ AppContextMenu {
 
     AppContextMenu {
         id: photoFlagMenu
+        objectName: "imageContextFlagMenu"
         title: qsTr("Flag")
         enabled: root.flagEnabled
 
@@ -278,9 +280,9 @@ AppContextMenu {
                 onObjectRemoved: function(index, object) { stackMenu.removeItem(object) }
             }
         }
-        onObjectAdded: function(index, object) { root.insertMenu(3, object) }
+        onObjectAdded: function(index, object) { root.insertMenu(root.stackMenuIndex, object) }
         // The Instantiator owns the submenu and destroys it after this signal.
-        onObjectRemoved: function(index, object) { root.takeMenu(2) }
+        onObjectRemoved: function(index, object) { root.takeMenu(root.stackMenuIndex) }
     }
 
     AppMenuSeparator {}

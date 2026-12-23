@@ -252,8 +252,13 @@ class FilmstripPolicy final : public QObject {
   Q_PROPERTY(bool canSelectEditorImage READ canSelectEditorImage WRITE setCanSelectEditorImage
                  NOTIFY canSelectEditorImageChanged)
   Q_PROPERTY(QString selectEditorImageReason READ selectEditorImageReason CONSTANT)
+  Q_PROPERTY(bool canChangeStateAsUser READ canSelectEditorImage NOTIFY canSelectEditorImageChanged)
 
  public:
+  Q_INVOKABLE QVariantMap EvaluateEditImageMarks(const QVariantList& targets) const {
+    return {{"allowed", can_select_ && targets.size() == 1}};
+  }
+  Q_INVOKABLE QVariantMap EvaluateEditImageRating(uint) const { return {{"allowed", can_select_}}; }
   [[nodiscard]] bool    canSelectEditorImage() const { return can_select_; }
   [[nodiscard]] QString selectEditorImageReason() const { return QStringLiteral("Saving"); }
   void                  setCanSelectEditorImage(bool can_select) {
@@ -301,6 +306,9 @@ class FilmstripImageFlags final : public QObject {
   Q_OBJECT
 
  public:
+  Q_INVOKABLE QVariantMap GetImageRating(uint, uint) const {
+    return {{"success", true}, {"rating", 0}};
+  }
   Q_INVOKABLE int photoFlagForImage(int image_id) const { return flags.value(image_id, 0); }
 
   QHash<int, int> flags;
@@ -769,6 +777,45 @@ TEST(EditorFilmstripQmlTest, RatingChangeUpdatesTileStarOverlayImmediately) {
   ASSERT_TRUE(harness.library_.model().updateRating(1001, 2001, 0));
   EXPECT_FALSE(overlay->isVisible());
   EXPECT_TRUE(harness.warnings_.isEmpty()) << harness.warnings_.join('\n').toStdString();
+}
+
+TEST(EditorFilmstripQmlTest, FoldedHeaderFlagsFollowTheOpenPhotoAndClickingAnActiveFlagClearsIt) {
+  FilmstripQmlHarness harness;
+  auto*               strip = harness.filmstrip();
+  ASSERT_NE(strip, nullptr) << harness.warnings_.join('\n').toStdString();
+  QQmlComponent component(&harness.engine_);
+  component.setData(R"(import QtQuick
+      QtObject {
+          property int requested: -1
+          function requestSetOpenEditorPhotoFlag(flag) { requested = flag }
+      })",
+                    QUrl(QStringLiteral("file:///FilmstripFlagHost.qml")));
+  std::unique_ptr<QObject> host(component.create());
+  ASSERT_NE(host, nullptr);
+  strip->setProperty("host", QVariant::fromValue<QObject*>(host.get()));
+  harness.session_.setFilmstripCollapsed(true);
+  ProcessEvents();
+  auto* pick = FindItem(strip, QStringLiteral("editorFilmstripPick"));
+  auto* mark = FindItem(strip, QStringLiteral("editorFilmstripMarkForDeletion"));
+  ASSERT_NE(pick, nullptr);
+  ASSERT_NE(mark, nullptr);
+  ASSERT_TRUE(pick->isVisible() && mark->isVisible() && pick->isEnabled());
+  const auto click = [&](QQuickItem* button, PhotoFlag expected) {
+    ASSERT_TRUE(QMetaObject::invokeMethod(button, "clicked"));
+    EXPECT_EQ(host->property("requested").toInt(), static_cast<int>(expected));
+  };
+  click(pick, PhotoFlag::kPicked);
+  ASSERT_TRUE(harness.library_.model().updateMarks(1000, 2000, 0, PhotoFlag::kPicked));
+  EXPECT_TRUE(pick->property("selected").toBool());
+  EXPECT_FALSE(mark->property("selected").toBool());
+  click(pick, PhotoFlag::kUnflagged);
+  click(mark, PhotoFlag::kMarkedForDeletion);
+  ASSERT_TRUE(harness.library_.model().updateMarks(1000, 2000, 0, PhotoFlag::kMarkedForDeletion));
+  EXPECT_FALSE(pick->property("selected").toBool());
+  EXPECT_TRUE(mark->property("selected").toBool());
+  click(mark, PhotoFlag::kUnflagged);
+  harness.policy_.setCanSelectEditorImage(false);
+  EXPECT_FALSE(pick->isEnabled() || mark->isEnabled());
 }
 
 // Issue #589: the edit mark of the open photo appears after its first commit and disappears

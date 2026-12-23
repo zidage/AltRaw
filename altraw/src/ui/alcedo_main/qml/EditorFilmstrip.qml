@@ -107,6 +107,13 @@ Item {
     // Rating of the open photo for the stars of the header (#1321): the list row of the photo,
     // or the stored rating of a photo that the list does not hold (refreshOpenRating).
     property int openRating: 0
+    // A filtered-out photo uses the same flag as its detached tile.
+    property int rowFlag: -1
+    readonly property int openFlag: showsOutsideListImage ? outsideListSlot.photoFlag : rowFlag
+    readonly property bool canSetOpenFlag: hasImage && openFlag >= 0 && selectedElementId > 0
+        && openImageId > 0 && interactionPolicy && interactionPolicy.canChangeStateAsUser
+        && interactionPolicy.EvaluateEditImageMarks(
+            [{elementId: selectedElementId, imageId: openImageId}]).allowed === true
     // elementId:imageId of the stored rating in openRating, or "" when it comes from a list row.
     property string _storedRatingKey: ""
     // Whether the user may rate the open photo now, and the reason when not. Reading
@@ -191,14 +198,20 @@ Item {
 
     function refreshCurrentFileName() {
         let name = ""
+        let flag = -1
         if (showsOutsideListImage) {
             name = openImageFileName
         } else if (thumbnailModel && selectedIndex >= 0 && thumbnailModel.getItemAt) {
             const row = thumbnailModel.getItemAt(selectedIndex)
+            if (row && Number(row.elementId) === selectedElementId
+                    && Number(row.imageId) === openImageId) {
+                flag = Number(row.photoFlag)
+            }
             if (row && row.fileName) {
                 name = String(row.fileName)
             }
         }
+        rowFlag = flag
         currentFileName = name
         refreshOpenRating(false)
     }
@@ -559,7 +572,7 @@ Item {
 
     function nextPhotoFlagPosition(elementId) {
         const index = thumbnailModel ? thumbnailModel.rowByElementId(elementId) : -1
-        return index >= 0 && !libraryModule.grouped && index + 1 < libraryModule.totalCount
+        return index >= 0 && index + 1 < thumbnailModel.totalCount
                 ? index + 1 : -1
     }
 
@@ -636,7 +649,7 @@ Item {
         }
     }
     onOpenImageFileNameChanged: refreshCurrentFileName()
-    onOpenImageIdChanged: refreshOpenRating(false)
+    onOpenImageIdChanged: refreshCurrentFileName()
     onHasImageChanged: refreshOpenRating(false)
     onTotalCountChanged: {
         refreshCurrentFileName()
@@ -935,6 +948,36 @@ Item {
                     color: root.colMuted
                     font.pixelSize: appTheme.fontSizeCaption
                     wrapMode: Text.Wrap
+                }
+
+                // The header remains available when the strip is folded. Both commands use
+                // the open photo even when another filmstrip tile holds the selection.
+                RowLayout {
+                    visible: openRatingControl.visible
+                    Layout.alignment: Qt.AlignVCenter
+                    spacing: appTheme.spaceXs
+
+                    Repeater {
+                        model: [PhotoFlags.picked, PhotoFlags.markedForDeletion]
+                        delegate: IconActionButton {
+                            required property int modelData
+                            readonly property bool pick: modelData === PhotoFlags.picked
+                            readonly property int requestedFlag: selected ? PhotoFlags.unflagged : modelData
+                            objectName: pick ? "editorFilmstripPick" : "editorFilmstripMarkForDeletion"
+                            compact: true
+                            focusOnPointerPress: false
+                            enabled: root.canSetOpenFlag
+                            selected: root.openFlag === modelData
+                            Accessible.checkable: true
+                            Accessible.checked: selected
+                            iconSrc: pick ? "qrc:/panel_icons/pick-flag.svg" : "qrc:/panel_icons/trash.svg"
+                            actionName: PhotoFlags.action(modelData)
+                            toolTipText: PhotoFlags.action(requestedFlag)
+                            toolTipCommandId: selected ? "editor.clearPhotoFlag"
+                                : (pick ? "editor.pickPhoto" : "editor.markPhotoForDeletion")
+                            onClicked: root.host.requestSetOpenEditorPhotoFlag(requestedFlag)
+                        }
+                    }
                 }
 
                 // Rating of the open photo (#1321). A click on a star sets that rating; a click

@@ -202,8 +202,7 @@ Item {
             id: editMark
             compact: tile.view.captionColumns >= 8
             rightInset: tile.thumbnailShowsErrorText ? 30 : editMark.inset
-            warningHeight: tile.thumbnailShowsErrorText
-                           ? 26 : 0
+            warningHeight: tile.thumbnailShowsErrorText ? 26 : 0
             flagVisible: pickFlag.visible
             edited: tile.isEdited
             editedAt: tile.editedAt

@@ -1092,7 +1092,7 @@ RowLayout {
                     Layout.bottomMargin: 10 + appTheme.spaceMd
                     spacing: appTheme.spaceSm
 
-                    // Rating, color labels, and Delete mark of the selection (#772).
+                    // Rating, color labels, and flag of the selection.
                     LibraryMarksControl {
                         Layout.fillWidth: true
                         visible: !inspectorPanel.exportPageActive

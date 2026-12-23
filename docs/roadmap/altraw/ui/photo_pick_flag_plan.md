@@ -7,6 +7,21 @@
 - Related work [Library marks #768](https://github.com/zidage/AlcedoStudio/issues/768) and
   [photo stacking PR #828](https://github.com/zidage/AlcedoStudio/pull/828)
 
+## Integration with AltRaw
+
+The integration of #1258 keeps the four filter choices in By Flag. Kept matches
+both Unflagged and Picked. The project file version is 0.17.0 because 0.16.0
+already stores photo stacks and duplicate file names. The packed header stays at 7.
+
+The Editor header has Pick and Mark for Deletion buttons beside the rating stars.
+Each button clears its own flag on a second click. The Editor reads the next
+photo from its filmstrip, including members of a collapsed Library stack.
+At 14 columns a Pick alone creates the thumbnail control that draws the flag.
+Clearing the flag releases that control if no other mark needs it.
+
+The implementation and verification notes below describe the original branch.
+The integration pull request records the checks on the current main branch.
+
 ## Goal and decisions
 
 Give each photo a native **Picked** flag. A photographer can mark a keeper while reviewing a
@@ -39,7 +54,7 @@ Lightroom Classic supplies the three-state interaction reference. Alcedo supplie
 | Inputs and filters | `LibraryMarksControl.qml` has a Delete row. `AlbumInspectorPanel.qml` offers a Deleted filter under By Custom Label. `ShortcutRegistry` owns configurable defaults and scopes. The shared `ImageContextMenu.qml` serves the Library and filmstrip. |
 | CLI | `library.delete_mark` sets or clears the Boolean. `library.list` and `library.stats` accept `deleted`. `library.info` and `library.list` return `delete_mark`. `library.delete` is the operation that removes photos. |
 
-See the [Visual Identity specification](../../../../alcedo_studio/src/ui/alcedo_main/DESIGN.md),
+See the [Visual Identity specification](../../../../altraw/src/ui/alcedo_main/DESIGN.md),
 [per-component visual checks](../../../VI/README.md),
 [Album Sorting, Grouping, and Import Time Plan](album_sort_group_and_import_time_plan.md), and
 [Configurable Keyboard Shortcut Registry Plan](configurable_keyboard_shortcut_registry_plan.md).
@@ -146,7 +161,7 @@ from before the marks migration starts with `0`. Read and validate the values th
 Verify the migration with the bundled DuckDB on a project with existing marks. The migration must
 be transactional and repeatable. It must preserve image IDs, ratings, labels, and history. On a
 migration error, report the storage error before opening the project. Write project metadata
-`0.16.0`, with the existing supported floor. Keep the package header version. Older builds reject
+`0.17.0`, with the existing supported floor. Keep the package header version. Older builds reject
 metadata beyond their supported range before opening the database.
 
 Treat the existing CLI representations as views of the flag. `library.delete_mark on=true` sets
@@ -221,7 +236,7 @@ does not trigger advance. Report per-photo results for a partially successful ba
 The schema owner migrates the existing column inside its transaction. The migration keeps the
 column's position because `ImageMapper` reads it by position. Photos keep their IDs, ratings, color
 labels, and edit history. The package header stays compatible and the project metadata version
-advances to `0.16.0`. The synchronous and background mark operations share the same write path.
+advances to `0.17.0`. The synchronous and background mark operations share the same write path.
 
 ```text
 Photo flag action → LibraryMutationOperations → ImageController mark worker

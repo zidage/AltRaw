@@ -436,7 +436,7 @@ TEST_F(LibraryMarksTests, FailedPhotoFlagPackageSaveReportsErrorAndRetainsFlagFo
 
   ASSERT_TRUE(std::filesystem::remove(obstruction));
   ASSERT_TRUE(std::filesystem::remove(blocked_path));
-  ASSERT_TRUE(backend.project()->SaveProject());
+  ASSERT_TRUE(SaveProjectAndWait(*backend.project()));
   saved = PackedMarks(packed->packed_path_, photo.image_id_, temp_dir_);
   ASSERT_TRUE(saved);
   EXPECT_EQ(saved->flag_, PhotoFlag::kPicked);

@@ -224,6 +224,7 @@ class FakeLibrary final : public QObject {
 
  public:
   [[nodiscard]] auto queryUpdating() const -> bool { return query_updating_; }
+  Q_INVOKABLE bool   LoadMoreThumbnails() { return true; }
   [[nodiscard]] auto editorPhotos() -> QObject* { return this; }
   [[nodiscard]] auto thumbnailModel() -> QObject* { return &model_; }
   [[nodiscard]] auto model() -> FakeThumbnailModel& { return model_; }
@@ -255,6 +256,7 @@ class FakeLibrary final : public QObject {
 
  signals:
   void QueryStateChanged();
+  void pageReadFinished(bool success);
   void updatingChanged();
   void editorListPositionReady(qulonglong requestId, uint fileId, qint64 occurrence);
 
@@ -336,6 +338,7 @@ QtObject {
         property QtObject editorItem: QtObject {
             property int nextFile: 1002
             property int openedFile: 0
+            function nextPhotoFlagPosition(elementId) { return 1 }
             function nextPhotoForFlag(elementId) { return nextFile }
             function advanceAfterFlag(elementId) { openedFile = elementId }
         }
@@ -453,6 +456,25 @@ TEST(EditorLibraryListSyncQmlTest, EditorFlagShortcutTargetsOpenPhotoInsteadOfSe
   EXPECT_EQ(mutations->property("markedFile").toUInt(), harness.session_.elementId());
   EXPECT_EQ(mutations->property("markedFlag").toInt(), 1);
   EXPECT_TRUE(harness.controller_->property("pendingFlagAdvance").toMap().isEmpty());
+}
+
+TEST(EditorLibraryListSyncQmlTest, ShiftFlagWaitsForTheEditorPageBeforeWritingToTheOpenPhoto) {
+  EditorLibraryListSyncHarness harness;
+  ASSERT_NE(harness.controller_, nullptr) << harness.warnings_.join('\n').toStdString();
+  auto* workspace = harness.host_->property("workspaceLayer").value<QObject*>();
+  ASSERT_NE(workspace, nullptr);
+  auto* editor = workspace->property("editorItem").value<QObject*>();
+  ASSERT_NE(editor, nullptr);
+  ASSERT_TRUE(editor->setProperty("nextFile", 0));
+  ASSERT_TRUE(QMetaObject::invokeMethod(harness.controller_.get(), "requestPhotoFlagShortcut",
+                                        Q_ARG(QVariant, QVariant(1)),
+                                        Q_ARG(QVariant, QVariant(true))));
+  EXPECT_EQ(harness.mutations_.property("markedFile").toUInt(), 0u);
+  ASSERT_TRUE(editor->setProperty("nextFile", 1004));
+  emit harness.library_.pageReadFinished(true);
+  EXPECT_EQ(harness.mutations_.property("markedFile").toUInt(), harness.session_.elementId());
+  const auto pending = harness.controller_->property("pendingFlagAdvance").toMap();
+  EXPECT_EQ(pending.value("next").toInt(), 1004);
 }
 
 TEST(EditorLibraryListSyncQmlTest, CompletedFlagWriteDoesNotAdvanceAfterManualNavigation) {

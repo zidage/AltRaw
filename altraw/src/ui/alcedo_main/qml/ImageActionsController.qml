@@ -289,6 +289,16 @@ Item {
                 host.showSnackbar(qsTr("Wait for the photo list, then try again."))
                 return
             }
+            // The Editor includes hidden stack members. Its row positions cannot
+            // address the Library display, which can hold only a stack cover.
+            if (workspace === "editor") {
+                const list = editorPhotoList()
+                if (list && !list.updating && (list.thumbnailModel.loading || list.LoadMoreThumbnails()))
+                    pendingFlagPhotoRead = { flag: flag, navigation: navigation }
+                else
+                    host.showSnackbar(qsTr("Could not read the next photo."))
+                return
+            }
             const request = appModules.library.RequestOrderedFileIds([{begin: position,
                                                                        end: position + 1}])
             if (request > 0)
@@ -719,25 +729,10 @@ Item {
     Connections {
         target: appModules.library
         ignoreUnknownSignals: true
-        function onQueryUpdatingChanged() { root.flushEditorLibraryListSync() }
-    }
-
-    // Every read of the Editor list after an accepted library result (filter, search,
-    // collection, or sort change) checks the open image against the new list. The editor keeps
-    // its filmstrip scroll position: no reveal.
-    Connections {
-        target: root.editorPhotoList()
-        ignoreUnknownSignals: true
-        function onUpdatingChanged() {
-            const list = root.editorPhotoList()
-            if (list && !list.updating) {
-                root.requestEditorLibraryListSync(false)
-            }
-            root.flushEditorLibraryListSync()
-        }
         function onOrderedFileIdsReady(requestId, photos) {
             const pending = root.pendingFlagPhotoRead
-            if (!pending || Number(requestId) !== Number(pending.request))
+            if (!pending || pending.navigation.workspace !== "library"
+                    || Number(requestId) !== Number(pending.request))
                 return
             root.pendingFlagPhotoRead = null
             const advance = pending.navigation
@@ -749,6 +744,39 @@ Item {
                 advance.next = Number(photos[0].elementId)
             }
             root.startFlagShortcutWrite(targets, pending.flag, advance)
+        }
+        function onQueryUpdatingChanged() { root.flushEditorLibraryListSync() }
+    }
+
+    // Every read of the Editor list after an accepted library result (filter, search,
+    // collection, or sort change) checks the open image against the new list. The editor keeps
+    // its filmstrip scroll position: no reveal.
+    Connections {
+        target: root.editorPhotoList()
+        ignoreUnknownSignals: true
+        function onUpdatingChanged() {
+            const list = root.editorPhotoList()
+            if (list && list.updating && root.pendingFlagPhotoRead
+                    && root.pendingFlagPhotoRead.navigation.workspace === "editor")
+                root.pendingFlagPhotoRead = null
+            if (list && !list.updating) {
+                root.requestEditorLibraryListSync(false)
+            }
+            root.flushEditorLibraryListSync()
+        }
+        // A page may contain only repeated group members. Ask for the next page
+        // until the Editor publishes another distinct photo or finishes the list.
+        function onPageReadFinished(success) {
+            const pending = root.pendingFlagPhotoRead
+            if (!pending || pending.navigation.workspace !== "editor")
+                return
+            root.pendingFlagPhotoRead = null
+            if (!root.flagNavigationStillApplies(pending.navigation, root.flagShortcutTargets("editor")))
+                return
+            if (success)
+                root.requestPhotoFlagShortcut(pending.flag, true)
+            else
+                root.host.showSnackbar(qsTr("Could not read the next photo."))
         }
         function onEditorListPositionReady(requestId, fileId, occurrence) {
             if (root._editorListRequestId <= 0 || Number(requestId) !== root._editorListRequestId) {

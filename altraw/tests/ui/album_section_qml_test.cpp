@@ -2586,7 +2586,19 @@ TEST_F(AlbumSectionQmlTests, JustifiedTilesShowTheLabelDotsAfterTheNameAndTheDel
   auto*      target_tile = TileByElement(flick, keys[4].file_id_);
   ASSERT_NE(target_tile, nullptr);
   const auto content_y = flick->property("contentY").toReal();
+  auto*      flag      = FirstItem(target_tile, QStringLiteral("thumbnailPhotoFlag"));
+  ASSERT_NE(flag, nullptr);
+  EXPECT_FALSE(flag->isVisible());
+  ASSERT_TRUE(backend.images()
+                  ->SetImagePhotoFlag(MarkTargets(keys[4]), PhotoFlag::kPicked)
+                  .value("saved")
+                  .toBool());
+  ASSERT_TRUE(WaitUntil([&]() { return flag->isVisible(); }));
+  EXPECT_EQ(flag->property("flag").toInt(), static_cast<int>(PhotoFlag::kPicked));
+  EXPECT_FALSE(
+      LayerTileState(layer, keys[4].file_id_).value(QStringLiteral("deleteMark")).toBool());
   MarkYellowAndDeleted(backend, keys[4]);
+  EXPECT_FALSE(flag->isVisible());
   ASSERT_TRUE(WaitUntil([&]() {
     auto* tile = TileByElement(flick, keys[4].file_id_);
     return tile != nullptr &&
@@ -2801,6 +2813,30 @@ TEST_F(AlbumSectionQmlTests, LibraryOverviewCustomLabelChipsFollowTheNamesAndFil
   for (const auto id : shown) {
     EXPECT_FALSE(marked.contains(id));
   }
+  auto* picked    = FirstItem(flag_section, QStringLiteral("photoFlagFilter_1"));
+  auto* unflagged = FirstItem(flag_section, QStringLiteral("photoFlagFilter_0"));
+  ASSERT_NE(picked, nullptr);
+  ASSERT_NE(unflagged, nullptr);
+  ASSERT_TRUE(backend.images()
+                  ->SetImagePhotoFlag(MarkTargets(keys[0]), PhotoFlag::kPicked)
+                  .value("saved")
+                  .toBool());
+  ASSERT_TRUE(WaitForLibraryQuery(backend));
+  ASSERT_TRUE(QMetaObject::invokeMethod(picked, "clicked"));
+  ASSERT_TRUE(WaitForLibraryQuery(backend));
+  ASSERT_EQ(backend.library()->model().items().size(), 1u);
+  EXPECT_EQ(backend.library()->model().items().front().element_id, keys[0].file_id_);
+  EXPECT_FALSE(backend.stats()->StatsFilterKept());
+  ASSERT_TRUE(QMetaObject::invokeMethod(unflagged, "clicked"));
+  ASSERT_TRUE(WaitForLibraryQuery(backend));
+  EXPECT_EQ(backend.library()->model().items().size(), shown.size() - 1);
+  for (const auto& row : backend.library()->model().items()) {
+    EXPECT_EQ(row.photo_flag, PhotoFlag::kUnflagged);
+  }
+  ASSERT_TRUE(QMetaObject::invokeMethod(unflagged, "clicked"));
+  ASSERT_TRUE(WaitForLibraryQuery(backend));
+  EXPECT_EQ(backend.stats()->StatsFilterPhotoFlag(), -1);
+  EXPECT_EQ(backend.library()->model().items().size(), specs.size());
   EXPECT_TRUE(AlbumWarnings(inspector.warnings()).empty())
       << Joined(AlbumWarnings(inspector.warnings()));
 }

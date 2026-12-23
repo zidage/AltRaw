@@ -5,7 +5,7 @@ import QtQuick.Controls.impl
 import QtQuick.Layouts
 
 // Album inspector page: library overview hero, then one InspectorSection per field (capture,
-// import, edit time, camera, label, custom label, rating, lens) and the active-search filter
+// import, edit time, camera, label, custom label, flag, rating, lens) and the active-search filter
 // card. Each field section header band carries the photo-sort arrows and the Group action
 // (InspectorFieldActions) of the library query; By Custom Label has the pencil that opens
 // Settings > Library > Color Labels instead (a photo can have several codes).
@@ -304,7 +304,8 @@ ScrollView {
 
                             objectName: "photoFlagFilter_" + modelData
                             Layout.fillWidth: true
-                            text: kept ? qsTranslate("ColorLabelFilterChips", "Kept") : PhotoFlags.label(modelData)
+                            text: kept ? qsTranslate("ColorLabelFilterChips", "Kept")
+                                       : PhotoFlags.label(modelData)
                             Accessible.name: text
                             Accessible.description: Qt.locale().toString(count)
                             Accessible.checkable: true

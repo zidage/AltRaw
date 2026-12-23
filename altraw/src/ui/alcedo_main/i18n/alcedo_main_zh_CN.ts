@@ -12030,7 +12030,7 @@ The verified backup was restored and reopened.</source>
 </context>
 <context>
     <name>ShortcutRegistry</name>
-    <message><source>Pick photo</source><translation>选中照片</translation></message>
+    <message><source>Pick photo</source><translation>选片</translation></message>
     <message><source>Clear photo flag</source><translation>清除照片旗标</translation></message>
     <message><source>Mark photo for deletion</source><translation>标记删除照片</translation></message>
     <message><source>Pick photo and advance</source><translation>选片并前进</translation></message>

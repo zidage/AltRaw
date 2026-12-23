@@ -743,6 +743,11 @@ ApplicationWindow {
         imageActionsController.requestSetCardImageRating(item, rating)
     }
 
+    // Use the same open-photo target and write policy as the Editor flag shortcuts.
+    function requestSetOpenEditorPhotoFlag(flag) {
+        imageActionsController.requestPhotoFlagShortcut(flag, false)
+    }
+
     function requestSetOpenEditorImageRating(rating) {
         imageActionsController.requestSetOpenEditorImageRating(rating)
     }

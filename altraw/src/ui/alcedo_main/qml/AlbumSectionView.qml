@@ -16,7 +16,7 @@ import Alcedo.Main 1.0
 // pins of the cells; each photo row registers its occurrences with it. A cell (PhotoCell) holds
 // the caption, the stars, the color label dots, the edit mark, and the stack control; the hit
 // area of its row takes the pointer input. A zoom level without text (14 columns) makes a cell
-// only for an occurrence with a QML mark (an edit mark, a stack control, a source-changed mark).
+// only for an occurrence with a QML mark (a Pick flag, an edit mark, a stack control, a source-changed mark).
 //
 // Folder section (issue #1009): the child folders of the shown folder (folderSectionRows) stand
 // in a LibraryFolderSection above the first group, outside every group. The list scrolls from
