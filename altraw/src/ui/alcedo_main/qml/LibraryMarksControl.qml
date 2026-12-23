@@ -46,7 +46,9 @@ Rectangle {
     readonly property var colorLabelColors: appTheme.colorLabelColors
 
     readonly property int rowHeight: 40
-    readonly property int labelColumnWidth: 64
+    // Keep all three rows aligned when the inspector only has room for the seven circles.
+    readonly property int labelColumnWidth: Math.max(0, Math.min(64,
+        rows.width - colorRow.implicitWidth - appTheme.spaceSm))
     readonly property int starPixelSize: 18
     readonly property int codeSize: 18
 
@@ -114,9 +116,7 @@ Rectangle {
     border.width: 1
     border.color: appTheme.cardBorderColor
 
-    // Inline components do not see the ids of this file; the width repeats labelColumnWidth.
     component RowTitle: Label {
-        Layout.preferredWidth: 64
         Layout.alignment: Qt.AlignVCenter
         color: appTheme.textMutedColor
         elide: Text.ElideRight
@@ -147,7 +147,10 @@ Rectangle {
             Layout.preferredHeight: root.rowHeight
             spacing: appTheme.spaceSm
 
-            RowTitle { text: qsTr("Rating") }
+            RowTitle {
+                Layout.preferredWidth: root.labelColumnWidth
+                text: qsTr("Rating")
+            }
 
             Row {
                 id: starRow
@@ -220,11 +223,16 @@ Rectangle {
             Layout.preferredHeight: root.rowHeight
             spacing: appTheme.spaceSm
 
-            RowTitle { text: qsTr("Label") }
+            RowTitle {
+                Layout.preferredWidth: root.labelColumnWidth
+                text: qsTr("Label")
+            }
 
             Row {
+                id: colorRow
+                Layout.fillWidth: true
                 Layout.alignment: Qt.AlignVCenter
-                spacing: 8
+                spacing: appTheme.spaceSm
 
                 Repeater {
                     model: root.colorLabelColors ? root.colorLabelColors.length : 0
@@ -295,8 +303,6 @@ Rectangle {
                     }
                 }
             }
-
-            Item { Layout.fillWidth: true }
         }
 
         Hairline {}
@@ -307,10 +313,16 @@ Rectangle {
             Layout.minimumHeight: root.rowHeight
             spacing: appTheme.spaceSm
 
-            RowTitle { text: qsTr("Flag") }
+            RowTitle {
+                Layout.preferredWidth: root.labelColumnWidth
+                text: qsTr("Flag")
+            }
 
             PhotoFlagControl {
                 Layout.alignment: Qt.AlignVCenter
+                // Center each button under its color circle, including half the gap on each side.
+                Layout.leftMargin: -colorRow.spacing / 2
+                buttonSize: root.codeSize + colorRow.spacing
                 editor: false
                 enabled: root.flagControlsEnabled
                 flag: root.commonPhotoFlag

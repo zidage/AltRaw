@@ -40,13 +40,13 @@ using Catalog         = QMap<QString, CatalogMessages>;
 // to preserve translations outside the changed contexts.
 const QMap<QString, int>& ExpectedContextMessageCounts() {
   static const QMap<QString, int> counts = {
-      {QStringLiteral("AdjustmentTransferDialog"), 7},
+      {QStringLiteral("AdjustmentTransferDialog"), 8},
       {QStringLiteral("AdjustmentTransferItemPane"), 14},
       {QStringLiteral("AdjustmentTransferNodePane"), 4},
       {QStringLiteral("AdjustmentTransferVersionPane"), 4},
-      {QStringLiteral("CollectionsPanel"), 36},
+      {QStringLiteral("CollectionsPanel"), 37},
       {QStringLiteral("EditorAdjustmentHeader"), 4},
-      {QStringLiteral("EditorAdjustmentStack"), 11},
+      {QStringLiteral("EditorAdjustmentStack"), 12},
       {QStringLiteral("EditorAiMaskPanel"), 40},
       {QStringLiteral("EditorEndpointNodeDelegate"), 2},
       {QStringLiteral("EditorGeometryPanel"), 16},
@@ -59,7 +59,7 @@ const QMap<QString, int>& ExpectedContextMessageCounts() {
       {QStringLiteral("EditorNodeMaskTypeRow"), 3},
       {QStringLiteral("EditorNodePortDelegate"), 2},
       {QStringLiteral("EditorNodesPanel"), 14},
-      {QStringLiteral("EditorPostProcessPanel"), 10},
+      {QStringLiteral("EditorPostProcessPanel"), 11},
       {QStringLiteral("EditorWhiteBalanceSection"), 6},
       {QStringLiteral("EditorWorkspaceRail"), 21},
       {QStringLiteral("InspectorToggleButton"), 4},
@@ -70,7 +70,7 @@ const QMap<QString, int>& ExpectedContextMessageCounts() {
   return counts;
 }
 
-constexpr int kExpectedTargetMessageTotal = 332;
+constexpr int kExpectedTargetMessageTotal = 336;
 
 /// Parses a Qt TS catalog into context -> messages. Numerus translations keep
 /// their combined <numerusform> text so placeholder checks stay meaningful.
@@ -432,6 +432,9 @@ TEST(SimplifiedChineseCatalogTest, CompiledCatalogTranslatesTheAiModelDownloadSt
 TEST(SimplifiedChineseCatalogTest, CompiledCatalogTranslatesPhotoFlagStates) {
   QTranslator translator;
   ASSERT_TRUE(translator.load(QStringLiteral(ALCEDO_ZH_CN_QM_FILE)));
+  EXPECT_EQ(translator.translate("LibraryMarksControl", "Flag"), QStringLiteral("标记"));
+  EXPECT_EQ(translator.translate("ImageContextMenu", "Flag"), QStringLiteral("标记"));
+  EXPECT_EQ(translator.translate("PhotoFlags", "Clear Flag"), QStringLiteral("清除标记"));
   EXPECT_EQ(translator.translate("PhotoFlags", "Picked"), QStringLiteral("已选片"));
   EXPECT_EQ(translator.translate("PhotoFlags", "Unflagged"), QStringLiteral("未标记"));
   EXPECT_EQ(translator.translate("PhotoFlags", "Marked for Deletion"), QStringLiteral("已标记删除"));

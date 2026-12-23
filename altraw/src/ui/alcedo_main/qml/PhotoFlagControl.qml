@@ -6,6 +6,7 @@ Row {
     id: root
     required property int flag
     required property bool editor
+    property int buttonSize: appTheme.iconButtonHitSizeCompact
     property bool hasPicks: false
     property bool hasDeletions: false
     signal flagRequested(int value)
@@ -21,7 +22,9 @@ Row {
 
             objectName: root.editor ? (pick ? "editorFilmstripPick" : "editorFilmstripMarkForDeletion")
                                     : "libraryPhotoFlagButton_" + modelData
-            compact: true
+            compact: root.editor
+            width: root.buttonSize
+            height: root.buttonSize
             focusOnPointerPress: false
             selected: root.flag === modelData
             fillIdle: "transparent"

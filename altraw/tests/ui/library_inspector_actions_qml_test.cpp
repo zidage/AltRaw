@@ -403,6 +403,47 @@ TEST_F(LibraryInspectorActionsQmlTests, MarksCardAndButtonsHaveTheInsetOfTheSect
   EXPECT_TRUE(column.ActionWarnings().empty()) << Joined(column.ActionWarnings());
 }
 
+TEST_F(LibraryInspectorActionsQmlTests,
+       FlagButtonsAlignWithTheFirstTwoColorsAtBothInspectorWidths) {
+  ApplicationModuleHost backend;
+  const auto            packed = CreatePopulatedPackedProject(temp_dir_, {}, 3);
+  ASSERT_TRUE(packed.has_value());
+  ASSERT_TRUE(LoadPackedProject(backend, packed->packed_path_));
+  SelectTwoImages(backend, *packed);
+
+  InspectorColumn column(backend);
+  ASSERT_TRUE(WaitUntil([&]() { return column.FlagButton(PhotoFlag::kPicked) != nullptr; }))
+      << Joined(column.warnings());
+  column.ShowPage(kAlbumPage);
+  auto* stars  = column.MarksItem(QStringLiteral("libraryMarksStars"));
+  auto* first  = column.MarksItem(QStringLiteral("libraryMarksColorLabel_0"));
+  auto* second = column.MarksItem(QStringLiteral("libraryMarksColorLabel_1"));
+  auto* last =
+      column.MarksItem(QStringLiteral("libraryMarksColorLabel_%1").arg(kColorLabelCount - 1));
+  auto* pick  = column.FlagButton(PhotoFlag::kPicked);
+  auto* trash = column.FlagButton(PhotoFlag::kMarkedForDeletion);
+  for (auto* item : {stars, first, second, last, pick, trash}) {
+    ASSERT_TRUE(IsShown(item));
+  }
+  const auto center_x = [](QQuickItem* item) {
+    return item->mapToScene(item->boundingRect().center()).x();
+  };
+  for (const int width : {300, 600}) {
+    SCOPED_TRACE(width);
+    ASSERT_TRUE(column.window()->setProperty("width", width));
+    ASSERT_TRUE(WaitUntil([&]() {
+      return column.marks()->width() == width - 2 * (10 + AppTheme::Instance().spaceMd());
+    }));
+    EXPECT_NEAR(stars->mapToScene({}).x(), first->mapToScene({}).x(), 0.5);
+    EXPECT_NEAR(center_x(pick), center_x(first), 0.5);
+    EXPECT_NEAR(center_x(trash), center_x(second), 0.5);
+    EXPECT_LE(center_x(pick) + pick->width() / 2, center_x(trash) - trash->width() / 2);
+    EXPECT_LE(last->mapToItem(column.marks(), QPointF(last->width(), 0)).x(),
+              column.marks()->width() - AppTheme::Instance().spaceMd());
+  }
+  EXPECT_TRUE(column.ActionWarnings().empty()) << Joined(column.ActionWarnings());
+}
+
 TEST_F(LibraryInspectorActionsQmlTests, AddButtonIsDisabledWithoutSelectedImages) {
   ApplicationModuleHost backend;
   const auto            packed = CreatePopulatedPackedProject(temp_dir_, {}, 3);
