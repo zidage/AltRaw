@@ -1089,6 +1089,7 @@ set(ALCEDO_MAIN_QML_FILES
     "${ALCEDO_UI_SHELL_ROOT}/qml/AlcedoScrollBar.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/CollectionTree.js"
     "${ALCEDO_UI_SHELL_ROOT}/qml/PhotoFlags.js"
+    "${ALCEDO_UI_SHELL_ROOT}/qml/PhotoFlagControl.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/ColorLabelNames.js"
     "${ALCEDO_UI_SHELL_ROOT}/qml/DataFormat.js"
     "${ALCEDO_UI_SHELL_ROOT}/qml/FileDrop.js"

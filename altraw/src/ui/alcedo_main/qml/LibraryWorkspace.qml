@@ -1099,7 +1099,6 @@ RowLayout {
                         selectionState: host.selectionState
                         selectedCount: host.selectedCount
                         backendInteractive: host.backendInteractive
-                        theme: root
                         onMessageRequested: function(message) { host.showSnackbar(message) }
                         onRatingApplied: host.refreshFocusedImageInspection()
                     }

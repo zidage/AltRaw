@@ -94,12 +94,11 @@ Library or filmstrip                    Library only
 
 ### Controls, selection, and filters
 
-- Replace the Inspector Delete row with a **Flag** row. Provide explicit actions **Pick**,
-  **Clear Flag**, and **Mark for Deletion**. Use ordinary compact controls and show the common
-  state as selected. For a mixed selection, show **Mixed** and no selected state. Disable actions
-  when selection is empty or the existing mark policy refuses writes. Wrap controls at the
-  minimum Inspector width if a translation needs more room.
-- Put the same actions in the shared photo context menu. In Library, use the existing menu
+- Use two borderless SVG icons in the Inspector **Flag** row and beside the Editor rating stars.
+  Show a flag for **Pick** and a trash can for **Mark for Deletion**. Fill only the active icon.
+  Click the active icon again to clear the flag. For a mixed selection, show **Mixed** and both
+  outlines. Disable actions when selection is empty or the existing mark policy refuses writes.
+- Keep **Pick**, **Clear Flag**, and **Mark for Deletion** in the photo menu. Use the Library menu
   target rule. A click on a selected photo uses the selection. A click outside it uses that photo.
   In Editor, a flag action from the filmstrip menu names the clicked photo as its sole target.
   An Editor keyboard action names the open photo as its sole target.

@@ -471,9 +471,10 @@ TEST_F(LibraryInspectorActionsQmlTests, MixedSelectionHasNoCommonFlag) {
   // One of the two photos has the Delete mark.
   EXPECT_EQ(column.marks()->property("commonPhotoFlag").toInt(), -1);
   EXPECT_TRUE(IsShown(column.MarksItem(QStringLiteral("libraryPhotoFlagMixed"))));
-  for (const auto flag : {PhotoFlag::kPicked, PhotoFlag::kMarkedForDeletion, PhotoFlag::kUnflagged}) {
+  EXPECT_EQ(column.FlagButton(PhotoFlag::kUnflagged), nullptr);
+  for (const auto flag : {PhotoFlag::kPicked, PhotoFlag::kMarkedForDeletion}) {
     ASSERT_NE(column.FlagButton(flag), nullptr);
-    EXPECT_FALSE(column.FlagButton(flag)->property("currentFlag").toBool());
+    EXPECT_FALSE(column.FlagButton(flag)->property("selected").toBool());
   }
 
   // The tooltip of a code is its user name.
@@ -600,15 +601,28 @@ TEST_F(LibraryInspectorActionsQmlTests, MarksControlRatesAndFlagsEverySelectedPh
   ASSERT_TRUE(IsShown(column.MarksItem(QStringLiteral("libraryPhotoFlagMixed"))));
   QSignalSpy marks(backend.images(), &ImageController::ImageMarksFinished);
   int        expected_completions = 0;
-  for (const auto flag :
-       {PhotoFlag::kPicked, PhotoFlag::kMarkedForDeletion, PhotoFlag::kUnflagged}) {
-    auto* button = column.FlagButton(flag);
+  constexpr struct {
+    PhotoFlag clicked;
+    PhotoFlag expected;
+  } actions[] = {
+      {PhotoFlag::kPicked, PhotoFlag::kPicked},
+      {PhotoFlag::kMarkedForDeletion, PhotoFlag::kMarkedForDeletion},
+      {PhotoFlag::kMarkedForDeletion, PhotoFlag::kUnflagged},
+      {PhotoFlag::kPicked, PhotoFlag::kPicked},
+      {PhotoFlag::kPicked, PhotoFlag::kUnflagged},
+  };
+  for (const auto& [clicked, flag] : actions) {
+    auto* button = column.FlagButton(clicked);
     ASSERT_NE(button, nullptr);
     ASSERT_TRUE(QMetaObject::invokeMethod(button, "clicked"));
     ++expected_completions;
     ASSERT_TRUE(WaitUntil([&]() {
-      return marks.count() == expected_completions && button->property("currentFlag").toBool();
+      return marks.count() == expected_completions &&
+             column.marks()->property("commonPhotoFlag").toInt() == static_cast<int>(flag);
     }));
+    for (const auto state : {PhotoFlag::kPicked, PhotoFlag::kMarkedForDeletion}) {
+      EXPECT_EQ(column.FlagButton(state)->property("selected").toBool(), state == flag);
+    }
     for (std::size_t i = 0; i < 2; ++i) {
       EXPECT_EQ(RowOf(backend, keys[i].file_id_)->photo_flag, flag) << i;
     }

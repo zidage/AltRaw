@@ -1,8 +1,6 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Controls.impl
 import QtQuick.Layouts
-import "PhotoFlags.js" as PhotoFlags
 
 // Marks control of the Library inspector (#772, DESIGN.md "Library workspace chrome"): one
 // bgBaseColor card above the button row of LibraryInspectorActions. Three rows, with hairlines
@@ -28,9 +26,6 @@ Rectangle {
     property var selectionState: null
     property int selectedCount: 0
     property bool backendInteractive: false
-    // Colour helpers of LibraryWorkspace; the appTheme values apply when it is not set.
-    property var theme: null
-
     // A write was refused or did not start; @p message says why.
     signal messageRequested(string message)
     // The rating of one photo was saved at once (a batch reports through ImageController).
@@ -54,25 +49,6 @@ Rectangle {
     readonly property int labelColumnWidth: 64
     readonly property int starPixelSize: 18
     readonly property int codeSize: 18
-
-    readonly property color textColor: theme ? theme.colText : appTheme.textColor
-    readonly property color secondaryBorderColor: theme ? theme.colButtonSecondaryBorder
-                                                        : appTheme.dividerColor
-    readonly property int controlRadius: theme ? theme.controlRadius : appTheme.controlRadius
-
-    function secondaryButtonFill(enabled, hovered, pressed) {
-        return theme ? theme.secondaryButtonFill(enabled, hovered, pressed)
-                     : appTheme.controlFillColor
-    }
-
-    function filledActionFill(enabled, hovered, pressed) {
-        return theme ? theme.filledActionFill(enabled, hovered, pressed)
-                     : appTheme.editorListSelectedFillColor
-    }
-
-    function filledActionInk(enabled) {
-        return theme ? theme.filledActionInk(enabled) : appTheme.editorListSelectedInkColor
-    }
 
     // "all", "some", or "none": how many of the selected photos have color label @p code.
     function codeState(code) {
@@ -333,65 +309,25 @@ Rectangle {
 
             RowTitle { text: qsTr("Flag") }
 
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: appTheme.spaceXs
-
-                Flow {
-                    Layout.fillWidth: true
-                    spacing: appTheme.spaceXs
-
-                    Repeater {
-                        model: [PhotoFlags.picked, PhotoFlags.unflagged, PhotoFlags.markedForDeletion]
-                        delegate: Button {
-                            id: flagButton
-                            required property int modelData
-                            readonly property bool currentFlag: root.commonPhotoFlag === modelData
-
-                            objectName: "libraryPhotoFlagButton_" + modelData
-                            width: Math.min(implicitWidth, parent.width)
-                            enabled: root.flagControlsEnabled
-                            text: PhotoFlags.action(modelData)
-                            font.family: appTheme.uiFontFamily
-                            font.pixelSize: appTheme.fontSizeCaption
-                            Accessible.checkable: true
-                            Accessible.checked: currentFlag
-
-                            background: Rectangle {
-                                radius: root.controlRadius
-                                border.width: flagButton.currentFlag ? 0 : 1
-                                border.color: root.secondaryBorderColor
-                                color: flagButton.currentFlag
-                                       ? root.filledActionFill(flagButton.enabled, flagButton.hovered,
-                                                               flagButton.down)
-                                       : root.secondaryButtonFill(flagButton.enabled, flagButton.hovered,
-                                                                  flagButton.down)
-                            }
-
-                            contentItem: Label {
-                                text: flagButton.text
-                                font: flagButton.font
-                                color: flagButton.currentFlag
-                                       ? root.filledActionInk(flagButton.enabled)
-                                       : (flagButton.enabled ? root.textColor : appTheme.textMutedColor)
-                                elide: Text.ElideRight
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
-                            }
-                            onClicked: root.setPhotoFlag(modelData)
-                        }
-                    }
-                }
-
-                Label {
-                    objectName: "libraryPhotoFlagMixed"
-                    visible: root.markedCount > 1 && root.commonPhotoFlag < 0
-                    text: qsTr("Mixed")
-                    color: appTheme.textMutedColor
-                    font.family: appTheme.uiFontFamily
-                    font.pixelSize: appTheme.fontSizeCaption
-                }
+            PhotoFlagControl {
+                Layout.alignment: Qt.AlignVCenter
+                editor: false
+                enabled: root.flagControlsEnabled
+                flag: root.commonPhotoFlag
+                onFlagRequested: value => root.setPhotoFlag(value)
             }
+
+            Label {
+                objectName: "libraryPhotoFlagMixed"
+                Layout.alignment: Qt.AlignVCenter
+                visible: root.markedCount > 1 && root.commonPhotoFlag < 0
+                text: qsTr("Mixed")
+                color: appTheme.textMutedColor
+                font.family: appTheme.uiFontFamily
+                font.pixelSize: appTheme.fontSizeCaption
+            }
+
+            Item { Layout.fillWidth: true }
         }
     }
 }
