@@ -69,7 +69,7 @@ Item {
     readonly property bool folderSectionAlone: folderSectionRows.length > 0
                                                && appModules.library.shownCount === 0
                                                && appModules.library.queryError.length === 0
-                                               && !libraryQueryReplacing
+                                               && !libraryReadPending
 
     // A click on a folder tile shows that folder; the Collections tree selects and reveals it.
     // Path of a collection for the header breadcrumb (#1028, #1078): All Photos alone; Library,
@@ -170,20 +170,23 @@ Item {
     // True while the workspace width follows the collections sidebar fold (WorkspaceHost).
     property bool geometryAnimating: false
     property bool _viewStateReady: false
-    property real libraryGridRevealOpacity: 1
-    property real libraryGridRevealShift: 0
 
     // Library loading (DESIGN.md "Library loading"). A refresh that replaces the shown result
     // (a collection switch, a filter, the search) shows the staggered grid loader after
     // libraryLoadingRevealDelayMs, so a fast read draws no frame of it. In-place refreshes
     // (a rating write, an import into the shown collection) keep the grid as it is.
-    readonly property bool libraryQueryReplacing: appModules.library.queryReplacing
-                                                  && appModules.library.queryError.length === 0
+    // An enter-mode launch replaces the whole project. Keep the old view loaded for a
+    // canceled open, but show only the placeholder grid until the launch ends.
+    readonly property bool projectLaunching: appModules.projectLaunch.launchBusy
+    readonly property bool libraryReadPending: projectLaunching
+                                               || (appModules.library.queryReplacing
+                                                   && appModules.library.queryError.length === 0)
     readonly property int libraryLoadingRevealDelayMs: 150
     property bool libraryLoadingShown: false
     // Opacity of the previous result: it dims while a replacing read runs over it.
-    property real libraryStaleViewOpacity: libraryLoadingShown && contentViewLoader.active
-                                           ? 0.3 : 1
+    readonly property bool loadingOverPhotos: libraryLoadingShown && !projectLaunching
+                                              && contentViewLoader.active
+    property real libraryStaleViewOpacity: loadingOverPhotos ? 0.3 : 1
     Behavior on libraryStaleViewOpacity {
         NumberAnimation {
             duration: appTheme.reduceMotion ? 0 : appTheme.motionFoldOpenMs
@@ -192,19 +195,23 @@ Item {
     }
     readonly property var libraryZoomColumns: [2, 3, 4, 5, 6, 8, 11, 14]
 
-    onLibraryQueryReplacingChanged: {
-        if (libraryQueryReplacing) {
-            libraryLoadingRevealTimer.restart()
-        } else {
+    // Show the grid before Welcome closes. If the initial page is still pending at
+    // the end of the launch, keep the same tiles until the query publishes its result.
+    function updateLoadingGrid() {
+        if (projectLaunching || !libraryReadPending) {
             libraryLoadingRevealTimer.stop()
-            libraryLoadingShown = false
+            libraryLoadingShown = projectLaunching
+        } else if (!libraryLoadingShown) {
+            libraryLoadingRevealTimer.restart()
         }
     }
+    onProjectLaunchingChanged: updateLoadingGrid()
+    onLibraryReadPendingChanged: updateLoadingGrid()
 
     Timer {
         id: libraryLoadingRevealTimer
         interval: root.libraryLoadingRevealDelayMs
-        onTriggered: root.libraryLoadingShown = root.libraryQueryReplacing
+        onTriggered: root.libraryLoadingShown = root.libraryReadPending
     }
 
     // Card geometry of the classic photo grid at the current zoom level and @p viewWidth; the
@@ -227,30 +234,6 @@ Item {
             aspect: (cellW - gap) / Math.max(1, cellH - gap),
             radius: visualCols >= 11 ? 6 : appTheme.panelRadius
         }
-    }
-
-    function prepareLibraryGridReveal() {
-        libraryGridRevealAnim.stop()
-        if (appTheme.reduceMotion) {
-            libraryGridRevealOpacity = 1
-            libraryGridRevealShift = 0
-            return
-        }
-        libraryGridRevealOpacity = 0
-        libraryGridRevealShift = appTheme.spaceMd
-    }
-
-    function playLibraryGridReveal() {
-        if (appTheme.reduceMotion) {
-            libraryGridRevealAnim.stop()
-            libraryGridRevealOpacity = 1
-            libraryGridRevealShift = 0
-            return
-        }
-        if (libraryGridRevealOpacity >= 1 && libraryGridRevealShift === 0) {
-            return
-        }
-        libraryGridRevealAnim.restart()
     }
 
     function applyHostViewState() {
@@ -437,9 +420,7 @@ Item {
     Component.onCompleted: {
         root.applyHostViewState()
         Qt.callLater(root.revealPendingFile)
-        if (root.libraryQueryReplacing) {
-            libraryLoadingRevealTimer.restart()
-        }
+        root.updateLoadingGrid()
     }
     Component.onDestruction: root.persistViewState()
 
@@ -744,16 +725,9 @@ RowLayout {
                             ? appModules.library.sectionModel.groupCount > 0
                             : appModules.library.shownCount > 0
                     sourceComponent: appModules.library.grouped ? sectionComp : gridComp
-                    opacity: root.libraryGridRevealOpacity * root.libraryStaleViewOpacity
-                    transform: Translate { y: root.libraryGridRevealShift }
-                    onLoaded: {
-                        if (host && host.projectLoadingOverlayVisible) {
-                            root.prepareLibraryGridReveal()
-                        } else {
-                            root.playLibraryGridReveal()
-                        }
-                        Qt.callLater(root.restoreScrollPosition)
-                    }
+                    visible: !root.projectLaunching
+                    opacity: root.libraryStaleViewOpacity
+                    onLoaded: Qt.callLater(root.restoreScrollPosition)
                 }
 
                 // Drop of local files and folders onto the grid: import into the current
@@ -842,7 +816,7 @@ RowLayout {
                     anchors.topMargin: contentViewLoader.anchors.topMargin
                     z: 1
                     clip: true
-                    visible: root.libraryLoadingShown && !contentViewLoader.active
+                    visible: root.libraryLoadingShown && !root.loadingOverPhotos
 
                     // Hidden, the grid has no tiles: a zoom step does not lay them out (#1551).
                     readonly property var metrics: visible
@@ -880,8 +854,8 @@ RowLayout {
                     color: root.colBgPanel
                     border.width: 1
                     border.color: root.colGlassStroke
-                    visible: opacity > 0
-                    opacity: root.libraryLoadingShown && contentViewLoader.active ? 1 : 0
+                    visible: !root.projectLaunching && opacity > 0
+                    opacity: root.loadingOverPhotos ? 1 : 0
                     Behavior on opacity {
                         NumberAnimation {
                             duration: appTheme.reduceMotion ? 0 : appTheme.motionFadeMs
@@ -893,26 +867,8 @@ RowLayout {
                         anchors.centerIn: parent
                         width: 36
                         height: 36
-                        running: root.libraryLoadingShown
+                        running: root.loadingOverPhotos
                         accessibleName: qsTr("Updating")
-                    }
-                }
-
-                ParallelAnimation {
-                    id: libraryGridRevealAnim
-                    NumberAnimation {
-                        target: root
-                        property: "libraryGridRevealOpacity"
-                        to: 1
-                        duration: appTheme.reduceMotion ? 0 : appTheme.motionFoldOpenMs
-                        easing.type: Easing.OutCubic
-                    }
-                    NumberAnimation {
-                        target: root
-                        property: "libraryGridRevealShift"
-                        to: 0
-                        duration: appTheme.reduceMotion ? 0 : appTheme.motionFoldOpenMs
-                        easing.type: Easing.OutCubic
                     }
                 }
 
@@ -970,7 +926,7 @@ RowLayout {
                     // the loading grid (after its delay) stands here.
                     visible: appModules.library.shownCount === 0
                              && appModules.library.queryError.length === 0
-                             && !root.libraryQueryReplacing
+                             && !root.libraryReadPending
                              && !root.folderSectionAlone
                     spacing: 8
                     Label {

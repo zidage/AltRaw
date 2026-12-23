@@ -998,7 +998,6 @@ set(ALCEDO_MAIN_QML_FILES
     "${ALCEDO_UI_SHELL_ROOT}/qml/DeleteConfirmDialog.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/BlurredOverlay.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/AcceleratorPreparationOverlay.qml"
-    "${ALCEDO_UI_SHELL_ROOT}/qml/ProjectLoadingOverlay.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/ImportProgressOverlay.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/SelectionState.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/ImageActionsController.qml"

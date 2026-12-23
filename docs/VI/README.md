@@ -665,6 +665,9 @@ labels.
   select their collection on click; the current collection is `textColor`
   in `fontWeightStrong`. A path of more than four parts folds its middle
   into "...".
+- When a project opens or is created, show the same placeholder grid immediately in the
+  photo area. Keep the toolbar, collections and inspector visible. Check opening from
+  Welcome, switching projects, cancellation, a failed open, and the first page of photos.
 - A query that replaces the result shows `StaggeredGridLoader` 150 ms after it
   starts (DESIGN.md "Library loading"). With no result shown (a collection
   switch), placeholder cards fill the grid area at the current zoom level and

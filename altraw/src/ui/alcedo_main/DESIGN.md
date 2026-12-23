@@ -776,6 +776,11 @@ Selected actions use the monochrome list well (`editorListSelectedFillColor` /
 
 ### Library loading
 
+Opening or creating a project shows the same placeholder grid as a collection
+switch, inside the photo area only. The grid appears before Welcome closes and
+stays through the initial page read. A preview under Welcome does not start the
+launch indicator. A canceled or failed launch restores the previous view.
+
 A Library read that replaces the shown result (a collection switch, an Inspector
 filter, the search, a sort or group change) shows `StaggeredGridLoader.qml`. The
 loader appears `libraryLoadingRevealDelayMs` after the read starts, so a fast read
@@ -2002,8 +2007,7 @@ perpetual animations are the `SkeletonBlock` content placeholder and the
 | Display method segments | Instant fill swap (optional future fade) | Title-only wells inside shared track |
 | Content placeholder (`SkeletonBlock`) | A `hoverColor` band moves on `x` from left to right inside the clipped `bgBaseColor` block, `skeletonCycleMs` per sweep, `Easing.InOutSine`, repeated while the content loads | Approved exception to "no perpetual animation", for content placeholders only. The band stops when the block is invisible. Under `reduceMotion` the band does not run and the block is static |
 | Library loading grid (`StaggeredGridLoader`) | A `textColor` wave runs along the tile diagonals, top left to bottom right. Placeholder grid: one GUI-thread `NumberAnimation` drives every tile, opacity wave, 1600 ms per pass. Compact mark (`StaggeredGridMark`): one shader quad per mark on the shared `loadingWavePhase` clock (`loadingWaveFrameMs` ticks), opacity and scale wave, `loadingWaveCycleMs` per pass | Approved exception to "no perpetual animation", for Library loading and photo loading marks only (Spacing "Library loading"). The wave stops when the loader is invisible. Under `reduceMotion` every tile is static at its rest level |
-| Project loading overlay | Snap on immediately; after load, hold `motionFadeMs` then fade out `motionFoldCloseMs` | No fade-in — that flashed the empty library after Welcome closed |
-| Library first reveal | Grid Loader fades in `motionFoldOpenMs` with `spaceMd` translateY | Prepared hidden while the overlay is up; plays as the overlay starts to fade; skipped under `reduceMotion` |
+| Opening a project | Show the Library placeholder grid immediately in the photo area | Replace the tiles with the result in place. Keep the toolbar and side panels visible |
 | Window maximize / restore / minimize | Native `QWindow` state transition (`showMaximized`, `showNormal`, `showMinimized`) | Windows keeps the standard resizable HWND styles and extends the client area through `WindowsFramelessWindow`. macOS keeps the system traffic lights over the leading side of the full-width toolbar and hides the title-bar surface with `Qt.ExpandedClientAreaHint` + `Qt.NoTitleBarBackgroundHint`; toolbar content reserves that leading region. Other platforms use Qt frameless behavior plus drawn caption buttons. The platform owns animation and geometry; QML never fades, snapshots, or interpolates the top-level window |
 
 **Fold rules (History/Versions/Nodes, adjustment stack, filmstrip, collapsible section, Album Inspector sections):**

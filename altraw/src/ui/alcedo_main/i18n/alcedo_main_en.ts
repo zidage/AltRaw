@@ -5658,19 +5658,6 @@ Create a new layer above it and draw the Mask there?</source>
     </message>
 </context>
 <context>
-    <name>ProjectLoadingOverlay</name>
-    <message>
-        <location filename="../qml/ProjectLoadingOverlay.qml" line="+80"/>
-        <source>Loading Project</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+25"/>
-        <source>Preparing library...</source>
-        <translation type="unfinished"></translation>
-    </message>
-</context>
-<context>
     <name>QObject</name>
     <message>
         <location line="+6"/>

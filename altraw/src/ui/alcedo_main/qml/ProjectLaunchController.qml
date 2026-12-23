@@ -7,11 +7,9 @@ import QtQml
 // rollback live in C++ (appModules.projectLaunch, ProjectLaunchCoordinator); this item reads
 // its state. appModules is a global context property; `welcomeDialog` is assigned by the host
 // on completion.
-// Launch stays in the already-open window: the loading overlay is raised first,
-// then welcome is dismissed, so the empty library never flashes in between.
 // The welcome surface stays open until the user enters a project
 // (appModules.project.projectEntered). At startup it previews the most recent
-// project: the project loads under the welcome surface without the loading ring.
+// project: the project loads under the welcome surface.
 Item {
     id: root
     property var host: null
@@ -24,7 +22,6 @@ Item {
     // accelerator preparation has finished.
     property bool startupPreviewRequested: false
 
-    readonly property bool projectLoadingOverlayVisible: appModules.projectLaunch.loadingOverlayVisible
     readonly property bool projectLaunchBusy: appModules.projectLaunch.launchBusy
 
     Connections {
@@ -108,20 +105,12 @@ Item {
     }
 
     // Enters the previewed project. When the preview load still runs, the load
-    // changes to enter mode: the welcome surface closes and the ring shows until
-    // the Library is visible.
+    // changes to enter mode and the Library shows its loading grid.
     function continueWelcomeProject() {
-        const loadRunning = appModules.project.projectLoading
         if (!appModules.projectLaunch.ContinueWelcomeProject()) {
             return false
         }
         root.updateWelcomeDialogVisibility()
-        if (loadRunning) {
-            return true
-        }
-        if (root.host && root.host.revealLibraryAfterProjectLoad) {
-            root.host.revealLibraryAfterProjectLoad()
-        }
         return true
     }
 
@@ -155,7 +144,7 @@ Item {
 
     function updateWelcomeDialogVisibility() {
         // welcomeDismissedForLaunch covers the enter-mode load that runs while no
-        // project is entered yet; the ring shows in place of the welcome surface.
+        // project is entered yet. The Library shows the loading grid.
         const shouldShowWelcome = !appModules.projectLaunch.welcomeDismissedForLaunch
                                   && !root.automationMode
                                   && !appModules.project.projectEntered

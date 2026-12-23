@@ -16,10 +16,10 @@
 namespace altraw::ui {
 
 /// Owns the project launch sequence: one queued open or create request, the launch state that
-/// the loading overlay and the welcome surface read, and the rollback when a launch does not
+/// the Library and the welcome surface read, and the rollback when a launch does not
 /// start. GUI thread only.
 ///
-/// A launch first sets launchPending and welcomeDismissedForLaunch, so the loading overlay
+/// A launch first sets launchPending and welcomeDismissedForLaunch, so the Library grid
 /// shows in the open window before the welcome surface closes. The request runs one repaint
 /// interval later. When it does not start a load, launchPending clears, and the welcome surface
 /// returns when no project was entered before the launch. When the load starts, the
@@ -30,15 +30,12 @@ class ProjectLaunchCoordinator final : public QObject {
   Q_PROPERTY(bool launchPending READ launch_pending NOTIFY LaunchStateChanged)
   Q_PROPERTY(
       bool welcomeDismissedForLaunch READ welcome_dismissed_for_launch NOTIFY LaunchStateChanged)
-  /// The loading overlay shows for a pending launch and for an enter-mode load. A preview load
-  /// runs under the welcome surface without the overlay.
-  Q_PROPERTY(bool loadingOverlayVisible READ loading_overlay_visible NOTIFY LaunchStateChanged)
-  /// True while a launch is queued or the loading overlay shows.
+  /// A queued launch or an enter-mode load. A preview stays under the welcome surface.
   Q_PROPERTY(bool launchBusy READ launch_busy NOTIFY LaunchStateChanged)
 
  public:
   /// The delay between the launch request and the run of the request. It lets the loading
-  /// overlay paint before a file dialog or the load start blocks the GUI thread.
+  /// grid paint before a file dialog or the load start blocks the GUI thread.
   static constexpr int kLaunchRepaintDelayMs = 16;
 
   explicit ProjectLaunchCoordinator(ProjectModule* project, QObject* parent = nullptr);
@@ -47,7 +44,6 @@ class ProjectLaunchCoordinator final : public QObject {
   [[nodiscard]] auto welcome_dismissed_for_launch() const -> bool {
     return welcome_dismissed_for_launch_;
   }
-  [[nodiscard]] auto loading_overlay_visible() const -> bool;
   [[nodiscard]] auto launch_busy() const -> bool;
 
   /// The policy whose agent control refuses the user launches. Null refuses nothing.
@@ -69,7 +65,7 @@ class ProjectLaunchCoordinator final : public QObject {
   /// Starts the repaint delay of a queued launch when it has not started yet.
   Q_INVOKABLE void   StartPendingLaunch();
   /// Enters the previewed project (ProjectModule::EnterLoadedProject). When the preview load
-  /// still runs, the welcome surface is dismissed so the loading overlay replaces it. Returns
+  /// still runs, the welcome surface is dismissed so the Library grid replaces it. Returns
   /// the result of EnterLoadedProject. A user action: returns false while an automation agent
   /// holds control.
   Q_INVOKABLE bool   ContinueWelcomeProject();

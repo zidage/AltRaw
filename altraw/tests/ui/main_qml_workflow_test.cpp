@@ -14,6 +14,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QSettings>
+#include <QSignalSpy>
 #include <QTest>
 #include <QUrl>
 #include <QVariantList>
@@ -25,7 +26,9 @@
 
 #include "app/update_privacy.hpp"
 #include "app/update_service.hpp"
+#include "ui/album_backend_populated_project_fixture.hpp"
 #include "ui/album_backend_test_fixture.hpp"
+#include "ui/alcedo_main/album_backend/project_launch_coordinator.hpp"
 #include "ui/alcedo_main/app_theme.hpp"
 #include "ui/alcedo_main/language_manager.hpp"
 #include "ui/alcedo_main/shortcut_registry.hpp"
@@ -87,6 +90,68 @@ TEST_F(MainQmlWorkflowTests, BasicStyleProductionWindowLoadsLibraryAndFileDropAr
   EXPECT_NE(root->findChild<QObject*>(QStringLiteral("libraryWorkspace")), nullptr);
   EXPECT_NE(root->findChild<QObject*>(QStringLiteral("libraryGridFileDropArea")), nullptr);
   window->close();
+}
+
+TEST_F(MainQmlWorkflowTests, ProjectLaunchUsesOnlyTheLibraryGridAndRestoresItOnFailure) {
+  AppTheme::RegisterFonts();
+  QQuickStyle::setStyle(QStringLiteral("Basic"));
+  ApplicationModuleHost host;
+  ASSERT_TRUE(CreateTestProject(host));
+  LanguageManager        language_manager(QCoreApplication::instance());
+  std::vector<QQmlError> warnings;
+  QQmlApplicationEngine  engine;
+  auto*                  window = LoadMainQml(host, language_manager, engine, warnings);
+  ASSERT_NE(window, nullptr);
+  auto* grid    = window->findChild<QQuickItem*>("libraryLoadingGrid");
+  auto* content = window->findChild<QQuickItem*>("libraryContentViewLoader");
+  auto* empty   = window->findChild<QQuickItem*>("libraryEmptyState");
+  auto* mark    = window->findChild<QQuickItem*>("libraryLoadingMark");
+  ASSERT_NE(grid, nullptr);
+  ASSERT_NE(content, nullptr);
+  ASSERT_NE(empty, nullptr);
+  ASSERT_NE(mark, nullptr);
+  ASSERT_TRUE(WaitForLibraryQuery(host));
+  EXPECT_FALSE(grid->isVisible());
+  auto*      launch = host.project_launch();
+  QSignalSpy finished(launch, &ProjectLaunchCoordinator::LaunchRequestFinished);
+  ASSERT_TRUE(launch->BeginOpen(PathToQString(temp_dir_ / "missing.alcd")));
+  EXPECT_TRUE(grid->isVisible());
+  EXPECT_EQ(grid->parentItem(), content->parentItem());
+  EXPECT_FALSE(content->isVisible());
+  EXPECT_FALSE(empty->isVisible());
+  EXPECT_FALSE(mark->isVisible());
+  ASSERT_TRUE(WaitForSignal(finished));
+  EXPECT_FALSE(finished.front().front().toBool());
+  EXPECT_FALSE(grid->isVisible());
+  EXPECT_TRUE(content->isVisible());
+  EXPECT_TRUE(empty->isVisible());
+
+  const auto populated = CreatePopulatedPackedProject(temp_dir_);
+  ASSERT_TRUE(populated.has_value());
+  QSignalSpy changed(host.project(), &ProjectModule::ProjectChanged);
+  ASSERT_TRUE(launch->BeginOpen(PathToQString(populated->packed_path_)));
+  EXPECT_TRUE(grid->isVisible());
+  EXPECT_FALSE(empty->isVisible());
+  ASSERT_TRUE(WaitForSignal(changed, 15000));
+  ASSERT_TRUE(WaitForLibraryQuery(host));
+  EXPECT_FALSE(grid->isVisible());
+  EXPECT_FALSE(empty->isVisible());
+  EXPECT_TRUE(content->isVisible());
+  EXPECT_TRUE(content->property("active").toBool());
+  EXPECT_DOUBLE_EQ(content->opacity(), 1.0);
+
+  // If the next open fails, the existing page must return without recreating its view.
+  auto* page = content->property("item").value<QObject*>();
+  ASSERT_NE(page, nullptr);
+  finished.clear();
+  ASSERT_TRUE(launch->BeginOpen(PathToQString(temp_dir_ / "missing.alcd")));
+  EXPECT_TRUE(grid->isVisible());
+  EXPECT_FALSE(content->isVisible());
+  EXPECT_FALSE(mark->isVisible());
+  ASSERT_TRUE(WaitForSignal(finished));
+  EXPECT_FALSE(grid->isVisible());
+  EXPECT_TRUE(content->isVisible());
+  EXPECT_EQ(content->property("item").value<QObject*>(), page);
 }
 
 void ExpectNoUpdateWarnings(const std::vector<QQmlError>& warnings) {
