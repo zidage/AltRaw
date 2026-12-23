@@ -429,6 +429,14 @@ TEST(SimplifiedChineseCatalogTest, CompiledCatalogTranslatesTheAiModelDownloadSt
   ASSERT_TRUE(QCoreApplication::removeTranslator(&translator));
 }
 
+TEST(SimplifiedChineseCatalogTest, CompiledCatalogTranslatesPhotoFlagStates) {
+  QTranslator translator;
+  ASSERT_TRUE(translator.load(QStringLiteral(ALCEDO_ZH_CN_QM_FILE)));
+  EXPECT_EQ(translator.translate("PhotoFlags", "Picked"), QStringLiteral("已选片"));
+  EXPECT_EQ(translator.translate("PhotoFlags", "Unflagged"), QStringLiteral("未标记"));
+  EXPECT_EQ(translator.translate("PhotoFlags", "Marked for Deletion"), QStringLiteral("已标记删除"));
+}
+
 TEST(SimplifiedChineseCatalogTest, CompiledCatalogTranslatesTheColorLabelNames) {
   const QString qm_path = QStringLiteral(ALCEDO_ZH_CN_QM_FILE);
   QTranslator   translator;

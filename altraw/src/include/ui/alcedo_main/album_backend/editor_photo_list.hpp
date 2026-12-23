@@ -91,6 +91,8 @@ class EditorPhotoList final : public QObject {
 
  signals:
   void updatingChanged();
+  /// A requested page finished. A successful page can contain only repeated group members.
+  void pageReadFinished(bool success);
   /// Answer of RequestEditorListPosition.
   void editorListPositionReady(qulonglong requestId, uint fileId, qint64 occurrence);
 

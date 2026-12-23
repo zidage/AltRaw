@@ -258,6 +258,8 @@ class FakeFolderController final : public QObject {
   void FolderSelectionChanged();
   void folderSelectionChanged();
   void ArrivedVolumeChanged();
+  void mountedFolderMoveFinished(const QString& message, bool moved, uint folderElementId,
+                                 uint destinationElementId);
 
  private:
   void Rebuild() {
@@ -501,9 +503,8 @@ ApplicationWindow {
         y: 0
         width: 276
         height: root.height
-        source: panelSourceUrl
+        Component.onCompleted: setSource(panelSourceUrl, { folderController: folderFake })
         onLoaded: {
-            item.folderController = folderFake
             item.theme = root
             item.host = root
             item.backendInteractive = true
@@ -1188,8 +1189,8 @@ TEST(CollectionsPanelQmlTest, AddToMenuListsExportQueueThenABoundedFilterableTre
   auto* menu = qvariant_cast<QObject*>(h.window->property("menuItem"));
   ASSERT_NE(menu, nullptr) << h.warnings.join('\n').toStdString();
 
-  // Main menu: Rating, one "Add to" entry, separator; no per-collection rows.
-  EXPECT_EQ(menu->property("count").toInt(), 3);
+  // Rating, flag, one "Add to" entry and a separator. Collections stay in the submenu.
+  EXPECT_EQ(menu->property("count").toInt(), 4);
   auto* add_to = menu->findChild<QObject*>(QStringLiteral("imageContextAddToMenu"));
   ASSERT_NE(add_to, nullptr);
   EXPECT_EQ(add_to->property("title").toString(), QStringLiteral("Add to"));

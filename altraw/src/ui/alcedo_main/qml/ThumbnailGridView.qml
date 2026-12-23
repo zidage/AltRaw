@@ -15,7 +15,7 @@ import Alcedo.Main 1.0
 // the view. One LibraryTileLayer (#1550) draws the photo of every tile and owns the thumbnail
 // pins of the tiles; the delegates hold the captions, the stars, the color label dots, the edit
 // mark, and the stack control. A zoom level without text (14 columns) makes a delegate only for
-// a photo with a QML mark (an edit mark, a stack control, a source-changed mark).
+// a photo with a QML mark (a Pick flag, an edit mark, a stack control, a source-changed mark).
 //
 // Both layouts use one input overlay (selection, rubber band, photo drag, stars, context menu,
 // wheel), one scroll bar, and the same geometry functions (layoutRect, cardIndexAt,
@@ -1053,6 +1053,31 @@ Item {
             })
         }
         return items
+    }
+
+    function nextPhotoFlagPosition(elementId) {
+        const index = loadedIndexForElement(elementId)
+        return index >= 0 && index + 1 < root.modelTotalCount() ? index + 1 : -1
+    }
+
+    function nextPhotoForFlag(elementId) {
+        const index = nextPhotoFlagPosition(elementId)
+        const next = index >= 0 ? selectionItemForIndex(index) : null
+        return next ? next.elementId : 0
+    }
+
+    function advanceAfterFlag(elementId) {
+        const index = loadedIndexForElement(elementId)
+        const item = index >= 0 ? selectionItemForIndex(index) : null
+        if (!item)
+            return false
+        root.replaceSelection([item])
+        root.updateSelectionAnchor(index)
+        const photo = root.layoutRect(index)
+        if (photo && (photo.y < root.view.contentY
+                      || photo.y + photo.height > root.view.contentY + root.view.height))
+            root.scrollToIndexAtTop(index)
+        return true
     }
 
     function loadedIndexForElement(elementId) {

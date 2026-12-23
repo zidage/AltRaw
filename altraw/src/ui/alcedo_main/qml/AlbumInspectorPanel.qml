@@ -1,10 +1,11 @@
 import QtQuick
+import "PhotoFlags.js" as PhotoFlags
 import QtQuick.Controls
 import QtQuick.Controls.impl
 import QtQuick.Layouts
 
 // Album inspector page: library overview hero, then one InspectorSection per field (capture,
-// import, edit time, camera, label, custom label, rating, lens) and the active-search filter
+// import, edit time, camera, label, custom label, flag, rating, lens) and the active-search filter
 // card. Each field section header band carries the photo-sort arrows and the Group action
 // (InspectorFieldActions) of the library query; By Custom Label has the pencil that opens
 // Settings > Library > Color Labels instead (a photo can have several codes).
@@ -277,8 +278,67 @@ ScrollView {
                     onCodeClicked: function(code) {
                         appModules.stats.ToggleStatsFilter("colorLabel", String(code))
                     }
-                    onDeletedClicked: appModules.stats.ToggleStatsFilter("deleted", "")
-                    onKeptClicked: appModules.stats.ToggleStatsFilter("kept", "")
+                }
+            }
+
+            InspectorSection {
+                objectName: "photoFlagInspectorSection"
+                Layout.fillWidth: true
+                title: qsTr("By Flag")
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: appTheme.spaceXs
+
+                    Repeater {
+                        model: [PhotoFlags.picked, PhotoFlags.unflagged, PhotoFlags.markedForDeletion,
+                                PhotoFlags.keptFilter]
+                        delegate: ItemDelegate {
+                            id: flagFilter
+                            required property int modelData
+                            readonly property bool kept: modelData === PhotoFlags.keptFilter
+                            readonly property bool active: kept ? appModules.stats.statsFilterKept
+                                : appModules.stats.statsFilterPhotoFlag === modelData
+                            readonly property int count: kept ? appModules.stats.keptCount
+                                : appModules.stats.photoFlagCounts[modelData]
+
+                            objectName: "photoFlagFilter_" + modelData
+                            Layout.fillWidth: true
+                            text: kept ? qsTranslate("ColorLabelFilterChips", "Kept")
+                                       : PhotoFlags.label(modelData)
+                            Accessible.name: text
+                            Accessible.description: Qt.locale().toString(count)
+                            Accessible.checkable: true
+                            Accessible.checked: active
+                            onClicked: appModules.stats.ToggleStatsFilter(kept ? "kept" : "photoFlag",
+                                                                          String(modelData))
+
+                            background: Rectangle {
+                                radius: appTheme.controlRadiusSmall
+                                color: flagFilter.active ? appTheme.editorListSelectedFillColor
+                                       : (flagFilter.hovered || flagFilter.activeFocus
+                                          ? appTheme.controlHoveredFillColor : appTheme.bgBaseColor)
+                            }
+                            contentItem: RowLayout {
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: flagFilter.text
+                                    elide: Text.ElideRight
+                                    color: flagFilter.active ? appTheme.editorListSelectedInkColor
+                                                             : appTheme.textColor
+                                    font.family: appTheme.uiFontFamily
+                                    font.pixelSize: appTheme.fontSizeCaption
+                                }
+                                Label {
+                                    text: Qt.locale().toString(flagFilter.count)
+                                    color: flagFilter.active ? appTheme.editorListSelectedInkColor
+                                                             : appTheme.textMutedColor
+                                    font.family: appTheme.uiFontFamily
+                                    font.pixelSize: appTheme.fontSizeCaption
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

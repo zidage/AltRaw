@@ -46,6 +46,10 @@ class StatsEngine final : public QObject {
   Q_PROPERTY(int deleteMarkCount READ DeleteMarkCount NOTIFY StatsChanged)
   /// Photos of the match set without the Delete mark (the Kept filter).
   Q_PROPERTY(int keptCount READ KeptCount NOTIFY StatsChanged)
+
+  /// Match-set counts in PhotoFlag order and selected code (-1 with no flag filter).
+  Q_PROPERTY(QVariantList photoFlagCounts READ PhotoFlagCounts NOTIFY StatsChanged)
+  Q_PROPERTY(int statsFilterPhotoFlag READ StatsFilterPhotoFlag NOTIFY StatsFilterChanged)
   /// Code of the color label filter, or -1 without one.
   Q_PROPERTY(int statsFilterColorLabel READ StatsFilterColorLabel NOTIFY StatsFilterChanged)
   /// The Deleted filter (photos with the Delete mark) and the Kept filter (photos without it).
@@ -91,13 +95,21 @@ class StatsEngine final : public QObject {
   [[nodiscard]] auto StatsFilterLabel() const -> QString { return filter_label_; }
   [[nodiscard]] auto StatsFilterRating() const -> QString { return filter_rating_; }
   [[nodiscard]] auto ColorLabelCounts() const -> QVariantList { return color_label_counts_; }
-  [[nodiscard]] int  DeleteMarkCount() const { return delete_mark_count_; }
-  [[nodiscard]] int  KeptCount() const { return total_photo_count_ - delete_mark_count_; }
+  [[nodiscard]] int  DeleteMarkCount() const {
+    return photo_flag_counts_[static_cast<size_t>(PhotoFlag::kMarkedForDeletion)];
+  }
+  [[nodiscard]] int KeptCount() const { return total_photo_count_ - DeleteMarkCount(); }
+  [[nodiscard]] bool StatsFilterKept() const { return filter_kept_; }
+  [[nodiscard]] auto PhotoFlagCounts() const -> QVariantList;
+  [[nodiscard]] int  StatsFilterPhotoFlag() const {
+    return filter_photo_flag_ ? static_cast<int>(*filter_photo_flag_) : -1;
+  }
   [[nodiscard]] int  StatsFilterColorLabel() const {
     return filter_color_label_.has_value() ? static_cast<int>(*filter_color_label_) : -1;
   }
-  [[nodiscard]] bool StatsFilterDeleteMark() const { return filter_delete_mark_ == true; }
-  [[nodiscard]] bool StatsFilterKept() const { return filter_delete_mark_ == false; }
+  [[nodiscard]] bool StatsFilterDeleteMark() const {
+    return filter_photo_flag_ == PhotoFlag::kMarkedForDeletion;
+  }
 
   [[nodiscard]] auto date_stats() const -> const QVariantList& { return date_stats_; }
   [[nodiscard]] auto camera_stats() const -> const QVariantList& { return camera_stats_; }
@@ -146,7 +158,7 @@ class StatsEngine final : public QObject {
   QVariantList rating_stats_{};
   QVariantList                  import_date_stats_{};
   QVariantList                  color_label_counts_{};
-  int                           delete_mark_count_ = 0;
+  std::array<int, kPhotoFlagCount> photo_flag_counts_{};
   int          total_photo_count_ = 0;
 
   QString filter_date_{};
@@ -156,8 +168,8 @@ class StatsEngine final : public QObject {
   QString filter_rating_{};
   QString                       filter_import_date_{};
   std::optional<ColorLabel>     filter_color_label_{};
-  /// true: the Deleted filter; false: the Kept filter; nullopt: neither.
-  std::optional<bool>           filter_delete_mark_{};
+  std::optional<PhotoFlag> filter_photo_flag_{};
+  bool filter_kept_ = false;
 };
 
 }  // namespace altraw::ui

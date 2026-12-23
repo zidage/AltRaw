@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import "CollectionTree.js" as CollectionTree
+import "PhotoFlags.js" as PhotoFlags
 
 // Library / inspector right-click menu. Visuals come from the shared
 // AppContextMenu family (DESIGN.md "Context menus"); this file owns the
@@ -13,17 +14,20 @@ AppContextMenu {
     property var stackMenuActions: []
     property int currentRating: 0
     property bool ratingEnabled: false
+    property bool flagEnabled: false
     // FolderController.folders rows; the "Add to" list shows them as a tree.
     property var collectionRows: []
     property int currentCollectionId: 0
     property bool addToEnabled: false
     signal actionRequested(string actionId)
     signal ratingRequested(int rating)
+    signal photoFlagRequested(int flag)
     signal exportQueueRequested()
     signal collectionRequested(int folderId)
 
-    // Rating, "Add to", Stack, separator; the other dynamic actions follow.
-    readonly property int dynamicActionOffset: stackMenuActions.length > 0 ? 4 : 3
+    // Rating, Flag, "Add to", Stack, separator; the other dynamic actions follow.
+    readonly property int stackMenuIndex: 3
+    readonly property int dynamicActionOffset: stackMenuIndex + (stackMenuActions.length > 0 ? 2 : 1)
 
     function starText(value) {
         let text = ""
@@ -63,6 +67,24 @@ AppContextMenu {
             onObjectRemoved: function(index, object) {
                 ratingMenu.removeItem(object)
             }
+        }
+    }
+
+    AppContextMenu {
+        id: photoFlagMenu
+        objectName: "imageContextFlagMenu"
+        title: qsTr("Flag")
+        enabled: root.flagEnabled
+
+        Instantiator {
+            model: [PhotoFlags.picked, PhotoFlags.unflagged, PhotoFlags.markedForDeletion]
+            delegate: AppMenuItem {
+                required property int modelData
+                text: PhotoFlags.action(modelData)
+                onTriggered: root.photoFlagRequested(modelData)
+            }
+            onObjectAdded: function(index, object) { photoFlagMenu.insertItem(index, object) }
+            onObjectRemoved: function(index, object) { photoFlagMenu.removeItem(object) }
         }
     }
 
@@ -258,9 +280,9 @@ AppContextMenu {
                 onObjectRemoved: function(index, object) { stackMenu.removeItem(object) }
             }
         }
-        onObjectAdded: function(index, object) { root.insertMenu(2, object) }
+        onObjectAdded: function(index, object) { root.insertMenu(root.stackMenuIndex, object) }
         // The Instantiator owns the submenu and destroys it after this signal.
-        onObjectRemoved: function(index, object) { root.takeMenu(2) }
+        onObjectRemoved: function(index, object) { root.takeMenu(root.stackMenuIndex) }
     }
 
     AppMenuSeparator {}

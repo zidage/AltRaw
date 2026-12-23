@@ -253,6 +253,7 @@ void EditorPhotoList::PublishPage(LibraryQueryOutput output) {
   if (!output.error_.isEmpty()) {
     qCWarning(altraw::diag::libraryLog).noquote()
         << "Editor photo list page read failed:" << output.error_;
+    emit pageReadFinished(false);
     return;
   }
   const auto&            rows = output.result_.display_rows;
@@ -275,6 +276,7 @@ void EditorPhotoList::PublishPage(LibraryQueryOutput output) {
   if (load_through_ >= loaded_end_ && model_.hasMore()) {
     LoadMoreThumbnails();
   }
+  emit pageReadFinished(true);
 }
 
 void EditorPhotoList::SetThumbnailVisible(uint elementId, uint imageId, bool visible,

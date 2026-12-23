@@ -2586,7 +2586,19 @@ TEST_F(AlbumSectionQmlTests, JustifiedTilesShowTheLabelDotsAfterTheNameAndTheDel
   auto*      target_tile = TileByElement(flick, keys[4].file_id_);
   ASSERT_NE(target_tile, nullptr);
   const auto content_y = flick->property("contentY").toReal();
+  auto*      flag      = FirstItem(target_tile, QStringLiteral("thumbnailPhotoFlag"));
+  ASSERT_NE(flag, nullptr);
+  EXPECT_FALSE(flag->isVisible());
+  ASSERT_TRUE(backend.images()
+                  ->SetImagePhotoFlag(MarkTargets(keys[4]), PhotoFlag::kPicked)
+                  .value("saved")
+                  .toBool());
+  ASSERT_TRUE(WaitUntil([&]() { return flag->isVisible(); }));
+  EXPECT_EQ(flag->property("flag").toInt(), static_cast<int>(PhotoFlag::kPicked));
+  EXPECT_FALSE(
+      LayerTileState(layer, keys[4].file_id_).value(QStringLiteral("deleteMark")).toBool());
   MarkYellowAndDeleted(backend, keys[4]);
+  EXPECT_FALSE(flag->isVisible());
   ASSERT_TRUE(WaitUntil([&]() {
     auto* tile = TileByElement(flick, keys[4].file_id_);
     return tile != nullptr &&
@@ -2666,8 +2678,7 @@ TEST_F(AlbumSectionQmlTests, SectionCellsShowTheLabelDotsAndTheDeleteScrim) {
 }
 
 // Issue #772: By Custom Label sits between By Labels and By Rating. It has one chip per code in
-// code order with the user name and the match-set count, then "Deleted". A chip click toggles
-// the filter of that chip; Deleted shows only the photos with the Delete mark.
+// code order with each user name and match-set count. The separate By Flag section filters marks.
 TEST_F(AlbumSectionQmlTests, LibraryOverviewCustomLabelChipsFollowTheNamesAndFilterTheLibrary) {
   UseTestSettings(temp_dir_);
   ApplicationModuleHost backend;
@@ -2711,8 +2722,13 @@ TEST_F(AlbumSectionQmlTests, LibraryOverviewCustomLabelChipsFollowTheNamesAndFil
   const auto chip = [&](int code) {
     return FirstItem(custom, QStringLiteral("colorLabelChip_%1").arg(code));
   };
-  auto* deleted_chip = FirstItem(custom, QStringLiteral("colorLabelChipDeleted"));
+  auto* flag_section = qobject_cast<QQuickItem*>(inspector.Find("photoFlagInspectorSection"));
+  ASSERT_NE(flag_section, nullptr);
+  auto* deleted_chip = FirstItem(flag_section, QStringLiteral("photoFlagFilter_2"));
   ASSERT_NE(deleted_chip, nullptr);
+  auto* kept_chip = FirstItem(flag_section, QStringLiteral("photoFlagFilter_-2"));
+  ASSERT_NE(kept_chip, nullptr);
+  EXPECT_EQ(kept_chip->property("count").toInt(), static_cast<int>(specs.size()) - deleted_count);
   const QStringList names = backend.library_view()->color_label_names();
   ASSERT_EQ(names.size(), kColorLabelCount);
   for (int code = 0; code < kColorLabelCount; ++code) {
@@ -2724,7 +2740,7 @@ TEST_F(AlbumSectionQmlTests, LibraryOverviewCustomLabelChipsFollowTheNamesAndFil
     EXPECT_EQ(item->property("count").toInt(), code_counts[static_cast<size_t>(code)]);
     EXPECT_EQ(item->property("countText").toString(),
               QString::number(code_counts[static_cast<size_t>(code)]));
-    // Code order, Deleted last.
+    // Code order.
     if (code > 0) {
       const auto previous = chip(code - 1)->mapToScene(QPointF(0, 0));
       const auto current  = item->mapToScene(QPointF(0, 0));
@@ -2733,13 +2749,8 @@ TEST_F(AlbumSectionQmlTests, LibraryOverviewCustomLabelChipsFollowTheNamesAndFil
     }
   }
   EXPECT_EQ(deleted_chip->property("count").toInt(), deleted_count);
-  auto* kept_chip = FirstItem(custom, QStringLiteral("colorLabelChipKept"));
-  ASSERT_NE(kept_chip, nullptr);
-  EXPECT_EQ(kept_chip->property("count").toInt(), static_cast<int>(specs.size()) - deleted_count);
-  const auto last_code = chip(kColorLabelCount - 1)->mapToScene(QPointF(0, 0));
-  const auto deleted   = deleted_chip->mapToScene(QPointF(0, 0));
-  EXPECT_TRUE(deleted.y() > last_code.y() + 0.5 ||
-              (std::abs(deleted.y() - last_code.y()) < 0.5 && deleted.x() > last_code.x()));
+  EXPECT_LT(custom->y(), flag_section->y());
+  EXPECT_LT(flag_section->y(), ratings->y());
 
   // A rename in Settings renames the chip.
   ASSERT_TRUE(backend.library_view()->SetColorLabelName(0, QStringLiteral("Client picks")));
@@ -2774,7 +2785,7 @@ TEST_F(AlbumSectionQmlTests, LibraryOverviewCustomLabelChipsFollowTheNamesAndFil
   ASSERT_TRUE(QMetaObject::invokeMethod(deleted_chip, "clicked"));
   ASSERT_TRUE(WaitUntil([&]() { return backend.stats()->StatsFilterDeleteMark(); }));
   ASSERT_TRUE(WaitForLibraryQuery(backend));
-  ASSERT_TRUE(WaitUntil([&]() { return deleted_chip->property("selected").toBool(); }));
+  ASSERT_TRUE(WaitUntil([&]() { return deleted_chip->property("active").toBool(); }));
   std::set<sl_element_id_t> marked;
   for (size_t i = 0; i < specs.size(); ++i) {
     if (specs[i].delete_mark_) {
@@ -2792,8 +2803,8 @@ TEST_F(AlbumSectionQmlTests, LibraryOverviewCustomLabelChipsFollowTheNamesAndFil
   ASSERT_TRUE(QMetaObject::invokeMethod(kept_chip, "clicked"));
   ASSERT_TRUE(WaitUntil([&]() { return backend.stats()->StatsFilterKept(); }));
   ASSERT_TRUE(WaitForLibraryQuery(backend));
-  ASSERT_TRUE(WaitUntil([&]() { return kept_chip->property("selected").toBool(); }));
-  EXPECT_FALSE(deleted_chip->property("selected").toBool());
+  ASSERT_TRUE(WaitUntil([&]() { return kept_chip->property("active").toBool(); }));
+  EXPECT_FALSE(deleted_chip->property("active").toBool());
   shown.clear();
   for (const auto& item : backend.library()->model().items()) {
     shown.insert(item.element_id);
@@ -2802,6 +2813,30 @@ TEST_F(AlbumSectionQmlTests, LibraryOverviewCustomLabelChipsFollowTheNamesAndFil
   for (const auto id : shown) {
     EXPECT_FALSE(marked.contains(id));
   }
+  auto* picked    = FirstItem(flag_section, QStringLiteral("photoFlagFilter_1"));
+  auto* unflagged = FirstItem(flag_section, QStringLiteral("photoFlagFilter_0"));
+  ASSERT_NE(picked, nullptr);
+  ASSERT_NE(unflagged, nullptr);
+  ASSERT_TRUE(backend.images()
+                  ->SetImagePhotoFlag(MarkTargets(keys[0]), PhotoFlag::kPicked)
+                  .value("saved")
+                  .toBool());
+  ASSERT_TRUE(WaitForLibraryQuery(backend));
+  ASSERT_TRUE(QMetaObject::invokeMethod(picked, "clicked"));
+  ASSERT_TRUE(WaitForLibraryQuery(backend));
+  ASSERT_EQ(backend.library()->model().items().size(), 1u);
+  EXPECT_EQ(backend.library()->model().items().front().element_id, keys[0].file_id_);
+  EXPECT_FALSE(backend.stats()->StatsFilterKept());
+  ASSERT_TRUE(QMetaObject::invokeMethod(unflagged, "clicked"));
+  ASSERT_TRUE(WaitForLibraryQuery(backend));
+  EXPECT_EQ(backend.library()->model().items().size(), shown.size() - 1);
+  for (const auto& row : backend.library()->model().items()) {
+    EXPECT_EQ(row.photo_flag, PhotoFlag::kUnflagged);
+  }
+  ASSERT_TRUE(QMetaObject::invokeMethod(unflagged, "clicked"));
+  ASSERT_TRUE(WaitForLibraryQuery(backend));
+  EXPECT_EQ(backend.stats()->StatsFilterPhotoFlag(), -1);
+  EXPECT_EQ(backend.library()->model().items().size(), specs.size());
   EXPECT_TRUE(AlbumWarnings(inspector.warnings()).empty())
       << Joined(AlbumWarnings(inspector.warnings()));
 }

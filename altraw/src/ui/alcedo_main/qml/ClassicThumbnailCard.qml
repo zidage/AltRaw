@@ -1,4 +1,5 @@
 import QtQuick
+import "PhotoFlags.js" as PhotoFlags
 import QtQuick.Controls
 import QtQuick.Controls.impl
 import "ColorLabelNames.js" as ColorLabelNames
@@ -38,6 +39,7 @@ Item {
     required property string captureDate
     required property int rating
     required property int colorLabels
+    required property int photoFlag
     required property bool deleteMark
     required property bool isHdr
     required property bool isEdited
@@ -145,8 +147,8 @@ Item {
                            appModules.libraryView ? appModules.libraryView.colorLabelNames : [],
                            appTheme.colorLabelColors.length).join(", "))
         }
-        if (deleteMark) {
-            parts.push(qsTranslate("ThumbnailDeleteMark", "Marked for deletion"))
+        if (photoFlag !== PhotoFlags.unflagged) {
+            parts.push(PhotoFlags.label(photoFlag))
         }
         return parts.join(", ")
     }
@@ -215,10 +217,17 @@ Item {
             compact: card.view.captionColumns >= 8
             // Left of the problem dot (8 px margin, 18 px) when the thumbnail has an error.
             rightInset: card.thumbnailShowsErrorText ? 30 : editMark.inset
+            warningHeight: card.thumbnailShowsErrorText ? 26 : 0
+            flagVisible: pickFlag.visible
             edited: card.isEdited
             editedAt: card.editedAt
             versionName: card.editVersionName
             pointerOver: card.view.hoveredEditMarkIndex === card.photoIndex
+        }
+        ThumbnailPhotoFlag {
+            id: pickFlag
+            anchorMark: editMark
+            flag: card.photoFlag
         }
         // The text of a thumbnail error, made only for a card that shows one.
         Loader {

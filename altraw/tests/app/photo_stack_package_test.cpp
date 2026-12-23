@@ -26,10 +26,12 @@
 #include "image/image.hpp"
 #include "json.hpp"
 #include "sleeve/sleeve_element/sleeve_folder.hpp"
+#include "storage/mapper/duckorm/duckdb_orm.hpp"
 #include "storage/store/mount/mount_store.hpp"
 #include "support/non_raw_import_files.hpp"
 #include "support/photo_stack_test_library.hpp"
 #include "support/storage_invariants.hpp"
+#include "support/storage_test_access.hpp"
 #include "type/mount_records.hpp"
 #include "type/source_file_record.hpp"
 #include "type/type.hpp"
@@ -97,6 +99,39 @@ class PhotoStackPackageTest : public test::PhotoStackProjectTest {
   }
 };
 
+TEST_F(PhotoStackPackageTest, Version016DeleteMarksMigrateWithoutChangingStackMembersOrCover) {
+  const auto stack  = Create({0, 1, 2}, 1);
+  const auto before = StackRows();
+  const auto image =
+      project->GetAlbumBrowseService()->ReadAlbumFileRows(Files({0})).at(0).image_id_;
+  project->SaveProject(meta_path);
+  {
+    auto guard = StorageTestAccess::GetDatabase(*project->GetStorage()).GetConnectionGuard();
+    auto lock  = guard.Lock();
+    duckorm::execute(guard.conn_,
+                     duckorm::expr::raw(std::format(
+                         "ALTER TABLE Image DROP COLUMN photo_flag;"
+                         "ALTER TABLE Image ADD COLUMN delete_mark BOOLEAN DEFAULT FALSE;"
+                         "ALTER TABLE Image ALTER COLUMN delete_mark SET NOT NULL;"
+                         "UPDATE Image SET delete_mark = TRUE WHERE id = {};",
+                         image)));
+  }
+  auto metadata = nlohmann::json::parse(std::ifstream(meta_path, std::ios::binary));
+  metadata["project_file_version"]               = "0.16.0";
+  metadata["project_file_max_supported_version"] = "0.16.0";
+  std::ofstream(meta_path, std::ios::binary | std::ios::trunc) << metadata.dump(2);
+  OpenSavedProject();
+  EXPECT_EQ(StackRows(), before);
+  EXPECT_EQ(Stacks().ReadMemberIds(stack), Files({1, 0, 2}));
+  project->SaveProject(meta_path);
+  OpenSavedProject();
+  EXPECT_EQ(StackRows(), before);
+  const auto rows = project->GetAlbumBrowseService()->ReadAlbumFileRows(Files({0, 1}));
+  ASSERT_EQ(rows.size(), 2u);
+  EXPECT_EQ(rows[0].photo_flag_, PhotoFlag::kMarkedForDeletion);
+  EXPECT_EQ(rows[1].photo_flag_, PhotoFlag::kUnflagged);
+}
+
 TEST_F(PhotoStackPackageTest, Version011ProjectGainsEmptyStackTablesAndKeepsRootIds) {
   const auto roots = TextRows("SELECT root_id FROM PipelineRoot ORDER BY element_id");
   const auto image_id =
@@ -112,11 +147,11 @@ TEST_F(PhotoStackPackageTest, Version011ProjectGainsEmptyStackTablesAndKeepsRoot
   const auto rows = project->GetAlbumBrowseService()->ReadAlbumFileRows(files);
   ASSERT_EQ(rows.size(), files.size());
   EXPECT_EQ(rows[0].color_labels_, ColorLabelBit(ColorLabel::kGreen));
-  EXPECT_TRUE(rows[0].delete_mark_);
+  EXPECT_TRUE(rows[0].photo_flag_ == PhotoFlag::kMarkedForDeletion);
   project->SaveProject(meta_path);
   EXPECT_EQ(
       nlohmann::json::parse(std::ifstream(meta_path, std::ios::binary)).at("project_file_version"),
-      "0.16.0");
+      "0.17.0");
   Reopen();
   EXPECT_TRUE(StackRows().empty());
   test::ExpectStorageInvariants(*project->GetStorage());
@@ -169,7 +204,7 @@ TEST_F(PhotoStackPackageTest, Version013ProjectKeepsStackMembershipOnSave) {
   project->SaveProject(meta_path);
   EXPECT_EQ(
       nlohmann::json::parse(std::ifstream(meta_path, std::ios::binary)).at("project_file_version"),
-      "0.16.0");
+      "0.17.0");
 }
 
 TEST_F(PhotoStackPackageTest, Version015ProjectKeepsDuplicateFileNamesAndGainsStackTables) {

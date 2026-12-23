@@ -1,3 +1,4 @@
+import "PhotoFlags.js" as PhotoFlags
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -15,7 +16,7 @@ import Alcedo.Main 1.0
 // pins of the cells; each photo row registers its occurrences with it. A cell (PhotoCell) holds
 // the caption, the stars, the color label dots, the edit mark, and the stack control; the hit
 // area of its row takes the pointer input. A zoom level without text (14 columns) makes a cell
-// only for an occurrence with a QML mark (an edit mark, a stack control, a source-changed mark).
+// only for an occurrence with a QML mark (a Pick flag, an edit mark, a stack control, a source-changed mark).
 //
 // Folder section (issue #1009): the child folders of the shown folder (folderSectionRows) stand
 // in a LibraryFolderSection above the first group, outside every group. The list scrolls from
@@ -701,6 +702,25 @@ Item {
         return target.firstOccurrence + Math.min(column, target.occurrenceCount - 1)
     }
 
+    function nextPhotoFlagPosition(elementId) {
+        if (focusOccurrence < 0 || sections.FileIdAt(focusOccurrence) !== elementId)
+            return -1
+        const next = moveFocus(Qt.Key_Right)
+        return next !== focusOccurrence ? next : -1
+    }
+
+    function nextPhotoForFlag(elementId) {
+        return sections.FileIdAt(nextPhotoFlagPosition(elementId))
+    }
+
+    function advanceAfterFlag(elementId) {
+        const next = moveFocus(Qt.Key_Right)
+        if (next === focusOccurrence || sections.FileIdAt(next) !== elementId)
+            return false
+        focusAt(next, false)
+        return true
+    }
+
     function focusAt(occurrence, extend) {
         if (occurrence < 0) {
             return
@@ -878,6 +898,7 @@ Item {
         readonly property int rating: photo ? Number(photo.rating) : 0
         readonly property bool edited: photo ? photo.isEdited === true : false
         readonly property int colorLabels: photo ? Number(photo.colorLabels) : 0
+        readonly property int photoFlag: photo ? Number(photo.photoFlag) : PhotoFlags.unflagged
         readonly property bool deleteMark: photo ? photo.deleteMark === true : false
         readonly property real aspectRatio: photo ? Number(photo.aspectRatio || 0) : 0
         readonly property bool hovered: root.hoveredOccurrence === occurrence
@@ -949,8 +970,8 @@ Item {
             if (colorLabels !== 0) {
                 parts.push(cellLabelDots.Accessible.name)
             }
-            if (deleteMark) {
-                parts.push(qsTranslate("ThumbnailDeleteMark", "Marked for deletion"))
+            if (photoFlag !== PhotoFlags.unflagged) {
+                parts.push(PhotoFlags.label(photoFlag))
             }
             return parts.join(", ")
         }
@@ -991,12 +1012,17 @@ Item {
                 }
                 // Edit mark: a chip on the top-right corner of the photo.
                 ThumbnailEditMark {
+                    id: editMark
                     image: photoFrame
                     compact: root.compactText
                     edited: cell.edited
                     editedAt: cell.photo ? cell.photo.editedAt : undefined
                     versionName: cell.photo && cell.photo.editVersionName
                                  ? String(cell.photo.editVersionName) : ""
+                }
+                ThumbnailPhotoFlag {
+                    anchorMark: editMark
+                    flag: cell.photoFlag
                 }
             }
 

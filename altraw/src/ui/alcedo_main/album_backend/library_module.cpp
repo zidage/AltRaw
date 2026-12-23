@@ -219,9 +219,9 @@ void LibraryModule::UpdateItemRating(sl_element_id_t elementId, image_id_t image
 }
 
 void LibraryModule::UpdateItemMarks(sl_element_id_t elementId, image_id_t imageId,
-                                    ColorLabelMask colorLabels, bool deleteMark) {
-  thumbnail_model_.updateMarks(elementId, imageId, colorLabels, deleteMark);
-  editor_photos_->model().updateMarks(elementId, imageId, colorLabels, deleteMark);
+                                    ColorLabelMask colorLabels, PhotoFlag flag) {
+  thumbnail_model_.updateMarks(elementId, imageId, colorLabels, flag);
+  editor_photos_->model().updateMarks(elementId, imageId, colorLabels, flag);
 }
 
 bool LibraryModule::UpdateItemThumbnailState(sl_element_id_t elementId, const QString& thumbUrl,
@@ -844,13 +844,12 @@ auto FilterReadsRating(const FilterNode& node) -> bool {
 }
 
 /// True when @p node reads a library mark (a color label or Delete mark bucket).
-auto FilterReadsMarks(const FilterNode& node) -> bool {
-  if (IsStatsBucketOf(node, StatsDimensionId::kColorLabel) ||
-      IsStatsBucketOf(node, StatsDimensionId::kDeleteMark)) {
+auto FilterReadsMarks(const FilterNode& node, StatsDimensionId dimension) -> bool {
+  if (IsStatsBucketOf(node, dimension)) {
     return true;
   }
   return std::any_of(node.children_.begin(), node.children_.end(),
-                     [](const FilterNode& child) { return FilterReadsMarks(child); });
+                     [dimension](const FilterNode& child) { return FilterReadsMarks(child, dimension); });
 }
 
 auto OptionsReadRating(const AlbumQueryOptions& options) -> bool {
@@ -963,8 +962,8 @@ void LibraryModule::NoteRatingsChanged() {
   ScheduleSelectionMarksRead();
 }
 
-void LibraryModule::NoteMarksChanged() {
-  RefreshAfterColumnWrite(PresentationReadsMarks());
+void LibraryModule::NoteMarksChanged(StatsDimensionId dimension) {
+  RefreshAfterColumnWrite(PresentationReadsMarks(dimension));
   ScheduleSelectionMarksRead();
 }
 
@@ -1015,14 +1014,14 @@ void LibraryModule::SubmitSelectionMarksRead() {
   });
 }
 
-auto LibraryModule::PresentationReadsMarks() const -> bool {
+auto LibraryModule::PresentationReadsMarks(StatsDimensionId dimension) const -> bool {
   if (!accepted_input_) {
     return false;
   }
   const auto& stats_filter  = accepted_input_->stats_filter_;
   const auto& search_filter = accepted_input_->search_.filter_;
-  return (stats_filter.has_value() && FilterReadsMarks(*stats_filter)) ||
-         (search_filter.has_value() && FilterReadsMarks(*search_filter));
+  return (stats_filter.has_value() && FilterReadsMarks(*stats_filter, dimension)) ||
+         (search_filter.has_value() && FilterReadsMarks(*search_filter, dimension));
 }
 
 void LibraryModule::RefreshAfterColumnWrite(bool reads_changed_column) {
@@ -1239,7 +1238,7 @@ auto LibraryModule::ItemFromRow(const AlbumQueryRow& query_row, const AlbumItem&
   item.lens         = QString::fromUtf8(row.lens_.c_str());
   item.rating       = row.rating_;
   item.color_labels = row.color_labels_;
-  item.delete_mark  = row.delete_mark_;
+  item.photo_flag        = row.photo_flag_;
   item.edited_at_ns      = query_row.edited_at_ns_;
   item.edit_version_name = query_row.edited_at_ns_.has_value()
                                ? QString::fromUtf8(query_row.edit_version_name_.c_str())

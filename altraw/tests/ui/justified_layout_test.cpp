@@ -441,6 +441,24 @@ TEST_F(LibraryGridLayoutModelTest, MarkedPhotosOnlyGivesSlotsOnlyToTheMarkedPhot
   EXPECT_GE(model_.slotOfIndex(0), 0);
 }
 
+// With captions hidden, Pick alone must create a slot, and clearing it must release the slot.
+TEST_F(LibraryGridLayoutModelTest, PickAddsAndClearsTheOnlyMarkOnAnUneditedPhoto) {
+  for (const bool classic : {false, true}) {
+    source_.resetModel(Items(MixedAspectRatios(60)), 60);
+    model_.setClassic(classic);
+    model_.setClassicGeometry(kWidth, 100, 80, 4);
+    model_.setMarkedPhotosOnly(true);
+    ASSERT_EQ(model_.slotOfIndex(0), -1);
+    ASSERT_TRUE(source_.updateMarks(1, 1001, 0, PhotoFlag::kPicked));
+    const int slot = model_.slotOfIndex(0);
+    ASSERT_GE(slot, 0);
+    EXPECT_EQ(model_.data(model_.index(slot, 0), AlbumThumbnailModel::PhotoFlagRole).toInt(),
+              static_cast<int>(PhotoFlag::kPicked));
+    ASSERT_TRUE(source_.updateMarks(1, 1001, 0, PhotoFlag::kUnflagged));
+    EXPECT_EQ(model_.slotOfIndex(0), -1);
+  }
+}
+
 // Slot hold (#1551): during a zoom step an anchored layout change, a scroll, and a change of
 // markedPhotosOnly lay out the tiles but change no slot and notify no role, so no delegate is
 // made, removed, or moved. releaseSlots then applies them in one update.

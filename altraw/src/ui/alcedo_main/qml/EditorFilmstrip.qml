@@ -1,4 +1,5 @@
 import QtQuick
+import "PhotoFlags.js" as PhotoFlags
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Window
@@ -106,6 +107,13 @@ Item {
     // Rating of the open photo for the stars of the header (#1321): the list row of the photo,
     // or the stored rating of a photo that the list does not hold (refreshOpenRating).
     property int openRating: 0
+    // A filtered-out photo uses the same flag as its detached tile.
+    property int rowFlag: -1
+    readonly property int openFlag: showsOutsideListImage ? outsideListSlot.photoFlag : rowFlag
+    readonly property bool canSetOpenFlag: hasImage && openFlag >= 0 && selectedElementId > 0
+        && openImageId > 0 && interactionPolicy && interactionPolicy.canChangeStateAsUser
+        && interactionPolicy.EvaluateEditImageMarks(
+            [{elementId: selectedElementId, imageId: openImageId}]).allowed === true
     // elementId:imageId of the stored rating in openRating, or "" when it comes from a list row.
     property string _storedRatingKey: ""
     // Whether the user may rate the open photo now, and the reason when not. Reading
@@ -190,14 +198,20 @@ Item {
 
     function refreshCurrentFileName() {
         let name = ""
+        let flag = -1
         if (showsOutsideListImage) {
             name = openImageFileName
         } else if (thumbnailModel && selectedIndex >= 0 && thumbnailModel.getItemAt) {
             const row = thumbnailModel.getItemAt(selectedIndex)
+            if (row && Number(row.elementId) === selectedElementId
+                    && Number(row.imageId) === openImageId) {
+                flag = Number(row.photoFlag)
+            }
             if (row && row.fileName) {
                 name = String(row.fileName)
             }
         }
+        rowFlag = flag
         currentFileName = name
         refreshOpenRating(false)
     }
@@ -550,6 +564,28 @@ Item {
         root.handleIndexSelection(nextIndex, modifiers || 0, false, true)
     }
 
+    function nextPhotoForFlag(elementId) {
+        const index = thumbnailModel ? thumbnailModel.rowByElementId(elementId) : -1
+        const next = index >= 0 ? selectionItemForIndex(index + 1) : null
+        return next ? next.elementId : 0
+    }
+
+    function nextPhotoFlagPosition(elementId) {
+        const index = thumbnailModel ? thumbnailModel.rowByElementId(elementId) : -1
+        return index >= 0 && index + 1 < thumbnailModel.totalCount
+                ? index + 1 : -1
+    }
+
+    function advanceAfterFlag(elementId, locatedPhoto) {
+        const index = thumbnailModel ? thumbnailModel.rowByElementId(elementId) : -1
+        if (index >= 0) {
+            root.handleIndexSelection(index, Qt.NoModifier, true, true)
+        } else if (locatedPhoto && root.selectionEnabled && root.workspaceRouter) {
+            root.replaceSelection([locatedPhoto])
+            root.workspaceRouter.openEditor(elementId, Number(locatedPhoto.imageId))
+        }
+    }
+
     function activateAdjacentImage(delta) {
         // Left/Right open the adjacent image and move the selection with it, so
         // the editing tile is also the only selected tile. Out-of-range indices
@@ -613,7 +649,7 @@ Item {
         }
     }
     onOpenImageFileNameChanged: refreshCurrentFileName()
-    onOpenImageIdChanged: refreshOpenRating(false)
+    onOpenImageIdChanged: refreshCurrentFileName()
     onHasImageChanged: refreshOpenRating(false)
     onTotalCountChanged: {
         refreshCurrentFileName()
@@ -914,6 +950,36 @@ Item {
                     wrapMode: Text.Wrap
                 }
 
+                // The header remains available when the strip is folded. Both commands use
+                // the open photo even when another filmstrip tile holds the selection.
+                RowLayout {
+                    visible: openRatingControl.visible
+                    Layout.alignment: Qt.AlignVCenter
+                    spacing: appTheme.spaceXs
+
+                    Repeater {
+                        model: [PhotoFlags.picked, PhotoFlags.markedForDeletion]
+                        delegate: IconActionButton {
+                            required property int modelData
+                            readonly property bool pick: modelData === PhotoFlags.picked
+                            readonly property int requestedFlag: selected ? PhotoFlags.unflagged : modelData
+                            objectName: pick ? "editorFilmstripPick" : "editorFilmstripMarkForDeletion"
+                            compact: true
+                            focusOnPointerPress: false
+                            enabled: root.canSetOpenFlag
+                            selected: root.openFlag === modelData
+                            Accessible.checkable: true
+                            Accessible.checked: selected
+                            iconSrc: pick ? "qrc:/panel_icons/pick-flag.svg" : "qrc:/panel_icons/trash.svg"
+                            actionName: PhotoFlags.action(modelData)
+                            toolTipText: PhotoFlags.action(requestedFlag)
+                            toolTipCommandId: selected ? "editor.clearPhotoFlag"
+                                : (pick ? "editor.pickPhoto" : "editor.markPhotoForDeletion")
+                            onClicked: root.host.requestSetOpenEditorPhotoFlag(requestedFlag)
+                        }
+                    }
+                }
+
                 // Rating of the open photo (#1321). A click on a star sets that rating; a click
                 // on the star of the current rating clears it, as on a Library card. The five
                 // stars always show, and they stay while the filmstrip is collapsed.
@@ -1069,14 +1135,35 @@ Item {
                 height: filmstripListView.height
                 Accessible.role: Accessible.ListItem
                 Accessible.name: root.openImageFileName
-                Accessible.description: qsTr("Current image, not in this list")
+                Accessible.description: {
+                    const description = qsTr("Current image, not in this list")
+                    const flag = PhotoFlags.label(photoFlag)
+                    return flag.length > 0 ? description + ", " + flag : description
+                }
 
+                property int photoFlag: -1
                 property int pinnedElementId: 0
                 property int pinnedImageId: 0
                 property string thumbUrl: ""
                 property bool thumbLoading: false
                 property bool thumbMissingSource: false
                 property string thumbErrorText: ""
+
+                // Read just the displayed photo flag through its owner.
+                function readPhotoFlag() {
+                    photoFlag = pinnedImageId > 0 && appModules.images
+                                ? appModules.images.photoFlagForImage(pinnedImageId)
+                                                  : -1
+                }
+
+                Connections {
+                    target: appModules.images || null
+                    function onImageMarksFinished(result) {
+                        if (result.markedElementIds
+                                && result.markedElementIds.indexOf(outsideListSlot.pinnedElementId) >= 0)
+                            outsideListSlot.readPhotoFlag()
+                    }
+                }
 
                 // The slot holds its own thumbnail pin: no list row pins this image.
                 function bindThumbnail() {
@@ -1092,6 +1179,7 @@ Item {
                     }
                     pinnedElementId = elementId
                     pinnedImageId = imageId
+                    readPhotoFlag()
                     thumbLoading = true
                     root.photoList.SetThumbnailVisible(elementId, imageId, true,
                                                        root.filmstripThumbnailMaxEdge)
@@ -1105,6 +1193,7 @@ Item {
                     }
                     pinnedElementId = 0
                     pinnedImageId = 0
+                    photoFlag = -1
                     thumbUrl = ""
                     thumbLoading = false
                     thumbMissingSource = false
@@ -1139,6 +1228,7 @@ Item {
                     id: outsideListCard
                     anchors.fill: parent
                     fileName: root.openImageFileName
+                    photoFlag: outsideListSlot.photoFlag
                     imageIndex: 0
                     liveThumbUrl: outsideListSlot.thumbUrl
                     liveThumbLoading: outsideListSlot.thumbLoading
@@ -1152,6 +1242,19 @@ Item {
                     saving: root.saving
                     renderBusy: root.renderBusy
                     thumbnailMaxEdge: root.filmstripThumbnailMaxEdge
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    acceptedButtons: Qt.RightButton
+                    onClicked: function(mouse) {
+                        const point = mapToItem(null, mouse.x, mouse.y)
+                        root.contextMenuRequested({
+                            elementId: outsideListSlot.pinnedElementId,
+                            imageId: outsideListSlot.pinnedImageId,
+                            fileName: root.openImageFileName
+                        }, point.x, point.y)
+                    }
                 }
             }
 
@@ -1263,6 +1366,7 @@ Item {
                     required property int imageId
                     required property string fileName
                     required property int rating
+                    required property int photoFlag
                     required property bool isEdited
                     required property var editedAt
                     required property string editVersionName
@@ -1309,6 +1413,9 @@ Item {
                                        : qsTr("Unrated")]
                         if (isEdited) {
                             parts.push(qsTr("Edited"))
+                        }
+                        if (photoFlag !== PhotoFlags.unflagged) {
+                            parts.push(PhotoFlags.label(photoFlag))
                         }
                         return parts.join(", ")
                     }
@@ -1373,6 +1480,7 @@ Item {
                         saving: root.saving
                         renderBusy: root.renderBusy
                         displayRating: thumbnailDelegate.displayRating
+                        photoFlag: thumbnailDelegate.photoFlag
                         edited: thumbnailDelegate.isEdited
                         editedAt: thumbnailDelegate.editedAt
                         editVersionName: thumbnailDelegate.editVersionName

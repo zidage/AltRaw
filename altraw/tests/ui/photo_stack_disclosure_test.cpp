@@ -189,7 +189,11 @@ ImageContextMenu {
   ASSERT_TRUE(stack);
   EXPECT_FALSE(stack->property("visible").toBool());
   EXPECT_FALSE(menu->property("visible").toBool());
-  EXPECT_EQ(menu->property("count").toInt(), 6);  // Rating, Add to, Stack, separator, two actions.
+  EXPECT_EQ(menu->property("count").toInt(),
+            7);  // Rating, Flag, Add to, Stack, separator, actions.
+  auto* flags = menu->findChild<QObject*>("imageContextFlagMenu");
+  ASSERT_NE(flags, nullptr);
+  EXPECT_EQ(flags->property("count").toInt(), 3);
   EXPECT_EQ(stack->property("count").toInt(), 10);
   EXPECT_FALSE(menu->findChild<QObject*>("imageContextAction_stack-select-matching"));
   EXPECT_FALSE(menu->findChild<QObject*>("imageContextAction_stack-select-entire"));
@@ -234,7 +238,9 @@ ImageContextMenu {
   EXPECT_EQ(requested.front().front().toString(), "stack-split");
   actions->setProperty("active", false);
   QCoreApplication::processEvents();
-  EXPECT_EQ(menu->property("count").toInt(), 5);  // No Stack entry outside the Library.
+  EXPECT_EQ(menu->property("count").toInt(), 6);  // No Stack entry outside the Library.
+  EXPECT_EQ(menu->findChild<QObject*>("imageContextFlagMenu"), flags);
+  EXPECT_NE(menu->findChild<QObject*>("imageContextAddToMenu"), nullptr);
 }
 }  // namespace
 }  // namespace altraw::ui::test

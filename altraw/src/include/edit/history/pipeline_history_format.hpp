@@ -38,12 +38,14 @@ namespace altraw {
  * before loading duplicate names.
  *
  * Project metadata 0.16.0 combines both changes. Supported projects without stack tables gain
- * empty tables on open, and the next save writes 0.16.0. Builds through 0.15.0 reject it before
+ * empty tables on open, and 0.16.0 saves both changes. Builds through 0.15.0 reject it before
  * writing project data. Image-edit identities stay unchanged.
+ *
+ * Project metadata 0.17.0 replaces the Delete mark with the three-state photo flag.
  *
  * | Identity | Constant | Value |
  * | --- | --- | --- |
- * | Project metadata | @ref kProjectFileVersion | 0.16.0 |
+ * | Project metadata | @ref kProjectFileVersion | 0.17.0 |
  * | Packed project header | @ref kPackedProjectFormatVersion | 7 |
  * | Pipeline document JSON | @ref kPipelineDocumentFormatVersion | 7 |
  * | Image edit schema | @ref kImageEditSchemaVersion | 5 |
@@ -57,7 +59,7 @@ namespace altraw {
  */
 
 /// Project metadata version written by SaveProject and required on open.
-inline constexpr std::string_view kProjectFileVersion = "0.16.0";
+inline constexpr std::string_view kProjectFileVersion = "0.17.0";
 /// Inclusive lower bound of accepted project metadata: 0.10.0 opens and gains the mark columns
 /// the mounted folder records, and stack tables.
 inline constexpr std::string_view kMinSupportedProjectFileVersion = "0.10.0";
