@@ -34,6 +34,8 @@ Phase 5–6 must consume these tokens; they must not invent a parallel palette.
 6. Apply the monochrome selection and restrained accent rules below to every
    new or changed surface. A shared component or existing color token does not
    exempt a surface from these rules.
+7. Follow [Showing state](#showing-state) across the application. Make every
+   state change visible in the layout or the icon of the affected control.
 
 Drift checklist: `docs/roadmap/altraw/ui/qml_visual_literal_review_checklist.md`
 
@@ -80,6 +82,23 @@ on `uiFontFamily`. Active Version is outline-only (1 px text-color border); no
 ---
 
 ## UI copy composition
+
+### Showing state
+
+Show each state where the user acts. Change the layout or the icon first.
+For example, expand a section to reveal its contents and turn its disclosure
+arrow. Change the fill of a toggle icon when its value changes. Keep the
+current state visible after the pointer leaves the control.
+
+Omit visible status text when the layout or icon already conveys the state.
+Use the shortest text needed when the user needs more information, such as an
+exact value, the cause of an error, or how to recover. Keep the accessible
+name and state available to screen readers. Use a tooltip for the action and
+its shortcut.
+
+For example, the Library flag and trash can each show how many selected photos
+have that mark. An outline means none, a gray fill means some, and a white
+fill means all. The icons convey this without a separate label.
 
 ### Inspector actions and file names
 
@@ -551,7 +570,7 @@ wordmark and the small import progress ring.
 | Album Inspector value search (By Camera Model, By Labels, By Lens) | First row of the section content: a plain `TextInput` in a `collectionRowHeight` hairline box (`bgCanvasColor`, sunken against the card; `controlRadiusSmall`, 1 px `dividerColor` border, `textMutedColor` on focus), a 12 px `search.svg` in `textMutedColor` at the left, the "Search" placeholder in `textMutedColor`, and a `×` that clears the text once there is text (Escape also clears). Typing filters the values of that section (case-insensitive, matches inside the value) and shows every match without the preview limit; the selected value stays in the list, first when it does not match. The field never changes the library query. The field is hidden when the section has no values |
 | By Custom Label (`ColorLabelFilterChips.qml`) | The section between By Labels and By Flag. Its content is one chip per color label code in code order (Red to Gray), always present. A chip is 38 px high with fully round ends, like the By Labels chips: `controlFillColor` fill (hover `controlHoveredFillColor`), 1 px `cardBorderColor`; inside, a 10 px dot of the code color (`appTheme.colorLabelColors`), the user name of the code (`colorLabelNames`, 11 px `fontWeight` 600, `textColor`), and the match-set count in `dataFontFamily` with tabular figures in `textMutedColor`. Counts below 10,000 use the digit grouping of the locale; larger counts use the short form (12.8K, 102K, 1.25M; 1.28万 in Chinese). The chip of the active filter is the `editorListSelectedFillColor` well with `editorListSelectedInkColor` text; the dot keeps its color. A click toggles the filter (`colorLabel` with the code). The header action is one pencil (`edit.svg`) in the `InspectorFieldActions` action style; it opens Settings > Language / Theme scrolled to Library > Color Labels. The section has no sort or Group actions, because a photo can have several codes (issue #772) |
 | Inspector footer (`LibraryWorkspace.qml`) | The marks control and the button row (`LibraryInspectorActions.qml`) sit inside the Inspector panel, below the scrolling pages, with the inset of the Album section cards: 10 px page margin plus `spaceMd` at the sides and the bottom, `spaceSm` above the footer and between the marks card and the button row. So the marks card, the buttons, and the section cards have one width, and the panel is one surface from the tabs to the button (user decision 2026-11-11: the marks card had the card fill but stood outside the panel at the full panel width). The buttons are 44 px high. The Export tab hides the marks card; the Export button takes its place in the same footer |
-| Library marks control (`LibraryMarksControl.qml`) | One card above the button row in the Inspector footer on the Album and Image tabs (hidden on the Export tab): `bgBaseColor` fill, 1 px `cardBorderColor`, `panelRadius` corners, `spaceMd` side padding. Three 40 px rows with a 1 px `dividerColor` hairline between them; each row starts with its name (Rating, Label, Flag) in a 64 px column, `fontSizeCaption`, `textMutedColor`. Rating: five 18 px stars in the rating filter inks; when the selected photos have different ratings, all stars are hollow and "Mixed" (`textMutedColor`) follows them; a click sets that rating on every selected photo, and a click on the star of the common rating clears it. Label: the seven codes as 18 px circles, 8 px apart: filled with the code color when all selected photos have the code, a 1.5 px ring of the code color with an 8 by 2 px dash in its center when some have it, the ring alone when none has it; hover draws a 1 px `textMutedColor` ring 3 px outside the circle; the tooltip is the user name of the code. A click on a code that all photos have removes it from all; otherwise it adds it to all; the other codes of each photo stay. Flag: the two borderless icons in `PhotoFlagControl` use the same colors as the stars. The flag and trash can show outlines. The common mark appears solid. Click it again to clear the mark. A mixed selection shows both outlines and Mixed. The flag updates with the library cards after the storage write. It is enabled under the conditions of "Add to Export Queue" while `interactionPolicy.canChangeStateAsUser` is true; disabled, the stars and circles are at 45% opacity (issue #772) |
+| Library marks control (`LibraryMarksControl.qml`) | One card above the button row in the Inspector footer on the Album and Image tabs (hidden on the Export tab): `bgBaseColor` fill, 1 px `cardBorderColor`, `panelRadius` corners, `spaceMd` side padding. Three 40 px rows with a 1 px `dividerColor` hairline between them; each row starts with its name (Rating, Label, Flag) in a 64 px column, `fontSizeCaption`, `textMutedColor`. Rating: five 18 px stars in the rating filter inks; when the selected photos have different ratings, all stars are hollow and "Mixed" (`textMutedColor`) follows them; a click sets that rating on every selected photo, and a click on the star of the common rating clears it. Label: the seven codes as 18 px circles, 8 px apart: filled with the code color when all selected photos have the code, a 1.5 px ring of the code color with an 8 by 2 px dash in its center when some have it, the ring alone when none has it; hover draws a 1 px `textMutedColor` ring 3 px outside the circle; the tooltip is the user name of the code. A click on a code that all photos have removes it from all; otherwise it adds it to all; the other codes of each photo stay. Flag: each borderless icon in `PhotoFlagControl` shows an outline with a transparent interior when no selected photo has the mark. A solid gray icon (`textMutedColor`) means that some photos have it. A solid white icon (`iconColor`) means that all photos have it. Click an outline or a gray icon to apply the mark to all selected photos. Click a white icon to clear it. The flag row has no mixed-state label. The flag updates with the library cards after the storage write. It is enabled under the conditions of "Add to Export Queue" while `interactionPolicy.canChangeStateAsUser` is true; disabled, the stars and circles are at 45% opacity (issue #772) |
 | Inspector stats cards (date calendar, By Camera Model, By Labels, By Lens) | Neutral bars (`textMutedColor`) and rank dots (`textColor`, then `textMutedColor`). The selected chip, row, or day tile is the `editorListSelectedFillColor` well with `editorListSelectedInkColor` text. Hover follows the section card rules above (a `controlFillColor` step) |
 | Rating filter and photo Inspector rating | Filled stars `textColor`, hover preview `textMutedColor`, other stars `ratingStarEmptyColor` |
 | Active search filter row | No marker dot; the row text names the filter |
@@ -1920,8 +1939,8 @@ The header is one row, `editorAdjustmentHeaderMinHeight` high at least:
 
 | State | Treatment |
 | --- | --- |
-| Empty | Muted body copy; card surface unchanged |
-| Loading | Muted status label (e.g. viewport “Preparing…”) |
+| Empty | Keep the card surface and show its empty layout. Add a short prompt only if the next step is unclear. |
+| Loading | Use a progress indicator or a placeholder in the affected area. Add a short label only if the operation would otherwise be unclear. |
 | Error | Warning and error messages use `AlertBadge.qml` (white text on `alertBadgeFillColor`), never red text; other error emphasis uses `dangerColor` / `dangerTintColor` — no ad-hoc reds |
 | Disabled | Muted icon/text tint + `enabled: false`; editor shells keep card surface (no parent opacity, no second shell tone) |
 | Selected | Dense rows + segmented controls: `editorListSelectedFillColor` well + `editorListSelectedInkColor` ink. Icon actions outside capsules may use neutral `buttonSelectedFillColor` (fill only). Nodes and established outline-based surfaces use the text-color outline. New or changed Library selection follows the same monochrome policy. No blue frame, tint, slab, glow, or side stripe. |

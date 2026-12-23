@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include <QByteArray>
+#include <QColor>
 #include <QGuiApplication>
 #include <QMetaObject>
 #include <QQmlApplicationEngine>
@@ -19,6 +20,8 @@
 #include <QSignalSpy>
 #include <QString>
 #include <QUrl>
+#include <QVariantList>
+#include <QVariantMap>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -27,6 +30,7 @@
 #include <vector>
 
 #include "image/color_label.hpp"
+#include "image/photo_flag.hpp"
 #include "ui/album_backend_populated_project_fixture.hpp"
 #include "ui/album_backend_test_fixture.hpp"
 #include "ui/alcedo_main/album_backend/export_queue.hpp"
@@ -228,7 +232,8 @@ class InspectorColumn {
     std::vector<std::string> out;
     for (const auto& warning : warnings_) {
       if (warning.find("LibraryInspectorActions.qml") != std::string::npos ||
-          warning.find("LibraryMarksControl.qml") != std::string::npos) {
+          warning.find("LibraryMarksControl.qml") != std::string::npos ||
+          warning.find("PhotoFlagControl.qml") != std::string::npos) {
         out.push_back(warning);
       }
     }
@@ -424,8 +429,8 @@ TEST_F(LibraryInspectorActionsQmlTests, AddButtonIsDisabledWithoutSelectedImages
 }
 
 // #772: per code, filled when all selected photos have it, a ring with a dash when some have it,
-// a ring when none has it; hollow stars and "Mixed" for different ratings; "Mark" while not all
-// photos have the Delete mark. Without a selection the control is disabled.
+// a ring when none has it, hollow stars for different ratings and gray icons for partial flags.
+// Without a selection the control is disabled.
 TEST_F(LibraryInspectorActionsQmlTests, MixedSelectionHasNoCommonFlag) {
   ApplicationModuleHost backend;
   const auto            packed = CreatePopulatedPackedProject(temp_dir_, {}, 0, MarkedSpecs());
@@ -470,11 +475,30 @@ TEST_F(LibraryInspectorActionsQmlTests, MixedSelectionHasNoCommonFlag) {
 
   // One of the two photos has the Delete mark.
   EXPECT_EQ(column.marks()->property("commonPhotoFlag").toInt(), -1);
-  EXPECT_TRUE(IsShown(column.MarksItem(QStringLiteral("libraryPhotoFlagMixed"))));
+  EXPECT_EQ(column.MarksItem(QStringLiteral("libraryPhotoFlagMixed")), nullptr);
   EXPECT_EQ(column.FlagButton(PhotoFlag::kUnflagged), nullptr);
-  for (const auto flag : {PhotoFlag::kPicked, PhotoFlag::kMarkedForDeletion}) {
-    ASSERT_NE(column.FlagButton(flag), nullptr);
-    EXPECT_FALSE(column.FlagButton(flag)->property("selected").toBool());
+  auto* pick  = column.FlagButton(PhotoFlag::kPicked);
+  auto* trash = column.FlagButton(PhotoFlag::kMarkedForDeletion);
+  ASSERT_NE(pick, nullptr);
+  ASSERT_NE(trash, nullptr);
+  EXPECT_TRUE(pick->property("iconSrc").toUrl().path().endsWith("/pick-flag-outline.svg"));
+  EXPECT_TRUE(trash->property("iconSrc").toUrl().path().endsWith("/trash-filled.svg"));
+  EXPECT_EQ(trash->property("iconColorDefault").value<QColor>(),
+            AppTheme::Instance().textMutedColor());
+
+  // One pick and one deletion mark make both icons gray. Neither action clears the selection.
+  const auto&        key = packed->images_[0];
+  const QVariantList target{QVariantMap{{"elementId", static_cast<uint>(key.file_id_)},
+                                        {"imageId", static_cast<uint>(key.image_id_)}}};
+  ASSERT_TRUE(
+      backend.images()->SetImagePhotoFlag(target, PhotoFlag::kPicked).value("saved").toBool());
+  ASSERT_TRUE(WaitUntil([&]() { return pick->property("partial").toBool(); }));
+  EXPECT_TRUE(pick->property("iconSrc").toUrl().path().endsWith("/pick-flag.svg"));
+  for (auto* icon : {pick, trash}) {
+    EXPECT_FALSE(icon->property("selected").toBool());
+    EXPECT_EQ(icon->property("iconColorDefault").value<QColor>(),
+              AppTheme::Instance().textMutedColor());
+    EXPECT_NE(icon->property("requestedFlag").toInt(), static_cast<int>(PhotoFlag::kUnflagged));
   }
 
   // The tooltip of a code is its user name.
@@ -598,13 +622,17 @@ TEST_F(LibraryInspectorActionsQmlTests, MarksControlRatesAndFlagsEverySelectedPh
     EXPECT_EQ(RowOf(backend, keys[i].file_id_)->rating, 0) << i;
   }
 
-  ASSERT_TRUE(IsShown(column.MarksItem(QStringLiteral("libraryPhotoFlagMixed"))));
+  auto* trash = column.FlagButton(PhotoFlag::kMarkedForDeletion);
+  ASSERT_NE(trash, nullptr);
+  ASSERT_TRUE(trash->property("partial").toBool());
   QSignalSpy marks(backend.images(), &ImageController::ImageMarksFinished);
   int        expected_completions = 0;
   constexpr struct {
     PhotoFlag clicked;
     PhotoFlag expected;
   } actions[] = {
+      {PhotoFlag::kMarkedForDeletion, PhotoFlag::kMarkedForDeletion},
+      {PhotoFlag::kMarkedForDeletion, PhotoFlag::kUnflagged},
       {PhotoFlag::kPicked, PhotoFlag::kPicked},
       {PhotoFlag::kMarkedForDeletion, PhotoFlag::kMarkedForDeletion},
       {PhotoFlag::kMarkedForDeletion, PhotoFlag::kUnflagged},
@@ -621,13 +649,18 @@ TEST_F(LibraryInspectorActionsQmlTests, MarksControlRatesAndFlagsEverySelectedPh
              column.marks()->property("commonPhotoFlag").toInt() == static_cast<int>(flag);
     }));
     for (const auto state : {PhotoFlag::kPicked, PhotoFlag::kMarkedForDeletion}) {
-      EXPECT_EQ(column.FlagButton(state)->property("selected").toBool(), state == flag);
+      auto* icon = column.FlagButton(state);
+      EXPECT_EQ(icon->property("selected").toBool(), state == flag);
+      EXPECT_EQ(icon->property("filled").toBool(), state == flag);
+      if (state == flag) {
+        EXPECT_EQ(icon->property("iconColorDefault").value<QColor>(),
+                  AppTheme::Instance().iconColor());
+      }
     }
     for (std::size_t i = 0; i < 2; ++i) {
       EXPECT_EQ(RowOf(backend, keys[i].file_id_)->photo_flag, flag) << i;
     }
     EXPECT_EQ(RowOf(backend, keys[2].file_id_)->photo_flag, PhotoFlag::kUnflagged);
-    EXPECT_FALSE(IsShown(column.MarksItem(QStringLiteral("libraryPhotoFlagMixed"))));
   }
   EXPECT_TRUE(column.ActionWarnings().empty()) << Joined(column.ActionWarnings());
 }

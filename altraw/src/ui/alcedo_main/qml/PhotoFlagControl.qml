@@ -1,11 +1,13 @@
 import QtQuick
 import "PhotoFlags.js" as PhotoFlags
 
-// The owner publishes the flag after a successful write. A mixed selection has no filled icon.
+// Only a flag shared by all selected photos clears on the next click.
 Row {
     id: root
     required property int flag
     required property bool editor
+    property bool hasPicks: false
+    property bool hasDeletions: false
     signal flagRequested(int value)
 
     Repeater {
@@ -13,6 +15,8 @@ Row {
         delegate: IconActionButton {
             required property int modelData
             readonly property bool pick: modelData === PhotoFlags.picked
+            readonly property bool partial: !selected && (pick ? root.hasPicks : root.hasDeletions)
+            readonly property bool filled: selected || partial
             readonly property int requestedFlag: selected ? PhotoFlags.unflagged : modelData
 
             objectName: root.editor ? (pick ? "editorFilmstripPick" : "editorFilmstripMarkForDeletion")
@@ -24,16 +28,18 @@ Row {
             fillSelected: "transparent"
             showHoverFill: false
             showFocusRing: false
-            iconSrc: pick ? (selected ? "qrc:/panel_icons/pick-flag.svg"
-                                      : "qrc:/panel_icons/pick-flag-outline.svg")
-                          : (selected ? "qrc:/panel_icons/trash-filled.svg"
-                                      : "qrc:/panel_icons/trash.svg")
-            iconColorDefault: activeFocus || pointer.hovered ? appTheme.textMutedColor
-                              : (selected ? appTheme.textColor : appTheme.ratingStarEmptyColor)
+            iconSrc: pick ? (filled ? "qrc:/panel_icons/pick-flag.svg"
+                                    : "qrc:/panel_icons/pick-flag-outline.svg")
+                          : (filled ? "qrc:/panel_icons/trash-filled.svg"
+                                    : "qrc:/panel_icons/trash.svg")
+            iconColorDefault: selected ? appTheme.iconColor
+                              : (partial || activeFocus || pointer.hovered
+                                 ? appTheme.textMutedColor : appTheme.ratingStarEmptyColor)
             HoverHandler { id: pointer }
 
             Accessible.checkable: true
             Accessible.checked: selected
+            Accessible.description: partial ? qsTranslate("LibraryMarksControl", "Mixed") : actionName
             actionName: PhotoFlags.action(modelData)
             toolTipText: PhotoFlags.action(requestedFlag)
             toolTipCommandId: (root.editor ? "editor." : "library.")

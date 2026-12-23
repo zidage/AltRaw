@@ -12,12 +12,13 @@
 #include <vector>
 
 #include "image/color_label.hpp"
+#include "image/photo_flag.hpp"
 #include "storage/store/sleeve/element_store.hpp"
 #include "type/type.hpp"
 
 namespace altraw::ui {
 
-/// The rating, the color labels, and the Delete mark of the selected photos, as one summary for
+/// The rating, color labels, and flags of the selected photos, as one summary for
 /// the marks control of the Library inspector (#772). Owned by LibraryModule. GUI thread only.
 ///
 /// LibraryModule reads the marks of every selected photo from the project database
@@ -35,7 +36,8 @@ class LibrarySelectionMarks final : public QObject {
   Q_PROPERTY(bool ratingMixed READ RatingMixed NOTIFY Changed)
   /// Photos with each color label code: kColorLabelCount ints, index = code.
   Q_PROPERTY(QVariantList colorLabelCounts READ ColorLabelCounts NOTIFY Changed)
-  /// Photos with the Delete mark.
+  /// Selected photos with each flag.
+  Q_PROPERTY(int pickCount READ PickCount NOTIFY Changed)
   Q_PROPERTY(int deleteMarkCount READ DeleteMarkCount NOTIFY Changed)
   Q_PROPERTY(int commonPhotoFlag READ CommonPhotoFlag NOTIFY Changed)
 
@@ -53,6 +55,9 @@ class LibrarySelectionMarks final : public QObject {
   [[nodiscard]] auto Rating() const -> int;
   [[nodiscard]] auto RatingMixed() const -> bool;
   [[nodiscard]] auto ColorLabelCounts() const -> QVariantList;
+  [[nodiscard]] auto PickCount() const -> int {
+    return photo_flag_counts_[static_cast<size_t>(PhotoFlag::kPicked)];
+  }
   [[nodiscard]] auto DeleteMarkCount() const -> int {
     return photo_flag_counts_[static_cast<size_t>(PhotoFlag::kMarkedForDeletion)];
   }

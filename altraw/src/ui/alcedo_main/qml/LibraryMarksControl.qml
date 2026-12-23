@@ -13,7 +13,7 @@ import QtQuick.Layouts
 //   some photos have it. Ring: no photo has it. A click on a code that all photos have removes
 //   it from all; otherwise it adds it to all. The other codes of each photo stay. The tooltip is
 //   the user name of the code.
-// - Flag: assign one flag state to the selection. Mixed selections have no common state.
+// - Flag: a gray icon applies to some photos. A white icon applies to all photos.
 //
 // The summary comes from appModules.library.selectionMarks (the stored marks of every selected
 // photo). The control is enabled under the conditions of "Add to Export Queue" while the user
@@ -314,17 +314,9 @@ Rectangle {
                 editor: false
                 enabled: root.flagControlsEnabled
                 flag: root.commonPhotoFlag
+                hasPicks: root.marks && root.marks.pickCount > 0
+                hasDeletions: root.marks && root.marks.deleteMarkCount > 0
                 onFlagRequested: value => root.setPhotoFlag(value)
-            }
-
-            Label {
-                objectName: "libraryPhotoFlagMixed"
-                Layout.alignment: Qt.AlignVCenter
-                visible: root.markedCount > 1 && root.commonPhotoFlag < 0
-                text: qsTr("Mixed")
-                color: appTheme.textMutedColor
-                font.family: appTheme.uiFontFamily
-                font.pixelSize: appTheme.fontSizeCaption
             }
 
             Item { Layout.fillWidth: true }
