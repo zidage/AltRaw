@@ -10,9 +10,8 @@ import QtQuick.Layouts
 //   the Sponsor, GitHub, and Docs buttons, and the Version tile (CountTile) with the build.
 // - Row 2: Open Log Folder (the only log control of Settings), the AI model download statement
 //   (read-only), and the third-party licenses, which open as a list in the same tile.
-// - Row 3: the acknowledgements and components of README.md "Acknowledgments", one row per
-//   subject with its source links, and the trademark notice. AboutAcknowledgementsTest checks
-//   that every link of that README section is on this page.
+// - Row 3: application credits, components and the trademark notice. The README separately
+//   credits project contributors and the photographers of the screenshots.
 // Software updates live in UpdatesSettingsPanel.qml.
 ColumnLayout {
     id: page

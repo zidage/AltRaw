@@ -6,7 +6,7 @@
 // - Open Log Folder opens the log directory through the LogFolderController stand-in.
 // - Every Text and Label of every Settings page uses a theme size token and no weight above 600
 //   (the AltRaw wordmark of About keeps its heading weight).
-// - The acknowledgements of About list every link of README.md "Acknowledgments".
+// - About includes the application credits from the README.
 // Buttons are activated through their `clicked` signal (offscreen pointer delivery into the
 // dialog's scrolled page is not reliable, AGENTS.md).
 
@@ -45,10 +45,7 @@
 namespace altraw::ui::test {
 namespace {
 
-constexpr int kSettingsCategoryCount = 12;
-constexpr int kAboutCategory         = 11;
-
-void          ProcessEvents(int milliseconds = 40) {
+void ProcessEvents(int milliseconds = 40) {
   QEventLoop loop;
   QTimer::singleShot(milliseconds, &loop, &QEventLoop::quit);
   loop.exec();
@@ -148,6 +145,8 @@ class SettingsDialogHarness {
     return window_ != nullptr ? window_->findChild<QQuickItem*>(name) : nullptr;
   }
 
+  auto AboutCategory() -> int { return dialog()->property("aboutCategory").toInt(); }
+
   void OpenCategory(int category) {
     dialog()->setProperty("requestedCategory", category);
     QMetaObject::invokeMethod(dialog(), "open");
@@ -214,7 +213,7 @@ auto TypeScaleViolations(QQuickItem* root) -> QStringList {
   return violations;
 }
 
-auto ReadmeAcknowledgementUrls() -> QStringList {
+auto ReadmeApplicationCreditUrls() -> QStringList {
   // ALCEDO_TEST_SRC_DIR is altraw/src (spelled through tests/..); README.md is two up.
   const auto path = std::filesystem::path(ALCEDO_TEST_SRC_DIR) / ".." / ".." / "README.md";
   QFile file(QString::fromStdString(path.string()));
@@ -231,13 +230,20 @@ auto ReadmeAcknowledgementUrls() -> QStringList {
     end = readme.size();
   }
   const QString section = readme.mid(start, end - start);
-  // Links of the bullets; the paragraph after them points at files of this repository.
+  // The README also credits project contributions and photos used only in screenshots.
+  // Skip those two bullets, including any continuation lines.
   static const QRegularExpression kLink(QStringLiteral(R"(\]\((https?://[^)\s]+)\))"));
   QStringList                     urls;
-  for (auto it = kLink.globalMatch(section); it.hasNext();) {
-    const QString url = it.next().captured(1);
-    if (!urls.contains(url)) {
-      urls.push_back(url);
+  for (const QString& bullet : section.split(QStringLiteral("\n- "))) {
+    if (bullet.startsWith(QStringLiteral("Community contributions:")) ||
+        bullet.startsWith(QStringLiteral("Photos in the screenshots:"))) {
+      continue;
+    }
+    for (auto it = kLink.globalMatch(bullet); it.hasNext();) {
+      const QString url = it.next().captured(1);
+      if (!urls.contains(url)) {
+        urls.push_back(url);
+      }
     }
   }
   return urls;
@@ -270,7 +276,7 @@ TEST(SettingsAboutQmlTest, OpenLogFolderButtonOpensTheLogDirectory) {
     opened.push_back(url);
     return true;
   });
-  harness.OpenCategory(kAboutCategory);
+  harness.OpenCategory(harness.AboutCategory());
 
   QQuickItem* button = harness.item(QStringLiteral("aboutOpenLogFolderButton"));
   ASSERT_NE(button, nullptr);
@@ -298,10 +304,11 @@ TEST(SettingsAboutQmlTest, SettingsPagesUseTheThemeTypeScale) {
   ASSERT_NE(content, nullptr);
 
   QStringList violations;
-  for (int category = 0; category < kSettingsCategoryCount; ++category) {
+  const int about_category = harness.AboutCategory();  // About is the last settings page.
+  for (int category = 0; category <= about_category; ++category) {
     harness.dialog()->setProperty("currentCategory", category);
     ProcessEvents(80);
-    if (category == kAboutCategory) {
+    if (category == about_category) {
       QObject* about_page = harness.window_->findChild<QObject*>(QStringLiteral("aboutPage"));
       ASSERT_NE(about_page, nullptr);
       about_page->setProperty("licensesExpanded", true);
@@ -316,13 +323,14 @@ TEST(SettingsAboutQmlTest, SettingsPagesUseTheThemeTypeScale) {
   EXPECT_TRUE(violations.isEmpty()) << violations.join('\n').toStdString();
 }
 
-TEST(SettingsAboutQmlTest, AcknowledgementsListEveryReadmeLink) {
-  const QStringList readme_urls = ReadmeAcknowledgementUrls();
+TEST(SettingsAboutQmlTest, AcknowledgementsIncludeReadmeApplicationCredits) {
+  const QStringList readme_urls = ReadmeApplicationCreditUrls();
   ASSERT_FALSE(readme_urls.isEmpty());
+  EXPECT_TRUE(readme_urls.contains(QStringLiteral("https://www.blender.org/")));
 
   SettingsDialogHarness harness;
   ASSERT_NE(harness.dialog(), nullptr) << harness.warnings_.join('\n').toStdString();
-  harness.OpenCategory(kAboutCategory);
+  harness.OpenCategory(harness.AboutCategory());
   QObject* about_page = harness.window_->findChild<QObject*>(QStringLiteral("aboutPage"));
   ASSERT_NE(about_page, nullptr);
 
@@ -333,7 +341,7 @@ TEST(SettingsAboutQmlTest, AcknowledgementsListEveryReadmeLink) {
       missing.push_back(url);
     }
   }
-  EXPECT_TRUE(missing.isEmpty()) << "README.md links missing on Settings > About:\n"
+  EXPECT_TRUE(missing.isEmpty()) << "Application credits missing on Settings > About:\n"
                                  << missing.join('\n').toStdString();
   EXPECT_TRUE(harness.warnings_.isEmpty()) << harness.warnings_.join('\n').toStdString();
 }
