@@ -1077,6 +1077,8 @@ elseif(ALCEDO_SANITIZER STREQUAL "thread")
                         $<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:-fno-omit-frame-pointer>)
     add_link_options(-fsanitize=thread)
 endif()
+# Explorer caches shortcut icons by path. Give each icon revision a new file name.
+set(ALTRAW_SHORTCUT_ICON "altraw_bluebar_02.ico")
 add_subdirectory(${CMAKE_SOURCE_DIR}/altraw/src)
 if(ALCEDO_BUILD_TESTS)
     add_subdirectory(${CMAKE_SOURCE_DIR}/altraw/tests)
@@ -2008,12 +2010,9 @@ elseif(WIN32 AND TARGET ${ALCEDO_MAIN_BIN})
         "https://zidage.github.io/AlcedoStudio_docs/" "Documentation"
     )
 
-    # Start-menu shortcut. Point the icon at the sidecar named for the current mark
-    # (altraw_porcelain.ico, installed by altraw/src/ui/alcedo_main/CMakeLists.txt) so Explorer
-    # does not keep a cached bird, OR, or AO tile after an in-place upgrade to the same
-    # alcedo_main.exe path.
+    # Use the same icon file for the Start menu, desktop and existing taskbar pins.
     set(CPACK_NSIS_CREATE_ICONS_EXTRA
-        "CreateShortCut \\\"$SMPROGRAMS\\\\$STARTMENU_FOLDER\\\\AltRaw.lnk\\\" \\\"$INSTDIR\\\\bin\\\\alcedo_main.exe\\\" \\\"\\\" \\\"$INSTDIR\\\\bin\\\\altraw_porcelain.ico\\\" 0"
+        "CreateShortCut \\\"$SMPROGRAMS\\\\$STARTMENU_FOLDER\\\\AltRaw.lnk\\\" \\\"$INSTDIR\\\\bin\\\\alcedo_main.exe\\\" \\\"\\\" \\\"$INSTDIR\\\\bin\\\\${ALTRAW_SHORTCUT_ICON}\\\" 0"
     )
     set(CPACK_NSIS_DELETE_ICONS_EXTRA
         "Delete \\\"$SMPROGRAMS\\\\$STARTMENU_FOLDER\\\\AltRaw.lnk\\\""
@@ -2027,10 +2026,10 @@ elseif(WIN32 AND TARGET ${ALCEDO_MAIN_BIN})
     # ie4uinit -show rebuilds the icon cache of the user, and SHChangeNotify(SHCNE_ASSOCCHANGED)
     # makes Explorer redraw the shortcuts, the pinned tile, and alcedo_main.exe.
     string(CONCAT CPACK_NSIS_EXTRA_INSTALL_COMMANDS
-        "CreateShortCut \\\"$DESKTOP\\\\AltRaw.lnk\\\" \\\"$INSTDIR\\\\bin\\\\alcedo_main.exe\\\" \\\"\\\" \\\"$INSTDIR\\\\bin\\\\altraw_porcelain.ico\\\" 0\n"
+        "CreateShortCut \\\"$DESKTOP\\\\AltRaw.lnk\\\" \\\"$INSTDIR\\\\bin\\\\alcedo_main.exe\\\" \\\"\\\" \\\"$INSTDIR\\\\bin\\\\${ALTRAW_SHORTCUT_ICON}\\\" 0\n"
         "SetShellVarContext current\n"
         "IfFileExists \\\"$APPDATA\\\\Microsoft\\\\Internet Explorer\\\\Quick Launch\\\\User Pinned\\\\TaskBar\\\\AltRaw.lnk\\\" 0 altraw_pinned_icon_done\n"
-        "CreateShortCut \\\"$APPDATA\\\\Microsoft\\\\Internet Explorer\\\\Quick Launch\\\\User Pinned\\\\TaskBar\\\\AltRaw.lnk\\\" \\\"$INSTDIR\\\\bin\\\\alcedo_main.exe\\\" \\\"\\\" \\\"$INSTDIR\\\\bin\\\\altraw_porcelain.ico\\\" 0\n"
+        "CreateShortCut \\\"$APPDATA\\\\Microsoft\\\\Internet Explorer\\\\Quick Launch\\\\User Pinned\\\\TaskBar\\\\AltRaw.lnk\\\" \\\"$INSTDIR\\\\bin\\\\alcedo_main.exe\\\" \\\"\\\" \\\"$INSTDIR\\\\bin\\\\${ALTRAW_SHORTCUT_ICON}\\\" 0\n"
         "altraw_pinned_icon_done:\n"
         "StrCmp $SV_ALLUSERS \\\"AllUsers\\\" 0 +2\n"
         "SetShellVarContext all\n"

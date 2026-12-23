@@ -435,6 +435,11 @@ hdiutil attach -nobrowse -readonly -mountpoint "${package_verify_dir}/dmg" "$pac
 dmg_verify_status=0
 "${script_dir}/verify_macos_install_tree.sh" --install-dir "${package_verify_dir}/dmg" \
   --app-name "$product_name" "${package_verify_args[@]}" || dmg_verify_status=$?
+if ! cmp -s "${package_verify_dir}/dmg/.VolumeIcon.icns" \
+    "${package_verify_dir}/dmg/${product_name}.app/Contents/Resources/AltRaw.icns"; then
+  echo "The DMG volume icon is missing or differs from the app's Classic icon." >&2
+  dmg_verify_status=1
+fi
 # The verify script runs the app from the DMG. macOS can hold the volume for a few seconds after
 # that process exits, and a detach then fails with "Resource busy" (exit 16). Retry, then force.
 dmg_detached=0

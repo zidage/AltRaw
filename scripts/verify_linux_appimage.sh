@@ -64,6 +64,23 @@ lib_dir="${app_dir}/usr/lib"
 gcc_runtime_dir="${app_dir}/usr/optional/gcc-runtime"
 [[ -x "${app_dir}/AppRun" ]] || fail "no AppRun in the AppImage"
 
+# The desktop entry, the AppImage icon and every hicolor size must use the same artwork.
+icon_source="$(dirname "${BASH_SOURCE[0]}")/../altraw/src/config/ICON/AltRaw-Porcelain/PNG"
+grep -Fxq 'Icon=alcedo-studio' "${app_dir}/alcedo-studio.desktop" ||
+  fail "the desktop entry does not name the AltRaw icon"
+cmp -s "${app_dir}/.DirIcon" "${app_dir}/alcedo-studio.png" ||
+  fail "the AppImage icon differs from the desktop icon"
+matched_icon=0
+for size in 16 24 32 48 64 128 256 512; do
+  icon="${app_dir}/usr/share/icons/hicolor/${size}x${size}/apps/alcedo-studio.png"
+  cmp -s "$icon" "${icon_source}/AltRaw-${size}.png" ||
+    fail "missing or outdated AltRaw launcher icon at ${size} px"
+  if cmp -s "$icon" "${app_dir}/.DirIcon"; then
+    matched_icon=1
+  fi
+done
+[[ "$matched_icon" -eq 1 ]] || fail "the AppImage icon does not match any packaged launcher size"
+
 required_files=(
   "${bin_dir}/alcedo_main"
   "${bin_dir}/alcedo-cli"

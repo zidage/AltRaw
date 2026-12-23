@@ -198,6 +198,7 @@ chmod +x AltRaw-0.3.9-Linux-x86_64.AppImage
 AltRaw 基于许多开源项目及其作者的工作。
 
 - 社区贡献：ClearSights 编写了项目维护（[#1236](https://github.com/zidage/AltRaw/pull/1236)）和导入时跳过重复文件（[#798](https://github.com/zidage/AltRaw/pull/798)）；steveyang137 开始了 Linux 移植（[#87](https://github.com/zidage/AltRaw/pull/87)）。
+- AltRaw 的应用图标使用 [Blender](https://www.blender.org/) Cycles 渲染。
 - 截图中的照片来自 Ryan Breitkreutz（Signature Edits 免费 RAW 素材）、[pixls.us](https://discuss.pixls.us/c/processing/playraw/) 的 Play Raw 社区（CC BY-SA 4.0）和 zidage，每张截图下方都写明了作者。
 - 胶片模拟 LUT 来自 [JanLohse/spectral_film_lut](https://github.com/JanLohse/spectral_film_lut) 和 [andreavolpato/spektrafilm](https://github.com/andreavolpato/spektrafilm)。
 - 胶片印片的光谱模拟受 [andreavolpato/spektrafilm](https://github.com/andreavolpato/spektrafilm) 和 [DhaliwalX/fotufilm-engine](https://github.com/DhaliwalX/fotufilm-engine) 启发。胶片数据使用 [spectral_film_lut](https://github.com/JanLohse/spectral_film_lut) 数字化的数据手册，以及 fotufilm 的 Astia 100F 配置文件（CC BY-SA 4.0）。

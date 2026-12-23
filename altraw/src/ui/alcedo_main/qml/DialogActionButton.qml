@@ -58,8 +58,8 @@ Button {
         readonly property real iconSpace: control.hasIcon ? control.iconSize + appTheme.spaceSm : 0
         readonly property color inkColor: !control.enabled
                                           ? appTheme.textMutedColor
-                                          : (control.kind === "light" ? appTheme.bgCanvasColor
-                                                                       : "#FFFFFF")
+                                          : (control.kind === "light" || control.kind === "accent"
+                                             ? appTheme.bgCanvasColor : appTheme.iconColor)
 
         implicitWidth: buttonLabel.implicitWidth
         implicitHeight: buttonLabel.implicitHeight
@@ -96,6 +96,10 @@ Button {
             const base = control.baseColor()
             if (!control.enabled) {
                 return control.withAlpha(base, 0.38)
+            }
+            if (control.kind === "accent" && appTheme.currentThemeIndex === 0) {
+                return control.down ? appTheme.toneSteel
+                                    : control.hovered ? appTheme.accentSecondaryColor : base
             }
             if (control.kind === "normal") {
                 // Raised control fill: reads apart from card and panel surfaces.

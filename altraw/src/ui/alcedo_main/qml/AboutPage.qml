@@ -48,6 +48,12 @@ ColumnLayout {
             { name: "S3OD", url: "https://github.com/KupynOrest/s3od" },
             { name: "s3od-synth weights", url: "https://huggingface.co/okupyn/s3od-synth" },
             { name: "DINOv3", url: "https://github.com/facebookresearch/dinov3" } ] },
+        { subject: qsTr("App icon rendering"), links: [
+            { name: "Blender", detail: "Cycles", url: "https://www.blender.org/" } ] },
+        { subject: qsTr("AI Denoise"), links: [
+            { name: "alcedo-denoise-lab", url: "https://github.com/zidage/alcedo-denoise-lab" },
+            { name: "RawNIND", detail: "CC BY 4.0", url: "https://github.com/trougnouf/rawnind_jddc" },
+            { name: "Raw Natural Image Noise Dataset", url: "https://doi.org/10.14428/DVN/DEQCIM" } ] },
         { subject: qsTr("Camera color matrices"), links: [
             { name: "rawtoaces-data", url: "https://github.com/AcademySoftwareFoundation/rawtoaces-data" } ] },
         { subject: qsTr("Neural demosaicing"), links: [

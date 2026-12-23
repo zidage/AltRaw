@@ -252,6 +252,9 @@ if ($LASTEXITCODE -ne 0) {
     throw "CPack failed."
 }
 
+$icon = Join-Path $repoRoot 'altraw\src\config\ICON\AltRaw-Porcelain\Windows\AltRaw.ico'
+& (Join-Path $repoRoot 'scripts\verify_windows_exe_icon.ps1') -Exe $updatePackage -Ico $icon
+
 # CPack runs its own install step. Verify that payload as well as build/install.
 $stagedExecutables = @(Get-ChildItem -LiteralPath $stagingRoot `
     -Filter 'alcedo_main.exe' -Recurse -File)

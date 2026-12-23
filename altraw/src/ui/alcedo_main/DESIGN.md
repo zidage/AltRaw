@@ -209,6 +209,10 @@ updating its height binding.
 Semantic colors follow the active theme (`currentThemeIndex` 0 AltRaw / 1 Classic)
 and notify via `ThemeChanged`.
 
+The AltRaw wordmark and default accent use BlueBar blue (`#357DED`). Accent buttons
+use `accentSecondaryColor` (`#5596FF`) on hover and `toneSteel` (`#2776ED`) when
+pressed. Use `bgCanvasColor` (`#0C0C0C`) for text and icons on all three blue fills.
+
 ### Monochrome selection and restrained theme blue
 
 **Product direction, 2026-09-16:** keep application chrome predominantly

@@ -198,6 +198,7 @@ User guides and developer notes are available on the [documentation site](https:
 AltRaw builds upon the work of many open-source projects and authors:
 
 - Community contributions: ClearSights wrote Project Maintenance ([#1236](https://github.com/zidage/AltRaw/pull/1236)) and skipping duplicates on import ([#798](https://github.com/zidage/AltRaw/pull/798)); steveyang137 started the Linux port ([#87](https://github.com/zidage/AltRaw/pull/87)).
+- The AltRaw app icon was rendered in [Blender](https://www.blender.org/) with Cycles.
 - Photos in the screenshots: Ryan Breitkreutz (Signature Edits free RAW files), the Play Raw community of [pixls.us](https://discuss.pixls.us/c/processing/playraw/) (CC BY-SA 4.0), and zidage. Each screenshot names its photographer below the image.
 - Film simulation LUTs from [JanLohse/spectral_film_lut](https://github.com/JanLohse/spectral_film_lut) and [andreavolpato/spektrafilm](https://github.com/andreavolpato/spektrafilm).
 - The Film Print spectral simulation is inspired by [andreavolpato/spektrafilm](https://github.com/andreavolpato/spektrafilm) and [DhaliwalX/fotufilm-engine](https://github.com/DhaliwalX/fotufilm-engine). Its film data uses the digitized datasheets of [spectral_film_lut](https://github.com/JanLohse/spectral_film_lut) and the Astia 100F profile of fotufilm (CC BY-SA 4.0).
