@@ -34,6 +34,8 @@ Phase 5–6 must consume these tokens; they must not invent a parallel palette.
 6. Apply the monochrome selection and restrained accent rules below to every
    new or changed surface. A shared component or existing color token does not
    exempt a surface from these rules.
+7. Follow [Showing state](#showing-state) across the application. Make every
+   state change visible in the layout or the icon of the affected control.
 
 Drift checklist: `docs/roadmap/altraw/ui/qml_visual_literal_review_checklist.md`
 
@@ -80,6 +82,23 @@ on `uiFontFamily`. Active Version is outline-only (1 px text-color border); no
 ---
 
 ## UI copy composition
+
+### Showing state
+
+Show each state where the user acts. Change the layout or the icon first.
+For example, expand a section to reveal its contents and turn its disclosure
+arrow. Change the fill of a toggle icon when its value changes. Keep the
+current state visible after the pointer leaves the control.
+
+Omit visible status text when the layout or icon already conveys the state.
+Use the shortest text needed when the user needs more information, such as an
+exact value, the cause of an error, or how to recover. Keep the accessible
+name and state available to screen readers. Use a tooltip for the action and
+its shortcut.
+
+For example, the Library flag and trash can each show how many selected photos
+have that mark. An outline means none, a gray fill means some, and a white
+fill means all. The icons convey this without a separate label.
 
 ### Inspector actions and file names
 
@@ -551,7 +570,7 @@ wordmark and the small import progress ring.
 | Album Inspector value search (By Camera Model, By Labels, By Lens) | First row of the section content: a plain `TextInput` in a `collectionRowHeight` hairline box (`bgCanvasColor`, sunken against the card; `controlRadiusSmall`, 1 px `dividerColor` border, `textMutedColor` on focus), a 12 px `search.svg` in `textMutedColor` at the left, the "Search" placeholder in `textMutedColor`, and a `×` that clears the text once there is text (Escape also clears). Typing filters the values of that section (case-insensitive, matches inside the value) and shows every match without the preview limit; the selected value stays in the list, first when it does not match. The field never changes the library query. The field is hidden when the section has no values |
 | By Custom Label (`ColorLabelFilterChips.qml`) | The section between By Labels and By Flag. Its content is one chip per color label code in code order (Red to Gray), always present. A chip is 38 px high with fully round ends, like the By Labels chips: `controlFillColor` fill (hover `controlHoveredFillColor`), 1 px `cardBorderColor`; inside, a 10 px dot of the code color (`appTheme.colorLabelColors`), the user name of the code (`colorLabelNames`, 11 px `fontWeight` 600, `textColor`), and the match-set count in `dataFontFamily` with tabular figures in `textMutedColor`. Counts below 10,000 use the digit grouping of the locale; larger counts use the short form (12.8K, 102K, 1.25M; 1.28万 in Chinese). The chip of the active filter is the `editorListSelectedFillColor` well with `editorListSelectedInkColor` text; the dot keeps its color. A click toggles the filter (`colorLabel` with the code). The header action is one pencil (`edit.svg`) in the `InspectorFieldActions` action style; it opens Settings > Language / Theme scrolled to Library > Color Labels. The section has no sort or Group actions, because a photo can have several codes (issue #772) |
 | Inspector footer (`LibraryWorkspace.qml`) | The marks control and the button row (`LibraryInspectorActions.qml`) sit inside the Inspector panel, below the scrolling pages, with the inset of the Album section cards: 10 px page margin plus `spaceMd` at the sides and the bottom, `spaceSm` above the footer and between the marks card and the button row. So the marks card, the buttons, and the section cards have one width, and the panel is one surface from the tabs to the button (user decision 2026-11-11: the marks card had the card fill but stood outside the panel at the full panel width). The buttons are 44 px high. The Export tab hides the marks card; the Export button takes its place in the same footer |
-| Library marks control (`LibraryMarksControl.qml`) | One card above the button row in the Inspector footer on the Album and Image tabs (hidden on the Export tab): `bgBaseColor` fill, 1 px `cardBorderColor`, `panelRadius` corners, `spaceMd` side padding. Three 40 px rows with a 1 px `dividerColor` hairline between them; each row starts with its name (Rating, Label, Flag) in a 64 px column, `fontSizeCaption`, `textMutedColor`. Rating: five 18 px stars in the rating filter inks; when the selected photos have different ratings, all stars are hollow and "Mixed" (`textMutedColor`) follows them; a click sets that rating on every selected photo, and a click on the star of the common rating clears it. Label: the seven codes as 18 px circles, 8 px apart: filled with the code color when all selected photos have the code, a 1.5 px ring of the code color with an 8 by 2 px dash in its center when some have it, the ring alone when none has it; hover draws a 1 px `textMutedColor` ring 3 px outside the circle; the tooltip is the user name of the code. A click on a code that all photos have removes it from all; otherwise it adds it to all; the other codes of each photo stay. Flag: plain Pick, Clear Flag, and Mark for Deletion buttons wrap when the row is narrow. The common flag uses `filledActionFill` and `filledActionInk`. A mixed selection shows Mixed and no selected button. The flag updates with the library cards after the storage write. It is enabled under the conditions of "Add to Export Queue" while `interactionPolicy.canChangeStateAsUser` is true; disabled, the stars and circles are at 45% opacity (issue #772) |
+| Library marks control (`LibraryMarksControl.qml`) | One card above the button row in the Inspector footer on the Album and Image tabs (hidden on the Export tab): `bgBaseColor` fill, 1 px `cardBorderColor`, `panelRadius` corners, `spaceMd` side padding. Three 40 px rows with a 1 px `dividerColor` hairline between them; each row starts with its name (Rating, Label, Flag) in a shared column up to 64 px wide that shrinks to fit all seven color labels, `fontSizeCaption`, `textMutedColor`. Rating: five 18 px stars in the rating filter inks; when the selected photos have different ratings, all stars are hollow and "Mixed" (`textMutedColor`) follows them; a click sets that rating on every selected photo, and a click on the star of the common rating clears it. Label: the seven codes as 18 px circles, 8 px apart: filled with the code color when all selected photos have the code, a 1.5 px ring of the code color with an 8 by 2 px dash in its center when some have it, the ring alone when none has it; hover draws a 1 px `textMutedColor` ring 3 px outside the circle; the tooltip is the user name of the code. A click on a code that all photos have removes it from all; otherwise it adds it to all; the other codes of each photo stay. Flag: center the two icons below the first two color circles. Each square button spans one circle plus the gap between circles and uses `iconOpticalSize`. Each borderless icon in `PhotoFlagControl` shows an outline with a transparent interior when no selected photo has the mark. A solid gray icon (`textMutedColor`) means that some photos have it. A solid white icon (`iconColor`) means that all photos have it. Click an outline or a gray icon to apply the mark to all selected photos. Click a white icon to clear it. The flag row has no mixed-state label. The flag updates with the library cards after the storage write. It is enabled under the conditions of "Add to Export Queue" while `interactionPolicy.canChangeStateAsUser` is true; disabled, the stars and circles are at 45% opacity (issue #772) |
 | Inspector stats cards (date calendar, By Camera Model, By Labels, By Lens) | Neutral bars (`textMutedColor`) and rank dots (`textColor`, then `textMutedColor`). The selected chip, row, or day tile is the `editorListSelectedFillColor` well with `editorListSelectedInkColor` text. Hover follows the section card rules above (a `controlFillColor` step) |
 | Rating filter and photo Inspector rating | Filled stars `textColor`, hover preview `textMutedColor`, other stars `ratingStarEmptyColor` |
 | Active search filter row | No marker dot; the row text names the filter |
@@ -757,6 +776,11 @@ Selected actions use the monochrome list well (`editorListSelectedFillColor` /
 
 ### Library loading
 
+Opening or creating a project shows the same placeholder grid as a collection
+switch, inside the photo area only. The grid appears before Welcome closes and
+stays through the initial page read. A preview under Welcome does not start the
+launch indicator. A canceled or failed launch restores the previous view.
+
 A Library read that replaces the shown result (a collection switch, an Inspector
 filter, the search, a sort or group change) shows `StaggeredGridLoader.qml`. The
 loader appears `libraryLoadingRevealDelayMs` after the read starts, so a fast read
@@ -854,7 +878,7 @@ row uses the monochrome `editorListSelectedFillColor` and `editorListSelectedInk
 The choices are Picked, Unflagged, Marked for Deletion, and Kept. Kept includes
 both Picked and Unflagged photos. Select the active row again to clear the filter.
 
-**Editor flag controls**. Two compact `IconActionButton` controls sit beside the
+**Editor flag controls**. The same borderless `PhotoFlagControl` icons sit beside the
 rating stars in the filmstrip header. They act on the open photo even when the
 strip is folded or a filter removes that photo from the list. Select the active
 flag again to clear it. The other button replaces the flag.
@@ -1020,7 +1044,7 @@ on every page and with the Inspect cards alone; the stack in the gap before its 
 | Edge | `spaceSm` wide, size-horizontal cursor; a 1 px `textMutedColor` line, `panelRadius` short of the ends, fades in on hover and while dragged |
 | Widths | Three: the left panel on the LUT page (default `editorLutBrowserPanelWidth`, minimum `editorLutBrowserPanelWidthMin`), the left panel on every other page (default `editorSidePanelWidth`, minimum `editorSidePanelWidthMin`), the stack (the same two tokens). The main window keeps them for the session, as it keeps the collections sidebar width |
 | Maximum | The row width less the rail, the other side's requested width, the 360 px viewport minimum, and the gaps. Each side reads the other's requested width, not its clamped one, so the clamps do not depend on each other |
-| Drag | The width follows the pointer and stops at the minimum. A drag `editorSidePanelFoldDistance` past the minimum folds the panel with the fold motion: the left panel closes its page and the Inspect area, the stack folds as the title-bar button does. A drag back out in the same gesture opens what it folded. A release while folded keeps the width from the start of the drag |
+| Drag | The width follows the pointer and stops at the minimum. A drag `editorSidePanelFoldDistance` past the minimum folds the panel with the fold motion: the left panel closes its page and the Inspect area, the stack folds as the title-bar button does. Dragging back before release reopens the panel. A release while folded keeps the width from the start of the drag |
 | Double click | Restores the default width of the shown page |
 
 ### Photo strip
@@ -1675,12 +1699,10 @@ panel has no section captions and no busy text. From top to bottom:
 9. One full-width Confirm `DialogActionButton` ("normal", the Browse LUTs
    style) stays below the scroll area. There is no Cancel button: Close in the
    header cancels.
-10. While an operation runs (after `motionFadeMs`, so Undo does not flash), a
-    `RotatingTaskBorder` in `backgroundTaskWorkingColor` turns around the whole
-    panel and a `ThemedProgressBar` at the bottom shows the stage. The stage
-    label names the step (`Starting the AI runtime`, `Loading the models`,
-    `Running the model`, ...) with a separate `n/5` data label for the Open
-    stages. A model run without stages uses the indeterminate bar.
+10. After `motionFadeMs`, show the compact task grid beside the stage label and a
+    static 1 px panel outline in `backgroundTaskWorkingColor` at 20% opacity.
+    Show the separate `n/5` label and `ThemedProgressBar` only for the five steps
+    of opening an edit. A model run or a mask update shows only the grid and label.
 
 The panel uses `cardSurfaceColor`. Icon actions use the raised control fills
 (`controlFillColor`, hovered, pressed); a selected action (People while People
@@ -1920,8 +1942,8 @@ The header is one row, `editorAdjustmentHeaderMinHeight` high at least:
 
 | State | Treatment |
 | --- | --- |
-| Empty | Muted body copy; card surface unchanged |
-| Loading | Muted status label (e.g. viewport “Preparing…”) |
+| Empty | Keep the card surface and show its empty layout. Add a short prompt only if the next step is unclear. |
+| Loading | Use a progress indicator or a placeholder in the affected area. Add a short label only if the operation would otherwise be unclear. |
 | Error | Warning and error messages use `AlertBadge.qml` (white text on `alertBadgeFillColor`), never red text; other error emphasis uses `dangerColor` / `dangerTintColor` — no ad-hoc reds |
 | Disabled | Muted icon/text tint + `enabled: false`; editor shells keep card surface (no parent opacity, no second shell tone) |
 | Selected | Dense rows + segmented controls: `editorListSelectedFillColor` well + `editorListSelectedInkColor` ink. Icon actions outside capsules may use neutral `buttonSelectedFillColor` (fill only). Nodes and established outline-based surfaces use the text-color outline. New or changed Library selection follows the same monochrome policy. No blue frame, tint, slab, glow, or side stripe. |
@@ -1960,20 +1982,33 @@ Visible strings are product language only. Ban developer placeholders such as
 
 ## Motion
 
-Quiet desktop language. No bounce, overshoot, perpetual animation, or input
-blocking. Session identity is never recreated by a fold. The one approved
-perpetual animations are the `SkeletonBlock` content placeholder and the
-`StaggeredGridLoader` Library loading grid (table below).
+Keep motion quiet. Avoid bounce and overshoot, and leave input available.
+A fold keeps the same session. Only the loading indicators listed below may
+repeat, and only while the associated work is active and visible.
 
 | Token | Value | Use |
 | --- | --- | --- |
 | `motionFoldOpenMs` | 200 | Opening fold (emphasized); also capsule thumb slide floor |
 | `motionFoldCloseMs` | 160 | Closing fold (slightly faster) |
-| `motionFadeMs` | 120 | Short fades; project-load overlay hold before fade-out |
+| `motionFadeMs` | 120 | Short fades and the AI Mask activity delay |
 | `motionEasing` | `QEasingCurve::OutCubic` (QML `Easing.OutCubic`) | Fold and fade easing. Bind `easing.type: appTheme.motionEasing` |
 | `backgroundTaskAutoCollapseMs` | 3000 | Time the task summary remains expanded after a task state changes |
+| `taskActivityCycleMs` | 2400 | One pass of the task grid |
 | `skeletonCycleMs` | 1200 | One sweep of the `SkeletonBlock` highlight band (`Easing.InOutSine`) |
 | `reduceMotion` | `QSettings("ui/reduceMotion")` | When true, all fold/fade/slide durations resolve to **0**; final state unchanged |
+
+**Task activity**
+
+The expanded background task pill uses a static 1 px outline and replaces the lamp
+with a `spaceLg` (16 px) `StaggeredGridMark` while work runs. AI Mask uses the same
+mark. The nine tiles light up diagonally from 24% to 100% of
+`backgroundTaskWorkingColor` over `cardSurfaceColor`. With reduced motion the tiles
+stay at 80%.
+
+The task pill and AI Mask share `taskActivityPhase`.
+Elapsed time sets the phase. The clock requests 60 updates per second, skips missed
+frames and stops with the last visible indicator. Photo marks keep their own 33 ms
+clock.
 
 **Monochrome selection motion:**
 
@@ -1983,8 +2018,7 @@ perpetual animations are the `SkeletonBlock` content placeholder and the
 | Display method segments | Instant fill swap (optional future fade) | Title-only wells inside shared track |
 | Content placeholder (`SkeletonBlock`) | A `hoverColor` band moves on `x` from left to right inside the clipped `bgBaseColor` block, `skeletonCycleMs` per sweep, `Easing.InOutSine`, repeated while the content loads | Approved exception to "no perpetual animation", for content placeholders only. The band stops when the block is invisible. Under `reduceMotion` the band does not run and the block is static |
 | Library loading grid (`StaggeredGridLoader`) | A `textColor` wave runs along the tile diagonals, top left to bottom right. Placeholder grid: one GUI-thread `NumberAnimation` drives every tile, opacity wave, 1600 ms per pass. Compact mark (`StaggeredGridMark`): one shader quad per mark on the shared `loadingWavePhase` clock (`loadingWaveFrameMs` ticks), opacity and scale wave, `loadingWaveCycleMs` per pass | Approved exception to "no perpetual animation", for Library loading and photo loading marks only (Spacing "Library loading"). The wave stops when the loader is invisible. Under `reduceMotion` every tile is static at its rest level |
-| Project loading overlay | Snap on immediately; after load, hold `motionFadeMs` then fade out `motionFoldCloseMs` | No fade-in — that flashed the empty library after Welcome closed |
-| Library first reveal | Grid Loader fades in `motionFoldOpenMs` with `spaceMd` translateY | Prepared hidden while the overlay is up; plays as the overlay starts to fade; skipped under `reduceMotion` |
+| Opening a project | Show the Library placeholder grid immediately in the photo area | Replace the tiles with the result in place. Keep the toolbar and side panels visible |
 | Window maximize / restore / minimize | Native `QWindow` state transition (`showMaximized`, `showNormal`, `showMinimized`) | Windows keeps the standard resizable HWND styles and extends the client area through `WindowsFramelessWindow`. macOS keeps the system traffic lights over the leading side of the full-width toolbar and hides the title-bar surface with `Qt.ExpandedClientAreaHint` + `Qt.NoTitleBarBackgroundHint`; toolbar content reserves that leading region. Other platforms use Qt frameless behavior plus drawn caption buttons. The platform owns animation and geometry; QML never fades, snapshots, or interpolates the top-level window |
 
 **Fold rules (History/Versions/Nodes, adjustment stack, filmstrip, collapsible section, Album Inspector sections):**

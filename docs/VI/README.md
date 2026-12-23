@@ -6,6 +6,15 @@ complements the global token, spacing, typography, icon, and motion rules in
 remains the runtime source of truth for values. This file records how each QML
 surface must use those values.
 
+## Background tasks and AI Mask
+
+- `BackgroundTaskBar.qml` keeps the folded lamp. Check the delayed expansion, the small task
+  grid during work, the percentage when known, and the lamp on success and failure.
+- `EditorAiMaskPanel.qml` shows the task grid beside the stage after the reveal delay.
+  Check a short edit, an update without a count, opening with a count, and completion.
+- Check one pass of the task grid in 2.4 seconds, static tiles under reduced motion,
+  and no updates after the last task finishes.
+
 ## Project Maintenance
 
 - Put the default-on **Save source-change icons on Library thumbnails** checkbox below the
@@ -665,6 +674,9 @@ labels.
   select their collection on click; the current collection is `textColor`
   in `fontWeightStrong`. A path of more than four parts folds its middle
   into "...".
+- When a project opens or is created, show the same placeholder grid immediately in the
+  photo area. Keep the toolbar, collections and inspector visible. Check opening from
+  Welcome, switching projects, cancellation, a failed open, and the first page of photos.
 - A query that replaces the result shows `StaggeredGridLoader` 150 ms after it
   starts (DESIGN.md "Library loading"). With no result shown (a collection
   switch), placeholder cards fill the grid area at the current zoom level and

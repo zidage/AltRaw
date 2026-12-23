@@ -330,7 +330,6 @@ ApplicationWindow {
         host: root
     }
     readonly property alias editorImageRatingRevision: imageActionsController.editorImageRatingRevision
-    readonly property alias projectLoadingOverlayVisible: projectLaunchController.projectLoadingOverlayVisible
     readonly property alias projectLaunchBusy: projectLaunchController.projectLaunchBusy
 
     ProjectLaunchController {
@@ -629,14 +628,6 @@ ApplicationWindow {
 
     function refreshFocusedImageInspection() {
         imageActionsController.refreshFocusedImageInspection()
-    }
-
-
-    function revealLibraryAfterProjectLoad() {
-        const library = workspaceHost.libraryItem
-        if (library && library.playLibraryGridReveal) {
-            library.playLibraryGridReveal()
-        }
     }
 
     function updateWelcomeDialogVisibility() {
@@ -1232,15 +1223,6 @@ ApplicationWindow {
         visible: appModules.project.acceleratorPreparing
         z: 70
         theme: root
-        blurSource: mainContent
-    }
-
-    // ── Project loading overlay ────────────────────────────────────────
-    ProjectLoadingOverlay {
-        wanted: root.projectLoadingOverlayVisible
-        z: 45
-        theme: root
-        host: root
         blurSource: mainContent
     }
 

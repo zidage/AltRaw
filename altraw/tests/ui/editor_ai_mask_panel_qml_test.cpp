@@ -33,6 +33,7 @@
 
 #include "ui/alcedo_main/album_backend/editor_adjustment_models.hpp"
 #include "ui/alcedo_main/app_theme.hpp"
+#include "ui/alcedo_main/shortcut_registry.hpp"
 
 namespace altraw::ui::test {
 namespace {
@@ -125,6 +126,7 @@ class AiMaskPanelHarness {
     static bool registered = false;
     if (!registered) {
       RegisterEditorAdjustmentQmlTypes();
+      RegisterShortcutRegistryQmlType();
       registered = true;
     }
     AppTheme::RegisterFonts();
@@ -195,6 +197,46 @@ class AiMaskPanelHarness {
   QList<QQmlError>            errors_;
   QString                     stand_in_error_;
 };
+
+TEST(EditorAiMaskPanelQmlTest, BusyGridShowsTheStageAndOnlyCountedStepsShowABar) {
+  AiMaskPanelHarness harness(true);
+  ASSERT_NE(harness.root(), nullptr) << harness.errors().toStdString();
+  auto* tool = harness.tool();
+  ASSERT_NE(tool, nullptr);
+  tool->setProperty("modelSetState", QString());
+  tool->setProperty("ready", true);
+  auto* mark  = FindVisualItem(harness.root(), QStringLiteral("editorAiMaskActivity"));
+  auto* bar   = FindVisualItem(harness.root(), QStringLiteral("themedProgressBar"));
+  auto* stage = FindVisualItem(harness.root(), QStringLiteral("editorAiMaskStage"));
+  ASSERT_NE(mark, nullptr);
+  ASSERT_NE(bar, nullptr);
+  ASSERT_NE(stage, nullptr);
+  EXPECT_FALSE(mark->isVisible());
+  tool->setProperty("busyStage", QStringLiteral("updating"));
+  tool->setProperty("busy", true);
+  EXPECT_FALSE(mark->isVisible());
+  ASSERT_TRUE(WaitFor([&] { return mark->isVisible(); }));
+  EXPECT_TRUE(mark->property("taskActivity").toBool());
+  EXPECT_EQ(stage->property("text").toString(), QStringLiteral("Updating the Mask"));
+  EXPECT_FALSE(bar->isVisible());
+  auto& theme = AppTheme::Instance();
+  EXPECT_FALSE(mark->property("waveRunning").toBool());
+  theme.setReduceMotion(false);
+  EXPECT_TRUE(mark->property("taskRunning").toBool());
+  EXPECT_FALSE(mark->property("photoRunning").toBool());
+  EXPECT_DOUBLE_EQ(mark->property("phase").toReal(), theme.taskActivityPhase());
+  tool->setProperty("busyStage", QStringLiteral("loadingModels"));
+  tool->setProperty("busyStep", 4);
+  tool->setProperty("busyStepCount", 5);
+  EXPECT_TRUE(bar->isVisible());
+  EXPECT_FALSE(bar->property("indeterminate").toBool());
+  EXPECT_DOUBLE_EQ(bar->property("progressValue").toReal(), 70);
+  tool->setProperty("busy", false);
+  EXPECT_FALSE(mark->isVisible());
+  EXPECT_FALSE(mark->property("taskRunning").toBool());
+  EXPECT_FALSE(bar->isVisible());
+  theme.setReduceMotion(true);
+}
 
 TEST(EditorAiMaskPanelQmlTest, SkyTrainingDataNoticeIsVisibleBeforeFirstSkyRun) {
   AiMaskPanelHarness harness;

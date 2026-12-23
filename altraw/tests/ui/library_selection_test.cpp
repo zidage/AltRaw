@@ -13,6 +13,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+#include "image/photo_flag.hpp"
 #include "ui/alcedo_main/album_backend/library_selection_marks.hpp"
 
 namespace altraw::ui::test {
@@ -177,6 +178,24 @@ TEST(LibrarySelectionMarksTest, SummaryCountsCodesRatingsAndTheDeleteMark) {
   EXPECT_EQ(marks.Count(), 0);
   EXPECT_EQ(marks.Rating(), -1);
   EXPECT_EQ(Counts(marks), std::vector<int>(kColorLabelCount, 0));
+}
+
+TEST(LibrarySelectionMarksTest, PickAndDeletionCountsDistinguishPartialFlagsFromUnflaggedPhotos) {
+  LibrarySelectionMarks marks;
+  marks.Replace({Row(1, 2, 0, false), Row(2, 4, 0, true)});
+  EXPECT_EQ(marks.PickCount(), 0);
+  EXPECT_EQ(marks.DeleteMarkCount(), 1);
+  QSignalSpy changed(&marks, &LibrarySelectionMarks::Changed);
+  marks.ApplyPhotoFlag(std::vector<sl_element_id_t>{1}, PhotoFlag::kPicked);
+  EXPECT_EQ(changed.count(), 1);
+  EXPECT_EQ(marks.CommonPhotoFlag(), -1);
+  EXPECT_EQ(marks.PickCount(), 1);
+  EXPECT_EQ(marks.DeleteMarkCount(), 1);
+  marks.ApplyPhotoFlag(std::vector<sl_element_id_t>{1, 2}, PhotoFlag::kPicked);
+  EXPECT_EQ(marks.PickCount(), 2);
+  EXPECT_EQ(marks.DeleteMarkCount(), 0);
+  marks.Clear();
+  EXPECT_EQ(marks.PickCount(), 0);
 }
 
 TEST(LibrarySelectionMarksTest, ApplyChangesOnlyTheHeldPhotosAndAdvancesTheRevision) {

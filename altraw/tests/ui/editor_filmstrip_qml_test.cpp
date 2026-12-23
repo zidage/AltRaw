@@ -804,15 +804,20 @@ TEST(EditorFilmstripQmlTest, FoldedHeaderFlagsFollowTheOpenPhotoAndClickingAnAct
     ASSERT_TRUE(QMetaObject::invokeMethod(button, "clicked"));
     EXPECT_EQ(host->property("requested").toInt(), static_cast<int>(expected));
   };
+  EXPECT_TRUE(pick->property("iconSrc").toUrl().path().endsWith("/pick-flag-outline.svg"));
+  EXPECT_TRUE(mark->property("iconSrc").toUrl().path().endsWith("/trash.svg"));
   click(pick, PhotoFlag::kPicked);
   ASSERT_TRUE(harness.library_.model().updateMarks(1000, 2000, 0, PhotoFlag::kPicked));
   EXPECT_TRUE(pick->property("selected").toBool());
   EXPECT_FALSE(mark->property("selected").toBool());
+  EXPECT_TRUE(pick->property("iconSrc").toUrl().path().endsWith("/pick-flag.svg"));
   click(pick, PhotoFlag::kUnflagged);
   click(mark, PhotoFlag::kMarkedForDeletion);
   ASSERT_TRUE(harness.library_.model().updateMarks(1000, 2000, 0, PhotoFlag::kMarkedForDeletion));
   EXPECT_FALSE(pick->property("selected").toBool());
   EXPECT_TRUE(mark->property("selected").toBool());
+  EXPECT_TRUE(pick->property("iconSrc").toUrl().path().endsWith("/pick-flag-outline.svg"));
+  EXPECT_TRUE(mark->property("iconSrc").toUrl().path().endsWith("/trash-filled.svg"));
   click(mark, PhotoFlag::kUnflagged);
   harness.policy_.setCanSelectEditorImage(false);
   EXPECT_FALSE(pick->isEnabled() || mark->isEnabled());
@@ -1027,12 +1032,17 @@ TEST(EditorFilmstripQmlTest, LocalSelectionKeepsHorizontalScrollUnchanged) {
   ASSERT_NE(filmstrip, nullptr);
   ASSERT_NE(list, nullptr);
   QTRY_COMPARE_WITH_TIMEOUT(list->property("count").toInt(), 8, 2000);
-  QTRY_VERIFY_WITH_TIMEOUT(list->property("contentWidth").toReal() > list->width() + 160.0, 2000);
-
-  list->setProperty("contentX", 160.0);
+  // Keep the second tile fully visible. Arrow navigation reveals a clipped tile (#936).
+  auto* second = TileAt(list, 1);
+  ASSERT_NE(second, nullptr);
+  const double offset = second->x() / 2;
+  ASSERT_GT(offset, 2.0);
+  ASSERT_LE(second->x() + second->width(), offset + list->width());
+  QTRY_VERIFY_WITH_TIMEOUT(list->property("contentWidth").toReal() > list->width() + offset, 2000);
+  list->setProperty("contentX", offset);
   ProcessEvents();
   const double content_x_before = list->property("contentX").toReal();
-  EXPECT_NEAR(content_x_before, 160.0, 2.0);
+  ASSERT_NEAR(content_x_before, offset, 2.0);
 
   list->forceActiveFocus();
   ProcessEvents();

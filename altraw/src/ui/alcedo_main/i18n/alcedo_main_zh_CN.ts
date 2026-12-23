@@ -1096,7 +1096,7 @@
 </context>
 <context>
     <name>AlbumInspectorPanel</name>
-    <message><source>By Flag</source><translation>按旗标</translation></message>
+    <message><source>By Flag</source><translation>按标记</translation></message>
     <message>
         <location filename="../qml/AlbumInspectorPanel.qml" line="+43"/>
         <source>Library Overview</source>
@@ -7708,7 +7708,7 @@ Refresh the library afterwards; they are listed under the User category. Import 
 </context>
 <context>
     <name>ImageContextMenu</name>
-    <message><source>Flag</source><translation>旗标</translation></message>
+    <message><source>Flag</source><translation>标记</translation></message>
     <message>
         <location filename="../qml/ImageContextMenu.qml" line="+29"/>
         <source>Rating</source>
@@ -8782,19 +8782,6 @@ Create a new layer above it and draw the Mask there?</source>
         <location line="-297"/>
         <source>Adobe DNG Converter is not installed at /Applications/Adobe DNG Converter.app.</source>
         <translation>未在 /Applications/Adobe DNG Converter.app 安装 Adobe DNG Converter。</translation>
-    </message>
-</context>
-<context>
-    <name>ProjectLoadingOverlay</name>
-    <message>
-        <location filename="../qml/ProjectLoadingOverlay.qml" line="+80"/>
-        <source>Loading Project</source>
-        <translation>正在加载项目</translation>
-    </message>
-    <message>
-        <location line="+25"/>
-        <source>Preparing library...</source>
-        <translation>正在准备图库...</translation>
     </message>
 </context>
 <context>
@@ -10780,7 +10767,7 @@ CLIP / SigLIP 这类视觉语言模型会把图像和文字映射到同一语义
 </context>
 <context>
     <name>altraw::ui::LibraryMutationOperations</name>
-    <message><source>Unknown photo flag.</source><translation>无法识别照片旗标。</translation></message>
+    <message><source>Unknown photo flag.</source><translation>无法识别照片标记。</translation></message>
     <message>
         <source>(unnamed)</source>
         <translation>（未命名）</translation>
@@ -11657,7 +11644,7 @@ The verified backup was restored and reopened.</source>
 </context>
 <context>
     <name>LibraryMarksControl</name>
-    <message><source>Flag</source><translation>旗标</translation></message>
+    <message><source>Flag</source><translation>标记</translation></message>
     <message>
         <source>Rating</source>
         <translation>评分</translation>
@@ -12024,17 +12011,17 @@ The verified backup was restored and reopened.</source>
     <message><source>Unflagged</source><translation>未标记</translation></message>
     <message><source>Picked</source><translation>已选片</translation></message>
     <message><source>Marked for Deletion</source><translation>已标记删除</translation></message>
-    <message><source>Clear Flag</source><translation>清除旗标</translation></message>
+    <message><source>Clear Flag</source><translation>清除标记</translation></message>
     <message><source>Pick</source><translation>选片</translation></message>
     <message><source>Mark for Deletion</source><translation>标记删除</translation></message>
 </context>
 <context>
     <name>ShortcutRegistry</name>
     <message><source>Pick photo</source><translation>选片</translation></message>
-    <message><source>Clear photo flag</source><translation>清除照片旗标</translation></message>
+    <message><source>Clear photo flag</source><translation>清除照片标记</translation></message>
     <message><source>Mark photo for deletion</source><translation>标记删除照片</translation></message>
     <message><source>Pick photo and advance</source><translation>选片并前进</translation></message>
-    <message><source>Clear photo flag and advance</source><translation>清除旗标并前进</translation></message>
+    <message><source>Clear photo flag and advance</source><translation>清除标记并前进</translation></message>
     <message><source>Mark photo for deletion and advance</source><translation>标记删除并前进</translation></message>
 </context>
 <context>

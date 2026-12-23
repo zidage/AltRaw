@@ -9,10 +9,10 @@
 #include <QHash>
 #include <QObject>
 #include <QString>
+#include <QTimer>
 #include <QVariantList>
 
 class QApplication;
-class QTimer;
 class QWidget;
 
 namespace altraw::ui {
@@ -175,6 +175,9 @@ class AppTheme final : public QObject {
   Q_PROPERTY(qreal loadingWavePhase READ loadingWavePhase NOTIFY LoadingWavePhaseChanged)
   Q_PROPERTY(int loadingWaveCycleMs READ loadingWaveCycleMs CONSTANT)
   Q_PROPERTY(int loadingWaveFrameMs READ loadingWaveFrameMs CONSTANT)
+  // Compact task marks use real elapsed time, independent of frame delivery.
+  Q_PROPERTY(qreal taskActivityPhase READ taskActivityPhase NOTIFY TaskActivityPhaseChanged)
+  Q_PROPERTY(int taskActivityCycleMs READ taskActivityCycleMs CONSTANT)
   // Line heights (px) for QML Label lineHeight when using fixed pixel sizes.
   Q_PROPERTY(int lineHeightCaption READ lineHeightCaption CONSTANT)
   Q_PROPERTY(int lineHeightBody READ lineHeightBody CONSTANT)
@@ -535,6 +538,9 @@ class AppTheme final : public QObject {
   /// @p holder holds the loading wave clock while @p holds is true. A destroyed holder lets go
   /// by itself, so a mark that is torn down without its QML handlers releases the clock too.
   Q_INVOKABLE void setLoadingWaveHolder(QObject* holder, bool holds);
+  auto             taskActivityPhase() const -> qreal;
+  auto             taskActivityCycleMs() const -> int;
+  Q_INVOKABLE void setTaskActivityHolder(QObject* holder, bool holds);
   auto        lineHeightCaption() const -> int;
   auto        lineHeightBody() const -> int;
   auto        lineHeightTitle() const -> int;
@@ -691,19 +697,26 @@ class AppTheme final : public QObject {
   void ThemeChanged();
   void ReduceMotionChanged();
   void LoadingWavePhaseChanged();
+  void TaskActivityPhaseChanged();
 
  private:
   explicit AppTheme(QObject* parent = nullptr);
 
-  static auto  ResolveRole(QWidget* widget) -> FontRole;
-  void                                     AdvanceLoadingWave();
+  static auto ResolveRole(QWidget* widget) -> FontRole;
 
-  void                                     UpdateLoadingWaveTimer();
+  struct ActivityClock {
+    QTimer                                   timer_;
+    QElapsedTimer                            elapsed_;
+    QHash<QObject*, QMetaObject::Connection> holders_;
+    qreal                                    phase_ = 0.0;
 
-  QTimer*                                  loading_wave_timer_ = nullptr;
-  QElapsedTimer                            loading_wave_clock_{};
-  QHash<QObject*, QMetaObject::Connection> loading_wave_holders_{};
-  qreal                                    loading_wave_phase_   = 0.0;
+    // Returns true when the first visible item starts the clock.
+    auto                                     SetHolder(QObject* holder, bool holds) -> bool;
+  };
+  ActivityClock loading_wave_;
+  ActivityClock task_activity_;
+  void          AdvanceLoadingWave();
+  void          AdvanceTaskActivity();
 
   int          current_theme_index_  = 0;
   // Lazy-loaded from QSettings("ui/reduceMotion") on first read so the

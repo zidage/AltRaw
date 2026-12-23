@@ -952,32 +952,13 @@ Item {
 
                 // The header remains available when the strip is folded. Both commands use
                 // the open photo even when another filmstrip tile holds the selection.
-                RowLayout {
+                PhotoFlagControl {
                     visible: openRatingControl.visible
                     Layout.alignment: Qt.AlignVCenter
-                    spacing: appTheme.spaceXs
-
-                    Repeater {
-                        model: [PhotoFlags.picked, PhotoFlags.markedForDeletion]
-                        delegate: IconActionButton {
-                            required property int modelData
-                            readonly property bool pick: modelData === PhotoFlags.picked
-                            readonly property int requestedFlag: selected ? PhotoFlags.unflagged : modelData
-                            objectName: pick ? "editorFilmstripPick" : "editorFilmstripMarkForDeletion"
-                            compact: true
-                            focusOnPointerPress: false
-                            enabled: root.canSetOpenFlag
-                            selected: root.openFlag === modelData
-                            Accessible.checkable: true
-                            Accessible.checked: selected
-                            iconSrc: pick ? "qrc:/panel_icons/pick-flag.svg" : "qrc:/panel_icons/trash.svg"
-                            actionName: PhotoFlags.action(modelData)
-                            toolTipText: PhotoFlags.action(requestedFlag)
-                            toolTipCommandId: selected ? "editor.clearPhotoFlag"
-                                : (pick ? "editor.pickPhoto" : "editor.markPhotoForDeletion")
-                            onClicked: root.host.requestSetOpenEditorPhotoFlag(requestedFlag)
-                        }
-                    }
+                    editor: true
+                    enabled: root.canSetOpenFlag
+                    flag: root.openFlag
+                    onFlagRequested: value => root.host.requestSetOpenEditorPhotoFlag(value)
                 }
 
                 // Rating of the open photo (#1321). A click on a star sets that rating; a click

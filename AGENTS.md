@@ -154,11 +154,16 @@ Branch names must describe the feature, fix, refactor, or other engineering purp
 Do not include `codex` in a branch name. Use a functional name such as
 `fix/neighbor-operator-ping-pong` or `feature/vulkan-pipeline-cache`.
 
-### Commit and pull request requests
+### Changes, pull requests, and merge tests
 
-When the user explicitly asks you to commit or to create a pull request, do only that. Do not run
-a build or any test suite as part of the request. Report the verification that already exists,
-and state what was not built or tested.
+- Open a pull request for every change. Build the affected targets and run the targeted tests
+  before you open the pull request. A request to commit or open a pull request still requires
+  this verification. Report the results and any checks you did not run.
+- When the only task is to merge one pull request that follows `main` directly and needs no
+  integration changes, use the existing verification. You do not need to repeat the tests.
+- When merging several pull requests, check for shared files and dependencies. If either
+  overlaps, build and test the combined changes before merging. Cover the affected code and
+  its direct callers. Test any changes you make to resolve conflicts.
 
 ### Issue links and stacked pull requests
 

@@ -22,13 +22,10 @@ ProjectLaunchCoordinator::ProjectLaunchCoordinator(ProjectModule* project, QObje
   }
 }
 
-auto ProjectLaunchCoordinator::loading_overlay_visible() const -> bool {
-  return launch_pending_ || (project_ != nullptr && project_->ProjectLoading() &&
-                             project_->ProjectLoadEntryMode() == QStringLiteral("enter"));
-}
-
 auto ProjectLaunchCoordinator::launch_busy() const -> bool {
-  return loading_overlay_visible() || pending_request_.has_value();
+  return launch_pending_ || pending_request_.has_value() ||
+         (project_ != nullptr && project_->ProjectLoading() &&
+          project_->ProjectLoadEntryMode() == QStringLiteral("enter"));
 }
 
 void ProjectLaunchCoordinator::SetInteractionPolicy(
@@ -80,8 +77,7 @@ auto ProjectLaunchCoordinator::Begin(LaunchRequest request) -> bool {
   }
   restore_welcome_on_launch_failure_ = !project_->ProjectEntered();
   pending_request_                   = std::move(request);
-  // The overlay shows in the open window before the welcome surface closes, so the empty
-  // Library never shows between the two.
+  // Start the Library loading grid before closing the welcome surface.
   StartPendingLaunch();
   SetLaunchState(true, true);
   return true;
@@ -144,12 +140,12 @@ bool ProjectLaunchCoordinator::ContinueWelcomeProject() {
 }
 
 void ProjectLaunchCoordinator::OnProjectLoadStateChanged() {
-  // The enter-mode load shows the overlay through the load state from here on.
+  // The project load state now determines whether the Library is busy.
   launch_pending_ = false;
   if (project_ == nullptr || !project_->ProjectLoading()) {
     welcome_dismissed_for_launch_ = false;
   }
-  // The overlay also depends on the load state, so publish even when the two flags stay.
+  // Publish a change to launchBusy even when the two flags stay the same.
   emit LaunchStateChanged();
 }
 
