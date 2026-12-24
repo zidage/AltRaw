@@ -3046,6 +3046,7 @@ target_include_directories(MaskRangeCoverageProbeTest
 )
 target_link_libraries(MaskRangeCoverageProbeTest
     PRIVATE
+        ImageWriter
         EditorRhiViewport
         EditInput
         GTest::gtest
@@ -3105,6 +3106,7 @@ target_include_directories(EditorAdjustmentTransferRealProjectE2eTest
 )
 target_link_libraries(EditorAdjustmentTransferRealProjectE2eTest
     PRIVATE
+        EditorSessionTestSupport
         AlbumBackendLib
         GTest::gtest
         Qt6::Core

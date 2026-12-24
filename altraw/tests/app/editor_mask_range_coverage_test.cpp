@@ -170,6 +170,36 @@ TEST_F(EditorMaskRangeCoverageTest, ConflictingTargetsLeaveTheCandidateIntact) {
   EXPECT_EQ(Preview().source, EditorMaskCoveragePreviewSource::None);
 }
 
+TEST_F(EditorMaskRangeCoverageTest, SwitchingPhotosClearsTheExcludedRangeProbe) {
+  OpenInteractive();
+  const auto                id = CommitNewAiMask({{0.2f, 0.2f}, {0.4f, 0.4f}});
+  EditorMaskCreationCommand command;
+  command.kind        = EditorMaskCreationCommandKind::SetMaskField;
+  command.node_id     = GradeId();
+  command.mask_id     = id;
+  command.field_key   = std::string{kMaskFieldRangeMode};
+  command.field_value = "exclude_hue";
+  ASSERT_EQ(service_->EnqueueMaskCreation(command).kind, EditorSessionResultKind::Accepted);
+  CompleteFrames();
+  ASSERT_EQ(Working()->Document().PrimaryGrade()->MaskAt(0).range_mode, MaskRangeMode::ExcludeHue);
+  (void)service_->ShowMaskCoverage(GradeId(), id, MaskCoverageTarget::Relation);
+  CompleteFrames();
+  ASSERT_TRUE(Preview().range_probe);
+  EXPECT_EQ(Preview().range_probe->mask_id, id);
+  const auto clears = coverage_->clear_count;
+  const auto frames = scheduler_->scheduled.size();
+  (void)service_->Switch(kOtherElementId, kOtherImageId);
+  CompleteFrames();
+  ASSERT_EQ(service_->identity().image_id, kOtherImageId);
+  EXPECT_GT(coverage_->clear_count, clears);
+  EXPECT_FALSE(Preview().range_probe);
+  EXPECT_EQ(Preview().status, EditorMaskCoveragePreviewStatus::Hidden);
+  ASSERT_GT(scheduler_->scheduled.size(), frames);
+  for (auto i = frames; i < scheduler_->scheduled.size(); ++i) {
+    EXPECT_FALSE(scheduler_->scheduled[i].intent.mask_coverage_probe);
+  }
+}
+
 TEST_F(EditorMaskRangeCoverageTest, ImageChangeEndsTheProbe) {
   OpenInteractive();
   const auto mask_id = CommitNewAiMask({{0.2f, 0.2f}, {0.4f, 0.4f}});

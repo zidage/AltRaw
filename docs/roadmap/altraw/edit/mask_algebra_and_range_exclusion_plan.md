@@ -1,6 +1,6 @@
 # Mask algebra and range exclusion
 
-2026-12-23 | MA1 through MA4 implemented | MA5 planned | Coverage audit at `6be43c9a5`
+2026-12-23 | MA1 through MA5 implemented | Coverage audit at `6be43c9a5`
 
 [Tracking issue #1687](https://github.com/zidage/AltRaw/issues/1687) groups
 [mask algebra #1688](https://github.com/zidage/AltRaw/issues/1688) and
@@ -303,7 +303,7 @@ of the cache. A failed render does not reverse a valid history commit.
 | [MA2](#ma2-backend-for-range-exclusion) | Backend for #1689 | MA1 encoding and composition | Verify range weights independently of controls | 1,050–1,500 | Complete |
 | [MA3](#ma3-backend-for-mask-coverage-and-thumbnails) | Backend for operation previews and group thumbnails | MA1 | Check GPU output, cache reuse and frame alignment before UI work | 1,450–1,850 | Complete |
 | [MA4](#ma4-mask-group-ui) | Mask Group panel and viewport display | MA3 | Check selection, operations and existing range edits without MA2 | 1,200–1,750 | Implemented |
-| [MA5](#ma5-range-ui) | Range UI and portrait verification | MA2 and MA4 | Check exclusions in a composed selection | 900–1,400 | Planned |
+| [MA5](#ma5-range-ui) | Range UI and portrait verification | MA2 and MA4 | Check exclusions in a composed selection | 900–1,400 | Implemented |
 
 Estimates include production code, tests, build registration, resources and documentation.
 Use the verification commands in section 6 for each phase. Use section 7 for its completion record.
@@ -770,14 +770,27 @@ to the original photo in XOR. Each operand alone remained visible.
 
 ### MA5. Range UI
 
-**Objective.** Let users exclude an interval or the overlap inside the selected mask.
-Use the MA2 mode field with the MA4 panel. Verify the MA3 coverage output after each mode change.
+**Objective.** Let users exclude luminance and hue independently. Check the coverage of each choice.
 
-**UI design to complete in MA5.** Add the selected design here before editing QML.
-Specify how a user changes each axis, chooses joint exclusion and returns to independent modes.
-Show the difference between source inversion, range exclusion and expression complement.
-Include unrestricted and excluded full intervals, reset, a pending AI candidate and a missing target.
-Document the preview lifetime, narrow panel, focus order, keyboard use, accessible names and error text.
+**Selected design (2026-12-23).** The approved panel has one Exclude checkbox for each
+range. No menu or joint exclusion control. Both checks read one mode from the adapter.
+Neither checked means Include. Checking only one excludes that axis. Both checked means
+Exclude Each. Preserve the existing Overlap value on load and show mixed checks for it.
+An explicit axis choice starts independent exclusion. No read or selection submits an edit.
+
+Keep the full gradients fixed. Cover unselected spans with a uniform dark rectangle on
+each side, or one in the middle. Reverse these spans for exclusion and for wrapped hue.
+Softness and saturation only affect the photo. A full excluded bar is entirely dim.
+Double-click a bar or press Home to reset that axis. The header resets both in one edit.
+Source Invert acts before the ranges. Invert in the row menu acts after ranges and opacity.
+
+Tab visits the header reset, then each axis check, endpoints, handles and sliders, then Show selection.
+Space or Enter toggles the check. Arrows step the focused handle. Name each check by axis.
+Keep the endpoints together at narrow widths. Show selection follows row clicks.
+Drags and steps show coverage until settle unless pinned. Mode changes keep that choice.
+A new AI candidate keeps its values until Confirm or Cancel. Disable input during AI work
+and without a target. On rejection hide the probe, restore the committed fields and show
+‘Could not apply the mask range.’ with the reason. Keep the original selection on failure.
 
 1. Read the current design rules again. Complete the design in this section.
    Map every reachable state to one mode in section 3.1. Do not keep independent persistent UI flags.
@@ -798,12 +811,33 @@ report the error without modifying another mask.
 
 **Tests and exit criteria.** Run `MA5` in section 6.
 
-- [ ] `EditorMaskRangeAdapterTest` — `ModeChangePreservesEndpointsAndCommitsOnce` checks edits, reset, undo and changing the selected mask.
-- [ ] `EditorMaskCoveragePreviewTest` — `SwitchingPhotosClearsTheExcludedRangeProbe` checks that no old overlay remains.
-- [ ] `EditorAdjustmentTransferRealProjectE2eTest` — `PastedExpressionRetainsRangeModes` checks new IDs, Version changes and reopening the destination.
-- [ ] Record the completed design and the manual results in section 6. Report any missing platform evidence separately.
+- [x] `EditorMaskRangeAdapterTest` — `ModeChangePreservesEndpointsAndCommitsOnce` checks edits, reset, undo and changing the selected mask.
+- [x] `EditorMaskCoveragePreviewTest` — `SwitchingPhotosClearsTheExcludedRangeProbe` checks that no old overlay remains.
+- [x] `EditorAdjustmentTransferRealProjectE2eTest` — `PastedExpressionRetainsRangeModes` checks new IDs, Version changes and reopening the destination.
+- [x] Record the completed design and the manual results in section 6. Report any missing platform evidence separately.
 
-**Completion record MA5** — _Pending._
+**Completion record MA5** — Implemented on 2026-12-23 on `feature/mask-range-controls`,
+commit `0b9b5fc0d`, [PR #1697](https://github.com/zidage/AltRaw/pull/1697) on #1695.
+The implementation and VI notes changed 21 files (+859/−144). The phase record is separate.
+
+- Each check derives from one range mode. A toggle sends one settled field to the session.
+  The controller applies a reversible batch. Reset of both axes uses a command with no new
+  persisted key. An unchanged reset adds no history. The candidate owner applies the same
+  controls locally until Confirm. The document, shader, display transform and file format
+  retain the MA2 behavior.
+- Finish typed or stepped input against its original target before a switch. A missing mask
+  leaves the selection in place. A rejected range command ends the probe and restores the
+  document values. The next valid edit clears the error.
+- Reused the existing controller, session, adapter and their tests because they own selection,
+  command processing and input. No new lifetime or cache. The existing large translation
+  catalog and UI test registration contain the added strings and links.
+- Keep the gradient stops from `MaskHueBarColor`. The shader decodes the grade input from
+  ACEScc into linear AP1, then takes the OKLab hue angle. The bar fixes L at 0.75 and C at
+  0.12, converts the representative color to AP1 and encodes adapted Rec.709 primaries as
+  sRGB. A hue alone cannot predict the final pixel after downstream adjustments and display
+  rendering. No display sampling or new picker is part of this change.
+
+See [MA5 verification](#ma5-verification) for checks, failures and limitations.
 
 ## 6. Verification
 
@@ -882,6 +916,34 @@ offscreen QML input tests. Only the user starts the full suite.
 Keep temporary evidence under `build/tmp/mask_algebra/`. Record results before removing temporary files.
 Record Windows Vulkan, Linux Vulkan and macOS MoltenVK evidence separately when available.
 Name the GPU and build. Identify unavailable checks. Do not claim manual verification from automated tests.
+
+### MA5 verification
+
+Windows Debug, NVIDIA GeForce RTX 3080 Laptop GPU, Vulkan 1.4.341. Used the section 6
+commands for MA5 and added `AnalyticMaskCreationTest` and `PipelineEditBatchTest`.
+Build, discovery and serial CTest returned 0. All nine suites were present. Of 193 cases,
+192 passed and one skipped. The existing packed-project tone test needs
+`ALCEDO_REAL_ADJUSTMENT_PROJECT`. The new two-photo test used its own project and passed
+after paste with new IDs, Version changes and reopen.
+
+- Native Windows QML runs with `-platform windows` passed 6/6 in `EditorMasksPanelQmlTest`,
+  3/3 in `RangeSelectorBarQmlTest` and 3/3 in `EditorAiMaskPanelQmlTest`. Each returned 0.
+  The tests covered 260 and 320 px, both theme indices, accessible names, focus changes,
+  typed input, Space, Enter, Home, drag, wheel, wrapped intervals and disabled controls.
+- Inspected panel captures from a Windows test window. The first showed a wrapped Exclude
+  label and hatched slider tracks. Reserved the checkbox margins, narrowed numeric fields
+  and supplied the missing rail limits and edge default (#1696). The next input check found
+  an undefined locale. Using the same Qt locale for display, validation and parsing restored
+  the endpoints. The final test used the production gradient stops and emitted no warnings.
+- The portrait test used a generated 256 × 192 raster and a stored synthetic AI asset.
+  Intersected the face, subtracted two eyes and lips, excluded highlights and applied +1 EV.
+  The cheek brightened. The forehead, eyes, lips and background samples stayed unchanged.
+  Full preview and a native 128 × 96 Detail region matched the corresponding batch pixels
+  within 0.0001. The same checks on the protected points passed after writing and reading
+  full-size 16-bit PNG files. This exercises the renderer and writer directly.
+- No real People inference, manual full-application export, offscreen QML input run, full
+  suite, Linux or macOS run. Logs and captures were under `build/tmp/mask_algebra/range_ui/`
+  and were removed after recording the results.
 
 ## 7. Completion record
 

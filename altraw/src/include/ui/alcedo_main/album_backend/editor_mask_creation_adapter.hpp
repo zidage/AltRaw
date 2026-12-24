@@ -68,6 +68,8 @@ class EditorMaskCreationAdapter : public QObject {
   Q_PROPERTY(bool maskNudgeAvailable READ mask_nudge_available NOTIFY maskCreationChanged)
   // Luminance Range and Hue Range of the range target Mask (Mask ranges MR4): the Mask of the
   // open AI Mask edit when one is open (none for a new candidate), else the selected Mask.
+  Q_PROPERTY(QString maskRangeMode READ mask_range_mode NOTIFY maskRangeChanged)
+  Q_PROPERTY(QString maskRangeError READ mask_range_error NOTIFY maskRangeChanged)
   Q_PROPERTY(bool maskRangeAvailable READ mask_range_available NOTIFY maskRangeChanged)
   Q_PROPERTY(qreal maskLuminanceLow READ mask_luminance_low NOTIFY maskRangeChanged)
   Q_PROPERTY(qreal maskLuminanceHigh READ mask_luminance_high NOTIFY maskRangeChanged)
@@ -202,7 +204,13 @@ class EditorMaskCreationAdapter : public QObject {
   Q_INVOKABLE bool          editRangeValue(const QString& kind, const QString& field, qreal value);
   /// Settle an open value or step burst now (a typed value: Enter or focus-out).
   Q_INVOKABLE void          commitRangeEdits();
-  /// Write the full range (`null`) of @p kind of the target Mask with one commit. The Softness and
+  /// Stored name of the mode of the selected mask or pending AI candidate.
+  [[nodiscard]] auto        mask_range_mode() const -> QString;
+  /// Failure detail for the range panel. A successful input or a new target clears it.
+  [[nodiscard]] auto        mask_range_error() const -> QString { return range_error_; }
+  /// Change one axis on the GUI thread. Preserve the other independent exclusion.
+  Q_INVOKABLE bool          setRangeExcluded(const QString& kind, bool excluded);
+  /// Reset @p kind (hue, luminance or both) with one commit. The Softness and
   /// threshold values stay as kept values.
   Q_INVOKABLE void          resetRange(const QString& kind);
   /// The "Show selection" toggle. Shows or hides the range coverage of the target Mask.
@@ -289,6 +297,8 @@ class EditorMaskCreationAdapter : public QObject {
  signals:
   void maskCreationChanged();
   void maskRangeChanged();
+  /// Let the focused endpoint submit its text while the old target is still selected.
+  void rangeTargetChanging();
 
  private:
   enum class RangeKind : std::uint8_t { None, Luminance, Hue };
@@ -312,6 +322,7 @@ class EditorMaskCreationAdapter : public QObject {
   /// stays. The next restricted write writes them. They are not persisted.
   struct RangeView {
     RangeTarget target;
+    MaskRangeMode mode                                       = MaskRangeMode::Include;
     bool        present                                    = false;
     float       luminance_low                              = 0.0f;
     float       luminance_high                             = 1.0f;
@@ -342,6 +353,12 @@ class EditorMaskCreationAdapter : public QObject {
   void                      ResetRangeEdit();
   /// Finish an open key or wheel step burst with its one commit; no-op otherwise.
   void                      SettleRangeSteps();
+  /// Finish the current field before any command can change the target.
+  auto                      FinishPendingRange() -> bool;
+  /// Stop the preview and restore the fields after an immediate or queued refusal.
+  void                      RejectRange(const QString& reason);
+  /// Submit a range command and report an immediate refusal to the panel.
+  auto                      SendRangeCommand(EditorMaskCreationCommand command) -> bool;
   /**
    * Open the edit that a value input of @p kind writes into: a burst of steps (settled by the
    * timer), or, with @p join_pointer_edit, also the open drag of the same kind. Settles a burst
@@ -433,6 +450,7 @@ class EditorMaskCreationAdapter : public QObject {
   };
   MaskFieldView published_mask_fields_{};
 
+  QString       range_error_;
   RangeView     range_view_{};
   /// Range target of the open AI Mask edit (empty for a new candidate); used while
   /// ai_mask_edit_open_.

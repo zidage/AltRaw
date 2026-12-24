@@ -1,10 +1,8 @@
 import QtQuick
 import QtQuick.Layouts
 
-// Two-handle range selector on a filled track (Mask ranges MR4, #564). The selected interval is
-// framed. Outside it the bar is dimmed with the soft transition of the kernels: the dimming fades
-// in over `softness` (value units) beyond each handle. Drag a handle to move one end, drag the
-// interval body to move both, double-click to select everything (resetRequested). A drag moves
+// Keep the gradient fixed. A uniform shade covers the parts outside the interval.
+// Exclude reverses the shade. Double-click or Home resets this axis. A drag moves
 // by the cursor delta from the press, so a press alone changes nothing; Shift drags at 1/10
 // speed. A focused handle steps with Left/Right, and the wheel over a handle steps it (`stepped`,
 // Shift = coarse); the owner sizes and settles the steps. With wraps, the interval can cross the
@@ -26,8 +24,7 @@ Item {
     property string accessibleName: ""
     property int trackHeight: 14
     property int handleWidth: 6
-    // Soft transition outside the handles, in value units (0: hard edge).
-    property real softness: 0
+    property bool excluded: false
 
     signal began()
     signal moved(real first, real second)
@@ -69,6 +66,12 @@ Item {
     Accessible.role: Accessible.Slider
     Accessible.name: bar.accessibleName
 
+    Keys.onPressed: function (event) {
+        if (event.key === Qt.Key_Home) {
+            bar.resetRequested()
+            event.accepted = true
+        }
+    }
     Keys.onLeftPressed: function (event) {
         bar.stepped(bar.focusedPart, -1, (event.modifiers & Qt.ShiftModifier) !== 0)
         event.accepted = true
@@ -146,27 +149,6 @@ Item {
             return dFirst < dSecond ? "first" : "second"
         }
         return insideBody(x) ? "body" : ""
-    }
-    function smoothStep(e0, e1, v) {
-        if (e1 <= e0)
-            return v < e0 ? 0 : 1
-        var t = Math.max(0, Math.min(1, (v - e0) / (e1 - e0)))
-        return t * t * (3 - 2 * t)
-    }
-    // Weight of value v as the kernels compute it for the shown interval and softness.
-    function weightAt(v) {
-        if (fullRange)
-            return 1
-        var a = shownFirst
-        var b = shownSecond
-        if (!wraps)
-            return smoothStep(a - softness, a, v) * (1 - smoothStep(b, b + softness, v))
-        var offset = v - a
-        if (offset < 0)
-            offset += span
-        var w = circularWidth(a, b)
-        var d = offset <= w ? 0 : Math.min(offset - w, span - offset)
-        return 1 - smoothStep(0, softness, d)
     }
     // Cursor delta since the anchor, in value units (1/10 with Shift).
     function deltaTo(x) {
@@ -252,33 +234,26 @@ Item {
         }
     }
 
-    // Dimmed outside of the selected interval: each pixel column is dimmed by 1 - weight, so the
-    // soft transition beyond each handle is drawn as the kernels weight it.
-    Canvas {
-        id: dimming
-        x: fill.x
+    // A wrapped interval occupies both ends. Exclusion swaps the middle and the ends.
+    readonly property real leftEdge: Math.min(firstX, secondX)
+    readonly property real rightEdge: Math.max(firstX, secondX)
+    readonly property bool dimMiddle: excluded !== wrapped
+
+    Rectangle {
+        objectName: "rangeShade"
+        x: bar.dimMiddle ? bar.leftEdge : fill.x
         y: fill.y
-        width: fill.width
+        width: (bar.dimMiddle ? bar.rightEdge : bar.leftEdge) - x
         height: fill.height
-        visible: !bar.fullRange
-        readonly property color dimColor: appTheme.overlayColor
-        readonly property var paintKey: [bar.shownFirst, bar.shownSecond, bar.softness,
-                                         bar.fullRange, width, height, dimColor]
-        onPaintKeyChanged: requestPaint()
-        onPaint: {
-            var ctx = getContext("2d")
-            ctx.clearRect(0, 0, width, height)
-            if (bar.fullRange)
-                return
-            var c = dimColor
-            for (var px = 0; px < Math.ceil(width); ++px) {
-                var dim = 1 - bar.weightAt(bar.valueAt(bar.trackX + px + 0.5))
-                if (dim <= 0.002)
-                    continue
-                ctx.fillStyle = Qt.rgba(c.r, c.g, c.b, c.a * dim)
-                ctx.fillRect(px, 0, 1, height)
-            }
-        }
+        color: appTheme.viewportAlertScrimColor
+    }
+    Rectangle {
+        objectName: "rangeEndShade"
+        x: bar.rightEdge
+        y: fill.y
+        width: bar.dimMiddle ? 0 : Math.max(0, fill.x + fill.width - x)
+        height: fill.height
+        color: appTheme.viewportAlertScrimColor
     }
 
     Rectangle {
@@ -289,29 +264,6 @@ Item {
         color: "transparent"
         border.width: 1
         border.color: appTheme.cardBorderColor
-    }
-
-    // Frame of the selected interval: one part, or two parts when it wraps.
-    Rectangle {
-        visible: !bar.fullRange
-        x: bar.firstX
-        y: fill.y - 1
-        width: Math.max(0, bar.wrapped ? fill.x + fill.width - bar.firstX
-                                       : bar.secondX - bar.firstX)
-        height: fill.height + 2
-        color: "transparent"
-        border.width: 1
-        border.color: appTheme.editorSliderHandleColor
-    }
-    Rectangle {
-        visible: !bar.fullRange && bar.wrapped
-        x: fill.x
-        y: fill.y - 1
-        width: Math.max(0, bar.secondX - fill.x)
-        height: fill.height + 2
-        color: "transparent"
-        border.width: 1
-        border.color: appTheme.editorSliderHandleColor
     }
 
     Repeater {

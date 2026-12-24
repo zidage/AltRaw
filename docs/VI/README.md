@@ -76,6 +76,14 @@ manually in all documented states and in both AltRaw and Classic themes.
 
 ## Mask Groups panel
 
+### Mask ranges
+
+Place **Exclude** beside each range name and keep both endpoints on the same row.
+Keep the luminance and hue gradients fixed. Dim unselected spans with a uniform
+translucent black layer. For hue across zero, the interval covers both ends.
+Show the soft transition on the photo only. Double-click a bar to reset its range
+and exclusion. The section reset clears both ranges and exclusions in one edit.
+
 ### `EditorWorkspaceRail.qml`
 
 - Use `qrc:/panel_icons/pipeline.svg` for the Nodes page. This is the

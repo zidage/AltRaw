@@ -15,6 +15,7 @@
 
 #include <QBuffer>
 #include <QImage>
+#include <QTemporaryDir>
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -23,6 +24,7 @@
 #include <filesystem>
 #include <iterator>
 #include <memory>
+#include <opencv2/core.hpp>
 #include <optional>
 #include <set>
 #include <span>
@@ -36,6 +38,7 @@
 #include "edit/runtime/vulkan/vulkan_renderer.hpp"
 #include "image/image_buffer.hpp"
 #include "image/raster_color_description.hpp"
+#include "io/image/image_writer.hpp"
 #include "viewport_coverage_composite_test_support.hpp"
 
 namespace altraw::editor_rhi {
@@ -128,6 +131,113 @@ auto MixedDocument(PipelineDocument doc = MakePhotoDocument()) -> PipelineDocume
   doc.Geometry().SetCropRect({0.1f, 0.15f, 0.8f, 0.7f});
   doc.MarkTopologyChanged();
   return doc;
+}
+
+// A midtone face with a bright forehead. Use the stored AI coverage path so the result
+// depends on the same asset, three subtractions and range in every render.
+TEST_F(MaskRangeCoverageProbeTest, PortraitExclusionProtectsFeaturesInPreviewDetailAndBatch) {
+  QImage photo(256, 192, QImage::Format_RGB32);
+  photo.fill(qRgb(96, 96, 96));
+  for (int y = 70; y < 80; ++y) {
+    for (int x = 123; x < 133; ++x) {
+      photo.setPixel(x, y, qRgb(210, 210, 210));
+    }
+  }
+  QBuffer encoded;
+  ASSERT_TRUE(encoded.open(QIODevice::WriteOnly));
+  ASSERT_TRUE(photo.save(&encoded, "PNG"));
+  const auto& bytes = encoded.data();
+  const auto  color = ResolveRasterColorDescription(
+      std::as_bytes(std::span(bytes.constData(), bytes.size())), RasterFileKind::Png);
+  const auto asset  = WholeImageAsset(MakeDiscPixels(32, 24));
+  auto       reader = std::make_shared<ai_mask_test::InMemoryMaskAssetReader>();
+  reader->Put(asset);
+  auto  doc   = CreateDefaultRasterPipelineDocument(color);
+  auto& grade = *doc.PrimaryGrade();
+  grade_mask_test::AddMask(grade, ai_mask_test::MakeAiMask(asset, kAnalysis, "person"));
+  const auto radial = [&](const char* name, float x, float y, float w, float h) {
+    return grade_mask_test::MakeRadialMask(MaskId{name},
+                                           RadialMaskSource{x / 256, y / 192, w / 256, h / 192});
+  };
+  auto face            = radial("face", 128, 96, 34, 55);
+  face.luminance_range = LuminanceRangeModel{0.7f, 1.0f, 0.05f};
+  face.range_mode      = MaskRangeMode::ExcludeLuminance;
+  grade_mask_test::AddMask(grade, face);
+  grade_mask_test::AddMask(grade, radial("left", 115, 90, 6, 4));
+  grade_mask_test::AddMask(grade, radial("right", 141, 90, 6, 4));
+  grade_mask_test::AddMask(grade, radial("lips", 128, 114, 10, 4));
+  grade.SetMaskExpression({{MaskOp::Leaf, MaskId{"person"}},
+                           {MaskOp::Leaf, MaskId{"face"}},
+                           {MaskOp::Intersect},
+                           {MaskOp::Leaf, MaskId{"left"}},
+                           {MaskOp::Subtract},
+                           {MaskOp::Leaf, MaskId{"right"}},
+                           {MaskOp::Subtract},
+                           {MaskOp::Leaf, MaskId{"lips"}},
+                           {MaskOp::Subtract}});
+  doc.MarkTopologyChanged();
+
+  const auto render = [&](ExecutorRole role, RenderRequest geometry = {}) {
+    auto input =
+        std::make_shared<ImageBuffer>(std::vector<std::uint8_t>(bytes.begin(), bytes.end()));
+    const auto snapshot = PipelineGraphSnapshot::Preview(doc.Freeze(), 1, PipelineLineageId::Next(),
+                                                         transaction_chain_hash_t{});
+    PipelineApplyRequest request;
+    request.role                = role;
+    request.decode_res          = DecodeRes::FULL;
+    request.geometry            = geometry;
+    request.require_host_output = true;
+    VulkanRenderer renderer(role, {}, nullptr, reader);
+    return renderer.RenderImage(*snapshot, input, request).pixels->GetCPUData().clone();
+  };
+  const auto original = render(ExecutorRole::Batch);
+  multi_grade_test::GradeAdjustment<ExposureModel>(doc, kPrimaryGrade, type_ids::Exposure())
+      .SetValue(1.0f);
+  const auto    full    = render(ExecutorRole::Batch);
+  const auto    preview = render(ExecutorRole::Interactive);
+  RenderRequest region;
+  region.view       = ViewRequest{NormalizedRect{0.25f, 0.25f, 0.5f, 0.5f}, Extent2D{128, 96}};
+  const auto detail = render(ExecutorRole::Interactive, region);
+  for (const auto* pixels : {&original, &full, &preview, &detail}) {
+    ASSERT_EQ(pixels->size(), pixels == &detail ? cv::Size(128, 96) : cv::Size(256, 192));
+    ASSERT_EQ(pixels->type(), CV_32FC4);
+    EXPECT_TRUE(cv::checkRange(*pixels, true, nullptr, -0.001, 1.001));
+  }
+  EXPECT_LT(cv::norm(full, preview, cv::NORM_INF), 0.0001);
+  EXPECT_LT(cv::norm(full(cv::Rect(64, 48, 128, 96)), detail, cv::NORM_INF), 0.0001);
+  const auto change = [&](int x, int y) {
+    return full.at<cv::Vec4f>(y, x)[0] - original.at<cv::Vec4f>(y, x)[0];
+  };
+  EXPECT_GT(change(116, 101), 0.01f);
+  EXPECT_NEAR(change(128, 75), 0.0f, 0.0001f);
+  EXPECT_NEAR(change(115, 90), 0.0f, 0.0001f);
+  EXPECT_NEAR(change(141, 90), 0.0f, 0.0001f);
+  EXPECT_NEAR(change(128, 114), 0.0f, 0.0001f);
+  EXPECT_NEAR(change(20, 20), 0.0f, 0.0001f);
+
+  QTemporaryDir output;
+  ASSERT_TRUE(output.isValid());
+  const auto source = output.filePath("source.png");
+  ASSERT_TRUE(photo.save(source));
+  const auto export_png = [&](const cv::Mat& pixels, const QString& name) {
+    const auto          path = output.filePath(name);
+    ExportFormatOptions options;
+    options.format_      = ImageFormatType::PNG;
+    options.bit_depth_   = ExportFormatOptions::BIT_DEPTH::BIT_16;
+    options.export_path_ = std::filesystem::path(path.toStdU16String());
+    ImageWriter::WriteImageToPath(std::filesystem::path(source.toStdU16String()),
+                                  std::make_shared<ImageBuffer>(pixels.clone()), options);
+    return QImage(path);
+  };
+  const auto before = export_png(original, "before.png");
+  const auto after  = export_png(full, "after.png");
+  ASSERT_EQ(before.size(), photo.size());
+  ASSERT_EQ(after.size(), photo.size());
+  EXPECT_GT(after.pixelColor(116, 101).red(), before.pixelColor(116, 101).red());
+  for (const QPoint p :
+       {QPoint(128, 75), QPoint(115, 90), QPoint(141, 90), QPoint(128, 114), QPoint(20, 20)}) {
+    EXPECT_EQ(after.pixelColor(p), before.pixelColor(p));
+  }
 }
 
 TEST_F(MaskRangeCoverageProbeTest, FullPhotoPublishesGroupWithoutOverlayAndClearsOnImageChange) {

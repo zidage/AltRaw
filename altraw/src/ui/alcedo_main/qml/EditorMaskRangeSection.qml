@@ -20,15 +20,36 @@ ColumnLayout {
     readonly property bool available: root.controlsEnabled && !!root.maskCreation
                                       && root.maskCreation.maskRangeAvailable
     readonly property var limits: root.maskCreation ? root.maskCreation.rangeParameterLimits : ({})
+    readonly property string mode: root.maskCreation ? root.maskCreation.maskRangeMode : "include"
+    readonly property bool excludeLight: mode === "exclude_luminance" || mode === "exclude_each"
+    readonly property bool excludeHue: mode === "exclude_hue" || mode === "exclude_each"
+    readonly property bool emptySelection: (excludeLight && lightBar.fullRange)
+                                           || (excludeHue && hueBar.fullRange)
+                                           || (mode === "exclude_overlap" && lightBar.fullRange
+                                               && hueBar.fullRange)
 
     spacing: appTheme.spaceXs
 
     component SectionLabel: Label {
         Layout.fillWidth: true
+        wrapMode: Text.Wrap
         color: appTheme.textColor
         font.pixelSize: appTheme.fontSizeCaption
         Accessible.role: Accessible.StaticText
         Accessible.name: text
+    }
+
+    component Exclusion: ThemeCheckBox {
+        required property string axis
+        Layout.fillWidth: false
+        Layout.minimumWidth: implicitWidth + 2 * appTheme.spaceXs
+        Layout.rightMargin: appTheme.spaceXs
+        enabled: root.available
+        text: qsTr("Exclude")
+        partiallyChecked: root.mode === "exclude_overlap"
+        onToggled: function (value) {
+            root.maskCreation.setRangeExcluded(axis, value)
+        }
     }
 
     // One end of a range as a typed value: model value × scale, one decimal. Enter or focus-out
@@ -41,9 +62,9 @@ ColumnLayout {
         property real scale: 1
         property real minimumUi: 0
         property real maximumUi: 100
-        readonly property string shownText: (modelValue * scale).toFixed(1)
+        readonly property string shownText: (modelValue * scale).toLocaleString(Qt.locale(), "f", 1)
 
-        Layout.preferredWidth: 48
+        Layout.preferredWidth: 40
         Layout.preferredHeight: 20
         leftPadding: 2
         rightPadding: 2
@@ -51,13 +72,15 @@ ColumnLayout {
         bottomPadding: 0
         enabled: root.available
         color: appTheme.textMutedColor
-        font.family: appTheme.dataFontFamily
+        font.family: appTheme.headlineFontFamily
+        font.features: { "tnum": 1 }
         font.pixelSize: appTheme.fontSizeCaption
         horizontalAlignment: TextInput.AlignRight
         verticalAlignment: TextInput.AlignVCenter
         selectByMouse: true
         activeFocusOnTab: true
         validator: DoubleValidator {
+            locale: Qt.locale().name
             bottom: field.minimumUi
             top: field.maximumUi
             decimals: 1
@@ -75,19 +98,36 @@ ColumnLayout {
             if (!activeFocus)
                 text = shownText
         }
+        property bool edited: false
+        onTextEdited: edited = true
+        function submit() {
+            if (!edited)
+                return
+            edited = false
+            if (root.available && acceptableInput) {
+                const n = Number.fromLocaleString(Qt.locale(), text)
+                if (isFinite(n)) {
+                    root.maskCreation.editRangeValue(kind, part, n / scale)
+                    root.maskCreation.commitRangeEdits()
+                }
+            }
+            text = shownText
+        }
+        onEditingFinished: submit()
         onActiveFocusChanged: {
             if (activeFocus)
                 selectAll()
             else
-                text = shownText
+                submit()
         }
-        onEditingFinished: {
-            var n = parseFloat(text)
-            if (root.maskCreation && !isNaN(n) && isFinite(n)) {
-                if (root.maskCreation.editRangeValue(kind, part, n / scale))
-                    root.maskCreation.commitRangeEdits()
+        Connections {
+            target: root.maskCreation
+            function onRangeTargetChanging() {
+                if (field.activeFocus) {
+                    field.submit()
+                    field.focus = false
+                }
             }
-            text = shownText
         }
     }
 
@@ -102,6 +142,8 @@ ColumnLayout {
         property real sourceValue: 0
         property real minimum: 0
         property real maximum: 1
+        readonly property real railMinimum: minimum
+        readonly property real railMaximum: maximum
         property real defaultValue: 0
         property real step: 0.1
         property int precision: 1
@@ -186,6 +228,12 @@ ColumnLayout {
         Layout.fillWidth: true
         spacing: 2
         SectionLabel { text: qsTr("Luminance Range") }
+        Exclusion {
+            objectName: "editorMaskExcludeLuminance"
+            axis: "luminance"
+            accessibleText: qsTr("Exclude luminance range")
+            checked: root.excludeLight
+        }
         RangeValueField {
             objectName: "editorMaskLuminanceLowField"
             kind: "luminance"
@@ -205,6 +253,7 @@ ColumnLayout {
         }
     }
     RangeSelectorBar {
+        id: lightBar
         objectName: "editorMaskLuminanceRange"
         Layout.fillWidth: true
         enabled: root.available
@@ -215,7 +264,7 @@ ColumnLayout {
         second: root.maskCreation ? root.maskCreation.maskLuminanceHigh : 1
         minimumWidth: root.maskCreation ? root.maskCreation.luminanceRangeMinimumWidth : 0.012
         gradientStops: root.maskCreation ? root.maskCreation.luminanceGradientStops : []
-        softness: root.maskCreation ? root.maskCreation.maskLuminanceSoftness : 0
+        excluded: root.excludeLight
         onBegan: root.maskCreation.beginRangeEdit("luminance")
         onMoved: function (low, high) { root.maskCreation.updateRangeEdit("luminance", low, high) }
         onFinished: root.maskCreation.finishRangeEdit("luminance")
@@ -235,6 +284,12 @@ ColumnLayout {
         Layout.topMargin: appTheme.spaceXs
         spacing: 2
         SectionLabel { text: qsTr("Hue Range") }
+        Exclusion {
+            objectName: "editorMaskExcludeHue"
+            axis: "hue"
+            accessibleText: qsTr("Exclude hue range")
+            checked: root.excludeHue
+        }
         RangeValueField {
             objectName: "editorMaskHueStartField"
             kind: "hue"
@@ -254,6 +309,7 @@ ColumnLayout {
         }
     }
     RangeSelectorBar {
+        id: hueBar
         objectName: "editorMaskHueRange"
         Layout.fillWidth: true
         enabled: root.available
@@ -265,7 +321,7 @@ ColumnLayout {
         second: root.maskCreation ? root.maskCreation.maskHueEnd : 360
         minimumWidth: root.maskCreation ? root.maskCreation.hueRangeMinimumWidth : 1.2
         gradientStops: root.maskCreation ? root.maskCreation.hueGradientStops : []
-        softness: root.maskCreation ? root.maskCreation.maskHueSoftness : 0
+        excluded: root.excludeHue
         onBegan: root.maskCreation.beginRangeEdit("hue")
         onMoved: function (start, end) { root.maskCreation.updateRangeEdit("hue", start, end) }
         onFinished: root.maskCreation.finishRangeEdit("hue")
@@ -285,6 +341,11 @@ ColumnLayout {
         model: minChromaModel
     }
 
+    SectionLabel {
+        visible: root.available && root.emptySelection
+        text: qsTr("The full range is excluded. No pixels are selected.")
+        color: appTheme.textMutedColor
+    }
     ThemeCheckBox {
         objectName: "editorMaskRangeShowSelection"
         Layout.fillWidth: true

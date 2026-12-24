@@ -21,6 +21,7 @@
 #include <QQuickWindow>
 #include <QRectF>
 #include <QStringList>
+#include <QTest>
 #include <QTimer>
 #include <QUrl>
 #include <QVariantMap>
@@ -29,6 +30,7 @@
 #include <memory>
 
 #include "ui/alcedo_main/album_backend/editor_adjustment_models.hpp"
+#include "ui/alcedo_main/album_backend/editor_mask_creation_adapter.hpp"
 #include "ui/alcedo_main/app_theme.hpp"
 #include "ui/alcedo_main/shortcut_registry.hpp"
 
@@ -105,6 +107,17 @@ QtObject {
     property bool creating: false
     property bool maskControlsActive: true
     property bool maskRangeAvailable: true
+    property string maskRangeMode: "include"
+    property string maskRangeError: ""
+    property string excludedAxis: ""
+    property bool requestedExclusion: false
+    property real typedValue: 0
+    property int commits: 0
+    function editRangeValue(kind, part, value) { typedValue = value }
+    function commitRangeEdits() { commits += 1 }
+    signal rangeTargetChanging()
+    function setRangeExcluded(kind, value) { excludedAxis = kind; requestedExclusion = value }
+    function resetRange(kind) { excludedAxis = kind }
     property real maskLuminanceLow: 0
     property real maskLuminanceHigh: 1
     property real maskHueStart: 0
@@ -122,6 +135,12 @@ QtObject {
     property bool maskEnabled: true
     property bool maskInvert: false
     property real maskOpacityPercent: 100
+    property real majorRadiusPercent: 50
+    property real minorRadiusPercent: 50
+    property real rotationDegrees: 0
+    property real innerFeatherPercent: 0
+    property real outerFeatherPercent: 0
+    property real transitionPercent: 20
     property bool maskNudgeAvailable: false
     signal maskCreationChanged()
 })";
@@ -132,6 +151,16 @@ QtObject {
     property bool ready: true
     property bool busy: false
     property bool editingStoredMask: false
+    property real featherPx: 0
+    property real maximumFeatherPx: 50
+    property real expandPx: 0
+    property real maximumExpandPx: 50
+    property string promptTool: "point"
+    property bool canUndo: false
+    property bool canRedo: false
+    property var error: ({})
+    property var previewError: ({})
+    property string noticeText: ""
     property int openSelectedMaskCalls: 0
     function openSelectedMask() { openSelectedMaskCalls += 1 }
 })";
@@ -222,6 +251,80 @@ class MasksPanelHarness {
   std::unique_ptr<QQuickItem> root_;
   QStringList                 warnings_;
 };
+
+TEST(EditorMasksPanelQmlTest, IndependentExclusionsLoadWithoutWritingAndFitTheNarrowPanel) {
+  MasksPanelHarness harness;
+  auto*             root = harness.root();
+  ASSERT_NE(root, nullptr) << harness.warnings();
+  auto* source  = harness.mask_creation();
+  auto* section = FindVisualItem(root, "editorMasksRangeShell");
+  ASSERT_NE(section, nullptr);
+  ToggleSection(section);
+  auto* light = FindVisualItem(root, "editorMaskExcludeLuminance");
+  auto* hue   = FindVisualItem(root, "editorMaskExcludeHue");
+  auto* reset = FindVisualItem(root, "editorMaskResetRanges");
+  auto* bar   = FindVisualItem(root, "editorMaskHueRange");
+  ASSERT_TRUE(light && hue && reset && bar) << harness.warnings();
+  source->setProperty("luminanceGradientStops",
+                      EditorMaskCreationAdapter::luminance_gradient_stops());
+  source->setProperty("hueGradientStops", EditorMaskCreationAdapter::hue_gradient_stops());
+  source->setProperty("maskHueStart", 218);
+  source->setProperty("maskHueEnd", 340);
+  source->setProperty("maskLuminanceLow", 0.67);
+  source->setProperty("maskRangeMode", "exclude_luminance");
+  EXPECT_TRUE(light->property("checked").toBool());
+  EXPECT_FALSE(hue->property("checked").toBool());
+  EXPECT_EQ(hue->property("accessibleText").toString(), "Exclude hue range");
+  const int prior = AppTheme::Instance().currentThemeIndex();
+  for (const int theme : {0, 1}) {
+    AppTheme::Instance().setCurrentThemeIndex(theme);
+    for (const int width : {260, 320}) {
+      root->setWidth(width);
+      ProcessEvents(75);
+      for (auto* item : {light, hue, reset, bar}) {
+        EXPECT_TRUE(item->isVisible());
+        EXPECT_GT(item->width(), 0);
+        EXPECT_GE(SceneRect(item).left(), 0);
+        EXPECT_LE(SceneRect(item).right(), width);
+      }
+      EXPECT_LE(SceneRect(light).right(),
+                SceneRect(FindVisualItem(root, "editorMaskLuminanceLowField")).left());
+      EXPECT_LE(SceneRect(hue).right(),
+                SceneRect(FindVisualItem(root, "editorMaskHueStartField")).left());
+    }
+  }
+  AppTheme::Instance().setCurrentThemeIndex(prior);
+  EXPECT_TRUE(source->property("excludedAxis").toString().isEmpty());
+  auto* field = FindVisualItem(root, "editorMaskHueStartField");
+  ASSERT_NE(field, nullptr);
+  field->forceActiveFocus();
+  QTest::keyClick(root->window(), Qt::Key_A, Qt::ControlModifier);
+  QTest::keyClick(root->window(), Qt::Key_7);
+  QTest::keyClick(root->window(), Qt::Key_5);
+  QMetaObject::invokeMethod(source, "rangeTargetChanging");
+  EXPECT_EQ(source->property("commits").toInt(), 1);
+  EXPECT_EQ(source->property("typedValue").toDouble(), 75.0);
+  hue->forceActiveFocus();
+  QTest::keyClick(root->window(), Qt::Key_Space);
+  EXPECT_EQ(source->property("excludedAxis").toString(), "hue");
+  EXPECT_TRUE(source->property("requestedExclusion").toBool());
+  source->setProperty("maskRangeMode", "exclude_each");
+  EXPECT_TRUE(light->property("checked").toBool());
+  EXPECT_TRUE(hue->property("checked").toBool());
+  EXPECT_TRUE(bar->property("excluded").toBool());
+  EXPECT_EQ(bar->property("gradientStops").toList(),
+            EditorMaskCreationAdapter::hue_gradient_stops());
+  source->setProperty("maskRangeMode", "exclude_overlap");
+  EXPECT_TRUE(light->property("partiallyChecked").toBool());
+  EXPECT_TRUE(hue->property("partiallyChecked").toBool());
+  reset->forceActiveFocus();
+  QTest::keyClick(root->window(), Qt::Key_Return);
+  EXPECT_EQ(source->property("excludedAxis").toString(), "both");
+  source->setProperty("maskRangeAvailable", false);
+  EXPECT_FALSE(hue->property("enabled").toBool());
+  EXPECT_FALSE(reset->isEnabled());
+  EXPECT_TRUE(harness.warnings().empty()) << harness.warnings();
+}
 
 TEST(EditorMasksPanelQmlTest, RangeSectionIsOneFixedUpperPartAndTheAiPanelReplacesTheLowerPart) {
   MasksPanelHarness harness;

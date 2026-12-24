@@ -122,6 +122,9 @@ Rectangle {
         property real sourceValue: 0
         property real minimum: 0
         property real maximum: 1
+        readonly property real railMinimum: minimum
+        readonly property real railMaximum: maximum
+        readonly property real defaultValue: 0
         property real step: 1
         property int precision: 0
         property string suffix: qsTr(" px")
