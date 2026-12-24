@@ -11,20 +11,21 @@
 #include <vector>
 
 #include "app/editor_adjustment_context.hpp"
-#include "app/editor_session_ports.hpp"
 #include "app/editor_adjustment_pipeline.hpp"
 #include "app/editor_panel_projection.hpp"
-#include "app/editor_pipeline_command_service.hpp"
 #include "app/editor_parameter_write.hpp"
+#include "app/editor_pipeline_command_service.hpp"
+#include "app/editor_session_ports.hpp"
+#include "app/mask_range_edit.hpp"
 #include "app/pipeline_document_history.hpp"
 #include "app/pipeline_history_applier.hpp"
 #include "app/pipeline_service.hpp"
-#include "edit/pipeline/pipeline_executor.hpp"
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/history/commit_graph.hpp"
 #include "edit/history/mini_git_working_history.hpp"
 #include "edit/mask/mask_model.hpp"
+#include "edit/pipeline/pipeline_executor.hpp"
 #include "ui/alcedo_main/album_backend/editor_history_shared_helpers.hpp"
 #include "ui/alcedo_main/album_backend/editor_history_state_detail.hpp"
 
@@ -839,6 +840,12 @@ auto EditorHistoryMutation::SetMaskField(const altraw::EditorHistoryGuardHandle&
     if (error) *error = "Mask is missing: " + std::string{mask_id.Value()};
     return false;
   }
+  if (after_value.is_null() && (field_key == "color_range" || field_key == "luminance_range")) {
+    const auto reset = MakeMaskRangeResetBatch(node_id, *mask, field_key);
+    if (reset) return PublishAppliedTypedBatch(*state, state_, *reset, false, error);
+    state_.RecordPublishedRenderReason(std::nullopt);
+    return true;
+  }
   nlohmann::json before;
   if (field_key == "enabled") {
     before = mask->enabled;
@@ -848,6 +855,14 @@ auto EditorHistoryMutation::SetMaskField(const altraw::EditorHistoryGuardHandle&
     before = mask->opacity;
   } else if (field_key == "deletion_protected") {
     before = mask->deletion_protected;
+  } else if (field_key == "range_mode") {
+    before = std::string{MaskRangeModeText(mask->range_mode)};
+    try {
+      (void)MaskRangeModeFromJson(after_value);
+    } catch (const std::exception& ex) {
+      if (error) *error = ex.what();
+      return false;
+    }
   } else if (field_key == "color_range") {
     before = ColorRangeToJson(mask->color_range);
   } else if (field_key == "luminance_range") {
@@ -855,7 +870,7 @@ auto EditorHistoryMutation::SetMaskField(const altraw::EditorHistoryGuardHandle&
   } else {
     before = mask->display_name;
   }
-  if (field_key == "deletion_protected" && before == after_value) {
+  if ((field_key == "deletion_protected" || field_key == "range_mode") && before == after_value) {
     state_.RecordPublishedRenderReason(std::nullopt);
     return true;
   }

@@ -13,7 +13,9 @@
 #include <variant>
 #include <vector>
 
+#include "app/mask_range_edit.hpp"
 #include "app/pipeline_document_history.hpp"
+#include "app/pipeline_history_applier.hpp"
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/graph/i_node_model.hpp"
 #include "edit/mask/mask_list_selection.hpp"
@@ -80,7 +82,7 @@ constexpr std::string_view kAiMaskIdPrefix = "mask.ai.";
     -> bool {
   return field_key == kMaskFieldEnabled || field_key == kMaskFieldInvert ||
          field_key == kMaskFieldOpacity || field_key == kMaskFieldDisplayName ||
-         field_key == kMaskFieldColorRange || field_key == kMaskFieldLuminanceRange;
+         IsMaskRangeFieldKey(field_key);
 }
 
 constexpr const char* kRangeEditOpen = "finish or cancel the open Mask range edit first";
@@ -102,6 +104,10 @@ constexpr const char* kRangeEditOpen = "finish or cancel the open Mask range edi
     return value.is_string();
   }
   try {
+    if (field_key == kMaskFieldRangeMode) {
+      (void)MaskRangeModeFromJson(value);
+      return true;
+    }
     if (field_key == kMaskFieldColorRange) {
       (void)ColorRangeFromJson(value);
       return true;
@@ -144,6 +150,7 @@ constexpr const char* kRangeEditOpen = "finish or cancel the open Mask range edi
   if (field_key == kMaskFieldDisplayName) {
     return mask.display_name;
   }
+  if (field_key == kMaskFieldRangeMode) return std::string{MaskRangeModeText(mask.range_mode)};
   if (field_key == kMaskFieldColorRange) {
     return ColorRangeToJson(mask.color_range);
   }
@@ -156,7 +163,23 @@ constexpr const char* kRangeEditOpen = "finish or cancel the open Mask range edi
 }  // namespace
 
 auto IsMaskRangeFieldKey(std::string_view field_key) -> bool {
-  return field_key == kMaskFieldColorRange || field_key == kMaskFieldLuminanceRange;
+  return field_key == kMaskFieldColorRange || field_key == kMaskFieldLuminanceRange ||
+         field_key == kMaskFieldRangeMode;
+}
+
+auto ModeAfterRangeReset(MaskRangeMode mode, std::string_view field_key) -> MaskRangeMode {
+  const bool hue = field_key == kMaskFieldColorRange;
+  if (!hue && field_key != kMaskFieldLuminanceRange) {
+    throw std::invalid_argument("Expected a mask range interval");
+  }
+  if (mode == MaskRangeMode::ExcludeEach) {
+    return hue ? MaskRangeMode::ExcludeLuminance : MaskRangeMode::ExcludeHue;
+  }
+  if (mode == MaskRangeMode::ExcludeOverlap ||
+      mode == (hue ? MaskRangeMode::ExcludeHue : MaskRangeMode::ExcludeLuminance)) {
+    return MaskRangeMode::Include;
+  }
+  return mode;
 }
 
 auto IsMaskRangeEditCommand(const EditorMaskCreationCommand& command) -> bool {
@@ -588,7 +611,8 @@ auto EditorMaskCreationController::CommitAiMaskSource(
     const NodeId& grade_id, const std::optional<MaskId>& mask_id,
     const AiSegmentationMaskSource&           source,
     const std::optional<LuminanceRangeModel>& luminance_range,
-    const std::optional<ColorRangeModel>&     color_range) -> EditorMaskCreationResult {
+    const std::optional<ColorRangeModel>& color_range, MaskRangeMode range_mode)
+    -> EditorMaskCreationResult {
   if (range_edit_.has_value()) {
     return Reject(kRangeEditOpen);
   }
@@ -598,7 +622,8 @@ auto EditorMaskCreationController::CommitAiMaskSource(
   if (document_ == nullptr || history_ == nullptr) {
     return Reject("Mask creation controller is not bound to a document");
   }
-  if (mask_id.has_value() && (luminance_range.has_value() || color_range.has_value())) {
+  if (mask_id.has_value() && (luminance_range.has_value() || color_range.has_value() ||
+                              range_mode != MaskRangeMode::Include)) {
     return Reject("a stored AI Mask keeps its own ranges");
   }
   ResetMode();
@@ -619,6 +644,7 @@ auto EditorMaskCreationController::CommitAiMaskSource(
       // The ranges of the candidate are part of the new Mask, so AddMask writes them (#604).
       Grade()->SetMaskLuminanceRange(mask_id_, luminance_range);
       Grade()->SetMaskColorRange(mask_id_, color_range);
+      Grade()->SetMaskRangeMode(mask_id_, range_mode);
     } catch (const std::exception& error) {
       RestoreLive();
       ResetMode();
@@ -707,6 +733,8 @@ auto EditorMaskCreationController::ApplyLiveMaskField(ColorGradeNodeModel*  grad
       grade->SetMaskOpacity(mask_id, value.get<float>());
     } else if (field_key == kMaskFieldDisplayName) {
       grade->SetMaskDisplayName(mask_id, value.get<std::string>());
+    } else if (field_key == kMaskFieldRangeMode) {
+      grade->SetMaskRangeMode(mask_id, MaskRangeModeFromJson(value));
     } else if (field_key == kMaskFieldColorRange) {
       grade->SetMaskColorRange(mask_id, ColorRangeFromJson(value));
     } else if (field_key == kMaskFieldLuminanceRange) {
@@ -781,6 +809,7 @@ auto EditorMaskCreationController::ApplyMaskFieldValue(const NodeId&  grade_id,
   if (!MaskFieldValueIsValid(field_key, after_value)) {
     return Reject("Mask value is invalid for '" + field_key + "'");
   }
+  const bool reset = after_value.is_null() && IsMaskRangeFieldKey(field_key);
   after_value = CanonicalMaskFieldValue(field_key, std::move(after_value));
   if (document_ == nullptr) {
     return Reject("Mask creation controller is not bound to a document");
@@ -793,16 +822,37 @@ auto EditorMaskCreationController::ApplyMaskFieldValue(const NodeId&  grade_id,
   if (mask == nullptr) {
     return Reject("Mask is missing");
   }
+  if (reset) {
+    const auto batch  = MakeMaskRangeResetBatch(grade_id, *mask, field_key);
+    auto       result = Ok();
+    result.mask_id    = mask_id;
+    if (!batch) return result;
+    std::string error;
+    if (!ApplyPipelineEditBatch(*document_, *batch, PipelineEditApplyDirection::Forward, &error)) {
+      return Reject(error);
+    }
+    if (!PublishSettledBatch(*batch, &error)) {
+      std::string restore_error;
+      if (!ApplyPipelineEditBatch(*document_, *batch, PipelineEditApplyDirection::Inverse,
+                                  &restore_error)) {
+        return Reject(error + ". Cannot restore mask range: " + restore_error);
+      }
+      return Reject(error);
+    }
+    result.committed         = true;
+    result.quality_requested = true;
+    return result;
+  }
   const auto before = MaskFieldValueJson(*mask, field_key);
   if (before == after_value) {
     auto result    = Ok();
     result.mask_id = mask_id;
     return result;
   }
+  const auto batch = MakeSetMaskFieldBatch(grade_id, mask_id, field_key, before, after_value);
   if (!ApplyLiveMaskField(grade, mask_id, field_key, after_value)) {
     return Reject("Mask value apply was rejected");
   }
-  const auto  batch = MakeSetMaskFieldBatch(grade_id, mask_id, field_key, before, after_value);
   std::string settle_error;
   if (!PublishSettledBatch(batch, &settle_error)) {
     (void)ApplyLiveMaskField(grade, mask_id, field_key, before);

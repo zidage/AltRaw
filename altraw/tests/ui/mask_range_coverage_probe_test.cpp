@@ -31,6 +31,7 @@
 
 #include "../edit/runtime/mask_range_test_support.hpp"
 #include "edit/graph/pipeline_graph_snapshot.hpp"
+#include "edit/operators/models/scalar_operator_model.hpp"
 #include "edit/runtime/mask_coverage_probe_record.hpp"
 #include "edit/runtime/vulkan/vulkan_renderer.hpp"
 #include "image/image_buffer.hpp"
@@ -214,6 +215,48 @@ TEST_F(MaskRangeCoverageProbeTest, RelationProbeKeepsTheInputBeforeLaterSubtract
   }
 }
 
+TEST_F(MaskRangeCoverageProbeTest, ModeOnlyEditRecomputesSubtractionAndKeepsTheEyeClear) {
+  auto         doc   = MakePhotoDocument();
+  auto&        grade = *doc.PrimaryGrade();
+  const MaskId face{"face"}, eye{"eye"};
+  grade_mask_test::AddMask(grade, mask_range_test::MakeFullCoverageMask("face"));
+  grade_mask_test::AddMask(grade, mask_range_test::MakeSoftRadialMask("eye"));
+  grade.SetMaskLuminanceRange(face, LuminanceRangeModel{0.6f, 1.0f, 0.2f});
+  grade.SetMaskExpression({{MaskOp::Leaf, face}, {MaskOp::Leaf, eye}, {MaskOp::Subtract}});
+  doc.MarkTopologyChanged();
+  const MaskCoverageProbe probe{grade.Id(), eye, {}, MaskCoverageTarget::Relation};
+  std::vector<float>      original;
+  for (int pass = 0; pass < 3; ++pass) {
+    if (pass == 1) grade.SetMaskRangeMode(face, MaskRangeMode::ExcludeLuminance);
+    if (pass == 2) grade.SetMaskRangeMode(face, MaskRangeMode::Include);
+    const auto frame = RenderProbed(doc, probe, 120 + pass);
+    ReleasePhoto(ImportPhoto());
+    ASSERT_EQ(frame.outcome, MaskCoverageProbeOutcome::Published);
+    ASSERT_TRUE(Consume());
+    EXPECT_EQ(layer_.Presentation().operation, MaskOp::Subtract);
+    const auto rgba = ReadBack(layer_.Texture());
+    ASSERT_EQ(rgba.size(), frame.photo.rgba.size());
+    if (pass == 0) original = rgba;
+    ASSERT_EQ(original.size(), rgba.size());
+    bool clear   = false;
+    bool changed = false;
+    for (std::size_t p = 0; p < rgba.size(); p += 4) {
+      const float selection = rgba[p + 1];
+      ASSERT_EQ(rgba[p], original[p]);
+      ASSERT_NEAR(rgba[p + 2], std::min(selection, 1.0f - rgba[p]), 0.001f);
+      if (pass == 1) ASSERT_NEAR(selection + original[p + 1], 1.0f, 0.005f);
+      if (rgba[p] == 1) {
+        ASSERT_EQ(rgba[p + 2], 0);
+        clear = true;
+      }
+      changed |= rgba[p + 2] != original[p + 2];
+    }
+    EXPECT_TRUE(clear);
+    EXPECT_EQ(changed, pass == 1);
+    if (pass == 2) EXPECT_EQ(rgba, original);
+  }
+}
+
 TEST_F(MaskRangeCoverageProbeTest, ReopenedSubtractionKeepsTheGroupedUnionDistinct) {
   auto  doc   = MakePhotoDocument();
   auto& grade = *doc.PrimaryGrade();
@@ -388,6 +431,41 @@ TEST_F(MaskRangeCoverageProbeTest, SecondGradeCoverageIsComputedFromFirstGradeOu
             static_cast<std::ptrdiff_t>(first.probed_r8.size()));
 }
 
+TEST_F(MaskRangeCoverageProbeTest, ExclusionReadsUpstreamExposureAndIgnoresItsOwnExposure) {
+  auto doc = multi_grade_test::MakeIdentityGradeDocument();
+  multi_grade_test::AddCleanGradesBeforeDrt(doc, {"grade.b"});
+  const NodeId owner{"grade.b"};
+  auto*        grade   = multi_grade_test::GradeNode(doc, "grade.b");
+  auto         mask    = mask_range_test::MakeFullCoverageMask("light");
+  mask.luminance_range = LuminanceRangeModel{0.6f, 1.0f, 0.2f};
+  mask.range_mode      = MaskRangeMode::ExcludeLuminance;
+  grade_mask_test::AddMask(*grade, mask);
+  doc.MarkTopologyChanged();
+  const auto render = [&](std::uint64_t id) {
+    const auto frame = RenderProbed(doc, {owner, mask.id}, id);
+    ReleasePhoto(ImportPhoto());
+    EXPECT_EQ(frame.outcome, MaskCoverageProbeOutcome::Published);
+    EXPECT_TRUE(Consume());
+    ExpectDisplayedCodes(frame.probed_r8, "exclusion");
+    return frame.probed_r8;
+  };
+  const auto excluded = render(81);
+  ASSERT_FALSE(excluded.empty());
+  multi_grade_test::GradeAdjustment<ExposureModel>(doc, owner, type_ids::Exposure()).SetValue(1.5f);
+  EXPECT_EQ(render(82), excluded);
+  grade->SetMaskRangeMode(mask.id, MaskRangeMode::Include);
+  const auto included = render(83);
+  ASSERT_EQ(included.size(), excluded.size());
+  for (std::size_t p = 0; p < included.size(); ++p) {
+    ASSERT_LE(std::abs(included[p] + excluded[p] - 255), 1);
+  }
+  grade->SetMaskRangeMode(mask.id, MaskRangeMode::ExcludeLuminance);
+  EXPECT_EQ(render(84), excluded);
+  multi_grade_test::GradeAdjustment<ExposureModel>(doc, kPrimaryGrade, type_ids::Exposure())
+      .SetValue(-3.0f);
+  EXPECT_NE(render(85), excluded);
+}
+
 TEST_F(MaskRangeCoverageProbeTest, DetailRoiRenderPublishesToTheDetailChannel) {
   const auto         document = MakeRangedDocument();
   const auto         probe    = MaskCoverageProbe{kPrimaryGrade, MaskId{"mask.ranged"}};
@@ -414,6 +492,18 @@ TEST_F(MaskRangeCoverageProbeTest, DetailRoiRenderPublishesToTheDetailChannel) {
   EXPECT_NE(presented.geometry.render_to_reference.m[2], 0.0f) << "the ROI starts inside the image";
   ExpectDisplayedCodes(render.probed_r8, "detail ROI Mask", &detail_layer_);
   EXPECT_GE(mask_range_test::SpreadOf(render.probed_r8).partial, 20u);
+
+  auto excluded_doc = MakeRangedDocument();
+  excluded_doc.PrimaryGrade()->SetMaskRangeMode(probe.mask_id, MaskRangeMode::ExcludeOverlap);
+  submission.metadata.presentation_request_id = 62;
+  const auto excluded = RenderProbed(excluded_doc, probe, 62, request, submission,
+                                     viewport_->detailMaskCoverageSink());
+  ReleasePhoto(ImportPhoto(FrameRole::DetailPatch));
+  ASSERT_EQ(excluded.outcome, MaskCoverageProbeOutcome::Published);
+  ASSERT_TRUE(ConsumeDetail());
+  EXPECT_EQ(excluded.photo.geometry.render_extent, render.photo.geometry.render_extent);
+  EXPECT_NE(excluded.probed_r8, render.probed_r8);
+  ExpectDisplayedCodes(excluded.probed_r8, "excluded detail ROI", &detail_layer_);
 }
 
 /**
@@ -490,6 +580,32 @@ TEST_F(MaskRangeCoverageProbeTest, CandidateProbeShowsTheR8OfTheCommittedMaskAnd
     changed += std::lround(texels[i * 4] * 255.0f) != committed.probed_r8[i] ? 1 : 0;
   }
   EXPECT_GE(changed, 20u) << "the candidate ranges did not change its coverage";
+
+  auto excluded                  = probe;
+  excluded.candidate->range_mode = MaskRangeMode::ExcludeOverlap;
+  committed_document.PrimaryGrade()->SetMaskRangeMode(committed_mask.id,
+                                                      MaskRangeMode::ExcludeOverlap);
+  const auto stored = RenderProbed(committed_document, {kPrimaryGrade, committed_mask.id}, 75);
+  ReleasePhoto(ImportPhoto());
+  ASSERT_TRUE(Consume());
+  ASSERT_EQ(stored.probed_r8.size(), committed.probed_r8.size());
+  ASSERT_EQ(texels.size(), stored.probed_r8.size() * 4);
+  for (std::size_t p = 0; p < stored.probed_r8.size(); ++p) {
+    ASSERT_LE(
+        std::abs(stored.probed_r8[p] + committed.probed_r8[p] - std::lround(texels[4 * p] * 255)),
+        1);
+  }
+  const auto preview = RenderProbed(document, excluded, 76);
+  ReleasePhoto(ImportPhoto());
+  ASSERT_EQ(preview.outcome, MaskCoverageProbeOutcome::Published);
+  ASSERT_TRUE(Consume());
+  ExpectDisplayedCodes(stored.probed_r8, "joint exclusion on AI candidate");
+  unranged.candidate->range_mode = MaskRangeMode::ExcludeHue;
+  const auto empty               = RenderProbed(document, unranged, 77);
+  ReleasePhoto(ImportPhoto());
+  ASSERT_EQ(empty.outcome, MaskCoverageProbeOutcome::Published);
+  ASSERT_TRUE(Consume());
+  ExpectDisplayedCodes(std::vector<std::uint8_t>(stored.probed_r8.size(), 0), "excluded full hue");
 }
 
 TEST_F(MaskRangeCoverageProbeTest, ProbeOfAMaskThatTheRenderSkipsClearsTheCoverage) {

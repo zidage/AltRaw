@@ -595,6 +595,57 @@ TEST(GpuDagModelGraph, RangeSettersStoreRangeAndTakeNewContentRevision) {
   EXPECT_NE(grade->MaskContentRevision(mask_id), after_hue);
 }
 
+TEST(GpuDagModelGraph, FullExclusionSurvivesCanonicalJson) {
+  auto         doc   = CreateDefaultPipelineDocument();
+  auto&        grade = *doc.PrimaryGrade();
+  const MaskId id{"face"};
+  grade.AddMask(grade_mask_test::MakeRadialMask(id), 0);
+  grade.SetMaskEnabled(id, false);
+  const auto original = doc.ToJson().dump();
+  const auto before   = grade.MaskContentRevision(id);
+  for (const auto mode : {MaskRangeMode::ExcludeHue, MaskRangeMode::ExcludeLuminance,
+                          MaskRangeMode::ExcludeEach, MaskRangeMode::ExcludeOverlap}) {
+    grade.SetMaskRangeMode(id, mode);
+    const auto revision = grade.MaskContentRevision(id);
+    EXPECT_NE(before, revision);
+    grade.SetMaskRangeMode(id, mode);
+    EXPECT_EQ(revision, grade.MaskContentRevision(id));
+    const auto masks = grade.ToJson().at("masks");
+    ASSERT_EQ(masks.size(), 1u);
+    const auto& item = masks.at("items").at(0);
+    EXPECT_TRUE(item.at("color_range").is_null());
+    EXPECT_TRUE(item.at("luminance_range").is_null());
+    EXPECT_EQ(item.at("range_mode"), std::string{MaskRangeModeText(mode)});
+    const auto restored = PipelineDocument::FromJson(doc.ToJson());
+    EXPECT_EQ(restored.ToJson().dump(), doc.ToJson().dump());
+    EXPECT_EQ(restored.PrimaryGrade()->MaskAt(0).range_mode, mode);
+    EXPECT_FALSE(grade.MaskAt(0).enabled);
+    EXPECT_FALSE(MaskHasRestrictedRange(grade.MaskAt(0)));
+    EXPECT_EQ(MaskRangeParamsFromMask(grade.MaskAt(0)).hue_restricted, static_cast<unsigned>(mode)
+                                                                           << 1);
+  }
+  const auto last    = doc.ToJson();
+  const auto invalid = static_cast<MaskRangeMode>(5);
+  EXPECT_THROW(grade.SetMaskRangeMode(id, invalid), std::runtime_error);
+  EXPECT_THROW(grade.SetMaskRangeMode(MaskId{"absent"}, MaskRangeMode::Include),
+               std::runtime_error);
+  MaskModel bad;
+  bad.range_mode = invalid;
+  EXPECT_THROW((void)MaskRangeParamsFromMask(bad), std::runtime_error);
+  EXPECT_EQ(doc.ToJson(), last);
+  for (const auto& value :
+       std::vector<nlohmann::json>{nullptr, 1, true, "EXCLUDE", "include", "exclude_hue "}) {
+    auto json                               = grade.ToJson();
+    json["masks"]["items"][0]["range_mode"] = value;
+    EXPECT_THROW((void)ColorGradeNodeModel::FromJson(json), std::runtime_error);
+  }
+  auto legacy     = grade.ToJson();
+  legacy["masks"] = grade.ToJson().at("masks").at("items");
+  EXPECT_THROW((void)ColorGradeNodeModel::FromJson(legacy), std::runtime_error);
+  grade.SetMaskRangeMode(id, MaskRangeMode::Include);
+  EXPECT_EQ(doc.ToJson().dump(), original);
+}
+
 TEST(GpuDagModelGraph, ExistingMaskJsonBytesAreUnchanged) {
   // The serialized bytes of existing sources set the root id and the history byte comparison of
   // stored projects; adding a source kind must not change them.

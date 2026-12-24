@@ -7,9 +7,8 @@
 // layouts are in include/vulkan/vulkan_mask_kernels.hpp.
 //
 // A Mask with a Luminance Range or a Hue Range reads the Grade input: a cached RGBA32F storage
-// image, or a scene-work member (an RGBA32F row-major buffer) when its address is not 0. A zero
-// `*_restricted` flag of MaskRangeParams is the full range; with both flags zero the kernel does
-// not read the Grade input (the kernels without ranges of mask.cl).
+// image, or a scene-work buffer. Bit 0 of either restriction word requires a scene read.
+// Bits 1 to 3 of the hue word select the operation even with two full intervals.
 //
 // R8 images are UNORM: a read gives u / 255 and a write of k / 255 stores k.
 
@@ -91,50 +90,50 @@ static float SmoothStep(float edge0, float edge1, float x) {
   return t * t * (3.0f - 2.0f * t);
 }
 
-static bool HasRange(MaskRangeParams range) {
-  return range.luminance_restricted != 0u || range.hue_restricted != 0u;
+static float HueWeight(MaskRangeParams range, float3 lab) {
+  const float kDegreesPerRadian = 57.295779513082321f;
+  const float chroma = sqrt(lab.y * lab.y + lab.z * lab.z);
+  float       hue    = AlcedoAtan2(lab.z, lab.y) * kDegreesPerRadian;
+  if (hue < 0.0f) {
+    hue += 360.0f;
+  }
+  const float width  = range.hue_start <= range.hue_end ? range.hue_end - range.hue_start
+                                                        : 360.0f - range.hue_start + range.hue_end;
+  float       offset = hue - range.hue_start;
+  if (offset < 0.0f) {
+    offset += 360.0f;
+  }
+  const float distance    = offset <= width ? 0.0f : min(offset - width, 360.0f - offset);
+  const float chroma_offset = range.hue_min_chroma - 0.03f;
+  return (1.0f - SmoothStep(0.0f, range.hue_softness, distance)) *
+         SmoothStep(0.015f + chroma_offset, 0.045f + chroma_offset, chroma);
 }
 
-// Product of the Hue Range and Luminance Range weights of the Grade input pixel @p acescc
-// (MaskRangeWeight of mask.cl).
-static float MaskRangeWeight(MaskRangeParams range, float4 acescc) {
-  const float  kDegreesPerRadian = 57.295779513082321f;
-  const float3 lab               = LinearAp1ToOkLab(AcesccToLinearAp1(acescc.xyz));
-  float        weight            = 1.0f;
-  if (range.hue_restricted != 0u) {
-    const float chroma = sqrt(lab.y * lab.y + lab.z * lab.z);
-    float       hue    = AlcedoAtan2(lab.z, lab.y) * kDegreesPerRadian;
-    if (hue < 0.0f) {
-      hue += 360.0f;
-    }
-    const float width  = range.hue_start <= range.hue_end ? range.hue_end - range.hue_start
-                                                          : 360.0f - range.hue_start + range.hue_end;
-    float       offset = hue - range.hue_start;
-    if (offset < 0.0f) {
-      offset += 360.0f;
-    }
-    const float distance    = offset <= width ? 0.0f : min(offset - width, 360.0f - offset);
-    const float gate_offset = range.hue_min_chroma - 0.03f;
-    weight *= (1.0f - SmoothStep(0.0f, range.hue_softness, distance)) *
-              SmoothStep(0.015f + gate_offset, 0.045f + gate_offset, chroma);
-  }
-  if (range.luminance_restricted != 0u) {
-    const float lightness = min(max(lab.x, 0.0f), 1.0f);
-    weight *= SmoothStep(range.luminance_low - range.luminance_softness, range.luminance_low,
-                         lightness) *
-              (1.0f - SmoothStep(range.luminance_high,
-                                 range.luminance_high + range.luminance_softness, lightness));
-  }
-  return weight;
+static float LuminanceWeight(MaskRangeParams range, float3 lab) {
+  const float lightness = min(max(lab.x, 0.0f), 1.0f);
+  return SmoothStep(range.luminance_low - range.luminance_softness, range.luminance_low,
+                    lightness) *
+         (1.0f - SmoothStep(range.luminance_high,
+                            range.luminance_high + range.luminance_softness, lightness));
 }
 
-// The range weight of render pixel @p gid: 1 for the full range, without a read of the scene.
+// Match MaskRangeMode. Invert the complete hue weight, including the chroma transition.
 static float RangeWeightAt(MaskRangeParams range, uint64_t scene, uint2 gid, uint width) {
-  if (!HasRange(range)) {
-    return 1.0f;
+  const bool use_hue = (range.hue_restricted & 1u) != 0u;
+  const bool use_luminance = (range.luminance_restricted & 1u) != 0u;
+  float h = 1.0f;
+  float l = 1.0f;
+  if (use_hue || use_luminance) {
+    const float4 pixel = scene != 0u ? Float4At(scene)[gid.y * width + gid.x] : scene_image[gid];
+    const float3 lab = LinearAp1ToOkLab(AcesccToLinearAp1(pixel.xyz));
+    if (use_hue) h = HueWeight(range, lab);
+    if (use_luminance) l = LuminanceWeight(range, lab);
   }
-  const float4 pixel = scene != 0u ? Float4At(scene)[gid.y * width + gid.x] : scene_image[gid];
-  return MaskRangeWeight(range, pixel);
+  const uint mode = (range.hue_restricted >> 1u) & 7u;
+  if (mode == 4u) return 1.0f - h * l;
+  if (mode == 1u || mode == 3u) h = 1.0f - h;
+  if (mode == 2u || mode == 3u) l = 1.0f - l;
+  return h * l;
 }
 
 static float AnalyticSourceCoverage(AnalyticPushConstants push, uint2 gid) {
@@ -326,8 +325,8 @@ void mask_value_display_rgba32f(uint3 id: SV_DispatchThreadID, uniform ComposePu
     return;
   }
   output_rgba[gid] = float4(QuantizeR8(source_r8[gid]),
-                            (push.operation & 1) ? right_r8[gid] : 0.0f,
-                            (push.operation & 2) ? group_r8[gid] : 0.0f, 1.0f);
+                            (push.operation & 1u) != 0u ? right_r8[gid] : 0.0f,
+                            (push.operation & 2u) != 0u ? group_r8[gid] : 0.0f, 1.0f);
 }
 
 // The source already includes the photo crop and rotation. Fit its edit aspect in the square.

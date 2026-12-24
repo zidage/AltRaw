@@ -1,6 +1,6 @@
 # Mask algebra and range exclusion
 
-2026-12-23 | MA1, MA3 and MA4 implemented | MA2 and MA5 planned | Coverage audit at `6be43c9a5`
+2026-12-23 | MA1 through MA4 implemented | MA5 planned | Coverage audit at `6be43c9a5`
 
 [Tracking issue #1687](https://github.com/zidage/AltRaw/issues/1687) groups
 [mask algebra #1688](https://github.com/zidage/AltRaw/issues/1688) and
@@ -300,7 +300,7 @@ of the cache. A failed render does not reverse a valid history commit.
 | Phase | Result | Dependency | Reason for the boundary | Estimated changed lines | Status |
 | --- | --- | --- | --- | ---: | --- |
 | [MA1](#ma1-backend-for-mask-algebra) | Backend for #1688 | Existing grade masks | Verify composition through native APIs before panel work | 1,550–1,900 | Complete |
-| [MA2](#ma2-backend-for-range-exclusion) | Backend for #1689 | MA1 encoding and composition | Verify range weights independently of controls | 1,050–1,500 | Planned |
+| [MA2](#ma2-backend-for-range-exclusion) | Backend for #1689 | MA1 encoding and composition | Verify range weights independently of controls | 1,050–1,500 | Complete |
 | [MA3](#ma3-backend-for-mask-coverage-and-thumbnails) | Backend for operation previews and group thumbnails | MA1 | Check GPU output, cache reuse and frame alignment before UI work | 1,450–1,850 | Complete |
 | [MA4](#ma4-mask-group-ui) | Mask Group panel and viewport display | MA3 | Check selection, operations and existing range edits without MA2 | 1,200–1,750 | Implemented |
 | [MA5](#ma5-range-ui) | Range UI and portrait verification | MA2 and MA4 | Check exclusions in a composed selection | 900–1,400 | Planned |
@@ -454,14 +454,79 @@ render error. Cancelling an open edit restores the previous interval and mode to
 
 **Tests and exit criteria.** Run `MA2` in section 6.
 
-- [ ] `GpuDagModelGraphTest` — `FullExclusionSurvivesCanonicalJson` distinguishes reset from excluded full width and rejects unknown modes.
-- [ ] `PipelineEditBatchTest` — `RangeResetReplaysAsOneEdit` checks both directions of a compound reset.
-- [ ] `VulkanMaskTest` — `IncludeAndExcludePartitionTheSource` checks their sum against source times opacity within one R8 step.
-- [ ] `VulkanMaskTest` — `JointExclusionKeepsDarkRedAndBrightBlue` checks section 3.1, wraparound at 0 degrees, low chroma, softness and source inversion.
-- [ ] `EditorMaskCoveragePreviewTest` — `CandidateModeStaysLocalUntilCommit` checks cancel, commit and a stored AI mask.
-- [ ] Verify that changing an upstream grade can change the range. Changing the owning grade's Exposure must leave its own range unchanged.
+- [x] `GpuDagModelGraphTest` — `FullExclusionSurvivesCanonicalJson` distinguishes reset from excluded full width and rejects unknown modes.
+- [x] `PipelineEditBatchTest` — `RangeResetReplaysAsOneEdit` checks both directions of a compound reset.
+- [x] `VulkanMaskTest` — `IncludeAndExcludePartitionTheSource` checks their sum against source times opacity within one R8 step.
+- [x] `VulkanMaskTest` — `JointExclusionKeepsDarkRedAndBrightBlue` checks section 3.1, wraparound at 0 degrees, low chroma, softness and source inversion.
+- [x] `EditorMaskCoveragePreviewTest` — `CandidateModeStaysLocalUntilCommit` checks cancel, commit and a stored AI mask.
+- [x] Verify that changing an upstream grade can change the range. Changing the owning grade's Exposure must leave its own range unchanged.
 
-**Completion record MA2** — _Pending._
+**Completion record MA2 — 2026-12-23.** Complete on `feature/mask-range-exclusion`,
+commit `b01476929` above #1694. [PR #1695](https://github.com/zidage/AltRaw/pull/1695)
+implements the backend of #1689. The issue also requires the MA5 controls and portrait checks.
+
+**Editing and persistence.** A range command goes through `EditorSessionService` and
+`EditorMaskCreationController` to `ColorGradeNodeModel::SetMaskRangeMode`. A new AI candidate
+keeps the mode in its edit session. Its probe uses that mode immediately. Cancel discards it.
+Confirm writes it in the same Add Mask batch as the source. A stored AI mask keeps its own
+fields when its source changes. A disabled mask stays disabled.
+
+The existing adapter sends a settled null interval for an explicit reset. The command and
+history entry points use `MakeMaskRangeResetBatch` to record only changed fields. A live edit
+or a full interval object preserves the mode. Reset of one axis retains the other exclusion
+in Exclude Each and ends Exclude Overlap. Undo and redo apply the two changes as one action.
+A rejected mode makes no write. A mismatch during replay reverses prior writes. If publication
+fails, inverse replay restores the interval and mode. A no-op adds no commit.
+
+Implicit Add with Include keeps the original array. Exclusion uses the masks object even
+when both intervals are full. The shared reader rejects a mode in a legacy array.
+Checkpoints and transfer packages use this encoding. Paste assigns new IDs to the masks
+and their expression operands. Switching Versions and reopening the project restore the result.
+
+**Rendering.** The effective leaf key includes the mode. `MaskRangeParamsFromMask` packs it
+in bits 1–3 of the hue word before Vulkan dispatch, even without an image binding.
+`RangeWeightAt` tests bit 0 of each interval and reads the input of the owning grade only
+when necessary. Missing required input fails the pass. Analytic masks, AI masks and candidate
+displays use the same calculation. The shader combines the two weights after the chroma
+transition. Source inversion and opacity apply once before R8 rounding. Composition then
+feeds the adjustment, group coverage and relation display. The nine words and 128-byte
+analytic push constants did not grow. No new pass or texture is necessary.
+
+**Verification.** Windows Debug, NVIDIA GeForce RTX 3080 Laptop GPU, Vulkan 1.4.341 with
+validation. Ran the section 6 commands with `$phase = 'MA2'`. Added `AnalyticMaskCreationTest`,
+`AdjustmentTransferServiceMiniGitTest`, `EditorSessionHistoryPortTest`, `EditorMaskRangeAdapterTest`,
+`MaskCoveragePresentationTest` and `DocumentTransferTest` to `$tests`. The build included
+`alcedo_main`. Build and discovery exited 0. All 17 new or extended cases passed in the
+focused run (exit 0, 8.67 s). The five named cases above passed.
+
+- `RangeResetReplaysAsOneEdit` checks the stored batch and forward and inverse order.
+  `RangeModeAndIntervalResetShareOneUndoStep` checks the working document through undo and redo.
+  `AxisResetUndoesBothFieldsAndRestoresThemOnPublishFailure` checks rollback and disabled state.
+- `ExclusionReadsUpstreamExposureAndIgnoresItsOwnExposure` verifies the grade input.
+  `ModeOnlyEditRecomputesSubtractionAndKeepsTheEyeClear` verifies M, P and G on the first
+  frame after each change. The selected range also changes inside an unchanged Add group.
+- The candidate and committed AI mask give the same R8 codes. Detail shows the excluded
+  selection on its own channel. `RangeModesFollowPastedOperandsAcrossVersionsAndReopen`
+  checks both remapped operands after a project close and reopen.
+
+The serial run of the 16 targets exited 8 in 189.64 s. Of 1,022 cases, **1,015 passed,
+6 failed and 1 skipped**. The six failures match the MA1 record. No expected data changed.
+
+- [#553](https://github.com/zidage/AltRaw/issues/553) covers the four root comparisons.
+  The logged JSON differences were saturation, automatic film settings and OpenDRT.
+  The mask fields matched.
+- [#554](https://github.com/zidage/AltRaw/issues/554) covers the rejected transfer key `version`.
+- [#555](https://github.com/zidage/AltRaw/issues/555) covers the two paste hashes.
+  Both actual hashes matched the MA1 results. No separate base build ran.
+- `FilmGrainPlanLabTest.LabValuesAreConfigured` skipped because this build does not set
+  `ALCEDO_FILM_PRINT_EXPECTED_DIR`.
+
+**Scope and size.** 27 implementation and test files (+877 / −90) before this record.
+The session service and its header retain AI edit state. The mask controller and history mutation owner share reset construction.
+These files and the analytic creation and document history fixtures exceed 1,000 lines.
+No new copy of the editable mask or history state is necessary. Temporary logs under
+`build/tmp/mask_algebra/` were removed after recording the results. No full suite, manual
+application input, offscreen QML input, native export, Linux Vulkan or macOS MoltenVK run.
 
 ### MA3. Backend for mask coverage and thumbnails
 

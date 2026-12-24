@@ -109,8 +109,8 @@ auto MakeRangeBinding(VulkanRenderDevice& device, const MaskModel& mask,
   if (scene.has_value()) {
     binding.image = VulkanSceneImageBinding(device.Workspace().Device(), *scene);
     binding.scene = scene->buffer;
-    binding.range = MaskRangeParamsFromMask(mask);
   }
+  binding.range = MaskRangeParamsFromMask(mask);
   return binding;
 }
 

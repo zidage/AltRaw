@@ -19,6 +19,8 @@
 #include "edit/history/edit_commit.hpp"
 #include "edit/history/pipeline_edit_batch.hpp"
 #include "edit/history/version_ref.hpp"
+#include "edit/mask/mask_expression.hpp"
+#include "edit/mask/mask_model.hpp"
 #include "edit/operators/models/builtin_type_ids.hpp"
 #include "edit/pipeline/pipeline_executor.hpp"
 #include "support/document_transfer_test_support.hpp"
@@ -155,6 +157,62 @@ TEST_F(AdjustmentTransferPasteMergeTest,
   const auto stored = pipeline_service_->LoadHistorySnapshot(kElement);
   EXPECT_EQ(stored.graph_->GetActiveVersionId(), pasted.new_version_id);
   EXPECT_EQ(stored.graph_->GetActiveVersionRef().head_commit_hash, pasted.new_head);
+}
+
+TEST_F(AdjustmentTransferPasteMergeTest, RangeModesFollowPastedOperandsAcrossVersionsAndReopen) {
+  constexpr sl_element_id_t element = 303;
+  pipeline_service_->InitializeImageRoot(element, CreateDefaultPipelineDocument(), nullptr);
+  auto         source = CreateDefaultPipelineDocument();
+  const MaskId face{"face"}, eye{"eye"};
+  auto&        grade = *source.PrimaryGrade();
+  MaskModel    mask;
+  mask.id         = face;
+  mask.range_mode = MaskRangeMode::ExcludeLuminance;
+  grade.AddMask(mask, 0);
+  mask.id          = eye;
+  mask.source      = LinearGradientMaskSource{};
+  mask.range_mode  = MaskRangeMode::ExcludeOverlap;
+  mask.color_range = ColorRangeModel{330, 20, 12};
+  grade.AddMask(mask, 1);
+  grade.SetMaskExpression({{MaskOp::Leaf, face}, {MaskOp::Leaf, eye}, {MaskOp::Subtract}});
+  source.MarkTopologyChanged();
+  const auto package = AdjustmentTransferService::ImportPackage(
+      AdjustmentTransferService::ExportPackage(AdjustmentTransferService::Capture(source)));
+  const auto  base     = pipeline_service_->LoadHistorySnapshot(element);
+  const auto  original = base.graph_->GetActiveVersionId();
+  CommitGraph graph    = *base.graph_;
+  const auto  result   = AdjustmentTransferService::PasteAsRootRelativeVersion(
+      graph, base.root_->document, package, "Portrait");
+  ASSERT_TRUE(result.pasted) << result.error;
+  const auto pasted = pipeline_service_->PersistHistory(base, graph);
+  ASSERT_NE(pasted, nullptr);
+  const auto activate = [&](const auto& version) {
+    const auto  current = pipeline_service_->LoadHistorySnapshot(element);
+    CommitGraph updated = *current.graph_;
+    updated.SetActiveVersionId(version);
+    return pipeline_service_->PersistHistory(current, updated);
+  };
+  const auto prior = activate(original);
+  ASSERT_NE(prior, nullptr);
+  EXPECT_EQ(prior->Document().PrimaryGrade()->MaskCount(), 0u);
+  ASSERT_NE(activate(result.new_version_id), nullptr);
+  pipeline_service_.reset();
+  project_.CloseAndReopenProject();
+  pipeline_service_   = std::make_unique<PipelineMgmtService>(project_.storage());
+  const auto reopened = pipeline_service_->AcquireCommittedSnapshot(element);
+  ASSERT_NE(reopened, nullptr);
+  EXPECT_EQ(reopened->Document().ToJson(), pasted->Document().ToJson());
+  const auto& restored = *reopened->Document().PrimaryGrade();
+  ASSERT_EQ(restored.MaskCount(), 2u);
+  EXPECT_NE(restored.MaskAt(0).id, face);
+  EXPECT_NE(restored.MaskAt(1).id, eye);
+  EXPECT_EQ(restored.MaskAt(0).range_mode, MaskRangeMode::ExcludeLuminance);
+  EXPECT_FALSE(restored.MaskAt(0).luminance_range);
+  EXPECT_EQ(restored.MaskAt(1).range_mode, MaskRangeMode::ExcludeOverlap);
+  EXPECT_EQ(restored.MaskAt(1).color_range, mask.color_range);
+  EXPECT_EQ(restored.Expression(), (MaskExpression{{MaskOp::Leaf, restored.MaskAt(0).id},
+                                                   {MaskOp::Leaf, restored.MaskAt(1).id},
+                                                   {MaskOp::Subtract}}));
 }
 
 /// Paste with an empty package returns an error.

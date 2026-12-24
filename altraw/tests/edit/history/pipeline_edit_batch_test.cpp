@@ -534,6 +534,35 @@ TEST(PipelineEditBatch, RoundTripForEveryChangeVariant) {
                                           "history.operation.paste"));
 }
 
+TEST(PipelineEditBatch, RangeResetReplaysAsOneEdit) {
+  const NodeId             grade{"grade.look"};
+  const MaskId             mask{"face"};
+  const auto               hue = ColorRangeToJson(ColorRangeModel{330.0f, 30.0f, 12.0f, 0.08f});
+  const SetMaskFieldChange reset{grade, mask, "color_range", hue, nullptr};
+  const SetMaskFieldChange mode{grade, mask, "range_mode", "exclude_each", "exclude_luminance"};
+  const auto batch = PipelineEditBatch::Make(PipelineEditOperationKind::SetMaskField, {reset, mode},
+                                             "history.operation.set_mask_field");
+  const auto stored  = PipelineEditBatch::FromJSON(batch.CanonicalJSON());
+  const auto forward = OrderedChangesForApply(stored, PipelineEditApplyDirection::Forward);
+  const auto inverse = OrderedChangesForApply(stored, PipelineEditApplyDirection::Inverse);
+  ASSERT_EQ(forward.size(), 2u);
+  ASSERT_EQ(inverse.size(), 2u);
+  EXPECT_EQ(std::get<SetMaskFieldChange>(forward[0]), reset);
+  EXPECT_EQ(std::get<SetMaskFieldChange>(forward[1]), mode);
+  EXPECT_EQ(std::get<SetMaskFieldChange>(inverse[0]), mode);
+  EXPECT_EQ(std::get<SetMaskFieldChange>(inverse[1]), reset);
+  for (const auto& invalid :
+       std::vector<nlohmann::json>{1, true, nullptr, "unknown", "ExcludeHue"}) {
+    auto  bad         = stored;
+    auto& field       = std::get<SetMaskFieldChange>(bad.changes.back());
+    field.after_value = invalid;
+    EXPECT_THROW(bad.Validate(), std::runtime_error);
+    field.after_value  = "include";
+    field.before_value = invalid;
+    EXPECT_THROW(bad.Validate(), std::runtime_error);
+  }
+}
+
 TEST(PipelineEditBatch, MaskRangeFieldsAcceptOnlyCanonicalRangeValues) {
   const auto make = [](std::string key, nlohmann::json before, nlohmann::json after) {
     SetMaskFieldChange field;

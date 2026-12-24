@@ -15,6 +15,8 @@
 #include <string>
 #include <string_view>
 
+#include "edit/mask/mask_model.hpp"
+#include "edit/runtime/mask_coverage_probe.hpp"
 #include "editor_mask_coverage_preview_test_support.hpp"
 
 namespace altraw::ui {
@@ -326,6 +328,70 @@ TEST_F(EditorMaskRangeCoverageTest, RangeDragOfTheStoredAiMaskCommitsOnceDuringI
   EXPECT_NE(committed.kind, EditorSessionResultKind::Failed) << committed.message;
   EXPECT_FALSE(service_->ai_mask_edit_open());
   EXPECT_EQ(live_range(mask_id), second);
+}
+
+TEST_F(EditorMaskRangeCoverageTest, CandidateModeStaysLocalUntilCommit) {
+  OpenInteractive();
+  const auto commits = Graph()->CommitCount();
+  using Kind         = EditorMaskCreationCommandKind;
+  const auto send    = [&](Kind kind, std::string_view key, nlohmann::json value,
+                        const MaskId& id = MaskId{}) {
+    EditorMaskCreationCommand command;
+    command.kind        = kind;
+    command.node_id     = GradeId();
+    command.mask_id     = id;
+    command.field_key   = std::string{key};
+    command.field_value = std::move(value);
+    const auto response = service_->EnqueueMaskCreation(command);
+    CompleteFrames();
+    EXPECT_EQ(response.kind, EditorSessionResultKind::Accepted) << response.message;
+  };
+  for (bool cancel : {true, false}) {
+    ASSERT_EQ(OpenAiMaskEdit(std::nullopt).result.kind, EditorSessionResultKind::Accepted);
+    auto session = NewSession();
+    ASSERT_TRUE(Applied(session->AddPromptStep(Stroke({{0.2f, 0.2f}, {0.4f, 0.4f}}),
+                                               AiMaskComponentOperation::Add)));
+    Present(*session);
+    CompleteJob(coverage_->jobs.size() - 1, EditorMaskCoverageJobStatus::Presented);
+    Show(GradeId(), MaskId{});
+    ASSERT_TRUE(Preview().range_probe && Preview().range_probe->candidate);
+    EXPECT_EQ(Preview().range_probe->candidate->range_mode, MaskRangeMode::Include);
+    send(Kind::SetMaskField, kMaskFieldRangeMode, "exclude_each");
+    send(Kind::SetMaskField, kMaskFieldColorRange, nullptr);
+    send(Kind::BeginMaskField, kMaskFieldRangeMode, nullptr);
+    send(Kind::SetMaskField, kMaskFieldRangeMode, "exclude_overlap");
+    ASSERT_TRUE(Preview().range_probe && Preview().range_probe->candidate);
+    EXPECT_EQ(Preview().range_probe->candidate->range_mode, MaskRangeMode::ExcludeOverlap);
+    send(Kind::Cancel, {}, nullptr);
+    const auto probe = ProbeOfNextFrame();
+    ASSERT_TRUE(probe && probe->candidate);
+    EXPECT_EQ(ProbeCandidateMaskModel(*probe->candidate).range_mode,
+              MaskRangeMode::ExcludeLuminance);
+    EXPECT_EQ(Working()->Document().PrimaryGrade()->MaskCount(), 0u);
+    EXPECT_EQ(Graph()->CommitCount(), commits);
+    if (cancel) {
+      (void)service_->CancelAiMaskEdit();
+      CompleteFrames();
+      EXPECT_FALSE(Preview().range_probe);
+      EXPECT_EQ(Graph()->CommitCount(), commits);
+      continue;
+    }
+    const auto committed = Commit(*session, std::nullopt);
+    ASSERT_FALSE(service_->ai_mask_edit_open()) << committed.message;
+    ASSERT_EQ(Graph()->CommitCount(), commits + 1);
+  }
+  const auto stored = [this]() -> const MaskModel& {
+    return Working()->Document().PrimaryGrade()->MaskAt(0);
+  };
+  ASSERT_EQ(Working()->Document().PrimaryGrade()->MaskCount(), 1u);
+  const auto id     = stored().id;
+  const auto source = MaskSourceToJson(stored().source);
+  EXPECT_EQ(stored().range_mode, MaskRangeMode::ExcludeLuminance);
+  ASSERT_EQ(OpenAiMaskEdit(id).result.kind, EditorSessionResultKind::Accepted);
+  send(Kind::SetMaskField, kMaskFieldRangeMode, "exclude_hue", id);
+  EXPECT_EQ(Graph()->CommitCount(), commits + 2);
+  EXPECT_EQ(stored().range_mode, MaskRangeMode::ExcludeHue);
+  EXPECT_EQ(MaskSourceToJson(stored().source), source);
 }
 
 // #604: range commands without a Mask during the AI Mask edit of a new Mask set the ranges of its

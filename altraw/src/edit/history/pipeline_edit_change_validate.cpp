@@ -12,6 +12,7 @@
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/history/pipeline_edit_change.hpp"
 #include "edit/history/pipeline_edit_json.hpp"
+#include "edit/mask/mask_model.hpp"
 
 namespace altraw {
 namespace {
@@ -250,6 +251,10 @@ void ValidateMaskFieldValue(const nlohmann::json& value, const std::string& fiel
     if (!value.is_string()) {
       Fail(std::string{context} + ": display_name must be a string");
     }
+    return;
+  }
+  if (field_key == "range_mode") {
+    (void)MaskRangeModeFromJson(value);
     return;
   }
   if (field_key == "color_range") {

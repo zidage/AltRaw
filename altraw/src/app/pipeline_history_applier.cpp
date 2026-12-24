@@ -456,6 +456,7 @@ auto CurrentMaskField(const MaskModel& mask, const std::string& field_key) -> nl
   if (field_key == "opacity") {
     return mask.opacity;
   }
+  if (field_key == "range_mode") return std::string{MaskRangeModeText(mask.range_mode)};
   if (field_key == "color_range") {
     return ColorRangeToJson(mask.color_range);
   }
@@ -493,6 +494,8 @@ auto ApplySetMaskField(PipelineDocument& document, const SetMaskFieldChange& cha
       grade->SetMaskInvert(change.mask_id, next.get<bool>());
     } else if (change.field_key == "opacity") {
       grade->SetMaskOpacity(change.mask_id, next.get<float>());
+    } else if (change.field_key == "range_mode") {
+      grade->SetMaskRangeMode(change.mask_id, MaskRangeModeFromJson(next));
     } else if (change.field_key == "color_range") {
       grade->SetMaskColorRange(change.mask_id, ColorRangeFromJson(next));
     } else if (change.field_key == "luminance_range") {

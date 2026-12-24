@@ -1612,7 +1612,9 @@ auto EditorSessionService::ApplyAiMaskCandidateRangeCommand(
   const auto set_range = [&edit](std::string_view field_key, const nlohmann::json& value,
                                  std::string* error) {
     try {
-      if (field_key == kMaskFieldLuminanceRange) {
+      if (field_key == kMaskFieldRangeMode) {
+        edit.candidate_range_mode = MaskRangeModeFromJson(value);
+      } else if (field_key == kMaskFieldLuminanceRange) {
         edit.candidate_luminance_range = LuminanceRangeFromJson(value);
       } else {
         edit.candidate_color_range = ColorRangeFromJson(value);
@@ -1632,6 +1634,7 @@ auto EditorSessionService::ApplyAiMaskCandidateRangeCommand(
     auto probe                       = *shown;
     probe.candidate->luminance_range = edit.candidate_luminance_range;
     probe.candidate->color_range     = edit.candidate_color_range;
+    probe.candidate->range_mode      = edit.candidate_range_mode;
     if (probe != *shown) {
       coverage_preview_.ShowRangeProbe(std::move(probe));
     }
@@ -1648,9 +1651,13 @@ auto EditorSessionService::ApplyAiMaskCandidateRangeCommand(
         return refuse("A range edit of the AI Mask candidate is open");
       }
       edit.candidate_range_edit_key = command.field_key;
-      edit.candidate_range_before   = command.field_key == kMaskFieldLuminanceRange
+      if (command.field_key == kMaskFieldRangeMode) {
+        edit.candidate_range_before = std::string{MaskRangeModeText(edit.candidate_range_mode)};
+      } else {
+        edit.candidate_range_before = command.field_key == kMaskFieldLuminanceRange
                                           ? LuminanceRangeToJson(edit.candidate_luminance_range)
                                           : ColorRangeToJson(edit.candidate_color_range);
+      }
       result.accepted               = true;
       return result;
     case EditorMaskCreationCommandKind::SetMaskField: {
@@ -1666,6 +1673,10 @@ auto EditorSessionService::ApplyAiMaskCandidateRangeCommand(
         return refuse(std::move(error));
       }
       result.accepted = true;
+      if (!edit_open && command.field_value.is_null()) {
+        edit.candidate_range_mode =
+            ModeAfterRangeReset(edit.candidate_range_mode, command.field_key);
+      }
       show_ranges(!edit_open);
       return result;
     }
@@ -3540,7 +3551,7 @@ auto EditorSessionService::CommitAiMaskEdit(EditorAiMaskCommit commit) -> Editor
         mask_creation_.SetInteractivePreview({});
         published = mask_creation_.CommitAiMaskSource(
             commit.grade_id, commit.mask_id, commit.source, target.candidate_luminance_range,
-            target.candidate_color_range);
+            target.candidate_color_range, target.candidate_range_mode);
         *input_open = mask_creation_.HasOpenOperation();
         if (!published.accepted && op_error != nullptr) {
           *op_error = published.error;
@@ -3754,9 +3765,9 @@ auto EditorSessionService::ShowMaskCoverage(const NodeId& grade_id, const MaskId
       if (selection == nullptr) {
         return Reject("The AI Mask candidate has no coverage yet");
       }
-      probe.candidate =
-          MaskCoverageProbeCandidate{*selection, ai_mask_edit_->candidate_luminance_range,
-                                     ai_mask_edit_->candidate_color_range};
+      probe.candidate = MaskCoverageProbeCandidate{
+          *selection, ai_mask_edit_->candidate_luminance_range,
+          ai_mask_edit_->candidate_color_range, ai_mask_edit_->candidate_range_mode};
     }
   }
   if (!probe.Valid()) return Reject("Conflicting mask coverage targets");

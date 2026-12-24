@@ -229,6 +229,122 @@ TEST_F(VulkanMaskTest, AnalyticMasksCoverTheRenderExtent) {
   }
 }
 
+TEST_F(VulkanMaskTest, IncludeAndExcludePartitionTheSource) {
+  const Extent2D extent{96, 72};
+  const auto     input  = MakeInput(extent.width, extent.height);
+  const auto     scene  = MakeRangeScene(extent);
+  auto           doc    = MakeDocument();
+  auto           source = mask_range_test::MakeSoftRadialMask("source");
+  source.opacity        = 0.67f;
+  AddMask(doc, source);
+  for (bool hue : {true, false}) {
+    const std::string axis    = hue ? "hue" : "light";
+    auto              portion = source;
+    portion.id                = MaskId{axis};
+    if (hue)
+      portion.color_range = ColorRangeModel{310, 45, 18, 0.06f};
+    else
+      portion.luminance_range = LuminanceRangeModel{0.3f, 0.6f, 0.12f};
+    AddMask(doc, portion);
+    portion.id         = MaskId{axis + ".excluded"};
+    portion.range_mode = hue ? MaskRangeMode::ExcludeHue : MaskRangeMode::ExcludeLuminance;
+    AddMask(doc, portion);
+  }
+  for (auto storage : {SceneStorage::kCachedImage, SceneStorage::kSceneWork}) {
+    const auto  result  = RenderMaskCase("range partition", doc, input, {}, scene, storage);
+    const auto& sources = result.render.sources;
+    const auto& all     = sources.at("source");
+    ASSERT_EQ(all.size(), scene.size());
+    EXPECT_GT(mask_range_test::SpreadOf(all).zero, 0u);
+    for (const std::string axis : {"hue", "light"}) {
+      const auto& inside  = sources.at(axis);
+      const auto& outside = sources.at(axis + ".excluded");
+      ASSERT_EQ(inside.size(), all.size());
+      ASSERT_EQ(outside.size(), all.size());
+      bool transition = false;
+      for (std::size_t p = 0; p < all.size(); ++p) {
+        ASSERT_LE(std::abs(inside[p] + outside[p] - all[p]), 1) << axis << p;
+        if (all[p] == 0) ASSERT_EQ(inside[p] + outside[p], 0);
+        transition |= inside[p] > 5 && outside[p] > 5;
+      }
+      EXPECT_TRUE(transition);
+    }
+  }
+}
+
+TEST_F(VulkanMaskTest, JointExclusionKeepsDarkRedAndBrightBlue) {
+  using mask_range_reference::PixelFromOkLch;
+  const auto              input = MakeInput(80, 64);
+  const std::array        patches{PixelFromOkLch(0.75, 0.09, 12),  PixelFromOkLch(0.4, 0.09, 355),
+                           PixelFromOkLch(0.75, 0.09, 260), PixelFromOkLch(0.4, 0.09, 260),
+                           PixelFromOkLch(0.75, 0.09, 355), PixelFromOkLch(0.75, 0.005, 12),
+                           PixelFromOkLch(0.55, 0.09, 12),  PixelFromOkLch(0.85, 0.09, 12),
+                           PixelFromOkLch(0.75, 0.09, 35),  PixelFromOkLch(0.75, 0.06, 12)};
+  std::vector<ScenePixel> scene(80 * 64);
+  for (std::size_t p = 0; p < scene.size(); ++p) scene[p] = patches[p % patches.size()];
+  auto doc             = MakeDocument();
+  auto mask            = mask_range_test::MakeFullCoverageMask("red");
+  mask.color_range     = ColorRangeModel{330, 30, 10, 0.06f};
+  mask.luminance_range = LuminanceRangeModel{0.6f, 0.8f, 0.1f};
+  for (auto mode :
+       {MaskRangeMode::Include, MaskRangeMode::ExcludeHue, MaskRangeMode::ExcludeLuminance,
+        MaskRangeMode::ExcludeEach, MaskRangeMode::ExcludeOverlap}) {
+    mask.range_mode = mode;
+    mask.id         = MaskId{std::string{MaskRangeModeText(mode)}};
+    AddMask(doc, mask);
+  }
+  VulkanRenderDevice device;
+  const auto         plan          = Compile(doc, input);
+  const auto         render        = RenderMasks(device, plan, input, doc, scene);
+  const auto&        joint         = render.sources.at("exclude_overlap");
+  const auto&        included      = render.sources.at("include");
+  const auto&        outside_hue   = render.sources.at("exclude_hue");
+  const auto&        outside_light = render.sources.at("exclude_luminance");
+  const auto&        each          = render.sources.at("exclude_each");
+  for (const auto& [name, pixels] : render.sources) {
+    ASSERT_EQ(pixels.size(), scene.size()) << name;
+  }
+  EXPECT_EQ(included[0], 255);
+  EXPECT_EQ(outside_light[1], 255);
+  EXPECT_EQ(outside_hue[2], 255);
+  EXPECT_EQ(each[3], 255);
+  EXPECT_EQ(joint[0], 0);
+  for (int p : {1, 2, 3, 5}) EXPECT_EQ(joint[p], 255);
+  EXPECT_EQ(joint[4], 0);
+  EXPECT_EQ(outside_hue[5], 255);
+  for (int p : {6, 7, 8, 9}) {
+    EXPECT_GT(joint[p], 10);
+    EXPECT_LT(joint[p], 245);
+  }
+  for (std::size_t p = 0; p < scene.size(); ++p) {
+    ASSERT_LE(std::abs(included[p] + joint[p] - 255), 1);
+    ASSERT_LE(std::abs(included[p] + each[p] + outside_hue[p] + outside_light[p] - 255), 2);
+  }
+  for (const auto& [name, pixels] : render.sources) {
+    doc.PrimaryGrade()->SetMaskInvert(MaskId{name}, true);
+  }
+  const auto inverted = RenderMasks(device, plan, input, doc, scene);
+  ASSERT_EQ(inverted.union_r8.size(), scene.size());
+  EXPECT_EQ(mask_range_test::SpreadOf(inverted.union_r8).zero, scene.size());
+}
+
+TEST_F(VulkanMaskTest, FullIntervalExclusionNeedsNoSceneButRestrictedExclusionRequiresIt) {
+  const auto input = MakeInput(80, 64);
+  auto       doc   = MakeDocument();
+  for (auto mode : {MaskRangeMode::ExcludeHue, MaskRangeMode::ExcludeLuminance,
+                    MaskRangeMode::ExcludeEach, MaskRangeMode::ExcludeOverlap}) {
+    auto mask       = mask_range_test::MakeFullCoverageMask(std::string{MaskRangeModeText(mode)});
+    mask.range_mode = mode;
+    AddMask(doc, mask);
+  }
+  VulkanRenderDevice device;
+  const auto         result = RenderMasks(device, Compile(doc, input), input, doc);
+  EXPECT_EQ(mask_range_test::SpreadOf(result.union_r8).zero, 80u * 64u);
+  doc.PrimaryGrade()->SetMaskColorRange(MaskId{"exclude_hue"}, ColorRangeModel{330, 30, 10});
+  const auto plan = Compile(doc, input);
+  EXPECT_THROW((void)RenderMasks(device, plan, input, doc), std::runtime_error);
+}
+
 TEST_F(VulkanMaskTest, RangedMasksCoverTheRenderExtent) {
   const Extent2D extent{96, 72};
   const auto     input      = MakeInput(extent.width, extent.height);
@@ -800,6 +916,15 @@ TEST_F(VulkanMaskTest, SelectedRangeChangesInsideAnUnchangedUnion) {
   const auto after = run(true);
   EXPECT_NE(before, after);
   EXPECT_EQ(after, run(true));
+  grade.SetMaskRangeMode(MaskId{"a"}, MaskRangeMode::ExcludeLuminance);
+  const auto excluded = run(true);
+  ASSERT_EQ(after.size(), excluded.size());
+  EXPECT_NE(excluded, after);
+  for (std::size_t i = 0; i < after.size(); i += 4) {
+    ASSERT_NEAR(excluded[i] + after[i], before[i], 1.0f / 255);
+  }
+  grade.SetMaskRangeMode(MaskId{"a"}, MaskRangeMode::Include);
+  EXPECT_EQ(after, run(true));
 }
 
 TEST_F(VulkanMaskTest, ExposureUsesTheComposedSelectionInTheSamePlan) {
@@ -820,12 +945,17 @@ TEST_F(VulkanMaskTest, ExposureUsesTheComposedSelectionInTheSamePlan) {
   const auto protected_pixels = RenderMaskedGrades(device, plan, input, doc);
   grade->SetMaskExpression({full, zero, {MaskOp::Subtract}});
   const auto exposed = RenderMaskedGrades(device, plan, input, doc);
+  grade->SetMaskRangeMode(full.mask, MaskRangeMode::ExcludeLuminance);
+  const auto excluded = RenderMaskedGrades(device, plan, input, doc);
+  ExpectFiniteImage("excluded exposure", excluded, 80, 64);
+  ASSERT_EQ(original.size(), excluded.size());
   ExpectFiniteImage("composed exposure", exposed, 80, 64);
   ASSERT_EQ(original.size(), protected_pixels.size());
   ASSERT_EQ(original.size(), exposed.size());
   bool changed = false;
   for (std::size_t i = 0; i < original.size(); ++i) {
     ASSERT_NEAR(original[i], protected_pixels[i], 1e-5f);
+    ASSERT_NEAR(original[i], excluded[i], 1e-5f);
     changed |= std::abs(original[i] - exposed[i]) > 0.01f;
   }
   EXPECT_TRUE(changed);

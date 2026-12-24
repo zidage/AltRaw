@@ -211,6 +211,9 @@ class ColorGradeNodeModel final : public INodeModel {
    *         @ref ValidateColorRange. The Mask list is unchanged.
    */
   void SetMaskColorRange(const MaskId& mask_id, std::optional<ColorRangeModel> range);
+
+  /// Change only the range operation. Reject unknown IDs and modes before a content write.
+  void SetMaskRangeMode(const MaskId& mask_id, MaskRangeMode mode);
   /**
    * @brief Set the Luminance Range. An empty value selects every luminance
    *        (@ref LuminanceRangeModel).

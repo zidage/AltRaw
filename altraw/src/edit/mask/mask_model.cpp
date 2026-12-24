@@ -4,6 +4,7 @@
 #include "edit/mask/mask_model.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <initializer_list>
@@ -23,6 +24,9 @@
 
 namespace altraw {
 namespace {
+
+constexpr std::array<std::string_view, 5> kRangeModes = {
+    "include", "exclude_hue", "exclude_luminance", "exclude_each", "exclude_overlap"};
 
 constexpr float kMinLinearGradientNormalLength = 1.0e-6f;
 /// Float rounding allowance of `x + w <= 1` and `y + h <= 1` for AI Mask reference bounds.
@@ -630,7 +634,21 @@ void ValidateMaskSource(const MaskSource& source) {
       source);
 }
 
+auto MaskRangeModeText(MaskRangeMode mode) -> std::string_view {
+  const auto index = static_cast<std::size_t>(mode);
+  if (index >= kRangeModes.size()) Fail("Unknown mask range mode");
+  return kRangeModes[index];
+}
+
+auto MaskRangeModeFromJson(const nlohmann::json& value) -> MaskRangeMode {
+  if (!value.is_string()) Fail("Mask range_mode must be a string");
+  const auto it = std::ranges::find(kRangeModes, value.get_ref<const std::string&>());
+  if (it == kRangeModes.end()) Fail("Unknown mask range mode");
+  return static_cast<MaskRangeMode>(it - kRangeModes.begin());
+}
+
 void ValidateMaskModel(const MaskModel& mask) {
+  (void)MaskRangeModeText(mask.range_mode);
   if (mask.id.Empty()) {
     Fail("MaskId must not be empty");
   }
@@ -661,15 +679,19 @@ auto MaskSourceFromJson(const nlohmann::json& json) -> MaskSource {
 
 auto MaskModelToJson(const MaskModel& mask) -> nlohmann::json {
   ValidateMaskModel(mask);
-  return {{"id", std::string{mask.id.Value()}},
-          {"display_name", mask.display_name},
-          {"enabled", mask.enabled},
-          {"deletion_protected", mask.deletion_protected},
-          {"opacity", mask.opacity},
-          {"invert", mask.invert},
-          {"source", SourceToJsonUnchecked(mask.source)},
-          {"color_range", ColorRangeToJson(mask.color_range)},
-          {"luminance_range", LuminanceRangeToJson(mask.luminance_range)}};
+  nlohmann::json result = {{"id", std::string{mask.id.Value()}},
+                           {"display_name", mask.display_name},
+                           {"enabled", mask.enabled},
+                           {"deletion_protected", mask.deletion_protected},
+                           {"opacity", mask.opacity},
+                           {"invert", mask.invert},
+                           {"source", SourceToJsonUnchecked(mask.source)},
+                           {"color_range", ColorRangeToJson(mask.color_range)},
+                           {"luminance_range", LuminanceRangeToJson(mask.luminance_range)}};
+  if (mask.range_mode != MaskRangeMode::Include) {
+    result["range_mode"] = std::string{MaskRangeModeText(mask.range_mode)};
+  }
+  return result;
 }
 
 auto MaskModelFromJson(const nlohmann::json& json) -> MaskModel {
@@ -697,6 +719,7 @@ auto MaskModelFromJson(const nlohmann::json& json) -> MaskModel {
   mask.opacity            = json.value("opacity", 1.0f);
   mask.invert             = json.value("invert", false);
   mask.source             = SourceFromJsonUnchecked(json["source"]);
+  if (json.contains("range_mode")) mask.range_mode = MaskRangeModeFromJson(json.at("range_mode"));
   mask.color_range        = ColorRangeFromJson(json["color_range"]);
   mask.luminance_range    = LuminanceRangeFromJson(json["luminance_range"]);
   ValidateMaskModel(mask);
@@ -774,7 +797,9 @@ auto MaskHasRestrictedRange(const MaskModel& mask) -> bool {
 }
 
 auto MaskRangeParamsFromMask(const MaskModel& mask) -> MaskRangeParams {
+  (void)MaskRangeModeText(mask.range_mode);
   MaskRangeParams params;
+  params.hue_restricted = static_cast<std::uint32_t>(mask.range_mode) << 1U;
   if (mask.luminance_range.has_value()) {
     params.luminance_restricted = 1;
     params.luminance_low        = mask.luminance_range->low;
@@ -782,7 +807,7 @@ auto MaskRangeParamsFromMask(const MaskModel& mask) -> MaskRangeParams {
     params.luminance_softness   = mask.luminance_range->softness;
   }
   if (mask.color_range.has_value()) {
-    params.hue_restricted = 1;
+    params.hue_restricted |= 1U;
     params.hue_start      = mask.color_range->hue_start;
     params.hue_end        = mask.color_range->hue_end;
     params.hue_softness   = mask.color_range->softness;
