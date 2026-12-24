@@ -289,6 +289,45 @@ TEST_F(RelationPresentationTest, PartialOverlapDisplaysEachOperationWithDistinct
   }
 }
 
+TEST_F(RelationPresentationTest, OtherMasksStayVisibleAndSubtractionExposesThePhoto) {
+  auto  doc   = MakePhotoDocument();
+  auto& grade = *doc.PrimaryGrade();
+  grade_mask_test::AddMask(grade, mask_range_test::MakeFullCoverageMask("previous"));
+  grade_mask_test::AddMask(grade, mask_range_test::MakeFullCoverageMask("current"));
+  doc.MarkTopologyChanged();
+  const auto              input = MakePhotoInput();
+  const MaskCoverageProbe probe{grade.Id(), MaskId{"current"}, {}, MaskCoverageTarget::Relation};
+  grade.SetMaskOpacity(probe.mask_id, 0.0f);
+  int request = 110;
+  for (auto op : {MaskOp::Intersect, MaskOp::Xor, MaskOp::Subtract, MaskOp::Subtract}) {
+    grade.SetMaskExpression(
+        {{MaskOp::Leaf, MaskId{"previous"}}, {MaskOp::Leaf, probe.mask_id}, {op}});
+    const auto shown = RunOnRenderThread(
+        [&] {
+          return producer_->RenderPhotoWithProbe(doc, input, {}, *viewport_->frameSink(),
+                                                 PhotoSubmission(++request), probe,
+                                                 *viewport_->maskCoverageSink());
+        },
+        nullptr, [this] { ServicePhotoTargets(); });
+    auto& photo = ImportPhoto();
+    ASSERT_EQ(shown.outcome, MaskCoverageProbeOutcome::Published);
+    ASSERT_TRUE(Consume());
+    const auto visible = CompositeFor(photo, {});
+    MaskCoverageDisplayStyle hidden;
+    hidden.visible = false;
+    const auto original = CompositeFor(photo, hidden);
+    ReleasePhoto(photo);
+    ASSERT_FALSE(visible.empty());
+    ASSERT_EQ(visible.size(), original.size());
+    if (grade.FindMask(probe.mask_id)->opacity == 1.0f) {
+      EXPECT_EQ(visible, original);
+    } else {
+      EXPECT_NE(visible, original);
+    }
+    if (op == MaskOp::Subtract) grade.SetMaskOpacity(probe.mask_id, 1.0f);
+  }
+}
+
 TEST_F(RelationPresentationTest, RelationPreviewLeavesPhotoAndScopeInputsUnchanged) {
   auto  doc   = MakePhotoDocument();
   auto& grade = *doc.PrimaryGrade();

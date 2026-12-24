@@ -8,6 +8,7 @@
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QQmlExpression>
 #include <QQmlProperty>
 #include <QQmlPropertyMap>
 #include <QQuickItem>
@@ -2202,11 +2203,25 @@ TEST_F(EditorNodesPanelQmlTest, MaskMenuAndMovesSubmitOneExpressionWithoutChangi
   EXPECT_EQ(MaskAdapter()->selected_mask_id(), QStringLiteral("a"));
   auto* button = FindVisualItem(second, QStringLiteral("editorMaskGroupMaskCombineMode"));
   ASSERT_NE(button, nullptr);
+  auto* icon = FindVisualItem(button, QStringLiteral("editorMaskOperationIcon"));
+  ASSERT_NE(icon, nullptr);
+  QTRY_VERIFY_WITH_TIMEOUT(icon->property("status").toInt() == 1, 2000);
+  EXPECT_TRUE(icon->property("source").toUrl().path().endsWith(QStringLiteral("mask-add.svg")));
   auto count = backend_.mask_commands().size();
   for (int steps = 0; steps <= 3; ++steps) {
     button->forceActiveFocus();
     QTest::keyClick(window_, Qt::Key_Return);
     ProcessEvents();
+    if (steps == 0) {
+      int index = 0;
+      for (const auto* name : {"add", "intersect", "subtract", "xor", "invert"}) {
+        QQmlExpression source(qmlContext(button), button,
+                              QStringLiteral("relationMenu.itemAt(%1).icon.source.toString()")
+                                  .arg(index++));
+        EXPECT_EQ(source.evaluate().toString(),
+                  QStringLiteral("qrc:/panel_icons/mask-%1.svg").arg(QString::fromLatin1(name)));
+      }
+    }
     for (int k = 0; k < steps; ++k) QTest::keyClick(window_, Qt::Key_Down);
     QTest::keyClick(window_, Qt::Key_Return);
     ProcessEvents();

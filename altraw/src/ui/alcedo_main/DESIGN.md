@@ -1484,11 +1484,13 @@ QML; null resets the QuickQanava default instead of disabling it.
 The header selects the group result. The arrow controls expansion. A group thumbnail shows
 the final coverage even with AI operands. The AI lettermark belongs to the individual row.
 The selected row retains its neutral outline. Use a shared menu with a separate Invert item.
-At row widths below 340 px, show the operation symbol and disclosure arrow. Keep the full
-name accessible. Ctrl+Up/Down and drag move the focused operand inside its group.
+Show the same two-circle area diagram in the row and in the menu. At row widths below
+260 px, hide the row label. The menu always shows the label, diagram and current check mark. Ctrl+Up/Down and drag move the focused operand inside its group.
 
 Coverage colors are independent of UI selection. Blend the selected tint with cyan for context
-and amber for removed or cancelled coverage. Use continuous weights across soft edges.
+and amber for XOR cancellation. Subtract shows the remaining group in cyan and leaves the
+removed area clear. Intersect and XOR keep the surrounding coverage visible. Use continuous
+weights across soft edges.
 
 ### Editor viewport Mask overlay
 

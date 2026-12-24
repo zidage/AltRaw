@@ -77,25 +77,28 @@ void main() {
     values = clamp(values, 0.0, 1.0);
     float m = values.r;
     float p = values.g;
+    float group = values.b;
     float selected = m;
     float context = 0.0;
-    float removed = 0.0;
-    // MaskOp codes. Keep soft weights continuous across the feather.
+    float cancelled = 0.0;
+    // Retain the previous selection and later additions around the current operand.
     if (op == 1.0) {
-      context = max(values.b - m, 0.0);
+      context = max(group - m, 0.0);
     } else if (op == 2.0) {
       selected = min(p, m);
-      context = m - selected;
+      context = max(max(p, m), group) - selected;
     } else if (op == 3.0) {
-      removed = p - min(p, 1.0 - m);
-      selected = m - removed;
+      // Subtracted pixels expose the photo. Keep the final group's soft edges.
+      selected = 0.0;
+      context = group;
     } else if (op == 4.0) {
-      removed = min(p, m);
-      selected = max(m - p, 0.0);
+      cancelled = min(p, m);
+      selected = m - cancelled;
+      context = max(max(p, group) - m, 0.0);
     }
     vec3 tint = selected * ubo.coverageTint.rgb + context * vec3(0.04, 0.76, 0.94)
-                + removed * vec3(1.0, 0.57, 0.04);
-    float a = (selected + context + removed) * ubo.coverageTint.a;
+                + cancelled * vec3(1.0, 0.57, 0.04);
+    float a = (selected + context + cancelled) * ubo.coverageTint.a;
     // An uncovered pixel keeps its photo value, including negative and above-one values.
     if (a > 0.0) {
       color.rgb = color.rgb * (1.0 - a) + tint * ubo.coverageTint.a;

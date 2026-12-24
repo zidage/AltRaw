@@ -605,22 +605,23 @@ Use MA3 with the existing Include controls. Leave the range exclusion controls t
 5. In `ui/editor_rhi/shaders/editor_viewport.frag`, use MA3 data in the existing viewport composite.
    Show only the selected mask's editing controls. Keep the overlay independent of those controls.
    Update the preview during edits to geometry, feather, opacity, hue and lightness.
-   Use the table below for a row with both operands present. Keep the whole M visible.
+   Use the table below for a row with both operands present. Keep the whole M visible except for Subtract.
    The group header always shows G, including all later operations.
 
 | Selected operation | Information to show |
 | --- | --- |
 | Start or Add | Give M visual priority even inside a larger mask. Use a different color for the remaining group coverage. |
-| Intersect | Distinguish the retained overlap `min(P, M)` from the rest of M. |
-| Subtract | Show the amount removed at this row, `P − min(P, 1 − M)`. Distinguish the rest of M. |
-| XOR | Distinguish the current excess `max(M − P, 0)` from the shared amount `min(P, M)` that cancels. |
+| Intersect | Highlight the retained overlap and show the remaining coverage of P, M and G. |
+| Subtract | Show the remaining group coverage G. Leave holes clear so the photo is visible. |
+| XOR | Distinguish the current excess `max(M − P, 0)` from the shared amount `min(P, M)` that cancels. Keep the rest of P and G visible. |
 
 **Visual review before QML edits.** Read [DESIGN.md](../../../../altraw/src/ui/alcedo_main/DESIGN.md)
 and `alcedo-qml-ui`. Record the selected presentation here.
-Selected presentation (2026-12-23). Use compact operation symbols and a disclosure mark at
+Selected presentation (2026-12-23). Use filled area diagrams and a disclosure mark at
 260 px and labeled controls on wider rows. Parentheses mark stored subtrees. Use continuous
 coverage weights for soft edges. Hatching would vary with zoom and interrupt feather gradients.
-The selected tint, cyan context and amber removed area distinguish the operands.
+Use the same diagrams with full labels and check marks in the menu. Cyan shows surrounding
+coverage. Reserve amber for XOR cancellation. Subtraction exposes the photo with no removal tint.
 
 Reuse AppTheme and the shared menu controls.
 Update `DESIGN.md` and the applicable VI entries. Register any new QML resources.
@@ -687,6 +688,14 @@ assertions in `CheckoutAndPasteHashesAreUnchanged` failed (#555). No expected va
 - No manual full-application pass, offscreen QML input run, Linux, macOS or full suite run.
   The test sources and commands above reproduce the evidence. Temporary logs were under
   `build/tmp/mask-group-operations/`.
+
+**Operation display revision.** Rows and menu items use the same filled area diagrams.
+Intersect and XOR retain surrounding coverage. Subtract shows G in cyan and leaves the
+removed area clear. Windows Debug passed 42/42 serial Vulkan cases in
+`MaskCoveragePresentationTest`, `ViewportCoverageCompositeTest` and `MaskRangeCoverageProbeTest`.
+`OtherMasksStayVisibleAndSubtractionExposesThePhoto` checked the context at zero current
+opacity and pixel equality with the original photo after complete subtraction. Five native
+Windows menu, layout and localization tests passed, including all five menu icon sources.
 
 ### MA5. Range UI
 

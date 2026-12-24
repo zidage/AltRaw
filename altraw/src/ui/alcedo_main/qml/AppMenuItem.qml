@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.impl
 import QtQuick.Layouts
 
 // Shared dark menu row for AppContextMenu (Library, filmstrip, toolbar menus).
@@ -26,6 +27,16 @@ MenuItem {
             color: control.enabled ? appTheme.textColor : appTheme.textMutedColor
             font.pixelSize: appTheme.fontSizeBody
             font.weight: appTheme.fontWeightStrong
+        }
+
+        ColorImage {
+            visible: control.icon.source.toString().length > 0
+            Layout.preferredWidth: appTheme.iconOpticalSizeCompact
+            Layout.preferredHeight: appTheme.iconOpticalSizeCompact
+            source: control.icon.source
+            sourceSize: Qt.size(appTheme.iconSourceSizeCompact, appTheme.iconSourceSizeCompact)
+            color: control.enabled ? appTheme.textColor : appTheme.textMutedColor
+            fillMode: Image.PreserveAspectFit
         }
 
         Label {

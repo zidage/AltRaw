@@ -41,7 +41,10 @@ Item {
     property string closing: ""
     readonly property var labels: [qsTr("Start"), qsTr("Add"), qsTr("Intersect"),
                                    qsTr("Subtract"), qsTr("XOR")]
-    readonly property var symbols: ["●", "∪", "∩", "−", "⊕"]
+    readonly property var icons: ["start", "add", "intersect", "subtract", "xor", "invert"]
+    function operationIcon(code) {
+        return "qrc:/panel_icons/mask-" + icons[code] + ".svg"
+    }
     signal operationRequested(int code)
     signal moveRequested(int delta)
     signal clicked()
@@ -261,9 +264,7 @@ Item {
             AbstractButton {
                 id: combineSlot
                 objectName: "editorMaskGroupMaskCombineMode"
-                width: root.width >= 340 ? Math.max(implicitContentWidth + appTheme.spaceSm * 2,
-                                                    appTheme.layerIconHitSize)
-                                         : appTheme.layerIconHitSize + appTheme.spaceMd
+                width: Math.max(implicitContentWidth + appTheme.spaceSm, appTheme.layerIconHitSize)
                 height: appTheme.layerIconHitSize
                 enabled: root.actionsEnabled
                 activeFocusOnTab: true
@@ -279,17 +280,36 @@ Item {
                     border.width: combineSlot.visualFocus ? 1 : 0
                     border.color: root.inkColor
                 }
-                contentItem: Text {
-                    text: root.opening + (root.operandInverted ? "¬" : "")
-                          + (root.width >= 340 ? combineSlot.text : root.symbols[root.operation])
-                          + root.closing + " ▾"
-                    color: root.inkColor
-                    font.family: appTheme.uiFontFamily
-                    font.pixelSize: appTheme.fontSizeBody
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                    fontSizeMode: Text.HorizontalFit
-                    minimumPixelSize: appTheme.fontSizeCaption
+                contentItem: RowLayout {
+                    spacing: appTheme.spaceXs
+                    Text {
+                        visible: text.length > 0
+                        text: root.opening
+                        color: root.inkColor
+                        font.pixelSize: appTheme.fontSizeBody
+                    }
+                    ColorImage {
+                        objectName: "editorMaskOperationIcon"
+                        Layout.preferredWidth: appTheme.iconOpticalSizeCompact
+                        Layout.preferredHeight: appTheme.iconOpticalSizeCompact
+                        sourceSize: Qt.size(appTheme.iconSourceSizeCompact, appTheme.iconSourceSizeCompact)
+                        source: root.operationIcon(root.operation)
+                        color: root.inkColor
+                        fillMode: Image.PreserveAspectFit
+                    }
+                    ColorImage {
+                        visible: root.operandInverted
+                        Layout.preferredWidth: appTheme.layerIconGlyphSize
+                        Layout.preferredHeight: appTheme.layerIconGlyphSize
+                        source: root.operationIcon(5)
+                        color: root.inkColor
+                    }
+                    Text {
+                        text: (root.width >= 260 ? combineSlot.text : "") + root.closing + " ▾"
+                        color: root.inkColor
+                        font.family: appTheme.uiFontFamily
+                        font.pixelSize: appTheme.fontSizeBody
+                    }
                 }
                 Keys.onReturnPressed: clicked()
                 Keys.onEnterPressed: clicked()
@@ -305,6 +325,7 @@ Item {
                         visible: root.operation !== 0
                         enabled: visible
                         height: visible ? implicitHeight : 0
+                        icon.source: root.operationIcon(1)
                         text: root.labels[1]
                         checked: root.operation === 1
                         onTriggered: root.operationRequested(1)
@@ -313,6 +334,7 @@ Item {
                         visible: root.operation !== 0
                         enabled: visible
                         height: visible ? implicitHeight : 0
+                        icon.source: root.operationIcon(2)
                         text: root.labels[2]
                         checked: root.operation === 2
                         onTriggered: root.operationRequested(2)
@@ -321,6 +343,7 @@ Item {
                         visible: root.operation !== 0
                         enabled: visible
                         height: visible ? implicitHeight : 0
+                        icon.source: root.operationIcon(3)
                         text: root.labels[3]
                         checked: root.operation === 3
                         onTriggered: root.operationRequested(3)
@@ -329,11 +352,13 @@ Item {
                         visible: root.operation !== 0
                         enabled: visible
                         height: visible ? implicitHeight : 0
+                        icon.source: root.operationIcon(4)
                         text: root.labels[4]
                         checked: root.operation === 4
                         onTriggered: root.operationRequested(4)
                     }
                     AppMenuItem {
+                        icon.source: root.operationIcon(5)
                         text: qsTr("Invert")
                         checkable: true
                         checked: root.operandInverted

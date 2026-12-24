@@ -138,7 +138,8 @@ blue fill, blue outline, side bar, glow, or thumbnail frame.
 
 - Use the operation menu for Start, Add, Intersect, Subtract and XOR. Start permits
   only Invert. Keep source inversion in the properties panel. Show parentheses for
-  stored subexpressions and use compact symbols on narrow rows.
+  stored subexpressions. Use filled two-circle diagrams in the row and the menu.
+  Hide the operation label on narrow rows. Keep labels and check marks in the menu.
 - Click the thumbnail or name to select. Drag or use Ctrl+Up/Down to change order.
   Pointer movement without a drag leaves the selection unchanged.
 - Keep each Mask row flat and transparent over the group card body.
