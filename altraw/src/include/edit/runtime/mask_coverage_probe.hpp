@@ -37,21 +37,23 @@ struct MaskCoverageProbeCandidate {
   return mask;
 }
 
-/**
- * @brief The Mask whose coverage an interactive photo render also shows in the viewport (Mask
- *        ranges plan, D8 and D9).
- *
- * The coverage is the R8 `effective_output` that MaskEvaluate writes for Mask @p mask_id of Color
- * Grade @p grade_id in the same render: source, Luminance Range and Hue Range on the Grade input,
- * invert, opacity. With @p candidate, @p mask_id is empty and the render evaluates the candidate
- * of a new AI Mask on the input of Grade @p grade_id for the display only. It is presentation
- * state of one render request. It is not part of the document, the plan, or any result key, so it
- * changes no photo pixel, scope input, cache entry, or history entry.
- */
+/// A leaf reads effective coverage. A candidate belongs to the active AI edit.
+/// A relation reads the selected operand, its local input when needed and the final grade.
+/// A grade reads only the final coverage. No target enters the document or photo result keys.
+enum class MaskCoverageTarget : std::uint8_t { Leaf, Candidate, Relation, Grade };
+
 struct MaskCoverageProbe {
   NodeId                                    grade_id;
   MaskId                                    mask_id;
   std::optional<MaskCoverageProbeCandidate> candidate;
+
+  MaskCoverageTarget target = candidate ? MaskCoverageTarget::Candidate : MaskCoverageTarget::Leaf;
+
+  [[nodiscard]] auto Valid() const -> bool {
+    return !grade_id.Empty() &&
+           (candidate.has_value() == (target == MaskCoverageTarget::Candidate)) &&
+           (mask_id.Empty() == (candidate.has_value() || target == MaskCoverageTarget::Grade));
+  }
 
   auto operator==(const MaskCoverageProbe& other) const -> bool = default;
 };

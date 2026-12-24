@@ -314,13 +314,36 @@ void mask_compose_r8(uint3 id: SV_DispatchThreadID, uniform ComposePushConstants
   output_r8[gid] = QuantizeR8(result);
 }
 
-// Probed Mask display (Mask ranges D8): the R8 value of each pixel in red, on the same grid.
+[[vk::binding(5, 0)]] [vk::image_format("r8")] RWTexture2D<float> group_r8;
+
+// Bit 0 requests the accumulator. Bit 1 requests the final coverage.
+
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void mask_value_display_rgba32f(uint3 id: SV_DispatchThreadID, uniform ExtentPushConstants push) {
+void mask_value_display_rgba32f(uint3 id: SV_DispatchThreadID, uniform ComposePushConstants push) {
   const uint2 gid = id.xy;
   if (gid.x >= push.width || gid.y >= push.height) {
     return;
   }
-  output_rgba[gid] = float4(QuantizeR8(source_r8[gid]), 0.0f, 0.0f, 1.0f);
+  output_rgba[gid] = float4(QuantizeR8(source_r8[gid]),
+                            (push.operation & 1) ? right_r8[gid] : 0.0f,
+                            (push.operation & 2) ? group_r8[gid] : 0.0f, 1.0f);
+}
+
+// The source already includes the photo crop and rotation. Fit its edit aspect in the square.
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void mask_thumbnail_r8(uint3 id: SV_DispatchThreadID, uniform ExtentPushConstants push) {
+  uint w, h, side, rows;
+  source_r8.GetDimensions(w, h);
+  output_r8.GetDimensions(side, rows);
+  if (id.x >= side || id.y >= rows) return;
+  const float2 extent = float2(push.width, push.height);
+  const float2 uv = (float2(id.xy) + 0.5f - 0.5f * side) * max(extent.x, extent.y)
+                    / (side * extent) + 0.5f;
+  float value = 0.0f;
+  if (all(uv >= 0.0f) && all(uv < 1.0f)) {
+    value = source_r8[min(uint2(uv * float2(w, h)), uint2(w - 1, h - 1))];
+  }
+  output_r8[id.xy] = value;
 }

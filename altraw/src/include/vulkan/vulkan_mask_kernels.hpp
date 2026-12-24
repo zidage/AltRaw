@@ -167,16 +167,24 @@ template <class PushConstants>
 }
 
 [[nodiscard]] inline auto ValueDisplayDescriptor() -> VulkanKernelDescriptor {
-  return Descriptor<ExtentPushConstants>(kValueDisplay,
-                                         {{kSourceBinding, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
-                                          {kOutputRgbaBinding, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}});
+  return Descriptor<ComposePushConstants>(kValueDisplay,
+                                          {{kRightBinding, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+                                           {5, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+                                           {kSourceBinding, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+                                           {kOutputRgbaBinding, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}});
 }
 
-/// The descriptors of the seven kernels of the group, for the kernel catalog.
-[[nodiscard]] inline auto AllDescriptors() -> std::array<VulkanKernelDescriptor, 7> {
-  return {AnalyticDescriptor(),    RasterDescriptor(),   RasterDisplayDescriptor(),
-          FillZeroDescriptor(),    UnionMaxDescriptor(), ComposeDescriptor(),
-          ValueDisplayDescriptor()};
+[[nodiscard]] inline auto ThumbnailDescriptor() -> VulkanKernelDescriptor {
+  return Descriptor<ExtentPushConstants>("mask_thumbnail_r8",
+                                         {{kSourceBinding, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+                                          {kOutputR8Binding, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}});
+}
+
+/// The descriptors of the eight kernels of the group, for the kernel catalog.
+[[nodiscard]] inline auto AllDescriptors() -> std::array<VulkanKernelDescriptor, 8> {
+  return {AnalyticDescriptor(),     RasterDescriptor(),   RasterDisplayDescriptor(),
+          FillZeroDescriptor(),     UnionMaxDescriptor(), ComposeDescriptor(),
+          ValueDisplayDescriptor(), ThumbnailDescriptor()};
 }
 
 }  // namespace altraw::vulkan::mask_kernels

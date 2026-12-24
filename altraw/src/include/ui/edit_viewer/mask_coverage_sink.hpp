@@ -7,6 +7,8 @@
 #include <memory>
 
 #include "edit/geometry/resolved_render_geometry.hpp"
+#include "edit/mask/mask_expression.hpp"
+#include "edit/runtime/mask_coverage_probe.hpp"
 #include "ui/edit_viewer/frame_sink.hpp"
 
 namespace altraw {
@@ -36,6 +38,11 @@ struct MaskCoverageFrameIdentity {
 struct MaskCoveragePresentation {
   MaskCoverageFrameIdentity identity{};
   ResolvedRenderGeometry    geometry{};
+  MaskCoverageTarget        target       = MaskCoverageTarget::Leaf;
+  MaskOp                    operation    = MaskOp::Leaf;
+  bool                      has_previous = false;
+  NodeId                    grade_id{};
+  MaskId                    mask_id{};
 };
 
 /// Result of a coverage publication.
@@ -54,7 +61,8 @@ enum class MaskCoveragePublication : std::uint8_t {
  *
  * The channel is separate from the photo IFrameSink: it has its own native targets, it never
  * changes a photo frame, and nothing that it receives reaches scope analysis. Targets are RGBA32F;
- * the red channel holds the effective coverage, green and blue are 0, and alpha is 1.
+ * the red channel holds the effective coverage, relations carry the prior and final coverage in
+ * green and blue, and alpha is 1.
  *
  * MapCoverageTarget, a device write, UnmapCoverageTarget, PublishCoverage. On a failure after a
  * successful map, call AbandonCoverageTarget instead of PublishCoverage.

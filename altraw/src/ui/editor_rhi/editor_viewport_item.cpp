@@ -244,6 +244,7 @@ void EditorViewportItem::invalidatePhotoSlotSession(int slot) {
   // Coverage belongs to the image session of the editor: its frames end with the session.
   coverage_queue_->InvalidateSessionEpoch(epoch, identity);
   detail_coverage_queue_->InvalidateSessionEpoch(epoch, identity);
+  emit GradeThumbnailsChanged();
 }
 
 void EditorViewportItem::beginImageSession(qulonglong imageIdentity) {

@@ -488,6 +488,7 @@ class EditorNodeController : public QObject {
   QMetaObject::Connection                       layout_store_connection_;
   QMetaObject::Connection                       presentation_binding_connection_;
   QMetaObject::Connection                       presented_geometry_connection_;
+  QMetaObject::Connection                       group_thumbnails_connection_;
   EditorNodeGraphSnapshot                       snapshot_{};
   bool                                          has_snapshot_ = false;
   altraw::EditorMaskGroupSnapshot               mask_group_snapshot_{};

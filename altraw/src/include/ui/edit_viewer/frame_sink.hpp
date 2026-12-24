@@ -7,9 +7,11 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <vector>
 
 #include "edit/frame_presentation_types.hpp"
 #include "edit/geometry/resolved_render_geometry.hpp"
+#include "edit/graph/graph_ids.hpp"
 #include "edit/operators/utils/color_utils.hpp"
 
 namespace altraw {
@@ -151,9 +153,26 @@ struct ViewerGpuFrameUpload {
   }
 };
 
+/// Reduced R8 grade outputs for one full photo frame. Shared with the GUI until its next frame.
+struct GradeThumbnail {
+  static constexpr std::uint32_t                   size = 128;
+  NodeId                                           grade_id;
+  std::uint64_t                                    key;
+  std::shared_ptr<const std::vector<std::uint8_t>> pixels;
+};
+
+using GradeThumbnails = std::vector<GradeThumbnail>;
+
 class IFrameSink {
  public:
   virtual ~IFrameSink() {}
+
+  /// A null collection means the sink does not request grade thumbnails.
+  virtual auto CurrentGradeThumbnails() const -> std::shared_ptr<const GradeThumbnails> {
+    return {};
+  }
+  virtual void PublishGradeThumbnails(const FrameCompletionSubmission&,
+                                      std::shared_ptr<const GradeThumbnails>) {}
 
   virtual void EnsureSize(int width, int height) = 0;
 

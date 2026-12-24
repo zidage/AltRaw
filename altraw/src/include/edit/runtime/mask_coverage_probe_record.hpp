@@ -25,6 +25,8 @@ template <class Backend>
 struct MaskCoverageProbeRecord {
   MaskCoverageProbe                   probe;
   MaskCoverageDisplayTarget<Backend>* target = nullptr;
+  MaskOp                              operation    = MaskOp::Leaf;
+  bool                                has_previous = false;
 };
 
 /**
@@ -42,13 +44,18 @@ struct MaskCoverageProbeRecord {
  */
 template <class Backend, class Device>
 auto PublishMaskCoverageProbe(Device& device, const MaskCoverageProbeRecord<Backend>& record,
-                              const MaskCoveragePresentation& presentation, IMaskCoverageSink& sink,
+                              MaskCoveragePresentation presentation, IMaskCoverageSink& sink,
                               const std::optional<RectI>& region = std::nullopt)
     -> MaskCoverageProbeOutcome {
   if (record.target == nullptr) {
     sink.ClearCoverage();
     return MaskCoverageProbeOutcome::NotEvaluated;
   }
+  presentation.target       = record.probe.target;
+  presentation.operation    = record.operation;
+  presentation.has_previous = record.has_previous;
+  presentation.grade_id     = record.probe.grade_id;
+  presentation.mask_id      = record.probe.mask_id;
   const auto publication = FramePresenter<Backend>::PresentMaskCoverage(device, *record.target,
                                                                         presentation, sink, region);
   return publication == MaskCoveragePublication::Published

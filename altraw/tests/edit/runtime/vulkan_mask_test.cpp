@@ -675,6 +675,133 @@ auto RenderMaskedGrades(VulkanRenderDevice& device, const ExecutionPlan& plan,
   return output;
 }
 
+TEST_F(VulkanMaskTest, NestedRelationSeparatesAnAbsentInputFromZeroCoverage) {
+  auto doc = MakeDocument();
+  for (const auto* name : {"outside", "inside", "selected"}) {
+    AddMask(doc, mask_range_test::MakeFullCoverageMask(name));
+  }
+  auto&        grade = *doc.PrimaryGrade();
+  const MaskId inside{"inside"}, selected{"selected"};
+  grade.SetMaskOpacity(inside, 0.0f);
+  grade.SetMaskOpacity(selected, 0.2f);
+  const MaskExpression expression{{MaskOp::Leaf, MaskId{"outside"}},
+                                  {MaskOp::Leaf, inside},
+                                  {MaskOp::Leaf, selected},
+                                  {MaskOp::Complement},
+                                  {MaskOp::Intersect},
+                                  {MaskOp::Group},
+                                  {MaskOp::Subtract}};
+  grade.SetMaskExpression(expression);
+  const auto                             input = MakeInput(80, 64);
+  const auto                             plan  = Compile(doc, input);
+  VulkanRenderDevice                     device;
+  MaskCoverageProbeRecord<VulkanBackend> record{
+      {grade.Id(), selected, {}, MaskCoverageTarget::Relation}};
+  const auto run = [&] {
+    (void)device.Execute(plan, input, doc, true, TransientAllocationPolicy::SessionPacked,
+                         ResultPersistenceScope::AllCurrentResults, &record);
+    device.WaitIdle();
+  };
+  for (const bool active : {true, false}) {
+    if (!active) grade.SetMaskEnabled(inside, false);
+    for (int i = 0; i < 2; ++i) {
+      run();
+      ASSERT_NE(record.target, nullptr);
+      EXPECT_EQ(record.operation, MaskOp::Intersect);
+      EXPECT_EQ(record.has_previous, active);
+      std::vector<float> rgba(80 * 64 * 4);
+      device.Workspace().Device().DownloadTexture2D(
+          record.target->texture, std::as_writable_bytes(std::span(rgba)), device.CommandContext());
+      EXPECT_NEAR(rgba[0], 0.8f, 0.001f);
+      EXPECT_EQ(rgba[1], 0.0f);
+      EXPECT_NEAR(rgba[2], active ? 1.0f : 0.2f, 0.001f);
+    }
+  }
+  auto disabled       = expression;
+  disabled[5].enabled = false;
+  grade.SetMaskExpression(disabled);
+  run();
+  EXPECT_EQ(record.target, nullptr);
+}
+
+TEST_F(VulkanMaskTest, OnlyMissingOperationInputsUseScratchOnCacheHits) {
+  auto doc = MakeDocument();
+  for (const auto* name : {"a", "b", "c", "d"})
+    AddMask(doc, mask_range_test::MakeFullCoverageMask(name));
+  auto& grade = *doc.PrimaryGrade();
+  grade.SetMaskExpression({{MaskOp::Leaf, MaskId{"a"}},
+                           {MaskOp::Leaf, MaskId{"b"}},
+                           {MaskOp::Intersect},
+                           {MaskOp::Leaf, MaskId{"c"}},
+                           {MaskOp::Subtract},
+                           {MaskOp::Leaf, MaskId{"d"}},
+                           {MaskOp::Subtract}});
+  const auto input = MakeInput(80, 64);
+  const auto plan  = Compile(doc, input);
+  for (const bool show : {false, true}) {
+    VulkanRenderDevice                     device;
+    MaskCoverageProbeRecord<VulkanBackend> record{
+        {grade.Id(), MaskId{"c"}, {}, MaskCoverageTarget::Relation}};
+    for (const bool cached : {false, true}) {
+      device.ResetPassStats();
+      (void)device.Execute(plan, input, doc, true, TransientAllocationPolicy::SessionPacked,
+                           ResultPersistenceScope::AllCurrentResults, show ? &record : nullptr);
+      device.WaitIdle();
+      const auto& stats = device.PassStats();
+      EXPECT_EQ(stats.mask_union_skip, cached ? 1u : 0u);
+      EXPECT_EQ(stats.mask_composition_dispatches, cached ? (show ? 1u : 0u) : 3u);
+      EXPECT_EQ(stats.mask_peak_scratch_images, cached ? (show ? 1u : 0u) : 2u);
+      EXPECT_EQ(stats.mask_display_dispatches, show ? 1u : 0u);
+    }
+  }
+}
+
+TEST_F(VulkanMaskTest, SelectedRangeChangesInsideAnUnchangedUnion) {
+  auto doc = MakeDocument();
+  AddMask(doc, mask_range_test::MakeFullCoverageMask("z"));
+  AddMask(doc, mask_range_test::MakeFullCoverageMask("a"));
+  auto& grade = *doc.PrimaryGrade();
+  grade.SetMaskOpacity(MaskId{"a"}, 0.6f);
+  const auto                             input = MakeInput(80, 64);
+  const auto                             plan  = Compile(doc, input);
+  VulkanRenderDevice                     device;
+  MaskCoverageProbeRecord<VulkanBackend> record{
+      {grade.Id(), MaskId{"a"}, {}, MaskCoverageTarget::Relation}};
+  const auto run = [&](bool show) {
+    const auto before = device.PassStats();
+    (void)device.Execute(plan, input, doc, true, TransientAllocationPolicy::SessionPacked,
+                         ResultPersistenceScope::AllCurrentResults, show ? &record : nullptr);
+    device.WaitIdle();
+    const auto after = device.PassStats();
+    EXPECT_EQ(after.mask_display_dispatches - before.mask_display_dispatches, show ? 1u : 0u);
+    EXPECT_EQ(after.mask_peak_scratch_images, 0u);
+    EXPECT_EQ(after.mask_composition_dispatches - before.mask_composition_dispatches,
+              after.mask_union_execute - before.mask_union_execute);
+    if (!show || !record.target) return std::vector<float>{};
+    EXPECT_TRUE(record.has_previous);
+    EXPECT_EQ(record.operation, MaskOp::Add);
+    std::vector<float> rgba(80 * 64 * 4);
+    device.Workspace().Device().DownloadTexture2D(
+        record.target->texture, std::as_writable_bytes(std::span(rgba)), device.CommandContext());
+    for (std::size_t i = 0; i < rgba.size(); i += 4) {
+      EXPECT_TRUE(std::isfinite(rgba[i]) && rgba[i] >= 0 && rgba[i] <= 1);
+      EXPECT_EQ(rgba[i + 1], 0);
+      EXPECT_EQ(rgba[i + 2], 1);
+      EXPECT_EQ(rgba[i + 3], 1);
+    }
+    return rgba;
+  };
+  run(false);
+  run(false);
+  const auto before = run(true);
+  ASSERT_FALSE(before.empty());
+  EXPECT_NEAR(before.front(), 0.6f, 0.001f);
+  grade.SetMaskLuminanceRange(MaskId{"a"}, LuminanceRangeModel{0.95f, 1.0f, 0.01f});
+  const auto after = run(true);
+  EXPECT_NE(before, after);
+  EXPECT_EQ(after, run(true));
+}
+
 TEST_F(VulkanMaskTest, ExposureUsesTheComposedSelectionInTheSamePlan) {
   auto  doc   = multi_grade_test::MakeIdentityGradeDocument();
   auto* grade = doc.PrimaryGrade();

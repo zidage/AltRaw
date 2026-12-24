@@ -5,7 +5,6 @@
 
 #include <QImage>
 #include <QObject>
-
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -20,6 +19,7 @@
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/mask/mask_id.hpp"
 #include "ui/alcedo_main/album_backend/mask_thumbnail_image_provider.hpp"
+#include "ui/edit_viewer/frame_sink.hpp"
 
 namespace altraw::ui {
 
@@ -45,6 +45,8 @@ class MaskThumbnailCoordinator final : public QObject {
    */
   auto SetFullReference(altraw::Extent2D extent) -> bool;
 
+  /// Use the reduced grade outputs of the current full frame.
+  void             SetGradeThumbnails(std::shared_ptr<const GradeThumbnails> images);
   /// Rebuild bindings from the committed Mask Groups snapshot and document.
   void Sync(const altraw::PipelineDocument&            document,
             const altraw::EditorMaskGroupSnapshot&     groups);
@@ -81,6 +83,8 @@ class MaskThumbnailCoordinator final : public QObject {
   void thumbnailUrlChanged(const QString& nodeId, const QString& maskId);
 
  private:
+  std::shared_ptr<const GradeThumbnails> groups_;
+  void                                   UpdateGroups();
   struct Target {
     altraw::NodeId node_id;
     altraw::MaskId mask_id;
@@ -93,6 +97,7 @@ class MaskThumbnailCoordinator final : public QObject {
   };
 
   struct Binding {
+    std::uint64_t                              group_key  = 0;
     std::uint64_t                              request_id = 0;
     std::optional<altraw::MaskThumbnailSpec>   spec;
     QString                                    url;

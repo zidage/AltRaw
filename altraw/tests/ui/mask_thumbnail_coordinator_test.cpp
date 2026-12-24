@@ -19,6 +19,14 @@
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/mask/mask_model.hpp"
 #include "grade_owned_mask_support.hpp"
+#ifdef HAVE_VULKAN
+#include "../edit/runtime/mask_range_test_support.hpp"
+#include "../edit/runtime/multi_grade_runtime_test_support.hpp"
+#include "../edit/runtime/vulkan_mask_test_support.hpp"
+#include "../edit/runtime/vulkan_workspace_test_support.hpp"
+#include "edit/runtime/grade_thumbnails.hpp"
+#include "edit/runtime/vulkan/vulkan_pass_encoder.hpp"
+#endif
 
 namespace altraw::ui {
 namespace {
@@ -61,11 +69,11 @@ TEST(MaskThumbnailCoordinator, EmptyGradeDoesNotRequestAndDisabledMembersStayBla
   off.enabled = false;
   const auto disabled = DocumentWithMasks({off});
   coordinator.Sync(disabled, GroupsOf(disabled));
-  EXPECT_EQ(service->generate_count(), 2u);
+  EXPECT_EQ(service->generate_count(), 1u);
   const auto group_id = coordinator.request_id(QStringLiteral("grade.primary"), QString());
   const auto row_id =
       coordinator.request_id(QStringLiteral("grade.primary"), QStringLiteral("mask.off"));
-  EXPECT_EQ(qGray(store->Get(group_id).pixel(64, 64)), 0);
+  EXPECT_EQ(group_id, 0u) << "A group waits for its photo frame";
   EXPECT_EQ(qGray(store->Get(row_id).pixel(64, 64)), 0);
 }
 
@@ -81,7 +89,7 @@ TEST(MaskThumbnailCoordinator, SameContentDifferentMaskIdsShareGeneratedPixels) 
   auto       second   = grade_mask_test::MakeRadialMask(MaskId{"mask.two"});
   const auto document = DocumentWithMasks({first, second});
   coordinator.Sync(document, GroupsOf(document));
-  EXPECT_EQ(service->generate_count(), 2u);
+  EXPECT_EQ(service->generate_count(), 1u);
   EXPECT_FALSE(coordinator
                    .thumbnailUrl(QStringLiteral("grade.primary"), QStringLiteral("mask.one"))
                    .isEmpty());
@@ -241,6 +249,69 @@ TEST(MaskThumbnailCoordinator, InvalidateOneMaskLeavesSiblingRequestId) {
   EXPECT_EQ(coordinator.thumbnailUrl(QStringLiteral("grade.primary"), QStringLiteral("mask.two")),
             sibling_url);
 }
+
+#ifdef HAVE_VULKAN
+class GradeThumbnailTest : public vulkan_workspace_test::VulkanWorkspaceFixture {};
+
+TEST_F(GradeThumbnailTest, GroupThumbnailUsesOperationAndGradeInput) {
+  using namespace vulkan_mask_test;
+  auto doc = multi_grade_test::MakeIdentityGradeDocument();
+  multi_grade_test::AddCleanGradesBeforeDrt(doc, {"grade.second"});
+  auto& grade = *multi_grade_test::GradeNode(doc, "grade.second");
+  grade_mask_test::AddMask(grade, mask_range_test::MakeFullCoverageMask("a"));
+  grade_mask_test::AddMask(grade, mask_range_test::MakeFullCoverageMask("b"));
+  doc.MarkTopologyChanged();
+  auto& exposure = multi_grade_test::GradeAdjustment<ExposureModel>(doc, doc.PrimaryGrade()->Id(),
+                                                                    type_ids::Exposure());
+  exposure.SetValue(-4.0f);
+  grade.SetMaskOpacity(MaskId{"b"}, 0.25f);
+  doc.Geometry().SetCropRect({0.05f, 0.25f, 0.9f, 0.5f});
+  doc.Geometry().SetRotationDegrees(10.0f);
+  const auto               input = MakeInput(128, 96);
+  VulkanRenderDevice       device;
+  MaskThumbnailCoordinator coordinator;
+  auto                     store = std::make_shared<MaskThumbnailImageStore>();
+  coordinator.SetImageStore(store);
+  coordinator.SetFullReference({128, 96});
+  coordinator.Sync(doc, GroupsOf(doc));
+  std::shared_ptr<const GradeThumbnails> current = std::make_shared<GradeThumbnails>();
+  const auto                             render  = [&] {
+    const auto plan = Compile(doc, input);
+    (void)device.Execute(plan, input, doc);
+    GradeThumbnailBatch<VulkanBackend> batch;
+    batch.Record(device, plan, input, doc, *current);
+    if (auto changed = batch.Download(device)) {
+      current = std::move(changed);
+      coordinator.SetGradeThumbnails(current);
+    }
+    return coordinator.request_id(QStringLiteral("grade.second"), {});
+  };
+  const MaskTerm a{MaskOp::Leaf, MaskId{"a"}}, b{MaskOp::Leaf, MaskId{"b"}};
+  const auto     full = render();
+  ASSERT_NE(full, 0u);
+  EXPECT_EQ(full, render());
+  EXPECT_EQ(qGray(store->Get(full).pixel(64, 0)), 0);
+  EXPECT_EQ(qGray(store->Get(full).pixel(64, 64)), 255);
+  grade.SetMaskExpression({a, b, {MaskOp::Subtract}});
+  const auto subtracted = render();
+  EXPECT_NE(full, subtracted);
+  EXPECT_NEAR(qGray(store->Get(subtracted).pixel(64, 64)), 191, 1);
+  grade.SetMaskExpression({b, a, {MaskOp::Subtract}});
+  const auto reversed = render();
+  EXPECT_EQ(qGray(store->Get(reversed).pixel(64, 64)), 0);
+  grade.SetMaskLuminanceRange(MaskId{"a"}, LuminanceRangeModel{0.5f, 1.0f, 0.02f});
+  const auto ranged = render();
+  EXPECT_NE(ranged, reversed);
+  EXPECT_GT(qGray(store->Get(ranged).pixel(64, 64)), 0);
+  exposure.SetValue(4.0f);
+  const auto raised = render();
+  EXPECT_NE(raised, ranged);
+  EXPECT_EQ(qGray(store->Get(raised).pixel(64, 64)), 0);
+  coordinator.Clear();
+  coordinator.Sync(doc, GroupsOf(doc));
+  EXPECT_TRUE(coordinator.thumbnailUrl(QStringLiteral("grade.second"), {}).isEmpty());
+}
+#endif
 
 TEST(MaskThumbnailCoordinator, MissingGeometryClearsBindings) {
   auto service = std::make_shared<altraw::MaskThumbnailService>(8);

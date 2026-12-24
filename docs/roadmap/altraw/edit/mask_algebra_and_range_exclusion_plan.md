@@ -1,6 +1,6 @@
 # Mask algebra and range exclusion
 
-2026-12-23 | MA1 complete, MA3 next | MA2, MA4 and MA5 planned | Coverage audit at `6be43c9a5`
+2026-12-23 | MA1 and MA3 complete, MA4 next | MA2 and MA5 planned | Coverage audit at `6be43c9a5`
 
 [Tracking issue #1687](https://github.com/zidage/AltRaw/issues/1687) groups
 [mask algebra #1688](https://github.com/zidage/AltRaw/issues/1688) and
@@ -301,8 +301,8 @@ of the cache. A failed render does not reverse a valid history commit.
 | --- | --- | --- | --- | ---: | --- |
 | [MA1](#ma1-backend-for-mask-algebra) | Backend for #1688 | Existing grade masks | Verify composition through native APIs before panel work | 1,550–1,900 | Complete |
 | [MA2](#ma2-backend-for-range-exclusion) | Backend for #1689 | MA1 encoding and composition | Verify range weights independently of controls | 1,050–1,500 | Planned |
-| [MA3](#ma3-backend-for-mask-coverage-and-thumbnails) | Backend for operation previews and group thumbnails | MA1 | Check GPU output, cache reuse and frame alignment before UI work | 1,450–1,850 | Next |
-| [MA4](#ma4-mask-group-ui) | Mask Group panel and viewport display | MA3 | Check selection, operations and existing range edits without MA2 | 1,200–1,750 | Planned |
+| [MA3](#ma3-backend-for-mask-coverage-and-thumbnails) | Backend for operation previews and group thumbnails | MA1 | Check GPU output, cache reuse and frame alignment before UI work | 1,450–1,850 | Complete |
+| [MA4](#ma4-mask-group-ui) | Mask Group panel and viewport display | MA3 | Check selection, operations and existing range edits without MA2 | 1,200–1,750 | Next |
 | [MA5](#ma5-range-ui) | Range UI and portrait verification | MA2 and MA4 | Check exclusions in a composed selection | 900–1,400 | Planned |
 
 Estimates include production code, tests, build registration, resources and documentation.
@@ -515,15 +515,56 @@ presenter and coverage sink. The thumbnail coordinator receives the reduced grou
 
 **Tests and exit criteria.** Run `MA3` in section 6.
 
-- [ ] `MaskRangeCoverageProbeTest` — `RelationProbeKeepsTheInputBeforeLaterSubtraction` checks M, P and G on a fresh render and a cache hit. Check crop and Detail coordinates.
-- [ ] `MaskRangeCoverageProbeTest` — `GroupProbeReadsComposedCoverageOnCacheHit` checks G alone after a cache hit and a dispatch.
-- [ ] `VulkanMaskTest` — `SelectedRangeChangesInsideAnUnchangedUnion` checks partial coverage inside a full Add operand. M changes and G stays constant.
-- [ ] `EditorMaskCoveragePreviewTest` — `ConflictingTargetsLeaveTheCandidateIntact` checks rejection, candidate lifetime and image changes.
-- [ ] `MaskCoveragePresentationTest` — `RelationPreviewLeavesPhotoAndScopeInputsUnchanged` checks the display channels and clearing.
-- [ ] `MaskThumbnailCoordinatorTest` — `GroupThumbnailUsesOperationAndGradeInput` checks an operation change, order reversal, range edit, black margins and image switch.
-- [ ] Record dispatch counts and peak live scratch images with the probe off and on. Check an Add list and a mixed expression on both cache paths.
+- [x] `MaskRangeCoverageProbeTest` — `RelationProbeKeepsTheInputBeforeLaterSubtraction` checks M, P and G on a fresh render and a cache hit. Check crop and Detail coordinates.
+- [x] `MaskRangeCoverageProbeTest` — `GroupProbeReadsComposedCoverageOnCacheHit` checks G alone after a cache hit and a dispatch.
+- [x] `VulkanMaskTest` — `SelectedRangeChangesInsideAnUnchangedUnion` checks partial coverage inside a full Add operand. M changes and G stays constant.
+- [x] `EditorMaskCoveragePreviewTest` — `ConflictingTargetsLeaveTheCandidateIntact` checks rejection, candidate lifetime and image changes.
+- [x] `MaskCoveragePresentationTest` — `RelationPreviewLeavesPhotoAndScopeInputsUnchanged` checks the display channels and clearing.
+- [x] `MaskThumbnailCoordinatorTest` — `GroupThumbnailUsesOperationAndGradeInput` checks an operation change, order reversal, range edit, black margins and image switch.
+- [x] Record dispatch counts and peak live scratch images with the probe off and on. Check an Add list and a mixed expression on both cache paths.
 
-**Completion record MA3** — _Pending._
+**Completion record MA3 — 2026-12-23.** Complete on `feature/grade-coverage-preview`.
+Implementation `82ae0fa2b` builds on #1691. [PR #1693](https://github.com/zidage/AltRaw/pull/1693) joins stack #1692. Keep #1688 open for MA4.
+The implementation and tests change 32 files (+889 / −71). No document field or history entry changed.
+
+**Coverage.** `ShowMaskCoverage` validates the grade, target and AI edit before
+`ShowRangeProbe` changes the selection. The render request takes that selection to
+`PlanExecutor`. Vulkan reads the live expression and the effective R8 sources. It retains
+the selected operand and the required left input until the display write. On a hit, only
+their missing operations run. The presenter copies the photo region and the matching coverage
+region to their separate channels. The frame identifies the row, operation and presence of P.
+Add omits the P sample. Single-value probes keep the value in red.
+
+**Thumbnails.** The full photo sink requests all compiled groups independently of the probe.
+`GradeThumbnailBatch` matches each grade by its coverage and geometry keys. It samples the
+composed R8 on the cropped and rotated edit grid. A changed grade costs one dispatch and a
+128 × 128 R8 transfer (16 KiB). The sink shares the completed batch with the coordinator.
+A Detail patch cannot replace it. The coordinator still uses the source service for individual rows.
+
+**Failure.** A conflicting target leaves the AI candidate intact. An absent target clears
+coverage. A disabled group has no selectable operand. A zero-opacity input is still present.
+A failed render clears its requested channels after the last attempt and reports the error.
+The sink checks the photo session before it accepts a batch. The edit remains committed.
+
+**Measured work.** Each cell gives composition dispatches / display dispatches / peak live
+temporary R8 images. The counts exclude leaf evaluation, the final result, the RGBA display
+and independent thumbnail work. At 80 × 64, one temporary image holds 5 KiB of texels.
+
+| Expression | Fresh, off | Fresh, on | Hit, off | Hit, on |
+| --- | --- | --- | --- | --- |
+| Two implicit Add rows | 1 / 0 / 0 | 1 / 1 / 0 | 0 / 0 / 0 | 0 / 1 / 0 |
+| Four rows, select the first subtraction after intersection | 3 / 0 / 2 | 3 / 1 / 2 | 0 / 0 / 0 | 1 / 1 / 1 |
+
+**Verification.** Windows Debug, NVIDIA GeForce RTX 3080 Laptop GPU, Vulkan validation enabled.
+Run the section 6 commands for MA3 with `PipelineFrameSinkTest`, `PresentationRegistryTest`,
+`EditorSessionRenderSchedulerPortTest`, `ViewportCoverageCompositeTest` and
+`EditorNodeGraphProjectionTest` added to `$tests`. The build included `alcedo_main`.
+Build and serial CTest exited with 0. All 221 discovered cases passed (119 in MA3 and 102 in callers).
+No case failed or skipped. The nine new cases passed. CTest took 77.36 seconds.
+The first thumbnail test lacked a Vulkan context. It now uses the Vulkan workspace fixture.
+The full-frame test now creates the raster document from the encoded PNG color description.
+The tests cover the real Vulkan and QRhi paths, nested complement, absent versus zero input,
+and late delivery after an image change. No manual QML input, other platforms or full suite run.
 
 ### MA4. Mask Group UI
 

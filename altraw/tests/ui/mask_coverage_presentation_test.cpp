@@ -12,8 +12,11 @@
 #include <string>
 #include <vector>
 
+#include "../edit/runtime/mask_range_test_support.hpp"
+#include "edit/scope/detail/scope_vulkan_shared.hpp"
 #include "edit/scope/final_display_frame_tap.hpp"
 #include "mask_coverage_presentation_test_support.hpp"
+#include "viewport_coverage_composite_test_support.hpp"
 
 namespace altraw::editor_rhi {
 namespace {
@@ -205,6 +208,58 @@ TEST_F(MaskCoveragePresentationTest, CoverageChannelClosesBeforeImageReplacement
   ASSERT_TRUE(Consume());
   EXPECT_EQ(layer_.Presentation().identity.image_identity, kNextImage);
   ExpectDisplayed(ExpectedCoverageR8(next, request), "coverage of the next image");
+}
+
+class RelationPresentationTest : public ViewportCompositeFixture {};
+
+TEST_F(RelationPresentationTest, RelationPreviewLeavesPhotoAndScopeInputsUnchanged) {
+  auto  doc   = MakePhotoDocument();
+  auto& grade = *doc.PrimaryGrade();
+  grade_mask_test::AddMask(grade, mask_range_test::MakeFullCoverageMask("base"));
+  grade_mask_test::AddMask(grade, mask_range_test::MakeFullCoverageMask("detail"));
+  grade.SetMaskOpacity(MaskId{"detail"}, 0.4f);
+  doc.MarkTopologyChanged();
+  const auto               input = MakePhotoInput();
+  auto&                    sink  = *viewport_->frameSink();
+  FinalDisplayFrameTapSink tap(&sink, nullptr);
+  tap.SetFrameIdentity(kImage, kEpoch);
+  const auto plain = RenderPhoto(doc, input, {}, tap, PhotoSubmission(54));
+  ReleasePhoto(ImportPhoto());
+  const auto initial = tap.GetCurrentDisplayFrameView();
+  ASSERT_TRUE(static_cast<bool>(initial));
+  const MaskCoverageProbe probe{grade.Id(), MaskId{"detail"}, {}, MaskCoverageTarget::Relation};
+  const auto              shown = RunOnRenderThread(
+      [&] {
+        return producer_->RenderPhotoWithProbe(doc, input, {}, tap, PhotoSubmission(55), probe,
+                                                            *viewport_->maskCoverageSink());
+      },
+      nullptr, [this] { ServicePhotoTargets(); });
+  ReleasePhoto(ImportPhoto());
+  ASSERT_EQ(shown.outcome, MaskCoverageProbeOutcome::Published);
+  EXPECT_EQ(shown.photo.rgba, plain.rgba);
+  const auto scope = tap.GetCurrentDisplayFrameView();
+  ASSERT_TRUE(static_cast<bool>(scope));
+  EXPECT_NE(scope.frame_id, initial.frame_id);
+  EXPECT_EQ(scope.image_identity, kImage);
+  const auto image = [](const FinalDisplayFrameView& frame) {
+    return std::static_pointer_cast<const altraw::scope::vulkan_detail::VulkanImageResource>(
+               frame.image.resource)
+        ->image;
+  };
+  EXPECT_EQ(image(scope), image(initial));
+  ASSERT_TRUE(Consume());
+  EXPECT_EQ(layer_.Presentation().operation, MaskOp::Add);
+  const auto values = ReadBack(layer_.Texture());
+  ASSERT_FALSE(values.empty());
+  EXPECT_NEAR(values[0], 0.4f, 0.001f);
+  EXPECT_EQ(values[1], 0);
+  EXPECT_EQ(values[2], 1);
+  EXPECT_EQ(values[3], 1);
+  viewport_->maskCoverageSink()->ClearCoverage();
+  EXPECT_TRUE(layer_.ApplyClear());
+  EXPECT_EQ(layer_.Texture(), nullptr);
+  EXPECT_EQ(tap.GetCurrentDisplayFrameView().image.resource, scope.image.resource);
+  EXPECT_EQ(tap.GetCurrentDisplayFrameView().frame_id, scope.frame_id);
 }
 
 TEST_F(MaskCoveragePresentationTest, CoverageDoesNotReplaceScopePhotoInput) {
