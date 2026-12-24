@@ -185,8 +185,9 @@ auto ModeAfterRangeReset(MaskRangeMode mode, std::string_view field_key) -> Mask
 auto IsMaskRangeEditCommand(const EditorMaskCreationCommand& command) -> bool {
   switch (command.kind) {
     case EditorMaskCreationCommandKind::BeginMaskField:
-    case EditorMaskCreationCommandKind::SetMaskField:
       return IsMaskRangeFieldKey(command.field_key);
+    case EditorMaskCreationCommandKind::SetMaskField:
+      return IsMaskRangeFieldKey(command.field_key) || command.field_key == kMaskResetRanges;
     case EditorMaskCreationCommandKind::Finish:
       return true;
     default:
@@ -456,10 +457,8 @@ auto EditorMaskCreationController::SelectMask(const NodeId& grade_id, const Mask
   if (document_ == nullptr || history_ == nullptr) {
     return Reject("Mask creation controller is not bound to a document");
   }
-  node_id_    = grade_id;
-  auto* grade = Grade();
+  auto* grade = dynamic_cast<ColorGradeNodeModel*>(document_->Graph().FindNode(grade_id));
   if (grade == nullptr) {
-    node_id_ = NodeId{};
     return Reject("selection target is not a Color Grade");
   }
   const auto* mask = grade->FindMask(mask_id);
@@ -473,6 +472,7 @@ auto EditorMaskCreationController::SelectMask(const NodeId& grade_id, const Mask
       kind != MaskSourceKind::AiSegmentation) {
     return Reject("Mask source kind is not selectable");
   }
+  node_id_       = grade_id;
   kind_          = kind;
   session_       = session;
   mask_id_       = mask_id;
@@ -803,10 +803,11 @@ auto EditorMaskCreationController::ApplyMaskFieldValue(const NodeId&  grade_id,
       state_ != EditorMaskCreationState::Inactive) {
     return Reject("Mask value edits require a settled Mask tool state");
   }
-  if (!MaskFieldEditKeyIsValid(field_key, kind_)) {
+  const bool reset_both = field_key == kMaskResetRanges && after_value.is_null();
+  if (!reset_both && !MaskFieldEditKeyIsValid(field_key, kind_)) {
     return Reject("Mask value key is not editable: " + field_key);
   }
-  if (!MaskFieldValueIsValid(field_key, after_value)) {
+  if (!reset_both && !MaskFieldValueIsValid(field_key, after_value)) {
     return Reject("Mask value is invalid for '" + field_key + "'");
   }
   const bool reset = after_value.is_null() && IsMaskRangeFieldKey(field_key);
@@ -822,7 +823,7 @@ auto EditorMaskCreationController::ApplyMaskFieldValue(const NodeId&  grade_id,
   if (mask == nullptr) {
     return Reject("Mask is missing");
   }
-  if (reset) {
+  if (reset_both || reset) {
     const auto batch  = MakeMaskRangeResetBatch(grade_id, *mask, field_key);
     auto       result = Ok();
     result.mask_id    = mask_id;

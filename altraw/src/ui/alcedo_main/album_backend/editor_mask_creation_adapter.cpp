@@ -13,9 +13,11 @@
 #include <cmath>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 
 #include "app/editor_session_service.hpp"
+#include "app/editor_session_types.hpp"
 #include "edit/geometry/render_request.hpp"
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/graph/pipeline_document.hpp"
@@ -180,6 +182,15 @@ constexpr int      kLuminanceGradientSegments   = 16;
 EditorMaskCreationAdapter::EditorMaskCreationAdapter(EditorSessionController* session,
                                                      QObject*                 parent)
     : QObject(parent), session_(session), range_step_timer_(new QTimer(this)) {
+  if (session_) {
+    connect(session_, &EditorSessionController::SessionResultObserved, this,
+            [this](const EditorSessionResult& result) {
+              if (result.mask_range_rejected && result.identity.image_id == session_->image_id()) {
+                SyncFromSession();
+                RejectRange(QString::fromStdString(result.message));
+              }
+            });
+  }
   range_step_timer_->setSingleShot(true);
   range_step_timer_->setInterval(kRangeStepSettleIntervalMs);
   connect(range_step_timer_, &QTimer::timeout, this, [this] { SettleRangeSteps(); });
@@ -520,6 +531,8 @@ void EditorMaskCreationAdapter::nudgeMaskBy(qreal dx_px, qreal dy_px) {
 }
 
 void EditorMaskCreationAdapter::BeginTool(MaskSourceKind kind, const QString& tool_kind) {
+  emit rangeTargetChanging();
+  if (!FinishPendingRange()) return;
   NodeId grade = CurrentGradeId();
   if (grade.Empty()) {
     // With no selected Color Grade the tool targets the top editable group.
@@ -604,6 +617,8 @@ void EditorMaskCreationAdapter::finishBody() {
   if (!active()) {
     return;
   }
+  emit rangeTargetChanging();
+  if (!FinishPendingRange()) return;
   EditorMaskCreationCommand finish;
   finish.kind     = EditorMaskCreationCommandKind::FinishMode;
   finish.node_id  = edit_node_id_;
@@ -614,14 +629,19 @@ void EditorMaskCreationAdapter::finishBody() {
 }
 
 void EditorMaskCreationAdapter::selectMask(const QString& node_id, const QString& mask_id) {
-  if (mask_id.isEmpty()) {
-    return;
-  }
+  if (mask_id.isEmpty()) return;
   NodeId grade{node_id.toStdString()};
   if (grade.Empty()) {
     grade = active() ? edit_node_id_ : CurrentGradeId();
   }
-  if (!CanAuthorMasksFor(grade)) {
+  emit rangeTargetChanging();
+  if (!FinishPendingRange() || !CanAuthorMasksFor(grade)) return;
+  const auto  document = session_->pipeline_document();
+  const auto* target =
+      document ? dynamic_cast<const ColorGradeNodeModel*>(document->Graph().FindNode(grade))
+               : nullptr;
+  if (!target || !target->FindMask(MaskIdFromQString(mask_id))) {
+    RejectRange(tr("The mask is missing."));
     return;
   }
   if (open_) {
@@ -1503,8 +1523,10 @@ auto EditorMaskCreationAdapter::RangeTargetNow() const -> RangeTarget {
 }
 
 auto EditorMaskCreationAdapter::SyncRangeView() -> bool {
-  // An open drag keeps its handle values until it settles.
-  if (range_open_ != RangeKind::None) {
+  // Keep the latest accepted values while the session still has commands for this target.
+  if (range_view_.target == RangeTargetNow() &&
+      (range_open_ != RangeKind::None ||
+       (session_ && session_->mask_creation_commands_pending()))) {
     return false;
   }
   RangeView view;
@@ -1529,6 +1551,7 @@ auto EditorMaskCreationAdapter::SyncRangeView() -> bool {
           document->Graph().FindNode(view.target.grade_id));
       if (const auto* mask = grade != nullptr ? grade->FindMask(view.target.mask_id) : nullptr) {
         view.present = true;
+        view.mode    = mask->range_mode;
         if (mask->luminance_range.has_value()) {
           view.luminance_low      = mask->luminance_range->low;
           view.luminance_high     = mask->luminance_range->high;
@@ -1547,6 +1570,7 @@ auto EditorMaskCreationAdapter::SyncRangeView() -> bool {
     return false;
   }
   const bool retarget = view.target != range_view_.target || view.present != range_view_.present;
+  if (retarget) range_error_.clear();
   range_view_         = view;
   const bool has_target = range_view_.present && !range_view_.target.Empty();
   if (retarget && has_target && !ai_mask_edit_open_ && mask_range_available()) {
@@ -1620,17 +1644,16 @@ void EditorMaskCreationAdapter::ShowRangeCoverage(const RangeTarget& target) {
   if (backend == nullptr || target.Empty()) {
     return;
   }
-  if (ai_mask_edit_open_ || target.mask_id.Empty()) {
-    (void)backend->ShowMaskRangeCoverage(target.grade_id, target.mask_id);
-  } else {
-    const auto result =
-        backend->ShowMaskCoverage(target.grade_id, target.mask_id, MaskCoverageTarget::Relation);
-    if (result.kind == EditorSessionResultKind::Rejected ||
-        result.kind == EditorSessionResultKind::Failed) {
-      (void)backend->HideMaskRangeCoverage();
-      shown_range_coverage_ = {};
-      return;
-    }
+  const auto result = ai_mask_edit_open_ || target.mask_id.Empty()
+                          ? backend->ShowMaskRangeCoverage(target.grade_id, target.mask_id)
+                          : backend->ShowMaskCoverage(target.grade_id, target.mask_id,
+                                                      MaskCoverageTarget::Relation);
+  if (result.kind == EditorSessionResultKind::Rejected ||
+      result.kind == EditorSessionResultKind::Failed) {
+    range_coverage_requested_ = false;
+    HideRangeCoverage();
+    range_error_ = QString::fromStdString(result.message);
+    return;
   }
   shown_range_coverage_ = target;
 }
@@ -1683,9 +1706,7 @@ auto EditorMaskCreationAdapter::beginRangeEdit(const QString& kind) -> bool {
   command.node_id   = target.grade_id;
   command.mask_id   = target.mask_id;
   command.field_key = std::string{RangeFieldKey(range_kind)};
-  if (!Enqueue(command)) {
-    return false;
-  }
+  if (!SendRangeCommand(std::move(command))) return false;
   range_open_        = range_kind;
   range_edit_target_ = target;
   range_first_ =
@@ -1733,11 +1754,18 @@ void EditorMaskCreationAdapter::finishRangeEdit(const QString& kind) {
   if (range_kind == RangeKind::None || range_kind != range_open_) {
     return;
   }
+  (void)FinishPendingRange();
+}
+
+auto EditorMaskCreationAdapter::FinishPendingRange() -> bool {
+  const auto range_kind = range_open_;
+  if (range_kind == RangeKind::None) return true;
   EditorMaskCreationCommand command;
   command.kind    = EditorMaskCreationCommandKind::Finish;
   command.node_id = range_edit_target_.grade_id;
   command.mask_id = range_edit_target_.mask_id;
-  (void)Enqueue(command);
+  command.field_key = std::string{RangeFieldKey(range_kind)};
+  if (!SendRangeCommand(std::move(command))) return false;
   // The settled value stays shown until the owner publishes it. A full range is stored as null;
   // its softness and threshold stay as kept values for the next restriction (#607).
   if (range_kind == RangeKind::Luminance) {
@@ -1752,6 +1780,7 @@ void EditorMaskCreationAdapter::finishRangeEdit(const QString& kind) {
   }
   ResetRangeEdit();
   emit maskRangeChanged();
+  return true;
 }
 
 auto EditorMaskCreationAdapter::stepRangeHandle(const QString& kind, const QString& handle,
@@ -1830,7 +1859,7 @@ void EditorMaskCreationAdapter::WriteRangeEdit(RangeKind kind, float first, floa
   command.mask_id     = range_edit_target_.mask_id;
   command.field_key   = std::string{RangeFieldKey(kind)};
   command.field_value = RangeJson(kind, first, second);
-  (void)Enqueue(command);
+  if (!SendRangeCommand(std::move(command))) return;
   emit maskRangeChanged();
 }
 
@@ -1908,31 +1937,81 @@ auto EditorMaskCreationAdapter::editRangeValue(const QString& kind, const QStrin
 
 void EditorMaskCreationAdapter::commitRangeEdits() { SettleRangeSteps(); }
 
-void EditorMaskCreationAdapter::resetRange(const QString& kind) {
-  SettleRangeSteps();
-  const auto range_kind = RangeKindFromString(kind);
-  if (range_kind == RangeKind::None || range_open_ != RangeKind::None || open_) {
-    return;
-  }
+void EditorMaskCreationAdapter::RejectRange(const QString& reason) {
+  range_coverage_requested_ = false;
+  ResetRangeEdit();
   (void)SyncRangeView();
-  if (!mask_range_available()) {
-    return;
+  range_error_ = reason;
+  emit maskRangeChanged();
+}
+
+auto EditorMaskCreationAdapter::SendRangeCommand(EditorMaskCreationCommand command) -> bool {
+  if (!Enqueue(std::move(command))) {
+    RejectRange(tr("The mask cannot be edited now."));
+    return false;
   }
-  // One SetMaskField without an open edit commits once; an unchanged value commits nothing.
+  range_error_.clear();
+  return true;
+}
+
+auto EditorMaskCreationAdapter::mask_range_mode() const -> QString {
+  const auto mode = MaskRangeModeText(range_view_.mode);
+  return QString::fromLatin1(mode.data(), static_cast<qsizetype>(mode.size()));
+}
+
+auto EditorMaskCreationAdapter::setRangeExcluded(const QString& kind, bool excluded) -> bool {
+  const auto axis = RangeKindFromString(kind);
+  if (axis == RangeKind::None || open_ || !FinishPendingRange()) return false;
+  if (!mask_range_available()) {
+    RejectRange(tr("The mask cannot be edited now."));
+    return false;
+  }
+  using Mode         = MaskRangeMode;
+  const auto current = range_view_.mode;
+  const bool hue     = axis == RangeKind::Hue
+                           ? excluded
+                           : current == Mode::ExcludeHue || current == Mode::ExcludeEach;
+  const bool light   = axis == RangeKind::Luminance
+                           ? excluded
+                           : current == Mode::ExcludeLuminance || current == Mode::ExcludeEach;
+  const auto next    = hue ? (light ? Mode::ExcludeEach : Mode::ExcludeHue)
+                           : (light ? Mode::ExcludeLuminance : Mode::Include);
+  if (current == next) return false;
   EditorMaskCreationCommand command;
   command.kind        = EditorMaskCreationCommandKind::SetMaskField;
   command.node_id     = range_view_.target.grade_id;
   command.mask_id     = range_view_.target.mask_id;
-  command.field_key   = std::string{RangeFieldKey(range_kind)};
-  command.field_value = nullptr;
-  if (!Enqueue(command)) {
+  command.field_key   = std::string{kMaskFieldRangeMode};
+  command.field_value = std::string{MaskRangeModeText(next)};
+  if (!SendRangeCommand(std::move(command))) return false;
+  range_view_.mode = next;
+  emit maskRangeChanged();
+  return true;
+}
+
+void EditorMaskCreationAdapter::resetRange(const QString& kind) {
+  const auto axis = RangeKindFromString(kind);
+  const bool both = kind == QLatin1String("both");
+  if ((!both && axis == RangeKind::None) || open_ || !FinishPendingRange()) return;
+  if (!mask_range_available()) {
+    RejectRange(tr("The mask cannot be edited now."));
     return;
   }
-  // The softness and threshold stay as kept values for the next restriction (#607).
-  if (range_kind == RangeKind::Luminance) {
+  const auto                key = both ? kMaskResetRanges : RangeFieldKey(axis);
+  EditorMaskCreationCommand command;
+  command.kind        = EditorMaskCreationCommandKind::SetMaskField;
+  command.node_id     = range_view_.target.grade_id;
+  command.mask_id     = range_view_.target.mask_id;
+  command.field_key   = std::string{key};
+  command.field_value = nullptr;
+  if (!SendRangeCommand(std::move(command))) return;
+  range_view_.mode = both ? MaskRangeMode::Include : ModeAfterRangeReset(range_view_.mode, key);
+  // Keep softness and threshold for the next restricted interval.
+  if (both || axis == RangeKind::Luminance) {
     range_view_.luminance_low  = 0.0f;
     range_view_.luminance_high = 1.0f;
-  } else {
+  }
+  if (both || axis == RangeKind::Hue) {
     range_view_.hue_start = 0.0f;
     range_view_.hue_end   = 360.0f;
   }

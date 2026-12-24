@@ -7,6 +7,7 @@
 
 #include <gtest/gtest.h>
 
+#include <QColor>
 #include <QCoreApplication>
 #include <QEventLoop>
 #include <QMouseEvent>
@@ -92,6 +93,43 @@ class RangeBarHarness {
   std::unique_ptr<QQuickItem> root_;
   QStringList                 errors_;
 };
+
+TEST(RangeSelectorBarQmlTest, ExclusionReversesUniformShadingAcrossZeroAndAtFullWidth) {
+  RangeBarHarness harness(
+      {{"from", 0}, {"to", 360}, {"first", 90}, {"second", 270}, {"wraps", true}});
+  auto* bar = harness.bar();
+  ASSERT_NE(bar, nullptr) << harness.errors();
+  auto* shade = bar->findChild<QQuickItem*>("rangeShade");
+  auto* end   = bar->findChild<QQuickItem*>("rangeEndShade");
+  ASSERT_TRUE(shade && end);
+  const auto width = harness.TrackWidth();
+  const auto x     = bar->property("trackX").toDouble();
+  const auto check = [&](double start, double span, double tail) {
+    EXPECT_DOUBLE_EQ(shade->x(), x + start * width);
+    EXPECT_DOUBLE_EQ(shade->width(), span * width);
+    EXPECT_DOUBLE_EQ(end->width(), tail * width);
+    EXPECT_EQ(shade->property("color"), end->property("color"));
+    EXPECT_EQ(shade->property("color").value<QColor>(),
+              AppTheme::Instance().viewportAlertScrimColor());
+  };
+  check(0, .25, .25);
+  bar->setProperty("excluded", true);
+  check(.25, .5, 0);
+  bar->setProperty("first", 270);
+  bar->setProperty("second", 90);
+  check(0, .25, .25);
+  bar->setProperty("excluded", false);
+  check(.25, .5, 0);
+  bar->setProperty("first", 0);
+  bar->setProperty("second", 360);
+  check(0, 0, 0);
+  bar->setProperty("excluded", true);
+  check(0, 1, 0);
+  QSignalSpy reset(bar, SIGNAL(resetRequested()));
+  bar->forceActiveFocus();
+  QTest::keyClick(harness.window(), Qt::Key_Home);
+  EXPECT_EQ(reset.count(), 1);
+}
 
 TEST(RangeSelectorBarQmlTest, HandleDragMovesByTheCursorDeltaFromThePress) {
   RangeBarHarness harness({{QStringLiteral("from"), 0.0},

@@ -596,6 +596,142 @@ TEST_F(EditorMaskRangeAdapterTest, ValuesSetAtAFullRangeAreKeptAndWrittenWithThe
   EXPECT_DOUBLE_EQ(adapter_->mask_hue_softness(), ColorRangeModel{}.softness);
 }
 
+TEST_F(EditorMaskRangeAdapterTest, ModeChangePreservesEndpointsAndCommitsOnce) {
+  OpenThroughController();
+  const auto first  = CreateRadialMask();
+  const auto second = CreateRadialMask();
+  Select(first);
+  adapter_->setMaskInvert(true);
+  Settle();
+  ASSERT_TRUE(adapter_->beginRangeEdit("hue"));
+  adapter_->updateRangeEdit("hue", 335, 25);
+  ASSERT_TRUE(adapter_->editRangeValue("hue", "softness", 20));
+  ASSERT_TRUE(adapter_->editRangeValue("hue", "minChroma", 0.06));
+  adapter_->finishRangeEdit("hue");
+  Settle();
+  ASSERT_TRUE(adapter_->beginRangeEdit("luminance"));
+  adapter_->updateRangeEdit("luminance", 0.65, 1);
+  adapter_->finishRangeEdit("luminance");
+  Settle();
+  const auto commits   = Graph()->CommitCount();
+  const auto hue       = LiveMask(first)->color_range;
+  const auto luminance = LiveMask(first)->luminance_range;
+  ASSERT_TRUE(hue && luminance);
+  ASSERT_TRUE(adapter_->setRangeExcluded("luminance", true));
+  Settle();
+  EXPECT_EQ(Graph()->CommitCount(), commits + 1);
+  EXPECT_EQ(LiveMask(first)->range_mode, MaskRangeMode::ExcludeLuminance);
+  EXPECT_FALSE(adapter_->setRangeExcluded("luminance", true));
+  ASSERT_TRUE(adapter_->setRangeExcluded("hue", true));
+  Settle();
+  EXPECT_EQ(Graph()->CommitCount(), commits + 2);
+  EXPECT_EQ(LiveMask(first)->range_mode, MaskRangeMode::ExcludeEach);
+  EXPECT_EQ(LiveMask(first)->color_range, hue);
+  EXPECT_EQ(LiveMask(first)->luminance_range, luminance);
+  EXPECT_TRUE(LiveMask(first)->invert);
+  EXPECT_EQ(Preview().range_probe, Probe(first));
+  Select(second);
+  EXPECT_EQ(adapter_->mask_range_mode(), "include");
+  EXPECT_EQ(Preview().range_probe, Probe(second));
+  Select(first);
+  EXPECT_EQ(adapter_->mask_range_mode(), "exclude_each");
+  EXPECT_EQ(Graph()->CommitCount(), commits + 2);
+
+  adapter_->resetRange("both");
+  Settle();
+  EXPECT_EQ(Graph()->CommitCount(), commits + 3);
+  EXPECT_FALSE(LiveMask(first)->color_range);
+  EXPECT_FALSE(LiveMask(first)->luminance_range);
+  EXPECT_EQ(LiveMask(first)->range_mode, MaskRangeMode::Include);
+  EXPECT_TRUE(LiveMask(first)->invert);
+  adapter_->resetRange("both");
+  Settle();
+  EXPECT_EQ(Graph()->CommitCount(), commits + 3);
+  controller_->Undo();
+  Settle();
+  EXPECT_EQ(LiveMask(first)->color_range, hue);
+  EXPECT_EQ(LiveMask(first)->luminance_range, luminance);
+  EXPECT_EQ(LiveMask(first)->range_mode, MaskRangeMode::ExcludeEach);
+  controller_->Redo();
+  Settle();
+  EXPECT_EQ(LiveMask(first)->range_mode, MaskRangeMode::Include);
+  EXPECT_FALSE(LiveMask(first)->color_range);
+  EXPECT_FALSE(LiveMask(first)->luminance_range);
+}
+
+TEST_F(EditorMaskRangeAdapterTest, PendingStepsSettleBeforeSelectionAndMissingTargetsEndTheProbe) {
+  OpenThroughController();
+  const auto first  = CreateRadialMask();
+  const auto second = CreateRadialMask();
+  Select(first);
+  adapter_->SetRangeStepSettleIntervalMs(60000);
+  const auto count = Graph()->CommitCount();
+  ASSERT_TRUE(adapter_->stepRangeHandle("hue", "first", 6, true));
+  Select(second);
+  EXPECT_EQ(Graph()->CommitCount(), count + 1);
+  ASSERT_TRUE(LiveMask(first)->color_range);
+  EXPECT_FLOAT_EQ(LiveMask(first)->color_range->hue_start, 30);
+  EXPECT_FALSE(LiveMask(second)->color_range);
+  EXPECT_EQ(Preview().range_probe, Probe(second));
+  Select(MaskId{"missing"});
+  EXPECT_EQ(adapter_->selected_mask_id(), ToQString(second));
+  EXPECT_EQ(service_->mask_creation_mask_id(), second);
+  EXPECT_FALSE(Preview().range_probe);
+  EXPECT_FALSE(adapter_->mask_range_error().isEmpty());
+  ASSERT_TRUE(adapter_->setRangeExcluded("hue", true));
+  Settle();
+  EXPECT_EQ(LiveMask(second)->range_mode, MaskRangeMode::ExcludeHue);
+  EXPECT_EQ(LiveMask(first)->range_mode, MaskRangeMode::Include);
+  EXPECT_TRUE(adapter_->mask_range_error().isEmpty());
+}
+
+TEST_F(EditorMaskRangeAdapterTest, FullIntervalsRetainExclusionsUntilAnExplicitReset) {
+  OpenThroughController();
+  const auto id = CreateRadialMask();
+  Select(id);
+  ASSERT_TRUE(adapter_->setRangeExcluded("hue", true));
+  ASSERT_TRUE(adapter_->setRangeExcluded("luminance", true));
+  Settle();
+  ASSERT_EQ(LiveMask(id)->range_mode, MaskRangeMode::ExcludeEach);
+  ASSERT_TRUE(adapter_->beginRangeEdit("hue"));
+  adapter_->updateRangeEdit("hue", 350, 20);
+  adapter_->updateRangeEdit("hue", 0, 360);
+  adapter_->finishRangeEdit("hue");
+  Settle();
+  EXPECT_FALSE(LiveMask(id)->color_range);
+  EXPECT_EQ(LiveMask(id)->range_mode, MaskRangeMode::ExcludeEach);
+  adapter_->resetRange("luminance");
+  Settle();
+  EXPECT_EQ(LiveMask(id)->range_mode, MaskRangeMode::ExcludeHue);
+  ASSERT_TRUE(adapter_->setRangeExcluded("hue", false));
+  Settle();
+  EXPECT_EQ(LiveMask(id)->range_mode, MaskRangeMode::Include);
+}
+
+TEST_F(EditorMaskRangeAdapterTest, OwnerRejectionRestoresTheModeAndStopsCoverage) {
+  OpenThroughController();
+  const auto id = CreateRadialMask();
+  Select(id);
+  ASSERT_TRUE(adapter_->setRangeExcluded("hue", true));
+  Settle();
+  const auto                count = Graph()->CommitCount();
+  EditorMaskCreationCommand invalid;
+  invalid.kind        = EditorMaskCreationCommandKind::SetMaskField;
+  invalid.node_id     = GradeId();
+  invalid.mask_id     = id;
+  invalid.field_key   = std::string{kMaskFieldRangeMode};
+  invalid.field_value = "invalid";
+  ASSERT_EQ(service_->EnqueueMaskCreation(invalid).kind, EditorSessionResultKind::Accepted);
+  ASSERT_TRUE(adapter_->setRangeExcluded("luminance", true));
+  Settle();
+  Settle();
+  EXPECT_EQ(Graph()->CommitCount(), count);
+  EXPECT_EQ(adapter_->mask_range_mode(), "exclude_hue");
+  EXPECT_EQ(LiveMask(id)->range_mode, MaskRangeMode::ExcludeHue);
+  EXPECT_FALSE(adapter_->mask_range_error().isEmpty());
+  EXPECT_FALSE(Preview().range_probe);
+}
+
 TEST_F(EditorMaskRangeAdapterTest, ResetWritesNullWithOneCommit) {
   OpenThroughController();
   const auto mask_id = CreateRadialMask();
@@ -735,6 +871,12 @@ TEST_F(EditorMaskRangeAdapterTest, AiMaskEditTargetsItsStoredMaskOrItsNewCandida
   EXPECT_FALSE(Preview().range_probe.has_value());
   EXPECT_TRUE(service_->ai_mask_edit_open());
 
+  ASSERT_TRUE(adapter_->setRangeExcluded("hue", true));
+  Settle();
+  EXPECT_EQ(Graph()->CommitCount(), commits + 2);
+  EXPECT_EQ(LiveMask(mask_id)->range_mode, MaskRangeMode::ExcludeHue);
+  EXPECT_EQ(adapter_->mask_range_mode(), "exclude_hue");
+
   // The end of the edit gives the target back to the selection (none here).
   (void)service_->CancelAiMaskEdit();
   adapter_->SetAiMaskEditRangeTarget(false, {}, std::nullopt);
@@ -758,6 +900,11 @@ TEST_F(EditorMaskRangeAdapterTest, NewAiMaskCandidateRangesCommitWithTheNewMaskI
   ASSERT_TRUE(adapter_->mask_range_available());
   const auto commits = Graph()->CommitCount();
   const auto masks   = Working()->Document().PrimaryGrade()->MaskCount();
+  ASSERT_TRUE(adapter_->setRangeExcluded("hue", true));
+  adapter_->resetRange("both");
+  ASSERT_TRUE(adapter_->setRangeExcluded("luminance", true));
+  Settle();
+  EXPECT_EQ(adapter_->mask_range_mode(), "exclude_luminance");
 
   ASSERT_TRUE(adapter_->beginRangeEdit(QStringLiteral("luminance")));
   adapter_->updateRangeEdit(QStringLiteral("luminance"), 0.3, 0.7);
@@ -768,6 +915,7 @@ TEST_F(EditorMaskRangeAdapterTest, NewAiMaskCandidateRangesCommitWithTheNewMaskI
   ASSERT_TRUE(preview.range_probe->candidate.has_value());
   EXPECT_EQ(preview.range_probe->grade_id, GradeId());
   EXPECT_TRUE(preview.range_probe->mask_id.Empty());
+  EXPECT_EQ(preview.range_probe->candidate->range_mode, MaskRangeMode::ExcludeLuminance);
   EXPECT_EQ(preview.range_probe->candidate->selection.pixels, session->AcquireCoveragePixels())
       << "the probe evaluates the newest candidate";
   ASSERT_TRUE(preview.range_probe->candidate->luminance_range.has_value());
@@ -803,6 +951,7 @@ TEST_F(EditorMaskRangeAdapterTest, NewAiMaskCandidateRangesCommitWithTheNewMaskI
   const auto* added = LiveMask(all[all.size() - 1].id);
   ASSERT_NE(added, nullptr);
   EXPECT_TRUE(std::holds_alternative<AiSegmentationMaskSource>(added->source));
+  EXPECT_EQ(added->range_mode, MaskRangeMode::ExcludeLuminance);
   ASSERT_TRUE(added->luminance_range.has_value());
   EXPECT_FLOAT_EQ(added->luminance_range->low, 0.3f);
   EXPECT_FLOAT_EQ(added->luminance_range->high, 0.7f);

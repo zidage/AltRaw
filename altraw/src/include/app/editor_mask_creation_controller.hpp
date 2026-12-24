@@ -117,6 +117,8 @@ inline constexpr std::string_view kMaskFieldLuminanceRange = "luminance_range";
 /// A settled null interval resets that axis and its exclusion.
 /// Live interval writes, including full width, preserve the operation.
 inline constexpr std::string_view kMaskFieldRangeMode      = "range_mode";
+/// A settled command only. The history batch contains the individual fields that changed.
+inline constexpr std::string_view kMaskResetRanges         = "reset_ranges";
 
 /// Remove the exclusion of one interval. A reset also ends joint exclusion.
 [[nodiscard]] auto ModeAfterRangeReset(MaskRangeMode mode, std::string_view field_key)

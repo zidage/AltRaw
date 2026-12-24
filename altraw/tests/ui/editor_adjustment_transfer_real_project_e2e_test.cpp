@@ -20,6 +20,15 @@
 #include <functional>
 #include <string>
 
+#include "app/adjustment_transfer_service.hpp"
+#include "app/pipeline_service.hpp"
+#include "edit/graph/color_grade_node_model.hpp"
+#include "edit/graph/pipeline_document.hpp"
+#include "edit/history/commit_graph.hpp"
+#include "edit/mask/mask_expression.hpp"
+#include "edit/mask/mask_model.hpp"
+#include "support/default_document_render_backend.hpp"
+#include "support/editor_mini_git_project_fixture.hpp"
 #include "support/harness_completing_pipeline_scheduler_port.hpp"
 #include "ui/alcedo_main/album_backend/adjustment_transfer_dialog_model.hpp"
 #include "ui/alcedo_main/album_backend/adjustment_transfer_list_models.hpp"
@@ -119,6 +128,83 @@ auto ClickEnabledItem(QQuickWindow* window, const QString& object_name) -> bool 
   }
   QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, CenterOfItem(*item));
   return true;
+}
+
+class RangeTransferTest : public ::testing::Test {
+ protected:
+  void                                      SetUp() override { project_.SetUp(); }
+  void                                      TearDown() override { project_.TearDown(); }
+  altraw::test::EditorMiniGitProjectFixture project_;
+};
+
+TEST_F(RangeTransferTest, PastedExpressionRetainsRangeModes) {
+  using Project          = altraw::test::EditorMiniGitProjectFixture;
+  using Transfer         = AdjustmentTransferService;
+  constexpr auto backend = altraw::test::kDefaultDocumentRenderBackend;
+  auto           service = std::make_unique<PipelineMgmtService>(project_.storage(), backend);
+  auto           source  = CreateDefaultPipelineDocument();
+  auto&          grade   = *source.PrimaryGrade();
+  MaskModel      face;
+  face.id              = MaskId{"face"};
+  face.range_mode      = MaskRangeMode::ExcludeEach;
+  face.luminance_range = LuminanceRangeModel{0.68f, 1, 0.06f};
+  face.color_range     = ColorRangeModel{340, 20, 10, 0.05f};
+  grade.AddMask(face, 0);
+  MaskModel eye;
+  eye.id          = MaskId{"eye"};
+  eye.range_mode  = MaskRangeMode::ExcludeHue;
+  eye.color_range = ColorRangeModel{80, 120, 8};
+  grade.AddMask(eye, 1);
+  grade.SetMaskExpression({{MaskOp::Leaf, face.id}, {MaskOp::Leaf, eye.id}, {MaskOp::Subtract}});
+  source.MarkTopologyChanged();
+
+  const auto paste = [&](auto element, const PipelineDocument& document) {
+    const auto  base    = service->LoadHistorySnapshot(element);
+    CommitGraph updated = *base.graph_;
+    const auto  package =
+        Transfer::ImportPackage(Transfer::ExportPackage(Transfer::Capture(document)));
+    const auto result =
+        Transfer::PasteAsRootRelativeVersion(updated, base.root_->document, package, "Portrait");
+    EXPECT_TRUE(result.pasted) << result.error;
+    return service->PersistHistory(base, updated);
+  };
+  const auto first = paste(Project::kElementA, source);
+  ASSERT_NE(first, nullptr);
+  const auto prior  = service->LoadHistorySnapshot(Project::kElementB).graph_->GetActiveVersionId();
+  const auto second = paste(Project::kElementB, first->Document());
+  ASSERT_NE(second, nullptr);
+  const auto version =
+      service->LoadHistorySnapshot(Project::kElementB).graph_->GetActiveVersionId();
+  ASSERT_NE(prior, version);
+  const auto activate = [&](auto id) {
+    const auto  base    = service->LoadHistorySnapshot(Project::kElementB);
+    CommitGraph updated = *base.graph_;
+    updated.SetActiveVersionId(id);
+    return service->PersistHistory(base, updated);
+  };
+  const auto original = activate(prior);
+  ASSERT_NE(original, nullptr);
+  EXPECT_EQ(original->Document().PrimaryGrade()->MaskCount(), 0u);
+  ASSERT_NE(activate(version), nullptr);
+  service.reset();
+  project_.CloseAndReopenProject();
+  PipelineMgmtService reopened(project_.storage(), backend);
+  const auto          restored = reopened.AcquireCommittedSnapshot(Project::kElementB);
+  ASSERT_NE(restored, nullptr);
+  EXPECT_EQ(restored->Document().ToJson(), second->Document().ToJson());
+  const auto& dest = *restored->Document().PrimaryGrade();
+  ASSERT_EQ(dest.MaskCount(), 2u);
+  for (const auto& operand : first->Document().PrimaryGrade()->Masks()) {
+    EXPECT_EQ(dest.FindMask(operand.id), nullptr);
+  }
+  EXPECT_EQ(dest.MaskAt(0).range_mode, face.range_mode);
+  EXPECT_EQ(dest.MaskAt(0).color_range, face.color_range);
+  EXPECT_EQ(dest.MaskAt(0).luminance_range, face.luminance_range);
+  EXPECT_EQ(dest.MaskAt(1).range_mode, eye.range_mode);
+  EXPECT_EQ(dest.MaskAt(1).color_range, eye.color_range);
+  EXPECT_EQ(dest.Expression(), (MaskExpression{{MaskOp::Leaf, dest.MaskAt(0).id},
+                                               {MaskOp::Leaf, dest.MaskAt(1).id},
+                                               {MaskOp::Subtract}}));
 }
 
 TEST_F(MainQmlTestFixture, RealPackedProjectCopyPasteReloadsToneSnapshot) {

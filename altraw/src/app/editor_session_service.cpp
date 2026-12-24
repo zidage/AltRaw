@@ -1668,6 +1668,15 @@ auto EditorSessionService::ApplyAiMaskCandidateRangeCommand(
       if (edit_open && command.field_key != edit.candidate_range_edit_key) {
         return refuse("A range edit of the AI Mask candidate is open");
       }
+      if (command.field_key == kMaskResetRanges) {
+        if (!command.field_value.is_null()) return refuse("Expected a null range reset");
+        edit.candidate_luminance_range.reset();
+        edit.candidate_color_range.reset();
+        edit.candidate_range_mode = MaskRangeMode::Include;
+        result.accepted           = true;
+        show_ranges(true);
+        return result;
+      }
       std::string error;
       if (!set_range(command.field_key, command.field_value, &error)) {
         return refuse(std::move(error));
@@ -1791,6 +1800,7 @@ void EditorSessionService::ConsumePendingMaskCommands() {
     result.state    = lifecycle_.state();
     result.identity = lifecycle_.identity();
     result.message  = error.empty() ? "Mask creation consume failed" : std::move(error);
+    result.mask_range_rejected = outcome.range_rejected;
     (void)Emit(std::move(result));
     RequestPendingInputConsume();
     return;
@@ -1828,6 +1838,8 @@ auto EditorSessionService::ApplyMaskCommandsToLiveDocument(
         for (const auto& command : batch) {
           auto result = ApplyMaskCreationCommand(command);
           if (!result.accepted) {
+            outcome->range_rejected =
+                IsMaskRangeFieldKey(command.field_key) || command.field_key == kMaskResetRanges;
             if (op_error != nullptr) {
               *op_error =
                   result.error.empty() ? "Mask creation command was rejected" : result.error;

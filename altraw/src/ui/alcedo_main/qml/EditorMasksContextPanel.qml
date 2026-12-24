@@ -99,6 +99,14 @@ Item {
             Layout.fillWidth: true
             visible: root.maskSelected || root.aiMaskEditOpen
             title: qsTr("Luminance/Hue Range")
+            headerActions: IconActionButton {
+                objectName: "editorMaskResetRanges"
+                compact: true
+                enabled: rangeSection.available
+                iconSrc: "qrc:/panel_icons/reset.svg"
+                actionName: qsTr("Reset both ranges")
+                onClicked: root.maskCreation.resetRange("both")
+            }
             expanded: root.rangeSectionExpanded
             onToggled: function (expanded) {
                 if (root.host)
@@ -120,6 +128,12 @@ Item {
                 maskCreation: root.maskCreation
                 controlsEnabled: root.rangeControlsEnabled
             }
+        }
+
+        AlertBadge {
+            objectName: "editorMaskRangeError"
+            detail: root.maskCreation ? root.maskCreation.maskRangeError : ""
+            text: detail.length ? qsTr("Could not apply the mask range.") : ""
         }
 
         // Lower part: the Mask-specific controls, or the AI Mask panel while its edit is open.

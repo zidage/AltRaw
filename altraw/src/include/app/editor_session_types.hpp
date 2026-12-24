@@ -73,6 +73,8 @@ struct EditorSessionResult {
   /// Background task id for SaveStarted / SaveFinished pairing.
   std::uint64_t           task_id           = 0;
   std::string             message;
+  /// The mask owner rejected a range input. End its preview and reload the committed fields.
+  bool                    mask_range_rejected = false;
 };
 
 /// Stage of a user-initiated history / Version operation as it crosses the

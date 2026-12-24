@@ -5684,7 +5684,34 @@ Refresh the library afterwards; they are listed under the User category. Import 
     </message>
 </context>
 <context>
+    <name>altraw::ui::EditorMaskCreationAdapter</name>
+    <message>
+        <source>The mask is missing.</source>
+        <translation>找不到此蒙版。</translation>
+    </message>
+    <message>
+        <source>The mask cannot be edited now.</source>
+        <translation>目前无法编辑此蒙版。</translation>
+    </message>
+</context>
+<context>
     <name>EditorMaskRangeSection</name>
+    <message>
+        <source>Exclude</source>
+        <translation>排除</translation>
+    </message>
+    <message>
+        <source>Exclude luminance range</source>
+        <translation>排除明度范围</translation>
+    </message>
+    <message>
+        <source>Exclude hue range</source>
+        <translation>排除色相范围</translation>
+    </message>
+    <message>
+        <source>The full range is excluded. No pixels are selected.</source>
+        <translation>已排除整个范围，当前蒙版没有选中任何区域。</translation>
+    </message>
     <message>
         <location filename="../qml/EditorMaskRangeSection.qml" line="+32"/>
         <source>Luminance Range</source>
@@ -5737,6 +5764,14 @@ Refresh the library afterwards; they are listed under the User category. Import 
 </context>
 <context>
     <name>EditorMasksContextPanel</name>
+    <message>
+        <source>Reset both ranges</source>
+        <translation>重置明度和色相范围</translation>
+    </message>
+    <message>
+        <source>Could not apply the mask range.</source>
+        <translation>无法应用蒙版范围。</translation>
+    </message>
     <message>
         <source>Edit AI Mask</source>
         <translation>编辑 AI 蒙版</translation>

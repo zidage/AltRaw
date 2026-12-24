@@ -1534,6 +1534,7 @@ class EditorSessionService final : public IEditorSessionBackend {
   void ConsumePendingMaskCommands();
   /// What one batch of Mask commands did to the live document.
   struct MaskCommandBatchOutcome {
+    bool range_rejected      = false;
     bool interactive_preview = false;
     bool quality_requested   = false;
     bool committed           = false;
