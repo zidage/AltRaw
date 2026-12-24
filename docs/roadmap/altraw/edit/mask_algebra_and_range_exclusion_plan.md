@@ -575,7 +575,7 @@ Use MA3 with the existing Include controls. Leave the range exclusion controls t
 
 ```text
 [Group thumbnail]  Portrait
-  [AI]             People      Start
+  [AI]             People      Add
   [Thumbnail]      Face        Intersect v
   [Thumbnail]      Left eye    Subtract  v
   [Thumbnail]      Right eye   Subtract  v
@@ -584,7 +584,7 @@ Use MA3 with the existing Include controls. Leave the range exclusion controls t
 
 1. Extend `EditorNodeGraphProjection::BuildMaskGroups` in `app/editor_node_graph_projection.cpp`.
    Project operation order, inversion and stored group boundaries from the owner.
-   Use one level for new rows. The first row starts the selection.
+   Use one level for new rows. The first row displays Add and starts the selection.
    Each later row combines its operand with the accumulated result above it.
    Preserve existing nested expressions on load, edit, undo and save. Never flatten them.
 2. In `EditorMaskGroupsPanel.qml`, `EditorMaskGroupDelegate.qml` and `EditorMaskGroupMaskRow.qml`,
@@ -605,12 +605,12 @@ Use MA3 with the existing Include controls. Leave the range exclusion controls t
 5. In `ui/editor_rhi/shaders/editor_viewport.frag`, use MA3 data in the existing viewport composite.
    Show only the selected mask's editing controls. Keep the overlay independent of those controls.
    Update the preview during edits to geometry, feather, opacity, hue and lightness.
-   Use the table below for a row with both operands present. Keep the whole M visible for Start, Add and Intersect.
+   Use the table below for a row with both operands present. Keep the whole M visible for Add and Intersect.
    The group header always shows G, including all later operations.
 
 | Selected operation | Information to show |
 | --- | --- |
-| Start or Add | Give M visual priority even inside a larger mask. Use a different color for the remaining group coverage. |
+| Add, including the first row | Give M visual priority even inside a larger mask. Use a different color for the remaining group coverage. |
 | Intersect | Highlight the retained overlap and show the remaining coverage of P, M and G. |
 | Subtract | Show the remaining group coverage G. Leave holes clear so the photo is visible. |
 | XOR | Tint the unmatched parts of M and P. Leave the shared amount clear and keep surrounding group coverage visible. |

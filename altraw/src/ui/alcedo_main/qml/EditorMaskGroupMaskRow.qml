@@ -39,9 +39,10 @@ Item {
     property bool operandInverted: false
     property string opening: ""
     property string closing: ""
-    readonly property var labels: [qsTr("Start"), qsTr("Add"), qsTr("Intersect"),
+    // Both the first operand (0) and a union (1) display Add.
+    readonly property var labels: [qsTr("Add"), qsTr("Add"), qsTr("Intersect"),
                                    qsTr("Subtract"), qsTr("XOR")]
-    readonly property var icons: ["start", "add", "intersect", "subtract", "xor", "invert"]
+    readonly property var icons: ["add", "add", "intersect", "subtract", "xor", "invert"]
     function operationIcon(code) {
         return "qrc:/panel_icons/mask-" + icons[code] + ".svg"
     }

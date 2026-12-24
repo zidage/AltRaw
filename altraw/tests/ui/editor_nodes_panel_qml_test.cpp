@@ -2312,8 +2312,11 @@ TEST_F(EditorNodesPanelQmlTest, MaskGroupOperationMenuOpensWithoutSelectingOrEdi
     auto* combine = FindVisualItem(row, QStringLiteral("editorMaskGroupMaskCombineMode"));
     ASSERT_NE(combine, nullptr) << mask_text.toStdString();
     EXPECT_TRUE(combine->isVisible());
-    EXPECT_TRUE(AttachedName(combine).contains(
-        row->property("operation").toInt() == 0 ? QStringLiteral("Start") : QStringLiteral("Add")));
+    EXPECT_EQ(combine->property("text").toString(), QStringLiteral("Add"));
+    EXPECT_TRUE(AttachedName(combine).contains(QStringLiteral("Add")));
+    auto* icon = FindVisualItem(combine, QStringLiteral("editorMaskOperationIcon"));
+    ASSERT_NE(icon, nullptr);
+    EXPECT_TRUE(icon->property("source").toUrl().path().endsWith(QStringLiteral("mask-add.svg")));
     ASSERT_TRUE(row->setProperty("operandInverted", true));
     Click(window_, combine);
     ProcessEvents();
@@ -3389,7 +3392,7 @@ TEST_F(EditorNodesPanelQmlTest,
   EXPECT_EQ(AttachedName(row_delete), QStringLiteral("删除Mask"));
   auto* combine = row->findChild<QQuickItem*>(QStringLiteral("editorMaskGroupMaskCombineMode"));
   ASSERT_NE(combine, nullptr);
-  EXPECT_TRUE(AttachedName(combine).contains(QStringLiteral("起始")));
+  EXPECT_TRUE(AttachedName(combine).contains(QStringLiteral("添加")));
 
   // No accessible phrase may carry banned separators or the unapproved
   // Mask Group wording anywhere on the page.

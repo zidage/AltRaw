@@ -5602,10 +5602,6 @@ Refresh the library afterwards; they are listed under the User category. Import 
         <translation>添加</translation>
     </message>
     <message>
-        <source>Start</source>
-        <translation>起始</translation>
-    </message>
-    <message>
         <source>Intersect</source>
         <translation>相交</translation>
     </message>

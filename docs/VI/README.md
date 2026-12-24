@@ -136,7 +136,7 @@ blue fill, blue outline, side bar, glow, or thumbnail frame.
 
 ### `EditorMaskGroupMaskRow.qml`
 
-- Use the operation menu for Start, Add, Intersect, Subtract and XOR. Start permits
+- Use Add, Intersect, Subtract and XOR. The first row displays Add and permits
   only Invert. Keep source inversion in the properties panel. Show parentheses for
   stored subexpressions. Use filled two-circle diagrams in the row and the menu.
   Hide the operation label on narrow rows. Keep labels and check marks in the menu.
