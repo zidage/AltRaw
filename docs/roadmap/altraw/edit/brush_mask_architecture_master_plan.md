@@ -244,6 +244,34 @@ The verification commands below name the targets for each step. Record each resu
 
 ### B1. Store only the changed tiles
 
+#### Storage format and compatibility
+
+Brush-enabled writers use project metadata 0.18.0. Readers through 0.17.0 reject it.
+Keep 0.10.0–0.17.0 Brush-free projects readable and add the empty object table on open.
+Product presets stay off and use 0.17.0. Keep document 7, batch 4 and WAL 7.
+Brush source 2 has exactly kind, source_format_version, state_key, placement_translation
+(two finite reference coordinates) and feather_radius (finite, nonnegative).
+Reject earlier inline strokes, single assets and unknown fields. Reject Brush transfer in v7
+until a package can carry its objects. No existing root or commit needs rehashing.
+
+Each BrushObject holds a lowercase 32-digit XXH3-128 key and its exact bytes.
+All records start with a one-byte kind and version byte 1. Keys inside records use 16 bytes
+in display order. Numbers use little-endian 32-bit integers or binary32. Reject trailing data.
+
+- S stores mode (byte 0 or 1), previous-tip flag (byte 0 or 1), optional tip key, ID byte
+  count and ID (1–255 bytes), dab count (1–1048576), then left, top, right and bottom in local
+  reference pixels including radii. Each run stores count, radius, strength, hardness and
+  count pairs of x and y. Compare parameter bits exactly. Validate the entire stream before
+  allocating samples. Bound each object at 25 MiB.
+- C stores a nonempty row of columns. R stores a raster index of rows, possibly empty.
+  Each has a count up to 4096 and strictly increasing signed coordinates with one key each.
+  Store full square R8 tiles with unit bounds. Absent slots are zero. Local coordinates can
+  extend outside the initial raster. Only the display clips to the image.
+- B stores reference width and height, canonical raster width and height, tile side (128,
+  256 or 512), raster algorithm 1, stroke tip and raster index keys. Recompute the canonical
+  extent with the 4096 limit. The renderer reads the index independently of stroke history.
+
+
 1. Capture clicks, winding paths and rapid strokes from a mouse and pen. Use the existing sampler tests to compare lossless encodings.
 2. Measure 128, 256 and 512 tiles in a disposable project. Count pixel, index and stroke bytes. Record hash time and row counts.
 3. Specify the byte layout, limits and compatibility rules before writing project data. Replace the experimental vector in `mask_model.hpp`.

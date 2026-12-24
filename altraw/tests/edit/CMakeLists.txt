@@ -724,7 +724,8 @@ if(ALCEDO_ENABLE_BRUSH_MASK)
 
   # Canonical Brush sampling and spatial index.
   add_executable(BrushCanonicalSamplerTest
-    ${ALCEDO_TEST_ROOT}/edit/mask/brush_canonical_sampler_test.cpp)
+    ${ALCEDO_TEST_ROOT}/edit/mask/brush_canonical_sampler_test.cpp
+    ${ALCEDO_TEST_ROOT}/edit/mask/brush_state_test.cpp)
   target_include_directories(BrushCanonicalSamplerTest PUBLIC ${ALCEDO_INCLUDE_DIR})
   target_link_libraries(BrushCanonicalSamplerTest PRIVATE GTest::gtest_main EditMaskBrush)
   gtest_discover_tests(BrushCanonicalSamplerTest
