@@ -15,6 +15,7 @@
 #include "app/ai_mask_coverage_composition.hpp"
 #include "app/ai_mask_model_output_store.hpp"
 #include "app/ai_mask_segmentation_service.hpp"
+#include "app/mask_edit_history.hpp"
 #include "edit/geometry/types.hpp"
 #include "edit/mask/ai_mask_recipe.hpp"
 #include "edit/mask/mask_asset.hpp"
@@ -134,10 +135,10 @@ class AiMaskEditSession {
   /// Go to the next state. Returns false at the last state. No model call.
   auto Redo() -> bool;
 
-  [[nodiscard]] auto CanUndo() const -> bool { return current_ > 0; }
-  [[nodiscard]] auto CanRedo() const -> bool { return current_ + 1 < states_.size(); }
+  [[nodiscard]] auto CanUndo() const -> bool { return history_.CanUndo(); }
+  [[nodiscard]] auto CanRedo() const -> bool { return history_.CanRedo(); }
   /// Number of states in the stack, the first state included.
-  [[nodiscard]] auto StateCount() const -> std::size_t { return states_.size(); }
+  [[nodiscard]] auto StateCount() const -> std::size_t { return history_.StateCount(); }
 
   /// The composed coverage of the current state: R8 at the session size, before Feather and
   /// Expand. The view is valid until the next call that changes the state.
@@ -167,11 +168,11 @@ class AiMaskEditSession {
    * toggle in the last People component, else `in_subject` of the People list (false outside it).
    */
   [[nodiscard]] auto PersonIncluded(std::uint32_t person_index) const -> bool;
-  [[nodiscard]] auto Recipe() const -> const AiMaskRecipe& { return states_[current_].recipe; }
-  [[nodiscard]] auto Edge() const -> const AiMaskEdgeAdjustment& { return states_[current_].edge; }
-  [[nodiscard]] auto InputMode() const -> AiMaskInputMode { return states_[current_].input_mode; }
+  [[nodiscard]] auto Recipe() const -> const AiMaskRecipe& { return Current().recipe; }
+  [[nodiscard]] auto Edge() const -> const AiMaskEdgeAdjustment& { return Current().edge; }
+  [[nodiscard]] auto InputMode() const -> AiMaskInputMode { return Current().input_mode; }
   /// Whether the last component is a prompt group that the next prompt step joins (M3).
-  [[nodiscard]] auto PromptGroupOpen() const -> bool { return states_[current_].open_prompt_group; }
+  [[nodiscard]] auto PromptGroupOpen() const -> bool { return Current().open_prompt_group; }
   [[nodiscard]] auto Image() const -> const AiMaskSessionImage& { return image_; }
 
   /**
@@ -203,16 +204,16 @@ class AiMaskEditSession {
   auto                      EnsureOutputs(const AiMaskRecipe& recipe) -> AiMaskStepResult;
   /// Pushes @p state with the outputs that exist; drops the Redo states.
   void                      Push(SessionState state);
+  auto                      Step(bool undo) -> bool;
   /// Makes the coverage of @p recipe from existing outputs.
   void                      Compose(const AiMaskRecipe& recipe);
   [[nodiscard]] auto        UsesStoredCoverage(const AiMaskRecipe& recipe) const -> bool;
-  [[nodiscard]] auto        Current() const -> const SessionState& { return states_[current_]; }
+  [[nodiscard]] auto        Current() const -> const SessionState& { return history_.Current(); }
 
   AiMaskSessionImage        image_;
   AiMaskModelOutputStore    outputs_;
   std::optional<StoredMask> stored_;
-  std::vector<SessionState> states_;
-  std::size_t               current_ = 0;
+  MaskEditHistory<SessionState>                                      history_;
   /// The coverage of each component of the current state, with the component that made it.
   std::vector<std::pair<AiMaskComponent, std::vector<std::uint8_t>>> component_coverages_;
   /// Immutable after it is assigned; see @ref AcquireCoveragePixels.

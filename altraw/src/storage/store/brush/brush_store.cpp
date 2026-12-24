@@ -138,6 +138,11 @@ auto BrushStore::ReadRaster(std::string_view key) -> BrushRaster {
   return result;
 }
 
+auto BrushStore::CoverageRoot(std::string_view key) -> std::string {
+  if (key.empty()) return BrushObjectKey(EncodeBrushIndex(BrushIndexKind::Rows, {}));
+  return DecodeBrushState(ReadObject(key)).root;
+}
+
 void BrushStore::CheckTip(std::string_view key) {
   (void)PreviousBrushTip(ReadObject(DecodeBrushState(ReadObject(key)).tip));
 }

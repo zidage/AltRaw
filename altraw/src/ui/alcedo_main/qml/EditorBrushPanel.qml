@@ -9,6 +9,7 @@ import Alcedo.Main 1.0
 
 ColumnLayout {
     id: root
+    property var session: null
     required property var tool
     required property var mask
     required property var scroll
@@ -25,6 +26,31 @@ ColumnLayout {
     RowLayout {
         Layout.fillWidth: true
         Heading { text: qsTr("Brush") }
+        IconActionButton {
+            objectName: "editorBrushUndo"
+            compact: true
+            iconSrc: "qrc:/panel_icons/reset.svg"
+            actionName: qsTr("Undo")
+            toolTipCommandId: "editor.undo"
+            enabled: !!root.session && !root.tool.busy && root.session.actions.canUndo
+            onClicked: root.session.Undo()
+        }
+        IconActionButton {
+            objectName: "editorBrushRedo"
+            compact: true
+            iconSrc: "qrc:/panel_icons/retry.svg"
+            actionName: qsTr("Redo")
+            toolTipCommandId: "editor.redo"
+            enabled: !!root.session && !root.tool.busy && root.session.actions.canRedo
+            onClicked: root.session.Redo()
+        }
+        IconActionButton {
+            objectName: "editorBrushCancel"
+            compact: true
+            iconSrc: "qrc:/panel_icons/close.svg"
+            actionName: qsTr("Cancel Brush edits")
+            onClicked: root.mask.cancel()
+        }
         IconActionButton {
             id: keyboard
             compact: true
@@ -67,6 +93,7 @@ ColumnLayout {
                             [qsTr("Drag to pan"), "", "", qsTr("Space")],
                             [qsTr("Zoom"), "", "", qsTr("Wheel")],
                             [qsTr("Undo"), "editor.undo"],
+                            [qsTr("Redo"), "editor.redo"],
                             [qsTr("Cancel or exit"), "mask.finishEdit"],
                             [qsTr("Confirm"), "mask.confirmEdit"],
                             [qsTr("Brush shortcuts"), "brush.help"]

@@ -534,6 +534,26 @@ TEST(PipelineEditBatch, RoundTripForEveryChangeVariant) {
                                           "history.operation.paste"));
 }
 
+TEST(PipelineEditBatch, SourceAndFieldEditsMustReferToTheSameMask) {
+  const NodeId     node{"grade.primary"};
+  const MaskId     mask{"mask.radial"};
+  RadialMaskSource after;
+  after.center_x = .25f;
+  ReplaceMaskSourceChange source{node, mask, MaskSourceToJson(RadialMaskSource{}),
+                                 MaskSourceToJson(after)};
+  SetMaskFieldChange      field{node, mask, "invert", false, true};
+  auto                    make = [&] {
+    return PipelineEditBatch::Make(PipelineEditOperationKind::ReplaceMaskSource, {source, field},
+                                                      "history.operation.replace_mask_source");
+  };
+  ExpectRoundTrip(make());
+  field.mask_id = MaskId{"other"};
+  EXPECT_THROW((void)make(), std::runtime_error);
+  field.mask_id = mask;
+  field.node_id = NodeId{"other"};
+  EXPECT_THROW((void)make(), std::runtime_error);
+}
+
 TEST(PipelineEditBatch, RangeResetReplaysAsOneEdit) {
   const NodeId             grade{"grade.look"};
   const MaskId             mask{"face"};

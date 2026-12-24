@@ -4,6 +4,7 @@
 #include "app/brush_edit_session.hpp"
 
 #include <QUuid>
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <deque>
@@ -11,9 +12,13 @@
 #include <future>
 #include <stdexcept>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "app/editor_session_command_queue.hpp"
+#include "app/pipeline_document_history.hpp"
+#include "app/pipeline_history_applier.hpp"
+#include "edit/graph/color_grade_node_model.hpp"
 #include "edit/mask/ai_mask_recipe.hpp"
 #include "edit/mask/brush_canonical_sampler.hpp"
 #include "edit/runtime/brush_draft.hpp"
@@ -85,6 +90,109 @@ struct Release {
 };
 }  // namespace
 
+void BrushEditHistory::Record(const PipelineEditBatch& batch) {
+  if (creating_ && !CanUndo()) {
+    for (const auto& change : batch.changes) {
+      if (auto* add = std::get_if<AddMaskChange>(&change)) mask_ = add->mask_id;
+    }
+  }
+  history_.Push(batch);
+}
+
+void BrushEditHistory::Step(PipelineDocument& document, bool undo) {
+  const bool moved = history_.Step(undo, [&](const auto& from, const auto& to) {
+    const auto direction =
+        undo ? PipelineEditApplyDirection::Inverse : PipelineEditApplyDirection::Forward;
+    std::string error;
+    if (!ApplyPipelineEditBatch(document, *(undo ? from : to), direction, &error))
+      throw std::runtime_error(error);
+  });
+  if (!moved) throw std::runtime_error("No Brush edit to restore");
+}
+
+auto BrushEditHistory::Finish(PipelineDocument& document, const BrushProject* project)
+    -> std::optional<PipelineEditBatch> {
+  if (!CanUndo()) return {};
+  const auto* grade = dynamic_cast<const ColorGradeNodeModel*>(document.Graph().FindNode(grade_));
+  const auto* mask  = grade ? grade->FindMask(mask_) : nullptr;
+  if (!mask) throw std::runtime_error("Missing Brush at finish");
+  const auto& source = std::get<BrushMaskSource>(mask->source);
+  using Operation    = PipelineEditOperationKind;
+  std::vector<PipelineEditChange> changes;
+  bool                            restore = !project;
+  if (creating_) {
+    // Preserve the expression before insertion and install the final relation after insertion.
+    for (const auto& change : history_.Applied().front()->changes) {
+      if (auto* add = std::get_if<AddMaskChange>(&change)) {
+        changes.emplace_back(
+            AddMaskChange{grade_, mask_, MaskModelToJson(*mask), add->display_index});
+        break;
+      }
+      changes.push_back(change);
+    }
+    if (!grade->Expression().empty())
+      changes.emplace_back(SetMaskExpressionChange{grade_, {}, grade->Expression()});
+    restore = restore || project->coverage_root(source.state_key) == project->coverage_root({});
+  } else {
+    // Keep the first before value and the last after value of each property. Intermediate
+    // roots stay out of the journal, even for a long correction.
+    const ReplaceMaskSourceChange* first_source     = nullptr;
+    const SetMaskExpressionChange* first_expression = nullptr;
+    for (const auto& step : history_.Applied()) {
+      for (const auto& change : step->changes) {
+        if (auto* field = std::get_if<SetMaskFieldChange>(&change)) {
+          const auto it = std::find_if(changes.begin(), changes.end(), [&](const auto& prior) {
+            return std::get<SetMaskFieldChange>(prior).field_key == field->field_key;
+          });
+          if (it == changes.end())
+            changes.push_back(change);
+          else
+            std::get<SetMaskFieldChange>(*it).after_value = field->after_value;
+        } else if (auto* replace = std::get_if<ReplaceMaskSourceChange>(&change)) {
+          if (!first_source) first_source = replace;
+        } else if (!first_expression) {
+          first_expression = std::get_if<SetMaskExpressionChange>(&change);
+        }
+      }
+    }
+    std::erase_if(changes, [](const auto& change) {
+      const auto& field = std::get<SetMaskFieldChange>(change);
+      return field.before_value == field.after_value;
+    });
+    if (first_expression && first_expression->before != grade->Expression())
+      changes.emplace_back(
+          SetMaskExpressionChange{grade_, first_expression->before, grade->Expression()});
+    if (first_source) {
+      const auto& before   = first_source->before_source;
+      const auto  original = std::get<BrushMaskSource>(MaskSourceFromJson(before));
+      if (original != source) {
+        if (changes.empty() && original.feather_radius == source.feather_radius &&
+            original.placement_translation == source.placement_translation)
+          restore = restore || project->coverage_root(original.state_key) ==
+                                   project->coverage_root(source.state_key);
+        changes.insert(changes.begin(),
+                       ReplaceMaskSourceChange{grade_, mask_, before, MaskSourceToJson(source)});
+      }
+    }
+  }
+  if (changes.empty()) return {};
+  const auto kind = creating_ ? Operation::AddMask
+                    : std::holds_alternative<ReplaceMaskSourceChange>(changes.front())
+                        ? Operation::ReplaceMaskSource
+                    : std::holds_alternative<SetMaskFieldChange>(changes.front())
+                        ? Operation::SetMaskField
+                        : Operation::SetMaskExpression;
+  auto batch = PipelineEditBatch::Make(kind, std::move(changes), PresentationKeyForOperation(kind),
+                                       {{"node_id", std::string(grade_.Value())},
+                                        {"mask_id", std::string(mask_.Value())},
+                                        {"mask_display_name", mask->display_name}});
+  if (!restore) return batch;
+  std::string error;
+  if (!ApplyPipelineEditBatch(document, batch, PipelineEditApplyDirection::Inverse, &error))
+    throw std::runtime_error(error);
+  return {};
+}
+
 struct BrushEditSession::Impl {
   BrushProject                            project;
   Extent2D                                reference;
@@ -134,7 +242,7 @@ struct BrushEditSession::Impl {
     render.Post([task] { (*task)(); });
   }
 
-  /// No child can reach storage before its parent has a journal record.
+  /// Start each write only after its parent has a verified state key.
   void WriteNext() {
     if (writing.valid() || pending.empty()) return;
     auto& next = pending.front();
@@ -189,6 +297,19 @@ BrushEditSession::BrushEditSession(BrushProject project, Extent2D reference,
 BrushEditSession::~BrushEditSession() = default;
 
 auto BrushEditSession::Failed() const -> bool { return !impl_->failure.empty(); }
+
+auto BrushEditSession::HasPending() const -> bool { return !impl_->pending.empty(); }
+
+auto BrushEditSession::Drawing() const -> bool { return impl_->sampler.IsOpen(); }
+
+void BrushEditSession::Select(std::optional<MaskId> mask, BrushMaskSource source) {
+  auto& s = *impl_;
+  if (HasPending() || Drawing()) throw std::logic_error("Brush input still open");
+  if (s.source.state_key != source.state_key) s.render.Post([&s] { s.renderer.Reset(); });
+  s.mask   = std::move(mask);
+  s.source = std::move(source);
+  s.preview.reset();
+}
 
 void BrushEditSession::Poll(bool wait) {
   auto& s = *impl_;

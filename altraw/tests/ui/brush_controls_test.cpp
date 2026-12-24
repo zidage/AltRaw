@@ -76,6 +76,15 @@ TEST_F(BrushControlsTest, PanelCursorAndHintsLoadWithTheRegisteredBrushBindings)
                                          {"scroll", QVariant::fromValue<QObject*>(nullptr)},
                                          {"width", 260}});
   ASSERT_TRUE(panel);
+  auto* undo = panel->findChild<QObject*>("editorBrushUndo");
+  auto* redo = panel->findChild<QObject*>("editorBrushRedo");
+  ASSERT_TRUE(undo && redo && panel->findChild<QObject*>("editorBrushCancel"));
+  EXPECT_EQ(undo->property("toolTipCommandId").toString(), "editor.undo");
+  EXPECT_EQ(redo->property("toolTipCommandId").toString(), "editor.redo");
+  const QVariantMap actions{{"canUndo", false}, {"canRedo", true}};
+  panel->setProperty("session", QVariantMap{{"actions", actions}});
+  EXPECT_FALSE(undo->property("enabled").toBool());
+  EXPECT_TRUE(redo->property("enabled").toBool());
   EXPECT_GT(panel->property("implicitHeight").toReal(), 0);
   auto cursor = make("EditorBrushCursor", {{"tool", tool_value}});
   ASSERT_TRUE(cursor);

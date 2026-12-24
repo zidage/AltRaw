@@ -30,7 +30,8 @@ auto EditorSessionMaskAssetPort::OpenBrushProject() -> BrushProject {
   return {project->MaskAssets(),
           [project](auto parent, auto reference, const auto& stroke, auto tiles, auto side) {
             return project->PutBrushStroke(parent, reference, stroke, tiles, side);
-          }};
+          },
+          [project](auto key) { return project->BrushCoverageRoot(key); }};
 }
 #endif
 

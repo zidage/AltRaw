@@ -208,6 +208,23 @@ void PipelineEditBatch::Validate() const {
   RejectNonFiniteNumbers(presentation_args, "PipelineEditBatch presentation_args");
   for (const auto& change : changes) {
     ValidatePipelineEditChange(change);
+    // A single mask edit can include its source, fields and grade relation. Only accept
+    // companions of the first change on the same target.
+    if (operation_kind == PipelineEditOperationKind::ReplaceMaskSource) {
+      if (const auto* source = std::get_if<ReplaceMaskSourceChange>(&changes.front())) {
+        if (const auto* field = std::get_if<SetMaskFieldChange>(&change);
+            field && field->node_id == source->node_id && field->mask_id == source->mask_id)
+          continue;
+        if (const auto* expression = std::get_if<SetMaskExpressionChange>(&change);
+            expression && expression->node_id == source->node_id)
+          continue;
+      }
+    }
+    if (operation_kind == PipelineEditOperationKind::SetMaskField) {
+      const auto* field      = std::get_if<SetMaskFieldChange>(&changes.front());
+      const auto* expression = std::get_if<SetMaskExpressionChange>(&change);
+      if (field && expression && expression->node_id == field->node_id) continue;
+    }
     if (!PipelineEditChangeCompatible(operation_kind, PipelineEditChangeKindOf(change))) {
       Fail("PipelineEditBatch: change kind is incompatible with operation_kind");
     }

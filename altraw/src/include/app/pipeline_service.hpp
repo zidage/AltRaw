@@ -409,6 +409,8 @@ class PipelineMgmtService final {
   auto PutBrushStroke(std::string_view parent, Extent2D reference, const BrushStroke& stroke,
                       std::span<const BrushTile> tiles, std::uint32_t side)
       -> std::optional<std::string>;
+  /// Read the sparse coverage identity without fetching any stroke or tile.
+  auto BrushCoverageRoot(std::string_view key) const -> std::string;
   /// Reject a missing or corrupt stroke tip or raster before selecting a saved document.
   void VerifyBrush(std::string_view key) const;
 #endif

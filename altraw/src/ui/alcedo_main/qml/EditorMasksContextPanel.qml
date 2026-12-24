@@ -182,6 +182,7 @@ Item {
                         enabled: root.controlsEnabled
                         sourceComponent: Component {
                             EditorBrushPanel {
+                                session: root.editorSession
                                 tool: root.maskCreation.brush
                                 mask: root.maskCreation
                                 scroll: maskScroll
@@ -486,9 +487,7 @@ Item {
             }
         }
 
-        // One full-width Confirm in the AI Mask panel style. Mask values are
-        // already saved per edit; Confirm settles an open edit, ends the Mask
-        // mode, and returns to the previous adjustment panel, the same as Escape.
+        // Confirm finishes the active tool and publishes a changed Brush session once.
         DialogActionButton {
             objectName: "editorMasksConfirm"
             Layout.fillWidth: true
