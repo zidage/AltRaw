@@ -12,6 +12,9 @@
 #include "image/image.hpp"
 #include "sleeve/sleeve_element/sleeve_element.hpp"
 #include "storage/store/database.hpp"
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+#include "storage/store/brush/brush_store.hpp"
+#endif
 #include "storage/store/edit_history/commit_graph_store.hpp"
 #include "storage/store/mask_asset/mask_asset_store.hpp"
 #include "storage/store/store_types.hpp"
@@ -49,7 +52,12 @@ class StorageSession {
   /// Mini-Git commit graph rows (EditCommit, VersionRef, ImageEditState, PipelineRoot).
   auto CommitGraph() -> CommitGraphStore&;
 
-  /// AI Segmentation Mask R8 assets (MaskAsset).
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  /// Valid only while this session holds the project lock.
+  auto Brushes() -> BrushStore& { return brushes_; }
+#endif
+
+  /// AI and Brush R8 assets (MaskAsset).
   auto MaskAssets() -> MaskAssetStore&;
 
   /// Locations of library files with a stored image and edit history root. An incomplete import
@@ -89,6 +97,9 @@ class StorageSession {
   std::unique_lock<std::recursive_mutex> lock_;
   CommitGraphStore                       commit_graph_;
   MaskAssetStore                         mask_assets_;
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  BrushStore brushes_{guard_.conn_, mask_assets_};
+#endif
 };
 
 }  // namespace altraw

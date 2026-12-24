@@ -7,8 +7,10 @@
 
 #include <cstddef>
 #include <set>
+#include <span>
 #include <vector>
 
+#include "edit/mask/ai_mask_asset_references.hpp"
 #include "edit/mask/mask_asset.hpp"
 
 namespace altraw {
@@ -52,6 +54,13 @@ class MaskAssetStore {
    */
   auto Read(const MaskAssetKey& key) -> MaskAsset;
 
+  /// Verify each input and existing row. Insert missing assets in batches in the caller's
+  /// transaction.
+  void PutMany(std::span<const MaskAsset* const> assets);
+
+  /// Read distinct keys in batches. Throws for any missing or corrupt row.
+  auto ReadMany(std::span<const MaskAssetKey> keys) -> std::vector<MaskAsset>;
+
   /// Every stored key in ascending order.
   auto ListKeys() -> std::vector<MaskAssetKey>;
 
@@ -62,7 +71,12 @@ class MaskAssetStore {
    */
   auto DeleteKeysNotIn(const std::set<MaskAssetKey>& keep) -> std::size_t;
 
+  /// Validate all referenced objects. In cleanup mode remove unreachable assets and
+  /// Brush records atomically. Returns the number of R8 rows removed.
+  auto CheckReferences(const MaskReferences& references, bool cleanup) -> std::size_t;
+
  private:
+  auto              DeleteOtherAssets(const std::set<MaskAssetKey>& keep) -> std::size_t;
   duckdb_connection conn_;
 };
 

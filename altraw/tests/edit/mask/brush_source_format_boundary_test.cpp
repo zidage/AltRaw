@@ -47,7 +47,7 @@ auto PrimaryGradeJson(nlohmann::json& document_json) -> nlohmann::json& {
 TEST(BrushSourceFormatBoundary, CurrentHistoryIdentitiesMatchPublishedConstants) {
   EXPECT_EQ(kProjectFileVersion, "0.17.0");
   EXPECT_EQ(kMinSupportedProjectFileVersion, "0.10.0");
-  EXPECT_EQ(kMaxSupportedProjectFileVersion, "0.17.0");
+  EXPECT_EQ(kMaxSupportedProjectFileVersion, "0.18.0");
   EXPECT_EQ(kPackedProjectFormatVersion, 7u);
   EXPECT_EQ(kPipelineDocumentFormatVersion, 7u);
   EXPECT_EQ(kImageEditSchemaVersion, 5u);
@@ -109,7 +109,7 @@ TEST(BrushSourceFormatBoundary, RasterOnlyFormatIsRejectedBeforeCacheCleanup) {
         try {
           (void)PipelineDocument::FromJson(nlohmann::json::parse(source_before));
         } catch (const std::runtime_error& error) {
-          EXPECT_NE(std::string{error.what()}.find("brush raster-only asset_key encoding is not supported"),
+          EXPECT_NE(std::string{error.what()}.find("Unsupported Brush source encoding"),
                     std::string::npos);
           throw;
         }

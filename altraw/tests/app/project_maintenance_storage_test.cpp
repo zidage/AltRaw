@@ -8,6 +8,26 @@ namespace altraw {
 namespace {
 using ProjectMaintenanceStorageTest = test::MaintenanceStorageFixture;
 
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+TEST_F(ProjectMaintenanceStorageTest, InvalidBrushInPipelineProtectsEntry) {
+  Add(1);
+  auto      document = CreateDefaultPipelineDocument();
+  MaskModel mask;
+  mask.id     = MaskId{"mask.brush"};
+  mask.source = BrushMaskSource{std::string(32, 'b')};
+  document.PrimaryGrade()->AddMask(mask, 0);
+  {
+    auto guard = database_->GetConnectionGuard();
+    auto lock  = guard.Lock();
+    duckorm::execute(guard.conn_, {"UPDATE PipelineParam SET param_json=? WHERE file_id=1",
+                                   {document.ToJson().dump()}});
+  }
+  const auto evidence = store_->Inspect(1);
+  EXPECT_FALSE(evidence.valid_references);
+  EXPECT_NE(evidence.protection_reasons.back().find("Brush object"), std::string::npos);
+}
+#endif
+
 TEST_F(ProjectMaintenanceStorageTest, RemovalProgressCountsProcessedEntriesAndKeepsSources) {
   Add(1);
   Add(2);

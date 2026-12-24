@@ -278,7 +278,11 @@ class Database {
       "bounds_h FLOAT NOT NULL,"
       "pixel_byte_count BIGINT NOT NULL,"
       "codec VARCHAR NOT NULL,"
-      "data BLOB NOT NULL);";
+      "data BLOB NOT NULL);"
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+      "CREATE TABLE IF NOT EXISTS BrushObject (object_key VARCHAR PRIMARY KEY, data BLOB NOT NULL);"
+#endif
+      ;
 
   // Phase 5f: AI image understanding + rating annotation tables. CREATE IF NOT EXISTS
   // so this runs migration-safely on BOTH the fresh-DB and existing-DB paths (see

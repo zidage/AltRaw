@@ -231,10 +231,6 @@ auto AiSegmentationToJson(const AiSegmentationMaskSource& ai) -> nlohmann::json 
 
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
 auto BrushFromJson(const nlohmann::json& json) -> BrushMaskSource {
-  if (json.contains("asset_key") || json.contains("width") || json.contains("height") ||
-      json.contains("reference_bounds")) {
-    Fail("brush raster-only asset_key encoding is not supported");
-  }
   BrushMaskSource brush;
   brush.feather_radius = ReadRequiredFloat(json, "feather_radius", "brush");
   if (json.size() != 5 ||

@@ -483,6 +483,9 @@ auto PipelineMgmtService::PersistEditorHistory(CommitGraph&            graph,
 
 auto PipelineMgmtService::CollectUnreachableEditCommits() -> std::size_t {
   auto session = storage_->OpenSession();
+  // An open editor can still redo a commit outside every Version head.
+  std::lock_guard lease_lock(lock_);
+  if (!editor_leases_.empty()) return 0;
   return session.CommitGraph().DeleteUnreachableCommitsForProject();
 }
 
@@ -498,18 +501,14 @@ auto PipelineMgmtService::ReadMaskAsset(const MaskAssetKey& key) -> MaskAsset {
 auto PipelineMgmtService::CollectUnreferencedMaskAssets(
     const std::filesystem::path& journal_directory) -> std::size_t {
   auto  session = storage_->OpenSession();
-  auto& store   = session.MaskAssets();
-  if (store.ListKeys().empty()) {
-    return 0;
-  }
-  std::set<MaskAssetKey> referenced;
-  const auto             mark = [&referenced](const nlohmann::json& value) {
-    CollectAiMaskAssetKeys(value, referenced);
-  };
-  session.CommitGraph().VisitStoredHistoryJsonContaining(
-      MaskSourceKindText(MaskSourceKind::AiSegmentation), mark);
-  std::error_code directory_error;
-  if (std::filesystem::is_directory(journal_directory, directory_error)) {
+  // The editor lease covers the gap between the object transaction and journal append.
+  std::lock_guard lease_lock(lock_);
+  if (!editor_leases_.empty()) return 0;
+  MaskReferences referenced;
+  const auto     mark = [&](const nlohmann::json& value) { referenced.Collect(value); };
+  session.CommitGraph().VisitStoredHistoryJsonContaining("ai_segmentation", mark);
+  session.CommitGraph().VisitStoredHistoryJsonContaining("brush", mark);
+  if (std::filesystem::exists(journal_directory)) {
     for (const auto& entry : std::filesystem::directory_iterator(journal_directory)) {
       const auto name = entry.path().filename().string();
       if (!entry.is_regular_file() || !name.ends_with(".mini-git.wal")) {
@@ -528,7 +527,7 @@ auto PipelineMgmtService::CollectUnreferencedMaskAssets(
       }
     }
   }
-  return store.DeleteKeysNotIn(referenced);
+  return session.MaskAssets().CheckReferences(referenced, true);
 }
 
 void PipelineMgmtService::DeletePipeline(sl_element_id_t id) {

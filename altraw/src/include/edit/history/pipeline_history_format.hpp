@@ -45,7 +45,7 @@ namespace altraw {
  *
  * | Identity | Constant | Value |
  * | --- | --- | --- |
- * | Project metadata | @ref kProjectFileVersion | 0.17.0 |
+ * | Project metadata | @ref kProjectFileVersion | 0.17.0 or 0.18.0 with Brush objects |
  * | Packed project header | @ref kPackedProjectFormatVersion | 7 |
  * | Pipeline document JSON | @ref kPipelineDocumentFormatVersion | 7 |
  * | Image edit schema | @ref kImageEditSchemaVersion | 5 |
@@ -63,8 +63,13 @@ inline constexpr std::string_view kProjectFileVersion = "0.17.0";
 /// Inclusive lower bound of accepted project metadata: 0.10.0 opens and gains the mark columns
 /// the mounted folder records, and stack tables.
 inline constexpr std::string_view kMinSupportedProjectFileVersion = "0.10.0";
-/// Inclusive upper bound of accepted project metadata. Equals @ref kProjectFileVersion.
+/// Files with project-owned Brush objects require a reader that preserves them.
+inline constexpr std::string_view kBrushProjectFileVersion        = "0.18.0";
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+inline constexpr std::string_view kMaxSupportedProjectFileVersion = kBrushProjectFileVersion;
+#else
 inline constexpr std::string_view kMaxSupportedProjectFileVersion = kProjectFileVersion;
+#endif
 /// Packed `.alcd` header version. Independent of the metadata string.
 inline constexpr std::uint32_t kPackedProjectFormatVersion = 7;
 

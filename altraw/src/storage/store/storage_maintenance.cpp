@@ -212,6 +212,12 @@ auto StorageMaintenance::ReadDataSummary() -> std::vector<StorageTableSummary> {
   auto                             lock  = guard.Lock();
 
   std::vector<StorageTableSummary> summary;
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  // The file version depends on this count. A failed query must stop the save.
+  const auto objects =
+      duckorm::select_int64(guard.conn_, expr::raw("SELECT COUNT(*) FROM BrushObject")).value();
+  if (objects) summary.push_back({"BrushObject", objects, {}, {}});
+#endif
   for (const auto& table : kSummaryTables) {
     std::string bounds = "NULL::BIGINT, NULL::BIGINT";
     if (table.key_column != nullptr) {

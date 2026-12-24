@@ -30,10 +30,15 @@ TEST(BrushState, EventBatchesPreserveEndpoints) {
   auto all = sampler.FinishStroke();
   sent.insert(sent.end(), all.begin() + sent.size(), all.end());
   ASSERT_EQ(all, sent);
+  BrushCanonicalSampler uninterrupted;
+  uninterrupted.BeginStroke(BrushStrokeMode::Paint, points.front(), {}, 7, 1, 1);
+  for (const auto& point : std::span{points}.subspan(1)) uninterrupted.AppendReference(point);
+  EXPECT_EQ(uninterrupted.FinishStroke(), sent);
   const auto stroke  = MakeBrushStroke(StrokeId{"a"}, BrushStrokeMode::Paint, std::move(sent));
   auto       decoded = DecodeBrushStroke(EncodeBrushStroke(stroke, {}));
   EXPECT_EQ(*decoded.stroke.samples, all);
   EXPECT_EQ(all.front().local_x, points.front().x);
+  EXPECT_EQ(all.front().local_y, points.front().y);
   EXPECT_EQ(all.back().local_x, points.back().x);
   EXPECT_EQ(all.back().local_y, points.back().y);
 }

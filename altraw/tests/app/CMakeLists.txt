@@ -763,7 +763,9 @@ gtest_discover_tests(SearchQueryParserTest TEST_PREFIX "SearchQueryParserTest."
   PROPERTIES LABELS "ci_core_flow")
 alcedo_register_test_target(SearchQueryParserTest app ci_core)
 
-add_executable(PipelineMapperTest ${ALCEDO_TEST_ROOT}/app/pipeline_service_test.cpp)
+add_executable(PipelineMapperTest
+    ${ALCEDO_TEST_ROOT}/app/pipeline_service_test.cpp
+    ${ALCEDO_TEST_ROOT}/app/mask_asset_cleanup_test.cpp)
 target_include_directories(PipelineMapperTest PUBLIC ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR})
 target_link_libraries(PipelineMapperTest
   ProjectService PipelineMgmtService PipelineHistoryApplier EditorWorkingDocument
