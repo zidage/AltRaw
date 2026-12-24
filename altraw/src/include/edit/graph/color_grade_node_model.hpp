@@ -229,30 +229,6 @@ class ColorGradeNodeModel final : public INodeModel {
 
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
   /**
-   * @brief Append one canonical stroke to an existing Brush Mask.
-   *
-   * @param command Exact NodeId, MaskId, StrokeId, sample body, and observed
-   *        Mask content revision. The sample body is shared, not copied.
-   * @throws std::runtime_error when the target is missing or not a Brush, the
-   *         revision does not match, or the stroke is invalid. The Mask list
-   *         is left unchanged. Runs on the document-owning thread.
-   */
-  void AppendBrushStroke(AppendBrushStrokeCommand command);
-  /**
-   * @brief Remove one stroke by StrokeId. Remaining sample bodies are not copied.
-   *
-   * @throws std::runtime_error when the target, revision, or StrokeId fail.
-   *         The Mask list is left unchanged.
-   */
-  void RemoveBrushStroke(const RemoveBrushStrokeCommand& command);
-  /**
-   * @brief Insert a stroke at @p command.index. Values past the end append.
-   *
-   * @throws std::runtime_error when the target, revision, or stroke fail.
-   *         The Mask list is left unchanged.
-   */
-  void InsertBrushStroke(InsertBrushStrokeCommand command);
-  /**
    * @brief Set Brush placement_translation to @p command.after.
    *
    * @p command.before must equal the current translation. Canonical samples are
@@ -264,12 +240,6 @@ class ColorGradeNodeModel final : public INodeModel {
    */
   void SetBrushTranslation(const SetBrushTranslationCommand& command);
 
-  /**
-   * @brief Ordered strokes of a Brush Mask. Load-only; does not copy sample bodies.
-   *
-   * @throws std::runtime_error when @p mask_id is missing or the Mask is not a Brush.
-   */
-  [[nodiscard]] auto BrushStrokes(const MaskId& mask_id) const -> std::span<const BrushStroke>;
   /**
    * @brief Current placement_translation of a Brush Mask. Load-only.
    *

@@ -497,32 +497,11 @@ auto MakeBrushExistingOverlayDisplay(const MaskEditViewMapping& mapping,
   return display;
 }
 
-auto BrushPaintSupportReferenceBounds(const BrushMaskSource& source) -> QRectF {
-  QRectF bounds;
-  bool   any = false;
-  for (const auto& stroke : source.strokes) {
-    if (stroke.mode != BrushStrokeMode::Paint || stroke.samples == nullptr) {
-      continue;
-    }
-    for (const auto& sample : *stroke.samples) {
-      if (!(sample.strength > 0.0f) || !std::isfinite(sample.local_x) ||
-          !std::isfinite(sample.local_y) || !(sample.radius > 0.0f)) {
-        continue;
-      }
-      const qreal cx = static_cast<qreal>(sample.local_x + source.placement_translation.x);
-      const qreal cy = static_cast<qreal>(sample.local_y + source.placement_translation.y);
-      const qreal r  = static_cast<qreal>(sample.radius);
-      const QRectF dab(cx - r, cy - r, 2.0 * r, 2.0 * r);
-      bounds = any ? bounds.united(dab) : dab;
-      any    = true;
-    }
-  }
-  return bounds;
-}
-
 auto MakeBrushMoveOverlayDisplay(const MaskEditViewMapping& mapping, const BrushMaskSource& source,
-                                 const QRectF& clip) -> MaskOverlayDisplay {
-  auto bounds = BrushPaintSupportReferenceBounds(source);
+                                 const QRectF& local_bounds, const QRectF& clip)
+    -> MaskOverlayDisplay {
+  auto bounds =
+      local_bounds.translated(source.placement_translation.x, source.placement_translation.y);
   if (bounds.isEmpty()) {
     // No painted coverage: keep the single Move anchor at the placement origin.
     return MakeBrushExistingOverlayDisplay(mapping, source.placement_translation, clip);

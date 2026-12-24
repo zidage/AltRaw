@@ -19,7 +19,7 @@ namespace altraw {
  * @brief One indexed sample span: identities, evaluation range, and local texel bounds.
  *
  * Does not store sample coordinates, R8 pixels, or history. Rebuildable from the
- * parameterized Brush source.
+ * ordered input strokes.
  */
 struct BrushIndexedSpan {
   StrokeId    stroke_id;
@@ -49,12 +49,12 @@ class BrushSpatialIndex {
   explicit BrushSpatialIndex(std::uint32_t tile_texels = kDefaultBrushSpatialIndexTileTexels);
 
   /**
-   * @brief Replace spans from @p source. Translation is not baked into stored bounds.
+   * @brief Replace spans from @p strokes. Translation is not baked into stored bounds.
    *
-   * @throws std::runtime_error when extents are empty, the algorithm version is not 1,
+   * @throws std::runtime_error when extents are empty,
    *         or a stroke is invalid.
    */
-  void Rebuild(const BrushMaskSource& source, Extent2D raster, Extent2D full_reference);
+  void Rebuild(std::span<const BrushStroke> strokes, Extent2D raster, Extent2D full_reference);
 
   /**
    * @brief Drop all spans and geometry. Tile size is kept.

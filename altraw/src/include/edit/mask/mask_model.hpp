@@ -23,7 +23,6 @@
 
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
 #include "edit/mask/brush_raster_encoding.hpp"
-#include "edit/mask/brush_stroke.hpp"
 #endif
 
 namespace altraw {
@@ -39,34 +38,14 @@ enum class MaskSourceKind : std::uint8_t {
 };
 
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
-/**
- * @brief Brush coverage source owned by a Color Grade Mask.
- *
- * Canonical persistent data is ordered immutable strokes, algorithm versions, and
- * @p placement_translation. Samples live in local reference pixels; translation does
- * not rewrite them. JSON loaders reject raster-only `asset_key` encoding.
- * @p asset_key remains only for in-memory native evaluation of already-constructed
- * Brush values. A missing asset key with empty strokes yields zero coverage.
- */
+/// A persisted release. The project owns stroke bodies and raw tiles.
 struct BrushMaskSource {
-  std::uint32_t               source_format_version    = kBrushSourceFormatVersion;
-  std::uint32_t               raster_algorithm_version = kBrushRasterAlgorithmVersion;
-  Vector2                     placement_translation{};
-  std::vector<BrushStroke>    strokes;
-  float                       feather_radius = 0.0f;
-  std::optional<MaskAssetKey> asset_key;
-  MaskAssetDescriptor         descriptor{};
+  std::string state_key;
+  Vector2     placement_translation{};
+  float       feather_radius = 0.0f;
 
   friend auto operator==(const BrushMaskSource&, const BrushMaskSource&) -> bool = default;
 };
-
-/**
- * @brief True when @p brush stores stroke bodies or a non-zero placement.
- *
- * Persistent JSON always uses the parameterized encoding. This predicate is a
- * load-only query of in-memory contents.
- */
-[[nodiscard]] auto BrushSourceHasParameterizedPayload(const BrushMaskSource& brush) -> bool;
 #endif
 
 /** @brief Radial ellipse in normalized reference space. */

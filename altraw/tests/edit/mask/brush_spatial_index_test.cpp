@@ -13,13 +13,6 @@
 namespace altraw {
 namespace {
 
-auto MakeSource(std::vector<BrushStroke> strokes, Vector2 translation = {}) -> BrushMaskSource {
-  BrushMaskSource source;
-  source.strokes               = std::move(strokes);
-  source.placement_translation = translation;
-  return source;
-}
-
 TEST(BrushSpatialIndex, WindingStrokeDoesNotMarkInteriorTiles) {
   const Extent2D raster{80, 80};
   const Extent2D full{80, 80};
@@ -29,7 +22,7 @@ TEST(BrushSpatialIndex, WindingStrokeDoesNotMarkInteriorTiles) {
       {{8.0f, 8.0f, 3.0f, 1.0f, 1.0f},
        {8.0f, 72.0f, 3.0f, 1.0f, 1.0f},
        {72.0f, 72.0f, 3.0f, 1.0f, 1.0f}});
-  index.Rebuild(MakeSource({stroke}), raster, full);
+  index.Rebuild(std::span{&stroke, 1}, raster, full);
   ASSERT_EQ(index.Spans().size(), 3u);
   for (const auto& span : index.Spans()) {
     EXPECT_FALSE(span.stroke_id.Empty());
@@ -49,7 +42,7 @@ TEST(BrushSpatialIndex, TranslationQueryUsesLocalIndexWithoutRebuild) {
   BrushSpatialIndex index(16);
   const auto stroke = MakeBrushStroke(StrokeId{"a"}, BrushStrokeMode::Paint,
                                       {{8.0f, 8.0f, 4.0f, 1.0f, 1.0f}});
-  index.Rebuild(MakeSource({stroke}), raster, full);
+  index.Rebuild(std::span{&stroke, 1}, raster, full);
   const auto local = index.QueryLocal({0, 0, 16, 16});
   ASSERT_EQ(local.size(), 1u);
   const Vector2 translation{16.0f, 0.0f};
@@ -61,14 +54,12 @@ TEST(BrushSpatialIndex, TranslationQueryUsesLocalIndexWithoutRebuild) {
   EXPECT_TRUE(unmoved.empty());
 }
 
-TEST(BrushSpatialIndex, RejectsZeroTileSizeAndUnsupportedAlgorithm) {
+TEST(BrushSpatialIndex, RejectsZeroTileSizeEmptyRasterAndInvalidStroke) {
   EXPECT_THROW(BrushSpatialIndex{0}, std::runtime_error);
   BrushSpatialIndex index(8);
-  BrushMaskSource   source;
-  source.raster_algorithm_version = 2;
-  source.strokes                  = {MakeBrushStroke(StrokeId{"a"}, BrushStrokeMode::Paint,
-                                                     {{4.0f, 4.0f, 2.0f, 1.0f, 1.0f}})};
-  EXPECT_THROW(index.Rebuild(source, {16, 16}, {16, 16}), std::runtime_error);
+  EXPECT_THROW(index.Rebuild({}, {}, {16, 16}), std::runtime_error);
+  const std::vector<BrushStroke> invalid(1);
+  EXPECT_THROW(index.Rebuild(invalid, {16, 16}, {16, 16}), std::runtime_error);
 }
 
 }  // namespace

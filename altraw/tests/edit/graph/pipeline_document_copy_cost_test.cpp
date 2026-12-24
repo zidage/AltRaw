@@ -164,7 +164,7 @@ auto PackAllGradeSlots(const PipelineDocument& document) -> std::size_t {
  * @brief Document with four Color Grades, each holding 16 Radial and 16 Linear Gradient Masks.
  *
  * The shipped build has no Brush Mask module; when ALCEDO_ENABLE_BRUSH_MASK is on, the primary
- * Grade also receives 8 Brush Masks of 200 strokes with 32 samples each.
+ * Grade also receives 8 Brush Masks with distinct state keys.
  */
 auto MakeManyMaskDocument() -> PipelineDocument {
   auto document = CreateDefaultPipelineDocument();
@@ -192,15 +192,7 @@ auto MakeManyMaskDocument() -> PipelineDocument {
   auto* primary = document.PrimaryGrade();
   for (int m = 0; m < 8; ++m) {
     BrushMaskSource brush;
-    for (int s = 0; s < 200; ++s) {
-      std::vector<BrushCanonicalSample> samples;
-      for (int p = 0; p < 32; ++p) {
-        samples.push_back({static_cast<float>(s + p), static_cast<float>(p), 4.0f, 1.0f, 1.0f});
-      }
-      brush.strokes.push_back(MakeBrushStroke(
-          StrokeId{"stroke." + std::to_string(m) + "." + std::to_string(s)},
-          BrushStrokeMode::Paint, std::move(samples)));
-    }
+    brush.state_key = std::string(32, static_cast<char>('0' + m));
     MaskModel mask;
     mask.id     = MaskId{"grade.primary.brush." + std::to_string(m)};
     mask.source = std::move(brush);

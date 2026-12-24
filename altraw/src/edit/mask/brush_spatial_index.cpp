@@ -35,23 +35,20 @@ void BrushSpatialIndex::Clear() {
   tile_span_indices_.clear();
 }
 
-void BrushSpatialIndex::Rebuild(const BrushMaskSource& source, Extent2D raster,
+void BrushSpatialIndex::Rebuild(std::span<const BrushStroke> strokes, Extent2D raster,
                                 Extent2D full_reference) {
   if (raster.Empty() || full_reference.Empty()) {
     FailIndex("spatial index requires positive raster and full-reference extents");
   }
-  if (source.raster_algorithm_version != kBrushRasterAlgorithmVersion) {
-    FailIndex("unsupported brush raster_algorithm_version");
-  }
-  ValidateBrushStrokeList(source.strokes);
+  ValidateBrushStrokeList(strokes);
   Clear();
   raster_         = raster;
   full_reference_ = full_reference;
   tiles_x_        = (raster.width + tile_texels_ - 1) / tile_texels_;
   tiles_y_        = (raster.height + tile_texels_ - 1) / tile_texels_;
   tile_span_indices_.assign(static_cast<std::size_t>(tiles_x_) * tiles_y_, {});
-  for (std::size_t stroke_index = 0; stroke_index < source.strokes.size(); ++stroke_index) {
-    const auto& stroke  = source.strokes[stroke_index];
+  for (std::size_t stroke_index = 0; stroke_index < strokes.size(); ++stroke_index) {
+    const auto& stroke  = strokes[stroke_index];
     const auto  samples = BrushStrokeSamples(stroke);
     for (std::size_t sample_index = 0; sample_index < samples.size(); ++sample_index) {
       const auto local_bounds =

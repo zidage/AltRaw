@@ -84,8 +84,7 @@ namespace altraw {
 /**
  * @brief Existing Brush in Move mode: translated coverage bounds as a frame.
  *
- * The quad is the AABB of positive-strength Paint dab supports (each dab's
- * reference-pixel disc bounding box), expanded by @p source.feather_radius,
+ * The quad uses the local reference bounds of raw coverage expanded by Feather,
  * then mapped corner-by-corner so rotation stays faithful. CornerTick handles
  * anchor the four corners; pressing inside the frame or on an edge begins
  * BrushMove. A Brush with no painted coverage falls back to the single Move
@@ -93,15 +92,9 @@ namespace altraw {
  */
 [[nodiscard]] auto MakeBrushMoveOverlayDisplay(const MaskEditViewMapping& mapping,
                                                const BrushMaskSource&     source,
-                                               const QRectF& clip) -> MaskOverlayDisplay;
+                                               const QRectF& local_bounds, const QRectF& clip)
+    -> MaskOverlayDisplay;
 
-/**
- * @brief Translated Paint-dab support AABB of @p source in reference pixels.
- *
- * Empty @c RectF when no Paint dab carries positive strength. Feather is not
- * included; callers expand as needed.
- */
-[[nodiscard]] auto BrushPaintSupportReferenceBounds(const BrushMaskSource& source) -> QRectF;
 #endif
 
 /**

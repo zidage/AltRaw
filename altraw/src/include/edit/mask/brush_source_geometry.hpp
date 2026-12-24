@@ -76,16 +76,6 @@ inline constexpr std::uint32_t kDefaultBrushSpatialIndexTileTexels = 64;
     -> RectI;
 
 /**
- * @brief Union of every dab in @p source after placement, clipped to @p raster.
- *
- * Does not expand for source feather or Mask invert. Those belong to effective coverage.
- *
- * @throws std::invalid_argument when extents are empty.
- */
-[[nodiscard]] auto BrushSourceOutputTexelSupport(const BrushMaskSource& source, Extent2D raster,
-                                                 Extent2D full_reference) -> RectI;
-
-/**
  * @brief Convert an output-texel query into local-texel space by subtracting placement.
  *
  * Corners are mapped through reference pixels and outward-rounded so a sub-texel
@@ -99,9 +89,8 @@ inline constexpr std::uint32_t kDefaultBrushSpatialIndexTileTexels = 64;
 /**
  * @brief Effective Mix support of one Mask, including invert and Brush feather expansion.
  *
- * Disabled Masks have empty support. Invert, Linear Gradient, and Brush feather > 0
- * use the full raster. Radial uses the outer-ellipse AABB. Brush without feather uses
- * dab supports.
+ * Disabled Masks have empty support. Inverted, Linear Gradient and stored Brush masks
+ * use the full raster. Radial uses the outer ellipse.
  *
  * @throws std::invalid_argument when extents are empty.
  */
