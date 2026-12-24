@@ -29,6 +29,7 @@ class EditorBrushControls final : public QObject {
   Q_PROPERTY(qreal diameter READ diameter WRITE setDiameter NOTIFY changed)
   Q_PROPERTY(qreal defaultDiameter READ defaultDiameter NOTIFY changed)
   Q_PROPERTY(qreal maximumDiameter READ maximumDiameter NOTIFY changed)
+  Q_PROPERTY(qreal hardness READ hardness WRITE setHardness NOTIFY changed)
   Q_PROPERTY(qreal strength READ strength WRITE setStrength NOTIFY changed)
   Q_PROPERTY(qreal feather READ feather NOTIFY changed)
   Q_PROPERTY(QPointF center READ center NOTIFY cursorChanged)
@@ -56,7 +57,7 @@ class EditorBrushControls final : public QObject {
   Q_INVOKABLE void beginFeather();
   Q_INVOKABLE void updateFeather(qreal value);
   Q_INVOKABLE void finishFeather();
-  Q_INVOKABLE void step(bool adjust_feather, int direction);
+  Q_INVOKABLE void step(bool adjust_hardness, int direction);
   Q_INVOKABLE void resolveFailure(bool retry);
   /// Observe modifier changes only on the window that displays this tool.
   Q_INVOKABLE void bindWindow(QObject* window);
@@ -72,6 +73,7 @@ class EditorBrushControls final : public QObject {
   auto             diameter() const -> qreal { return diameter_; }
   auto             defaultDiameter() const -> qreal;
   auto             maximumDiameter() const -> qreal;
+  auto             hardness() const -> qreal { return hardness_; }
   auto             strength() const -> qreal { return strength_; }
   auto             feather() const -> qreal { return feather_; }
   auto             center() const -> QPointF { return center_; }
@@ -82,6 +84,7 @@ class EditorBrushControls final : public QObject {
   auto             helpOpen() const -> bool { return help_; }
   void             setHelpOpen(bool open);
   void             setDiameter(qreal diameter);
+  void             setHardness(qreal hardness);
   void             setStrength(qreal strength);
 
  signals:
@@ -119,6 +122,7 @@ class EditorBrushControls final : public QObject {
   QString                 error_;
   Extent2D                reference_{};
   qreal                   diameter_      = 0;
+  qreal                   hardness_      = 100;
   qreal                   strength_      = 100;
   qreal                   feather_       = 0;
   qreal                   initial_value_ = 0;

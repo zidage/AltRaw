@@ -3,11 +3,13 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <future>
 #include <memory>
+#include <opencv2/core.hpp>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -18,8 +20,15 @@
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/history/mini_git_working_history.hpp"
 #include "edit/mask/brush_state.hpp"
+#include "edit/operators/models/builtin_type_ids.hpp"
+#include "edit/pipeline/pipeline_executor.hpp"
 #include "edit/runtime/ai_mask_raster_test_support.hpp"
+#include "edit/runtime/pipeline_apply_request.hpp"
 #include "edit/runtime/vulkan_workspace_test_support.hpp"
+#include "image/image.hpp"
+#include "image/image_buffer.hpp"
+#include "image/metadata_extractor.hpp"
+#include "io/image/image_loader.hpp"
 #include "support/editor_history_port_test_reads.hpp"
 #include "support/editor_session_test_ports.hpp"
 #include "support/test_temp_directory.hpp"
@@ -73,12 +82,8 @@ class BrushSessionTest : public vulkan_workspace_test::VulkanWorkspaceFixture {
     project_ = std::make_unique<ProjectService>(dir_ / "photo.db", dir_ / "photo.json");
     service_ = std::make_shared<PipelineMgmtService>(project_->GetStorage());
     writes_  = std::make_shared<ControlledWrites>(service_);
-    service_->InitializeImageRoot(52, InitialPhoto(), nullptr);
-    pipeline_ = std::make_shared<EditorSessionPipelinePort>();
-    pipeline_->SetServices({[this] { return service_; }, {}});
-    history_ = std::make_shared<EditorSessionHistoryPort>();
-    history_->SetServices({[this](sl_element_id_t) { return path_; }});
-    history_->SetPipelinePort(pipeline_);
+    ASSERT_NO_FATAL_FAILURE(InitializePhoto());
+    BindHistory();
     scheduler      = std::make_shared<EditorSessionBootstrapSchedulerPort>();
     runtime_       = EditorSessionRuntime::CreateWithPorts(
         pipeline_, history_, std::make_shared<test::FakeEditorTaskPort>(), scheduler,
@@ -94,7 +99,17 @@ class BrushSessionTest : public vulkan_workspace_test::VulkanWorkspaceFixture {
     Send(Kind::Open);
   }
 
-  virtual auto InitialPhoto() -> PipelineDocument { return CreateDefaultPipelineDocument(); }
+  void BindHistory() {
+    pipeline_ = std::make_shared<EditorSessionPipelinePort>();
+    pipeline_->SetServices({[this] { return service_; }, {}});
+    history_ = std::make_shared<EditorSessionHistoryPort>();
+    history_->SetServices({[this](sl_element_id_t) { return path_; }});
+    history_->SetPipelinePort(pipeline_);
+  }
+
+  virtual void InitializePhoto() {
+    service_->InitializeImageRoot(52, CreateDefaultPipelineDocument(), nullptr);
+  }
 
   void         CompleteFrames() {
     auto& editor = *runtime_->service;
@@ -308,14 +323,131 @@ TEST_F(BrushSessionTest, FirstPressShowsFeatherAndSwitchingAwayEndsCoverageUntil
   EXPECT_EQ(writes_->calls, 1);
 }
 
+class RawBrushTest : public BrushSessionTest {
+ protected:
+  const std::filesystem::path raw_ =
+      std::filesystem::path(TEST_IMG_PATH) / "raw/street/_DSC0155.NEF";
+
+  void InitializePhoto() override {
+    Image image(520, raw_, ImageType::DEFAULT);
+    MetadataExtractor::ExtractEXIF_ToImage(raw_, image);
+    ASSERT_TRUE(image.HasRawColorContext());
+    auto  photo    = CreateDefaultPipelineDocument();
+    auto* exposure = photo.PrimaryGrade()->FindAdjustmentByType(type_ids::Exposure());
+    ASSERT_TRUE(exposure);
+    exposure->LoadJson({{"exposure_ev", 1.0}});
+    service_->InitializeImageRoot(52, std::move(photo), &image.GetRawColorContext());
+  }
+
+  auto Export() {
+    PipelineExecutor     executor(ExecutorRole::Batch, nullptr, service_->MaskAssets());
+    PipelineApplyRequest request;
+    request.role                         = ExecutorRole::Batch;
+    request.decode_res                   = DecodeRes::FULL;
+    request.geometry.resolution.max_edge = 0;
+    request.geometry.resolution.quality  = RenderQuality::Export;
+    request.require_host_output          = true;
+    auto encoded = std::make_shared<ImageBuffer>(ByteBufferLoader::LoadByteBufferFromPath(raw_));
+    auto result =
+        executor.ApplyImage(*test::EditorWorkingPreview(*pipeline_, 52), encoded, request);
+    const auto& pixels = result.pixels->GetCPUData();
+    EXPECT_EQ(pixels.type(), CV_32FC4);
+    EXPECT_TRUE(cv::checkRange(pixels));
+    return pixels;
+  }
+};
+
+TEST_F(RawBrushTest, ResizingPreservesTheFirstSoftEdgeThroughReopenAndFullExport) {
+  Arm();
+  auto original = Export();
+  ASSERT_GT(original.cols, 3000);
+  ASSERT_GT(original.rows, 1500);
+  const Extent2D extent{static_cast<unsigned>(original.cols), static_cast<unsigned>(original.rows)};
+  const auto     stroke = [&](float x, float radius, float hardness) {
+    BrushInput input{Kind::BeginSelected,
+                         {52, 520},
+                     NodeId{"grade.primary"},
+                         {},
+                     extent,
+                         {x, extent.height / 2.f},
+                     paint,
+                     radius,
+                     1,
+                     hardness};
+    ASSERT_EQ(runtime_->service->SubmitBrushInput(input).kind, EditorSessionResultKind::Accepted);
+    CompleteFrames();
+    const auto preview = scheduler->scheduled().back().intent.brush_preview;
+    ASSERT_TRUE(preview && preview->last);
+    ASSERT_EQ(preview->last->samples.size(), 1u);
+    EXPECT_EQ(preview->last->samples.front().hardness, hardness);
+    EXPECT_EQ(preview->initial_feather, 0);
+    input.kind = Kind::Finish;
+    ASSERT_EQ(runtime_->service->SubmitBrushInput(input).kind, EditorSessionResultKind::Accepted);
+    Send(Kind::Flush);
+    CompleteFrames();
+  };
+  ASSERT_NO_FATAL_FAILURE(stroke(extent.width * .25f, 750, .2f));
+  const auto first = BrushRasterPixels(Read());
+  ASSERT_FALSE(first.empty());
+  ASSERT_NO_FATAL_FAILURE(stroke(extent.width * .75f, 50, 1));
+  const auto saved = Read();
+  const auto both  = BrushRasterPixels(saved);
+  const auto width = saved.state.raster.width;
+  ASSERT_EQ(first.size(), both.size());
+  const auto middle     = width * (saved.state.raster.height / 2);
+  const auto transition = middle + width / 4 + width * 450 / extent.width;
+  EXPECT_NEAR(first.at(transition) / 255.f, .5f, .01f);
+  EXPECT_GT(both.at(middle + 3 * width / 4), first.at(middle + 3 * width / 4));
+  for (unsigned y = 0; y < saved.state.raster.height; ++y) {
+    const auto offset = y * width;
+    ASSERT_TRUE(std::equal(first.begin() + offset, first.begin() + offset + width / 2,
+                           both.begin() + offset));
+  }
+  const auto painted = Export();
+  ASSERT_EQ(painted.size(), original.size());
+  // The original grade affects the entire frame. The mask retains it in the core only.
+  const cv::Rect core(original.cols / 4 - 50, original.rows / 2 - 50, 100, 100);
+  EXPECT_LT(cv::norm(original(core), painted(core), cv::NORM_INF), 1e-5);
+  EXPECT_GT(cv::norm(original, painted, cv::NORM_INF), .001);
+  original.release();
+  const auto key = Key();
+  {
+    auto       session      = project_->GetStorage()->OpenSession();
+    const auto second       = session.Brushes().ReadStroke(saved.state.tip);
+    const auto first_stroke = session.Brushes().ReadStroke(second.previous);
+    EXPECT_EQ(first_stroke.stroke.samples->at(0).hardness, .2f);
+    EXPECT_EQ(second.stroke.samples->at(0).hardness, 1);
+  }
+  project_->SaveProject(dir_ / "photo.json");
+  runtime_.reset();
+  writes_.reset();
+  history_.reset();
+  pipeline_.reset();
+  service_.reset();
+  project_.reset();
+  project_ = std::make_unique<ProjectService>(dir_ / "photo.db", dir_ / "photo.json",
+                                              ProjectOpenMode::kLoadExisting);
+  service_ = std::make_shared<PipelineMgmtService>(project_->GetStorage());
+  BindHistory();
+  std::string error;
+  auto        guard = history_->Acquire(52, &error);
+  ASSERT_TRUE(guard.valid) << error;
+  EXPECT_EQ(Key(), key);
+  EXPECT_EQ(BrushRasterPixels(Read()), both);
+  const auto reopened = Export();
+  history_->Release(guard);
+  ASSERT_EQ(reopened.size(), painted.size());
+  EXPECT_LT(cv::norm(painted, reopened, cv::NORM_INF), 1e-5);
+}
+
 class SubjectBrushTest : public BrushSessionTest {
  protected:
-  auto InitialPhoto() -> PipelineDocument override {
+  void InitializePhoto() override {
     auto        photo = CreateDefaultPipelineDocument();
     std::string error;
     if (!writes_->PutMaskAsset(asset, &error)) throw std::runtime_error(error);
     photo.PrimaryGrade()->AddMask(subject, 0);
-    return photo;
+    service_->InitializeImageRoot(52, std::move(photo), nullptr);
   }
 
   const MaskAsset asset   = ai_mask_test::MakeEllipseAsset({640, 480}, {0, 0, 640, 480});

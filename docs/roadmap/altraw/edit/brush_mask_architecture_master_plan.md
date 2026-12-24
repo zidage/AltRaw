@@ -194,6 +194,7 @@ Range                                           >
 Brush
 [ Paint ]      [ Erase ]      [ Move ]
 Diameter     -------------------      80 px
+Hardness     -------------------     100 %
 Strength     -------------------     100 %
 
 Mask
@@ -204,17 +205,27 @@ Invert                                  [ ]
 
 - Use the existing mode selector, compact IconActionButton and EditorDragSlider. Use theme spacing, text and neutral selection.
   Keep the upper Range section fixed. Scroll the lower controls on narrow screens. Retain keyboard focus and translated accessible names.
-- Diameter and Strength affect future dabs only. Show diameter in reference pixels. Convert to radius once.
-  Use the existing 2% short-edge diameter. Start with strength and hardness at 100%.
-  The sketch shows zero Feather for a hard tip. Select the default sigma in B2 with real strokes.
-  The old feather half-width and Gaussian sigma have different meanings. Do not copy the old numeric default.
-  Keep hardness fixed for the first usability test. Describe Strength as a coverage limit. Repeating the same dab does not build flow.
-- Feather and Opacity apply to the whole mask. Use one history entry per completed field adjustment or move.
+- Diameter, Hardness and Strength affect future Paint and Erase dabs on new and saved masks.
+  Start with a diameter of 2% of the short edge. Start with Hardness and Strength at 100%.
+  Remember Diameter and Hardness across sessions. Strength limits coverage. Repeated dabs at the same point do not accumulate.
+- [#1714](https://github.com/zidage/AltRaw/issues/1714) uses the linear edge in the existing Vulkan stamp.
+  For diameter D in photo pixels and hardness h = Hardness / 100, the tip radius is R = D / 2.
+  The core has radius hR. Coverage decreases linearly from Strength at hR to zero at R.
+  At 100%, use the hard disk through R. At 0%, the transition spans the full radius.
+  The effective soft edge has width R(1 − h) in photo pixels, independent of zoom and raster scale.
+  A 1000 px tip gives 50 px at 90% and 300 px at 40%. A 1500 px tip gives 750 px at 0%.
+  Each dab stores its own radius and hardness. Resizing leaves previous dabs and their tiles intact.
+- Feather and Opacity apply to the whole mask. Feather keeps its Gaussian sigma of 0 to 50 source texels.
+  A new mask starts at zero unless the user saved another setting. A saved mask retains its own sigma.
+  Use one history entry per completed field adjustment or move.
   Loading a selection writes nothing. Editing the tip alone writes nothing. Disable Erase and Move until a Brush exists.
-- Use an empty tip circle and an outer feather guide with the existing overlay colors. The outer circle gives a visual estimate of the transition.
+- Draw the tip circle at R. Below 100% Hardness, draw the inner dashed circle at R(1 + h) / 2.
+  This marks half strength before mask Feather, including at 0% Hardness. Alt-drag scales both circles around the press.
+  For positive mask Feather, show the separate outer guide at two standard deviations beyond R.
   Distinguish Erase by dashes and a minus sign. Hide the tip in Move. Move changes placement only.
   Keep the cursor on the input path without waiting for photo rendering. Hide it on mapping loss.
-- Route bracket keys to size and Shift with brackets to feather through the mask shortcut scope. Ignore text fields.
+- In the mask shortcut scope, use brackets for Diameter. Shift with brackets changes Hardness by five percentage points.
+  Ignore text fields.
   Hold Alt or Option and drag horizontally to change Diameter. Hold Ctrl to erase temporarily.
   Keep the action of the press until release. Use the readout above the filmstrip for the common keys.
   The keyboard button in the Brush heading and Ctrl+/ open the full list.
@@ -238,7 +249,7 @@ Recheck the branch and callers. All new APIs, files and tests below are proposal
 | [B2](https://github.com/zidage/AltRaw/issues/1700) | Paint on Vulkan and render with the shared Gaussian Feather | B1 | Stamps 1000–1600, shared coverage and display 1250–1750 | Complete |
 | [B3](https://github.com/zidage/AltRaw/issues/1701) | Publish one reversible edit per effective release | B1, B2 | History 1000–1550, input 1100–1650 | Complete |
 | [B4](https://github.com/zidage/AltRaw/issues/1702) | Draw, erase and move with the editor controls | B3 | Controls 1050–1650 | Implemented, desktop checks pending |
-| [B5](https://github.com/zidage/AltRaw/issues/1703) | Transfer, verify and enable the complete tool | B4 | Transfer 900–1500, package and device checks 500–1100 | Proposed |
+| [B5](https://github.com/zidage/AltRaw/issues/1703) | Transfer, verify and enable the complete tool | B4 and [#1714](https://github.com/zidage/AltRaw/issues/1714) | Transfer 900–1500, package and device checks 500–1100 | Proposed |
 
 Each range covers one reviewable change, including tests, registration and documentation.
 Keep separate reviews for the data format and database, GPU writes and reads, journal and input, transfer and packaging.
@@ -422,6 +433,17 @@ Report a missing tile or GPU error before replacing the displayed result.
 - [x] `BothSourcesShareGaussianFeather` checks equal input. `FeatherEditWritesNoRawTiles` checks storage counts.
 - [x] `BrushMinusAiUsesSelectedOperand` checks selection and grade output. `UnrelatedGradeDoesNotRehashSamples` counts zero sample reads.
 - [x] Verify that image exit releases all Brush resources after readers finish.
+
+**Additional checks for #1714.** Use the original 64 by 64 bins. Compute falloff in the same stamp as Paint or Erase.
+Changing Hardness must add no bins, Gaussian passes, upload bytes or readbacks at the same diameter.
+The stamp reads each intersecting dab once per texel in its bin. A wider transition adds no radius-dependent loop.
+A larger diameter can still cover more bins. Separate this cost from the optional Gaussian operation on the whole mask.
+
+- Check the first press, hard disk, soft Paint and complementary Erase across bin and tile boundaries.
+  At 40% Hardness the transition widths for diameters 100, 500, 1000 and 1500 are 30, 150, 300 and 450 photo pixels.
+- Compare warm coverage times for 0% and 100% Hardness on large tips. Record work counts separately.
+- Resize between releases. Verify the original edge, saved samples, reopened pixels and full-resolution export.
+  Keep the shared Gaussian tests for existing masks and the AI range.
 
 #### B2 completion record (2026-12-24)
 
@@ -658,7 +680,7 @@ Selection activates the tool and the mapped outline. On focus loss cancel only u
 The mask header opens the Brush on the selected grade through the existing locked-grade choice.
 The first effective release creates a row. Selecting that row resumes the tool. The upper Range
 section stays in place. Move changes placement. Feather, Opacity and Invert affect the selected
-operand. Diameter and Strength only affect new dabs.
+operand. Diameter, Hardness and Strength only affect new dabs.
 
 The approved interaction replaces the proposed Alt mode swap. Hold Alt and drag left or right to
 resize around the press. A movement of 86 logical pixels to the right doubles the diameter.
@@ -684,7 +706,7 @@ Only the display device can resolve its temporary key. No draft key enters proje
 The first press requests coverage of the draft relation. Publication moves this request to the
 saved row. Leaving the node clears the tint from queued frames and returning selects the group
 without reopening coverage. The active header toggles combined coverage. New masks recall the last
-diameter and feather in photograph pixels. Each saved mask keeps its own feather. The cursor uses
+diameter, hardness and mask Feather. Each saved mask keeps its own Feather. The cursor uses
 antialiased curves and a dashed outer feather guide.
 
 **Verification.** Windows Debug with Brush enabled, Vulkan on the NVIDIA GeForce RTX 3080 Laptop GPU.
@@ -732,6 +754,51 @@ component loading, the session owner and a real Vulkan renderer. Physical mouse 
 native focus and tab traversal, the locked-grade dialog and visual layout at narrow window
 sizes still need a desktop check. No full suite, disabled build, Release timing or other
 platform ran. B5 retains the transfer, performance and enablement work.
+
+#### Tip Hardness verification for #1714 (2026-12-24)
+
+The control owner sends Hardness to the sampler at press. The display and release workers use the same samples.
+The existing stamp computes the linear edge. The project format, saved R8 tiles and AI Feather range stay unchanged.
+The shortcut registry retains the two preference keys for custom bindings.
+
+`SoftTipsKeepTheSameRadialProfileAcrossSizesAndTileBoundaries` checked all four diameters in B2.
+The normalized radial error stayed within 0.002. Erase on a full disk gave the complement of Paint.
+`ResizingPreservesTheFirstSoftEdgeThroughReopenAndFullExport` used `raw/street/_DSC0155.NEF`.
+It painted a 1500 px tip at 20%, then a 100 px hard tip. The first half of the raster stayed identical.
+Both releases retained their hardness. The reopened raster matched every byte.
+The maximum absolute difference between the two full-resolution Batch exports stayed below 0.00001.
+
+`LargeSoftTipsUseTheSameBinsAndUploadsAsHardTips` ran on Windows Release with Vulkan validation enabled.
+The device was an NVIDIA GeForce RTX 3080 Laptop GPU with driver 610.62.
+Each case alternated Paint and Erase on a warm 4096 by 2731 raster with mask Feather at zero.
+The test discarded four warmup samples and timed 31 updates from submission setup through the GPU wait.
+The times exclude photo rendering, presentation and release to storage.
+
+| Diameter (photo px) | Hardness | Transition (photo px) | Median (µs) | p95 (µs) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1000 | 100% | 0 | 193 | 271 |
+| 1000 | 0% | 500 | 187 | 265 |
+| 1500 | 100% | 0 | 366 | 563 |
+| 1500 | 0% | 750 | 303 | 446 |
+
+At each diameter both tips used the same bins and upload bytes. Each update used one stamp and no Gaussian pass or readback.
+Timings vary with device load. Use the work counts to detect extra processing.
+
+The Release application built with Brush enabled. CTest passed all 91 selected tests in 29.37 seconds.
+The QML check resolved Shift with brackets through the registry and activated each command.
+It checked the dashed circle during Alt sizing and after cancel. Physical input remains part of B4 desktop verification.
+
+```powershell
+cmd /c scripts\msvc_env.cmd --preset win_release -DALCEDO_ENABLE_BRUSH_MASK=ON -DALCEDO_BUILD_TESTS=ON
+$env:PATH = "$PWD\build\release\vcpkg_installed\x64-windows\bin;$env:PATH"
+$names = 'BrushVulkanTest BrushControlsTest ShortcutRegistryTest BrushHistoryTest BrushCanonicalSamplerTest BrushParameterizedSourceTest BrushSessionTest'.Split(' ')
+foreach ($target in ($names + 'VulkanExportTest' + 'alcedo_main')) {
+  cmd /c scripts\msvc_env.cmd --build build\release --parallel 4 --target $target
+  if ($LASTEXITCODE) { throw "Build failed for $target" }
+}
+$filter = '^(' + ($names -join '|') + ')\.|^VulkanExportTest\.VulkanExportTest\.UnreleasedBrush'
+ctest --test-dir build/release -j 1 -R $filter --no-tests=error --output-on-failure
+```
 
 ### B5. Transfer and qualify the complete tool
 

@@ -7811,6 +7811,8 @@ The verified backup was restored and reopened.</translation>
 </context>
 <context>
     <name>EditorBrushPanel</name>
+    <message><source>Hardness</source><translation>Hardness</translation></message>
+    <message><source>Lower hardness softens the edge of new strokes. The inner dashed circle marks half strength.</source><translation>Lower hardness softens the edge of new strokes. The inner dashed circle marks half strength.</translation></message>
     <message><source>Brush</source><translation>Brush</translation></message>
     <message><source>Brush shortcuts</source><translation>Brush shortcuts</translation></message>
     <message><source>Close</source><translation>Close</translation></message>
@@ -7857,8 +7859,8 @@ The verified backup was restored and reopened.</translation>
     <message><source>Drag horizontally to resize the brush</source><translation>Drag horizontally to resize the brush</translation></message>
     <message><source>Decrease brush diameter</source><translation>Decrease brush diameter</translation></message>
     <message><source>Increase brush diameter</source><translation>Increase brush diameter</translation></message>
-    <message><source>Decrease brush feather</source><translation>Decrease brush feather</translation></message>
-    <message><source>Increase brush feather</source><translation>Increase brush feather</translation></message>
+    <message><source>Decrease brush hardness</source><translation>Decrease brush hardness</translation></message>
+    <message><source>Increase brush hardness</source><translation>Increase brush hardness</translation></message>
     <message><source>Show brush shortcuts</source><translation>Show brush shortcuts</translation></message>
 </context>
 </TS>

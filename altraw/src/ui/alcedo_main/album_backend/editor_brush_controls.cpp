@@ -21,6 +21,7 @@ using Kind    = BrushInput::Kind;
 
 namespace {
 constexpr auto kDiameterKey = "editor/brushDiameterPx";
+constexpr auto kHardnessKey = "editor/brushHardnessPercent";
 constexpr auto kFeatherKey  = "editor/brushFeatherPx";
 }  // namespace
 
@@ -75,6 +76,7 @@ void EditorBrushControls::MappingChanged() {
   const auto extent = view.geometry.full_reference_extent;
   if (!extent.Empty() && (extent.width != reference_.width || extent.height != reference_.height)) {
     reference_ = extent;
+    hardness_  = std::clamp(QSettings{}.value(kHardnessKey, 100).toInt(), 0, 100);
     diameter_  = std::clamp(QSettings{}.value(kDiameterKey, defaultDiameter()).toDouble(), 1.,
                             maximumDiameter());
     emit changed();
@@ -95,6 +97,15 @@ void EditorBrushControls::setDiameter(qreal value) {
   diameter_ = std::clamp(std::round(value), 1., maximumDiameter());
   if (action_ != Action::Size) QSettings{}.setValue(kDiameterKey, diameter_);
   UpdateCursor();
+  emit changed();
+}
+
+void EditorBrushControls::setHardness(qreal value) {
+  if (busy() || !std::isfinite(value)) return;
+  const auto percent = std::clamp(std::round(value), 0., 100.);
+  if (percent == hardness_) return;
+  hardness_ = percent;
+  QSettings{}.setValue(kHardnessKey, hardness_);
   emit changed();
 }
 
@@ -183,6 +194,7 @@ bool EditorBrushControls::Send(Kind kind, Vector2 point) {
   if (selected()) input.mask = mask_;
   input.mode        = action_ == Action::Erase ? BrushStrokeMode::Erase : BrushStrokeMode::Paint;
   input.radius      = float(diameter_ / 2);
+  input.hardness        = float(hardness_ / 100);
   input.strength    = float(strength_ / 100);
   input.initial_feather = float(feather_);
   const auto result = submit_(std::move(input));
@@ -251,13 +263,11 @@ void EditorBrushControls::FinishTransform() {
   emit changed();
 }
 
-void EditorBrushControls::step(bool adjust_feather, int direction) {
-  if (busy()) return;
-  if (adjust_feather) {
-    beginFeather();
-    updateFeather(feather_ + direction);
-    finishFeather();
-  } else if (mode_ != Action::Move) {
+void EditorBrushControls::step(bool adjust_hardness, int direction) {
+  if (busy() || mode_ == Action::Move) return;
+  if (adjust_hardness) {
+    setHardness(hardness_ + 5 * direction);
+  } else {
     setDiameter(diameter_ + direction * std::max(1., std::round(diameter_ * .1)));
   }
 }

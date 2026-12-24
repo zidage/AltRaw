@@ -59,6 +59,13 @@ Item {
         r: root.tool && root.tool.feather > 0 ? root.tool.outerRadius : 0
     }
     Ring { r: root.tool ? root.tool.radius : 0 }
+    // The linear falloff reaches half strength midway between the core and the tip.
+    Ring {
+        objectName: "brushHalfStrengthGuide"
+        featherGuide: true
+        r: root.tool && root.tool.hardness < 100
+           ? root.tool.radius * (1 + root.tool.hardness / 100) / 2 : 0
+    }
     Text {
         visible: root.erase || !!root.tool && root.tool.sizing
         x: (root.tool ? root.tool.center.x : 0) - width / 2

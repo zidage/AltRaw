@@ -79,11 +79,45 @@ TEST_F(BrushControlsTest, PanelCursorAndHintsLoadWithTheRegisteredBrushBindings)
   EXPECT_GT(panel->property("implicitHeight").toReal(), 0);
   auto cursor = make("EditorBrushCursor", {{"tool", tool_value}});
   ASSERT_TRUE(cursor);
+  ASSERT_TRUE(panel->findChild<QObject*>("editorBrushHardnessRail"));
+  auto* guide = cursor->findChild<QQuickItem*>("brushHalfStrengthGuide");
+  ASSERT_TRUE(guide);
+  tool.Hover({320, 240});
+  tool.setDiameter(120);
+  EXPECT_EQ(tool.hardness(), 100);
+  EXPECT_EQ(guide->width(), 0);
+  tool.setHardness(0);
+  EXPECT_NEAR(guide->width(), tool.radius(), .001);
+  tool.setHardness(50);
+  EXPECT_NEAR(guide->width(), 1.5 * tool.radius(), .001);
+  tool.setModifiers(Qt::AltModifier);
+  tool.Press({320, 240});
+  tool.Move({406, 240}, false);
+  EXPECT_EQ(tool.diameter(), 240);
+  EXPECT_NEAR(guide->width(), 1.5 * tool.radius(), .001);
+  tool.cancelInput();
+  tool.setModifiers(0);
+  EXPECT_EQ(tool.diameter(), 120);
+  EXPECT_NEAR(guide->width(), 1.5 * tool.radius(), .001);
   auto hints = make("EditorColorProbeReadout", {{"brush", tool_value}, {"width", 800}});
   ASSERT_TRUE(hints);
   auto shortcuts = make("EditorBrushShortcuts", {{"tool", tool_value}, {"inputEnabled", true}});
   ASSERT_TRUE(shortcuts);
   EXPECT_EQ(shortcuts->property("scope").toString(), "editor.maskEdit");
+  ShortcutRegistry registry;
+  RegisterMaskShortcuts(&registry);
+  ASSERT_TRUE(registry.FinalizeRegistration().isEmpty());
+  for (auto key : {Qt::Key_BracketLeft, Qt::Key_BracketRight}) {
+    const auto command = registry.commandIdForKey("editor.maskEdit", key, Qt::ShiftModifier);
+    ASSERT_FALSE(command.isEmpty());
+    for (auto* item : qobject_cast<QQuickItem*>(shortcuts.get())->childItems()) {
+      if (item->property("commandId").toString() == command)
+        ASSERT_TRUE(QMetaObject::invokeMethod(item, "activated"));
+    }
+    EXPECT_EQ(tool.hardness(), key == Qt::Key_BracketLeft ? 45 : 50);
+    EXPECT_EQ(tool.feather(), 0);
+    EXPECT_TRUE(edits.empty());
+  }
   tool.setModifiers(Qt::ControlModifier);
   EXPECT_TRUE(cursor->property("erase").toBool());
   tool.setModifiers(Qt::AltModifier);
@@ -129,6 +163,38 @@ TEST_F(BrushControlsTest, NewMasksRecallResizeAndFeatherWhileExistingMasksKeepTh
   ASSERT_EQ(inputs.size(), 1u);
   EXPECT_EQ(inputs.front().initial_feather, 12);
   EXPECT_EQ(inputs.front().radius, 45);
+}
+
+TEST_F(BrushControlsTest, HardnessFollowsTheTipAcrossMasksAndStaysFixedDuringPaintAndErase) {
+  tool.setHardness(-1);
+  EXPECT_EQ(tool.hardness(), 0);
+  tool.setHardness(105);
+  tool.step(true, -1);
+  EXPECT_EQ(tool.hardness(), 95);
+  tool.setHardness(25);
+  tool.Deactivate();
+  tool.Activate({2, 3}, NodeId{"grade.next"}, {}, 0);
+  tool.Press({60, 60});
+  tool.step(true, 1);
+  tool.setHardness(80);
+  tool.Move({60, 60}, true);
+  ASSERT_EQ(inputs.size(), 2u);
+  EXPECT_FLOAT_EQ(inputs.front().hardness, .25f);
+  EXPECT_FLOAT_EQ(inputs.back().hardness, .25f);
+  EXPECT_EQ(inputs.front().initial_feather, 0);
+  tool.Activate({2, 3}, NodeId{"grade.next"}, MaskId{"saved"}, 7);
+  tool.setMode("move");
+  tool.step(true, 1);
+  EXPECT_EQ(tool.hardness(), 25);
+  tool.setMode("erase");
+  tool.step(true, 1);
+  tool.Press({60, 60});
+  tool.Move({80, 60}, true);
+  ASSERT_EQ(inputs.size(), 4u);
+  EXPECT_FLOAT_EQ(inputs[2].hardness, .30f);
+  EXPECT_EQ(inputs[2].mode, BrushStrokeMode::Erase);
+  EXPECT_EQ(tool.feather(), 7);
+  EXPECT_TRUE(edits.empty());
 }
 
 TEST_F(BrushControlsTest, TipChangesDoNotEditHistory) {
