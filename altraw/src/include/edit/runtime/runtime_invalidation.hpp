@@ -221,6 +221,7 @@ class RuntimeInvalidationState {
   std::map<GraphValueId, Record>                    records_;
   std::map<MaskKey, ParameterRevision>              last_mask_revision_;
   std::map<AdjustmentKey, ParameterRevision>        last_adjustment_revision_;
+  std::map<NodeId, ParameterRevision>               last_expression_revision_;
   std::map<NodeId, ParameterRevision>               last_mix_revision_;
   /// Resolved LUT content identity per Color Grade at the last propagate (0: no LUT).
   std::map<NodeId, std::uint64_t>                   last_lut_identity_;

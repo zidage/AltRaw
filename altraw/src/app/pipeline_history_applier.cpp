@@ -355,6 +355,7 @@ auto ApplyAddMask(PipelineDocument& document, const AddMaskChange& change,
   if (grade == nullptr) {
     return false;
   }
+  if (!grade->Expression().empty()) return SetError(error, "Missing mask expression change");
   try {
     if (direction == PipelineEditApplyDirection::Forward) {
       if (grade->FindMask(change.mask_id) != nullptr) {
@@ -370,6 +371,9 @@ auto ApplyAddMask(PipelineDocument& document, const AddMaskChange& change,
     if (!index.has_value() || *index != change.display_index) {
       return SetError(error, "AddMask inverse expected the stored Mask at display_index");
     }
+    if (!JsonEqual(MaskModelToJson(grade->MaskAt(*index)), change.mask)) {
+      return SetError(error, "AddMask inverse expected the stored Mask values");
+    }
     grade->RemoveMask(change.mask_id);
     return true;
   } catch (const std::exception& ex) {
@@ -383,6 +387,7 @@ auto ApplyRemoveMask(PipelineDocument& document, const RemoveMaskChange& change,
   if (grade == nullptr) {
     return false;
   }
+  if (!grade->Expression().empty()) return SetError(error, "Missing mask expression change");
   try {
     if (direction == PipelineEditApplyDirection::Forward) {
       const auto index = MaskIndex(*grade, change.mask_id);
@@ -395,7 +400,7 @@ auto ApplyRemoveMask(PipelineDocument& document, const RemoveMaskChange& change,
       grade->RemoveMask(change.mask_id);
       return true;
     }
-    if (grade->FindMask(change.mask_id) != nullptr) {
+    if (change.display_index > grade->MaskCount() || grade->FindMask(change.mask_id) != nullptr) {
       return SetError(error, "RemoveMask inverse expected the stored Mask to be absent");
     }
     grade->AddMask(MaskModelFromJson(change.mask), change.display_index);
@@ -538,6 +543,19 @@ auto ApplyOneChange(PipelineDocument& document, const PipelineEditChange& change
         } else if constexpr (std::is_same_v<Typed, ReplaceMaskSourceChange>) {
           return ApplyReplaceMaskSource(document, typed.node_id, typed.mask_id, typed.before_source,
                                         typed.after_source, direction, error);
+        } else if constexpr (std::is_same_v<Typed, SetMaskExpressionChange>) {
+          auto* grade = RequireColorGrade(document, typed.node_id, error);
+          if (!grade) return false;
+          const bool forward = direction == PipelineEditApplyDirection::Forward;
+          if (grade->Expression() != (forward ? typed.before : typed.after)) {
+            return SetError(error, "Mask expression does not match the expected side");
+          }
+          try {
+            grade->SetMaskExpression(forward ? typed.after : typed.before);
+            return true;
+          } catch (const std::exception& ex) {
+            return SetError(error, ex.what());
+          }
         } else if constexpr (std::is_same_v<Typed, SetMaskFieldChange>) {
           return ApplySetMaskField(document, typed, direction, error);
         } else if constexpr (std::is_same_v<Typed, NodeGraphTopologyChange>) {
@@ -564,6 +582,7 @@ auto StructuralBatch(const PipelineEditBatch& batch) -> bool {
     case PipelineEditOperationKind::SetNodeEnabled:
     case PipelineEditOperationKind::SetNodeMix:
     case PipelineEditOperationKind::RenameColorGrade:
+    case PipelineEditOperationKind::SetMaskExpression:
     case PipelineEditOperationKind::SetMaskField:
       return false;
     default:

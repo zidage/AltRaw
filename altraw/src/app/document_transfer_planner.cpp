@@ -215,12 +215,14 @@ auto RemapGradeEntry(const TransferColorGradeValue& grade, TransferIdentitySourc
   }
 
   if (grade.masks.has_value()) {
+    std::map<MaskId, MaskId> ids;
     remapped.value.masks = std::vector<MaskModel>{};
     std::size_t index    = 0;
     for (auto mask : *grade.masks) {
       const auto new_mask = identity.NextMaskId();
       RejectCollision(std::string{new_mask.Value()}, *occupied, "MaskId");
       occupied->insert(std::string{new_mask.Value()});
+      ids.emplace(mask.id, new_mask);
       mask.id = new_mask;
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
       if (auto* brush = std::get_if<BrushMaskSource>(&mask.source)) {
@@ -235,6 +237,10 @@ auto RemapGradeEntry(const TransferColorGradeValue& grade, TransferIdentitySourc
       clean->AddMask(mask, index++);
       remapped.value.masks->push_back(std::move(mask));
     }
+    for (auto& term : remapped.value.expression) {
+      if (term.op == MaskOp::Leaf) term.mask = ids.at(term.mask);
+    }
+    clean->SetMaskExpression(remapped.value.expression);
   }
   remapped.node = clean->ToJson();
   return remapped;

@@ -11,6 +11,7 @@
 #include "edit/graph/graph_ids.hpp"
 #include "edit/history/commit_types.hpp"
 #include "edit/history/pipeline_history_format.hpp"
+#include "edit/mask/mask_expression.hpp"
 #include "edit/mask/mask_model.hpp"
 #include "edit/operators/models/operator_type_id.hpp"
 #include "json.hpp"
@@ -98,6 +99,7 @@ struct TransferColorGradeValue {
   std::optional<float>                  mix;
   std::vector<TransferAdjustmentValue>  adjustments;
   std::optional<std::vector<MaskModel>> masks;
+  MaskExpression                        expression;
 };
 
 /**

@@ -213,6 +213,11 @@ void RuntimeInvalidationState::CollectGradeChanges(
     if (!compiled.mask_stack.has_value()) {
       continue;
     }
+    auto& expression = last_expression_revision_[compiled.node_id];
+    if (expression != grade->ExpressionRevision()) {
+      origins.push_back(compiled.mask_output);
+      expression = grade->ExpressionRevision();
+    }
     for (const auto& source : compiled.mask_stack->sources) {
       MaskKey key{compiled.node_id, source.mask_id};
       const auto revision = grade->MaskContentRevision(source.mask_id);
@@ -406,6 +411,7 @@ void RuntimeInvalidationState::AdvanceDocumentEpoch() {
 }
 
 void RuntimeInvalidationState::ClearLastSeenRevisions() {
+  last_expression_revision_.clear();
   last_mask_revision_.clear();
   last_adjustment_revision_.clear();
   last_mix_revision_.clear();

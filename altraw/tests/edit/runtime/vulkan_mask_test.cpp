@@ -11,6 +11,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -36,6 +37,7 @@
 #include "edit/runtime/graph_compiler.hpp"
 #include "edit/runtime/mask_coverage_display.hpp"
 #include "edit/runtime/pass_kind.hpp"
+#include "edit/runtime/result_representation.hpp"
 #include "edit/runtime/texture_format.hpp"
 #include "edit/runtime/vulkan/vulkan_mask_pass.hpp"
 #include "edit/runtime/vulkan/vulkan_pass_encoder.hpp"
@@ -43,6 +45,7 @@
 #include "mask_range_test_support.hpp"
 #include "multi_grade_runtime_test_support.hpp"
 #include "multi_mask_runtime_test_support.hpp"
+#include "vulkan/vulkan_context.hpp"
 #include "vulkan_mask_test_support.hpp"
 #include "vulkan_pass_test_support.hpp"
 #include "vulkan_workspace_test_support.hpp"
@@ -365,6 +368,169 @@ TEST_F(VulkanMaskTest, MaskUnionIsTheMaximumOfTheEnabledSourcesAndAliasesOneSour
   }
 }
 
+TEST_F(VulkanMaskTest, CompositionPreservesCoverageRules) {
+  std::printf("Mask composition on %s\n",
+              vulkan::VulkanContext::Instance().Capabilities().name.c_str());
+  constexpr std::uint32_t n     = 256;
+  const auto              input = MakeInput(n, n);
+  auto                    doc   = MakeDocument();
+  const MaskTerm          a{MaskOp::Leaf, MaskId{"z"}}, b{MaskOp::Leaf, MaskId{"a"}};
+  AddMask(doc, MakeRotatedRadial("z"));
+  AddMask(doc, MakeDiagonalGradient("a"));
+  auto*       grade    = doc.PrimaryGrade();
+  const auto  plan     = Compile(doc, input);
+  const auto& compiled = *plan.FirstGrade();
+  auto        id       = [&](const MaskTerm& term) {
+    return compiled.mask_stack->FindSource(term.mask)->effective_output;
+  };
+  VulkanRenderDevice        device;
+  auto&                     ws = device.Workspace();
+  std::vector<std::uint8_t> x(n * n), y(n * n);
+  for (std::size_t i = 0; i < x.size(); ++i) {
+    x[i] = static_cast<std::uint8_t>(i % n);
+    y[i] = static_cast<std::uint8_t>(i / n);
+  }
+  // Publish each possible R8 pair once. Subsequent frames only read these textures.
+  device.BeginRender();
+  for (const auto& term : {a, b}) {
+    auto& image = ws.AcquireImageForWrite(id(term), {n, n, TextureFormat::R8});
+    ws.Device().UploadTexture2D(image.Texture(), std::as_bytes(std::span(term == a ? x : y)),
+                                device.CommandContext());
+    ws.Images().RecordUnpublished(id(term), 1, MakeExtentRepresentation({n, n}, TextureFormat::R8),
+                                  device.CommandContext().SubmissionId());
+  }
+  device.EndRender();
+  device.PublishResults();
+  device.WaitIdle();
+  const auto check = [&](MaskExpression expression, auto rule) {
+    grade->SetMaskExpression(std::move(expression));
+    device.BeginRender();
+    const auto result = ExecuteVulkanMaskUnion(device, plan, doc, compiled);
+    device.EndRender();
+    device.WaitIdle();
+    ASSERT_EQ(result.output, compiled.mask_output);
+    const auto& image = ws.Images().Find(result.output)->Texture();
+    ASSERT_EQ(image.Width(), n);
+    ASSERT_EQ(image.Height(), n);
+    EXPECT_EQ(image.Format(), TextureFormat::R8);
+    const auto values = DownloadR8(device, result.output);
+    ASSERT_EQ(values.size(), x.size());
+    for (std::size_t i = 0; i < x.size(); ++i) {
+      const float coverage = values[i] / 255.0f;
+      if (!std::isfinite(coverage) || coverage < 0 || coverage > 1 ||
+          values[i] != rule(x[i], y[i])) {
+        FAIL() << "R8 inputs " << +x[i] << ", " << +y[i] << " gave " << +values[i];
+      }
+    }
+    EXPECT_EQ(DownloadR8(device, id(a)), x);
+    EXPECT_EQ(DownloadR8(device, id(b)), y);
+    device.PublishResults();
+  };
+  const MaskTerm sub{MaskOp::Subtract}, inv{MaskOp::Complement}, off{MaskOp::Group, {}, false};
+  check({a, b, {MaskOp::Add}}, [](int l, int r) { return std::max(l, r); });
+  check({a, b, {MaskOp::Intersect}}, [](int l, int r) { return std::min(l, r); });
+  check({a, b, sub}, [](int l, int r) { return std::min(l, 255 - r); });
+  check({b, a, sub}, [](int l, int r) { return std::min(r, 255 - l); });
+  check({a, b, {MaskOp::Xor}}, [](int l, int r) { return std::abs(l - r); });
+  check({a, b, sub, inv}, [](int l, int r) { return 255 - std::min(l, 255 - r); });
+  check({a, b, off, sub, inv}, [](int l, int) { return 255 - l; });
+  check({a, b, sub, off, inv}, [](int, int) { return 0; });
+  grade->SetMaskEnabled(a.mask, false);
+  check({a, b, sub, inv}, [](int, int) { return 0; });
+  for (const auto op : {MaskOp::Add, MaskOp::Intersect, MaskOp::Xor}) {
+    check({a, b, {op}}, [](int, int r) { return r; });
+  }
+  check({a, b, inv, inv, {MaskOp::Add}}, [](int, int r) { return r; });
+  grade->SetMaskEnabled(b.mask, false);
+  check({a, b, {MaskOp::Xor}, inv}, [](int, int) { return 0; });
+}
+
+TEST_F(VulkanMaskTest, NestedOperationsReuseOnlyConsumedScratchAndPreserveParentheses) {
+  auto           doc   = MakeDocument();
+  const auto     input = MakeInput(83, 61);
+  MaskExpression leaves;
+  for (const auto* name : {"a", "b", "c", "d", "e", "f", "g", "h"}) {
+    AddMask(doc, mask_range_test::MakeFullCoverageMask(name));
+    leaves.push_back({MaskOp::Leaf, MaskId{name}});
+    doc.PrimaryGrade()->SetMaskOpacity(leaves.back().mask, name[0] == 'c' ? 1.0f : 0.0f);
+  }
+  const auto         plan  = Compile(doc, input);
+  const auto&        grade = *plan.FirstGrade();
+  VulkanRenderDevice device;
+  const auto         run = [&](MaskExpression expression, int expected, std::size_t peak) {
+    doc.PrimaryGrade()->SetMaskExpression(std::move(expression));
+    device.BeginRender();
+    const auto result = ExecuteVulkanMask(device, plan, doc, grade);
+    device.EndRender();
+    device.WaitIdle();
+    const auto codes = DownloadR8(device, result.output);
+    ASSERT_EQ(codes.size(), 83u * 61);
+    EXPECT_TRUE(
+        std::all_of(codes.begin(), codes.end(), [=](auto value) { return value == expected; }));
+    std::printf("Live R8 scratch images for eight leaves: %zu\n", result.peak_scratch_images);
+    EXPECT_EQ(result.peak_scratch_images, peak);
+    device.PublishResults();
+  };
+  const auto& [a, b, c, d, e, f, g, h] = std::array{leaves[0], leaves[1], leaves[2], leaves[3],
+                                                    leaves[4], leaves[5], leaves[6], leaves[7]};
+  const MaskTerm add{MaskOp::Add}, sub{MaskOp::Subtract}, group{MaskOp::Group};
+  run({a, b, sub, group, c, add, d, add, e, add, f, add, g, add, h, add}, 255, 2);
+  run({a, b, c, add, group, sub, d, add, e, add, f, add, g, add, h, add}, 0, 2);
+  run({a, b, add, c, d, add, add, e, f, add, g, h, add, add, add}, 255, 4);
+  // Zero opacity remains an active left operand, so complement selects the frame.
+  run({a, b, c, add, d, add, e, add, f, add, g, add, h, add, sub, {MaskOp::Complement}}, 255, 2);
+}
+
+TEST_F(VulkanMaskTest, ComplementOfOneStoredAiMaskUsesSeparateStorage) {
+  const auto extent = ai_mask_test::kAnalysisExtent;
+  const auto asset  = ai_mask_test::MakeEllipseAsset(extent, ai_mask_test::kAssetRect);
+  auto       reader = std::make_shared<ai_mask_test::InMemoryMaskAssetReader>();
+  reader->Put(asset);
+  VulkanRenderDevice device;
+  device.Workspace().SetMaskAssets(reader);
+  auto doc     = MakeDocument();
+  auto mask    = ai_mask_test::MakeAiMask(asset, extent, "people", AiMaskEdgeAdjustment{2.5f, 2});
+  mask.opacity = 0.6f;
+  mask.invert  = true;
+  AddMask(doc, mask);
+  const auto     input = MakeInput(extent.width, extent.height);
+  const auto     plan  = Compile(doc, input);
+  const MaskTerm leaf{MaskOp::Leaf, mask.id};
+  const MaskTerm inverse{MaskOp::Complement};
+  doc.PrimaryGrade()->SetMaskExpression({leaf, inverse});
+  const auto once = RenderMasks(device, plan, input, doc);
+  EXPECT_NE(once.union_resource, once.source_resources.at("people"));
+  const auto& source = once.sources.at("people");
+  ASSERT_EQ(source.size(), once.union_r8.size());
+  ExpectR8Coverage("AI", source, extent.width, extent.height);
+  for (std::size_t i = 0; i < source.size(); ++i) ASSERT_EQ(source[i] + once.union_r8[i], 255);
+  doc.PrimaryGrade()->SetMaskExpression({leaf, inverse, inverse});
+  const auto twice = RenderMasks(device, plan, input, doc);
+  EXPECT_EQ(twice.union_r8, source);
+}
+
+TEST_F(VulkanMaskTest, MissingOrWrongSizeInputLeavesCompositionUnpublished) {
+  auto doc = MakeDocument();
+  AddMask(doc, MakeRotatedRadial("a"));
+  doc.PrimaryGrade()->SetMaskExpression({{MaskOp::Leaf, MaskId{"a"}}, {MaskOp::Complement}});
+  const auto         input = MakeInput(48, 32);
+  const auto         plan  = Compile(doc, input);
+  const auto&        grade = *plan.FirstGrade();
+  VulkanRenderDevice device;
+  auto&              ws = device.Workspace();
+  for (bool wrong_size : {false, true}) {
+    device.BeginRender();
+    if (wrong_size) {
+      (void)ws.AcquireImageForWrite(grade.mask_stack->sources.front().effective_output,
+                                    {47, 32, TextureFormat::R8});
+    }
+    EXPECT_THROW((void)ExecuteVulkanMaskUnion(device, plan, doc, grade), std::runtime_error);
+    EXPECT_EQ(ws.Images().Find(grade.mask_output), nullptr);
+    device.CancelRender();
+    EXPECT_EQ(ws.Images().PublishedCount(), 0u);
+  }
+}
+
 /// The red codes of an RGBA32F display image, after a check of green, blue, and alpha.
 auto DownloadDisplayCodes(VulkanRenderDevice& device, const GraphValueId& id)
     -> std::vector<std::uint8_t> {
@@ -507,6 +673,35 @@ auto RenderMaskedGrades(VulkanRenderDevice& device, const ExecutionPlan& plan,
   }
   device.PublishResults();
   return output;
+}
+
+TEST_F(VulkanMaskTest, ExposureUsesTheComposedSelectionInTheSamePlan) {
+  auto  doc   = multi_grade_test::MakeIdentityGradeDocument();
+  auto* grade = doc.PrimaryGrade();
+  auto& exposure =
+      multi_grade_test::GradeAdjustment<ExposureModel>(doc, grade->Id(), type_ids::Exposure());
+  AddMask(doc, mask_range_test::MakeFullCoverageMask("full"));
+  AddMask(doc, mask_range_test::MakeFullCoverageMask("zero"));
+  grade->SetMaskOpacity(MaskId{"zero"}, 0.0f);
+  const MaskTerm     full{MaskOp::Leaf, MaskId{"full"}}, zero{MaskOp::Leaf, MaskId{"zero"}};
+  const auto         input = MakeInput(80, 64);
+  const auto         plan  = Compile(doc, input);
+  VulkanRenderDevice device;
+  const auto         original = RenderMaskedGrades(device, plan, input, doc);
+  exposure.SetValue(1.0f);
+  grade->SetMaskExpression({zero, full, {MaskOp::Subtract}});
+  const auto protected_pixels = RenderMaskedGrades(device, plan, input, doc);
+  grade->SetMaskExpression({full, zero, {MaskOp::Subtract}});
+  const auto exposed = RenderMaskedGrades(device, plan, input, doc);
+  ExpectFiniteImage("composed exposure", exposed, 80, 64);
+  ASSERT_EQ(original.size(), protected_pixels.size());
+  ASSERT_EQ(original.size(), exposed.size());
+  bool changed = false;
+  for (std::size_t i = 0; i < original.size(); ++i) {
+    ASSERT_NEAR(original[i], protected_pixels[i], 1e-5f);
+    changed |= std::abs(original[i] - exposed[i]) > 0.01f;
+  }
+  EXPECT_TRUE(changed);
 }
 
 TEST_F(VulkanMaskTest, MaskedGradesRenderFiniteValues) {

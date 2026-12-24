@@ -17,6 +17,7 @@
 #include "edit/history/edit_commit.hpp"
 #include "edit/history/mini_git_working_history.hpp"
 #include "edit/history/pipeline_edit_batch.hpp"
+#include "edit/mask/mask_expression.hpp"
 #include "edit/mask/mask_id.hpp"
 #include "json.hpp"
 
@@ -162,11 +163,18 @@ void AppendSetParameterChange(PipelineEditBatch& batch, const EditorParameterTar
 [[nodiscard]] auto MakeSetNodeMixBatch(const NodeId& node_id, float before_mix, float after_mix)
     -> PipelineEditBatch;
 
+/// Store an insertion and the root union in one reversible action. Supply the pre-insert sequence.
 [[nodiscard]] auto MakeAddMaskBatch(const NodeId& node_id, MaskId mask_id, nlohmann::json mask,
-                                    std::uint32_t display_index) -> PipelineEditBatch;
+                                    std::uint32_t display_index, const MaskExpression& before = {})
+    -> PipelineEditBatch;
 
+/// Record the old grouping and its surviving operands. Reject an unsafe subtraction before
+/// mutation.
 [[nodiscard]] auto MakeRemoveMaskBatch(const NodeId& node_id, MaskId mask_id, nlohmann::json mask,
-                                       std::uint32_t display_index) -> PipelineEditBatch;
+                                       std::uint32_t             display_index,
+                                       const MaskExpression&     before      = {},
+                                       const MaskExpressionEdit& replacement = {})
+    -> PipelineEditBatch;
 
 [[nodiscard]] auto MakeReplaceMaskSourceBatch(const NodeId& node_id, const MaskId& mask_id,
                                               nlohmann::json before_source,

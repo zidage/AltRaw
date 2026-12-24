@@ -465,7 +465,37 @@ auto EditorMaskCreationController::SelectMask(const NodeId& grade_id, const Mask
   return result;
 }
 
-auto EditorMaskCreationController::RemoveMask(const NodeId& grade_id, const MaskId& mask_id)
+auto EditorMaskCreationController::SetMaskExpression(const NodeId&             grade_id,
+                                                     const MaskExpressionEdit& edit)
+    -> EditorMaskCreationResult {
+  if (!document_ || !history_ || HasOpenOperation()) return Reject("Mask edit unavailable");
+  auto* grade = dynamic_cast<ColorGradeNodeModel*>(document_->Graph().FindNode(grade_id));
+  if (!grade) return Reject("Mask expression target is not a Color Grade");
+  try {
+    auto next = ReplaceMaskSpan(grade->Expression(), grade->Masks(), edit);
+    if (next == grade->Expression()) return Ok();
+    const auto kind  = PipelineEditOperationKind::SetMaskExpression;
+    const auto batch = PipelineEditBatch::Make(
+        kind, {SetMaskExpressionChange{grade_id, grade->Expression(), next}},
+        PresentationKeyForOperation(kind));
+    grade->SetMaskExpression(std::move(next));
+    std::string error;
+    if (!PublishSettledBatch(batch, &error)) {
+      grade->SetMaskExpression(std::get<SetMaskExpressionChange>(batch.changes.front()).before);
+      return Reject(error.empty() ? "Could not publish mask expression" : error);
+    }
+  } catch (const std::exception& ex) {
+    return Reject(ex.what());
+  }
+  auto result              = Ok();
+  result.committed         = true;
+  result.quality_requested = true;
+  RequestInteractive(result);
+  return result;
+}
+
+auto EditorMaskCreationController::RemoveMask(const NodeId& grade_id, const MaskId& mask_id,
+                                              const MaskExpressionEdit& replacement)
     -> EditorMaskCreationResult {
   if (document_ == nullptr || history_ == nullptr) {
     return Reject("Mask creation controller is not bound to a document");
@@ -490,12 +520,8 @@ auto EditorMaskCreationController::RemoveMask(const NodeId& grade_id, const Mask
       return cancelled;
     }
   }
-  node_id_    = grade_id;
-  auto* grade = Grade();
-  if (grade == nullptr) {
-    node_id_ = NodeId{};
-    return Reject("removal target is not a Color Grade");
-  }
+  auto* grade = dynamic_cast<ColorGradeNodeModel*>(document_->Graph().FindNode(grade_id));
+  if (!grade) return Reject("removal target is not a Color Grade");
   std::vector<MaskId> ordered;
   ordered.reserve(grade->MaskCount());
   std::optional<std::uint32_t> index;
@@ -511,9 +537,11 @@ auto EditorMaskCreationController::RemoveMask(const NodeId& grade_id, const Mask
   }
   const auto next_selection = MaskIdAfterDeletion(ordered, mask_id, mask_id_);
   const auto stored         = MaskModelToJson(grade->MaskAt(*index));
-  const auto batch          = MakeRemoveMaskBatch(grade_id, mask_id, stored, *index);
+  PipelineEditBatch batch;
   try {
-    grade->RemoveMask(mask_id);
+    batch =
+        MakeRemoveMaskBatch(grade_id, mask_id, stored, *index, grade->Expression(), replacement);
+    grade->RemoveMask(mask_id, replacement);
   } catch (const std::exception& ex) {
     return Reject(ex.what());
   }
@@ -521,11 +549,16 @@ auto EditorMaskCreationController::RemoveMask(const NodeId& grade_id, const Mask
   if (!PublishSettledBatch(batch, &settle_error)) {
     try {
       grade->AddMask(MaskModelFromJson(stored), *index);
-    } catch (const std::exception&) {
+      if (const auto* expression = std::get_if<SetMaskExpressionChange>(&batch.changes.front())) {
+        grade->SetMaskExpression(expression->before);
+      }
+    } catch (const std::exception& ex) {
+      return Reject(settle_error + " / rollback failed: " + ex.what());
     }
     return Reject(settle_error.empty() ? std::string{"RemoveMask history publish failed"}
                                        : settle_error);
   }
+  node_id_              = grade_id;
   last_removed_mask_id_ = mask_id;
   if (next_selection.Empty()) {
     mask_id_ = MaskId{};
@@ -1101,7 +1134,12 @@ auto EditorMaskCreationController::AppendMaskInput(MaskCreationSample  sample,
 auto EditorMaskCreationController::PublishSettledBatch(const PipelineEditBatch& batch,
                                                        std::string*             error) -> bool {
   if (settle_publisher_) {
-    return settle_publisher_(batch, error);
+    try {
+      return settle_publisher_(batch, error);
+    } catch (const std::exception& ex) {
+      if (error) *error = ex.what();
+      return false;
+    }
   }
   if (history_ == nullptr) {
     if (error != nullptr) {
@@ -1132,7 +1170,8 @@ auto EditorMaskCreationController::PublishAddMask() -> EditorMaskCreationResult 
     state_ = EditorMaskCreationState::Failed;
     return Reject("provisional Mask is missing at settle");
   }
-  const auto  batch = MakeAddMaskBatch(node_id_, mask_id_, MaskModelToJson(*mask), display_index_);
+  const auto  batch = MakeAddMaskBatch(node_id_, mask_id_, MaskModelToJson(*mask), display_index_,
+                                       RemoveMaskOperand(grade->Expression(), mask_id_));
   std::string settle_error;
   if (!PublishSettledBatch(batch, &settle_error)) {
     RestoreLive();

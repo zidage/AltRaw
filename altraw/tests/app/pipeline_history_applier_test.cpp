@@ -572,6 +572,62 @@ TEST(PipelineHistoryApplierTest, ReplayRejectsNonBatchPayload) {
   EXPECT_THROW(EditCommit::FromJSON(commit_json), std::runtime_error);
 }
 
+TEST(PipelineHistoryApplierTest, UndoRestoresNestedSubtraction) {
+  auto           doc = CreateDefaultPipelineDocument();
+  const MaskTerm a{MaskOp::Leaf, MaskId{"a"}}, b{MaskOp::Leaf, MaskId{"b"}},
+      c{MaskOp::Leaf, MaskId{"c"}};
+  for (const auto& leaf : {a, b, c}) grade_mask_test::AddRadialMask(doc, leaf.mask);
+  auto*                grade = doc.PrimaryGrade();
+  const MaskExpression nested{a, b, c, {MaskOp::Add}, {MaskOp::Group}, {MaskOp::Subtract}};
+  grade->SetMaskExpression(nested);
+  const auto before = doc.ToJson();
+  const auto batch =
+      MakeRemoveMaskBatch(grade->Id(), b.mask, MaskModelToJson(grade->MaskAt(1)), 1, nested);
+  auto                  graph = std::make_shared<CommitGraph>(CommitGraph::CreateEmpty(52));
+  MiniGitWorkingHistory history(graph, std::make_shared<MiniGitJournal>());
+  std::string           error;
+  const auto apply = [&](const PipelineEditBatch& change, PipelineEditApplyDirection direction) {
+    return ApplyPipelineEditBatch(doc, change, direction, &error);
+  };
+  constexpr auto forward = PipelineEditApplyDirection::Forward;
+  constexpr auto inverse = PipelineEditApplyDirection::Inverse;
+  ASSERT_TRUE(apply(batch, forward)) << error;
+  ASSERT_TRUE(history.AppendEdit(batch).committed);
+  EXPECT_EQ(graph->CommitCount(), 1u);
+  EXPECT_EQ(doc.PrimaryGrade()->Expression(),
+            (MaskExpression{a, c, {MaskOp::Group}, {MaskOp::Subtract}}));
+  const auto after = doc.ToJson();
+  const auto undo  = history.Undo();
+  ASSERT_TRUE(undo.selected_commit);
+  const auto stored = BatchFromCommit(*undo.selected_commit);
+  ASSERT_TRUE(apply(stored, inverse)) << error;
+  EXPECT_EQ(doc.ToJson(), before);
+  auto mismatch                                                                = stored;
+  std::get<SetMaskExpressionChange>(mismatch.changes.front()).before.back().op = MaskOp::Add;
+  const auto head = history.working_head();
+  EXPECT_FALSE(apply(mismatch, forward));
+  EXPECT_EQ(doc.ToJson(), before);
+  EXPECT_EQ(history.working_head(), head);
+  auto wrong_leaf = stored;
+  std::get<SetMaskExpressionChange>(wrong_leaf.changes.back()).after.front().mask =
+      MaskId{"absent"};
+  EXPECT_FALSE(apply(wrong_leaf, forward));
+  EXPECT_EQ(doc.ToJson(), before);
+  const auto redo = history.Redo();
+  ASSERT_TRUE(redo.selected_commit);
+  ASSERT_TRUE(apply(BatchFromCommit(*redo.selected_commit), forward)) << error;
+  EXPECT_EQ(doc.ToJson(), after);
+  EXPECT_FALSE(apply(wrong_leaf, inverse));
+  EXPECT_EQ(doc.ToJson(), after);
+  const auto added  = grade_mask_test::MakeRadialMask(MaskId{"new"});
+  const auto insert = MakeAddMaskBatch(doc.PrimaryGrade()->Id(), added.id, MaskModelToJson(added),
+                                       0, doc.PrimaryGrade()->Expression());
+  ASSERT_TRUE(apply(insert, forward)) << error;
+  EXPECT_EQ(doc.PrimaryGrade()->Expression().back().op, MaskOp::Add);
+  ASSERT_TRUE(apply(insert, inverse)) << error;
+  EXPECT_EQ(doc.ToJson(), after);
+}
+
 TEST(PipelineHistoryApplierTest, MaskAddCreatesOneCommitAndUndoRedoRestoresIt) {
   const auto dir = std::filesystem::path{"build/tmp/mask_history"} / "add_mask";
   std::filesystem::create_directories(dir);

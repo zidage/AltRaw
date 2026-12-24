@@ -742,7 +742,14 @@ auto EditorHistoryMutation::AddMask(const altraw::EditorHistoryGuardHandle& guar
   }
   const auto mask_id = mask.id;
   auto       json    = MaskModelToJson(mask);
-  auto batch = MakeAddMaskBatch(node_id, mask_id, std::move(json), display_index);
+  const auto* grade   = dynamic_cast<const ColorGradeNodeModel*>(
+      state->document->Document().Graph().FindNode(node_id));
+  if (!grade) {
+    if (error) *error = "Missing grade for mask insertion";
+    return false;
+  }
+  auto batch =
+      MakeAddMaskBatch(node_id, mask_id, std::move(json), display_index, grade->Expression());
   return PublishAppliedTypedBatch(*state, state_, batch, false, error);
 }
 
@@ -772,7 +779,14 @@ auto EditorHistoryMutation::RemoveMask(const altraw::EditorHistoryGuardHandle& g
     if (error) *error = "Mask is missing: " + std::string{mask_id.Value()};
     return false;
   }
-  auto batch = MakeRemoveMaskBatch(node_id, mask_id, MaskModelToJson(grade->MaskAt(*index)), *index);
+  PipelineEditBatch batch;
+  try {
+    batch = MakeRemoveMaskBatch(node_id, mask_id, MaskModelToJson(grade->MaskAt(*index)), *index,
+                                grade->Expression());
+  } catch (const std::exception& ex) {
+    if (error) *error = ex.what();
+    return false;
+  }
   return PublishAppliedTypedBatch(*state, state_, batch, false, error);
 }
 

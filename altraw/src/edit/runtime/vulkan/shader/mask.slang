@@ -284,6 +284,36 @@ void mask_union_max_r8(uint3 id: SV_DispatchThreadID, uniform ExtentPushConstant
   output_r8[gid] = QuantizeR8(max(output_r8[gid], source_r8[gid]));
 }
 
+[[vk::binding(4, 0)]] [vk::image_format("r8")] RWTexture2D<float> right_r8;
+
+struct ComposePushConstants {
+  uint width;
+  uint height;
+  uint operation;
+};
+
+// Operands already include source inversion, ranges and opacity. Values are multiples of 1/255.
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void mask_compose_r8(uint3 id: SV_DispatchThreadID, uniform ComposePushConstants push) {
+  const uint2 gid = id.xy;
+  if (gid.x >= push.width || gid.y >= push.height) {
+    return;
+  }
+  const float a = source_r8[gid];
+  float result = 1.0f - a;
+  if (push.operation != 5) {
+    const float b = right_r8[gid];
+    switch (push.operation) {
+      case 1: result = max(a, b); break;
+      case 2: result = min(a, b); break;
+      case 3: result = min(a, 1.0f - b); break;
+      case 4: result = abs(a - b); break;
+    }
+  }
+  output_r8[gid] = QuantizeR8(result);
+}
+
 // Probed Mask display (Mask ranges D8): the R8 value of each pixel in red, on the same grid.
 [shader("compute")]
 [numthreads(16, 16, 1)]

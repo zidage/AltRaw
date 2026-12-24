@@ -97,6 +97,8 @@ ColorGradeNodeModel::ColorGradeNodeModel(NodeId id) : id_(std::move(id)) {
   // One empty list serves every node that has no Masks; the first Mask write copies it.
   static const auto kEmptyMaskEntries =
       std::shared_ptr<const MaskEntryList>(std::make_shared<MaskEntryList>());
+  static const auto kImplicit = std::make_shared<const MaskExpression>();
+  expression_                 = kImplicit;
   mask_entries_ = kEmptyMaskEntries;
   inputs_[0]  = PortDescriptor{PortId{"image"}, PortDataType::SceneImage, true};
   outputs_[0] = PortDescriptor{PortId{"image"}, PortDataType::SceneImage, true};
@@ -137,10 +139,7 @@ auto ColorGradeNodeModel::ToJson() const -> nlohmann::json {
                            {"type", std::string{entry.model->Type().Text()}},
                            {"params", entry.model->ToJson()}});
   }
-  nlohmann::json masks = nlohmann::json::array();
-  for (const auto& entry : *mask_entries_) {
-    masks.push_back(MaskModelToJson(*entry.mask));
-  }
+  auto masks = GradeMasksToJson(Masks(), Expression());
   return {{"id", std::string{id_.Value()}},
           {"type", std::string{Type().Text()}},
           {"display_name", display_name_},
@@ -202,14 +201,9 @@ auto ColorGradeNodeModel::FromJson(const nlohmann::json& json)
     }
   }
   SupplyMissingAdjustments(*node);
-  if (!json.contains("masks") || !json["masks"].is_array()) {
-    throw std::runtime_error("ColorGrade FromJson: missing masks array");
-  }
-  std::vector<MaskModel> masks;
-  masks.reserve(json["masks"].size());
-  for (const auto& item : json["masks"]) {
-    masks.push_back(MaskModelFromJson(item));
-  }
+  if (!json.contains("masks")) throw std::runtime_error("ColorGrade FromJson: missing masks");
+  MaskExpression expression;
+  auto           masks = GradeMasksFromJson(json.at("masks"), expression);
   if (HasDuplicateOrEmptyMaskId(masks)) {
     throw std::runtime_error("ColorGrade FromJson: empty or duplicate MaskId");
   }
@@ -220,6 +214,7 @@ auto ColorGradeNodeModel::FromJson(const nlohmann::json& json)
         {std::make_shared<const MaskModel>(std::move(mask)), NextParameterRevision()});
   }
   node->mask_entries_ = std::move(entries);
+  node->SetMaskExpression(std::move(expression));
   return node;
 }
 
@@ -243,6 +238,7 @@ void ColorGradeNodeModel::SetMix(float mix) {
 }
 
 void ColorGradeNodeModel::CopyRevisionsFrom(const ColorGradeNodeModel& source) {
+  expression_revision_ = source.expression_revision_;
   mix_revision_ = source.mix_revision_;
   for (auto& entry : adjustments_) {
     if (const auto* model = source.FindAdjustment(entry.instance_id); model != nullptr) {
@@ -424,10 +420,21 @@ auto ColorGradeNodeModel::MaskContentRevision(const MaskId& mask_id) const -> Pa
   return index.has_value() ? (*mask_entries_)[*index].content_revision : kNoParameterRevision;
 }
 
+void ColorGradeNodeModel::SetMaskExpression(MaskExpression expression) {
+  if (expression == Expression()) return;
+  ValidateMaskExpression(expression, Masks());
+  expression_          = std::make_shared<const MaskExpression>(std::move(expression));
+  expression_revision_ = NextParameterRevision();
+}
+
 void ColorGradeNodeModel::AddMask(MaskModel mask, std::size_t index) {
   ValidateMaskModel(mask);
   if (FindMaskIndex(mask.id).has_value()) {
     FailMask("Duplicate MaskId: " + std::string{mask.id.Value()});
+  }
+  auto next = expression_;
+  if (!Expression().empty()) {
+    next = std::make_shared<const MaskExpression>(AppendMaskOperand(Expression(), mask.id));
   }
   MaskEntry entry{std::make_shared<const MaskModel>(std::move(mask)), NextParameterRevision()};
   auto&     entries = MutableMaskEntries();
@@ -435,11 +442,20 @@ void ColorGradeNodeModel::AddMask(MaskModel mask, std::size_t index) {
     index = entries.size();
   }
   entries.insert(entries.begin() + static_cast<std::ptrdiff_t>(index), std::move(entry));
+  if (expression_ != next) {
+    expression_          = std::move(next);
+    expression_revision_ = NextParameterRevision();
+  }
 }
 
-void ColorGradeNodeModel::RemoveMask(const MaskId& mask_id) {
+void ColorGradeNodeModel::RemoveMask(const MaskId& mask_id, const MaskExpressionEdit& replacement) {
   const auto index   = RequireMaskIndex(mask_id);
+  auto       next    = RemoveMaskOperand(Expression(), mask_id, replacement);
   auto&      entries = MutableMaskEntries();
+  if (!Expression().empty()) {
+    expression_          = std::make_shared<const MaskExpression>(std::move(next));
+    expression_revision_ = NextParameterRevision();
+  }
   entries.erase(entries.begin() + static_cast<std::ptrdiff_t>(index));
 }
 

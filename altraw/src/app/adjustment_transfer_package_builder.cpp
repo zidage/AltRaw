@@ -127,9 +127,13 @@ auto BuildColorGradeEntry(const ColorGradeNodeModel&            grade,
     for (const auto& mask : grade.Masks()) {
       if (GetMaskSourceKind(mask.source) != MaskSourceKind::AiSegmentation) {
         masks.push_back(mask);
+      } else if (!grade.Expression().empty()) {
+        Fail("Color Grade '" + std::string{grade.Id().Value()} + "' requires AI mask '" +
+             std::string{mask.id.Value()} + "' in its expression. Copy adjustments alone.");
       }
     }
     if (!masks.empty()) {
+      entry.expression = grade.Expression();
       entry.masks = std::move(masks);
     }
   }

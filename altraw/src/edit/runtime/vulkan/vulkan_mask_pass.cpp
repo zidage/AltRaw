@@ -8,6 +8,7 @@
 
 #include "edit/runtime/vulkan/vulkan_mask_pass.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -18,6 +19,7 @@
 #include <vector>
 
 #include "edit/geometry/texture_sampling_plan.hpp"
+#include "edit/mask/mask_expression.hpp"
 #include "edit/runtime/compiled_grade_mask.hpp"
 #include "edit/runtime/compiled_mask_stack.hpp"
 #include "edit/runtime/texture_format.hpp"
@@ -205,6 +207,104 @@ void EncodeUnionMax(VulkanRenderDevice& device, const VulkanBackend::Texture2D& 
            "ExecuteVulkanMaskUnion");
 }
 
+/// Resolve absent operands before recording. Index zero represents absence, including
+/// a disabled group or a subtraction without its left operand.
+auto ComposeMasks(VulkanRenderDevice& device, const CompiledMaskStack& stack, Extent2D extent,
+                  const ColorGradeNodeModel& grade) -> VulkanMaskResult {
+  struct Operand {
+    MaskOp                       op     = MaskOp::Leaf;
+    const GraphValueId*          source = nullptr;
+    std::size_t                  left   = 0;
+    std::size_t                  right  = 0;
+    bool                         needed = false;
+    ResourceLease<VulkanBackend> scratch;
+  };
+  auto&                    workspace = device.Workspace();
+  std::vector<Operand>     nodes(1);
+  std::vector<std::size_t> operands;
+  for (const auto& term : grade.Expression()) {
+    if (term.op == MaskOp::Leaf) {
+      const auto* source = stack.FindSource(term.mask);
+      if (!source) throw std::runtime_error("Missing compiled mask operand");
+      if (!grade.FindMask(term.mask)->enabled) {
+        operands.push_back(0);
+        continue;
+      }
+      operands.push_back(nodes.size());
+      nodes.emplace_back().source = &source->effective_output;
+      continue;
+    }
+    if (term.op == MaskOp::Group) {
+      if (!term.enabled) operands.back() = 0;
+      continue;
+    }
+    std::size_t right = 0;
+    if (term.op != MaskOp::Complement) {
+      right = operands.back();
+      operands.pop_back();
+      if (!right) continue;
+      if (!operands.back()) {
+        if (term.op != MaskOp::Subtract) operands.back() = right;
+        continue;
+      }
+    }
+    if (!operands.back()) continue;
+    auto& node      = nodes.emplace_back();
+    node.op         = term.op;
+    node.left       = operands.back();
+    node.right      = right;
+    operands.back() = nodes.size() - 1;
+  }
+  const auto root = operands.back();
+  if (!root) {
+    EncodeFillZero(device, EnsureOutput(workspace, stack.union_output, extent).Texture());
+    return {stack.union_output};
+  }
+  if (nodes[root].source) {
+    (void)workspace.AliasImageFrom(stack.union_output, *nodes[root].source);
+    return {stack.union_output};
+  }
+  nodes[root].needed = true;
+  for (auto i = root; i > 0; --i) {
+    if (nodes[i].needed) {
+      nodes[nodes[i].left].needed  = true;
+      nodes[nodes[i].right].needed = true;
+    }
+  }
+  static const auto kernel  = kernels::ComposeDescriptor();
+  const auto        texture = [&](std::size_t id) -> const VulkanBackend::Texture2D* {
+    const auto& node = nodes[id];
+    return node.source ? &workspace.Images().Find(*node.source)->Texture()
+                              : &node.scratch.Texture();
+  };
+  std::size_t live = 0;
+  std::size_t peak = 0;
+  for (std::size_t i = 1; i <= root; ++i) {
+    auto& node = nodes[i];
+    if (!node.needed || node.source) continue;
+    if (i != root) {
+      node.scratch = workspace.Textures().Acquire({extent.width, extent.height, TextureFormat::R8});
+      peak         = std::max(peak, ++live);
+    }
+    auto& output = i == root ? EnsureOutput(workspace, stack.union_output, extent) : node.scratch;
+    const std::array<VulkanImageBinding, 3> images = {
+        VulkanImageBinding{kernels::kSourceBinding, texture(node.left)},
+        VulkanImageBinding{kernels::kRightBinding, texture(node.right ? node.right : node.left)},
+        VulkanImageBinding{kernels::kOutputR8Binding, &output.Texture()}};
+    kernels::ComposePushConstants push{extent.width, extent.height,
+                                       static_cast<std::uint32_t>(node.op)};
+    Dispatch(device, kernel, images, push, extent.width, extent.height, "ExecuteVulkanMaskUnion");
+    // Each result has one reader. RecordKernelDispatch orders the next use on this queue.
+    for (const auto child : {node.left, node.right}) {
+      if (!nodes[child].scratch.Empty()) {
+        nodes[child].scratch.Release();
+        --live;
+      }
+    }
+  }
+  return {stack.union_output, peak};
+}
+
 void RequireDisplayOutput(const VulkanBackend::Texture2D& output, Extent2D extent,
                           const char* message) {
   if (output.Empty() || output.Format() != TextureFormat::Rgba32f ||
@@ -257,31 +357,32 @@ auto ExecuteVulkanMaskUnion(VulkanRenderDevice& device, const ExecutionPlan& pla
   const auto&               stack     = RequireMaskStack(compiled_grade);
   auto&                     workspace = device.Workspace();
   const auto                extent    = plan.geometry.render_extent;
-  std::vector<GraphValueId> enabled;
-  enabled.reserve(stack.sources.size());
-  for (const auto& source : stack.sources) {
-    if (MaskSourceIsEnabled(document, compiled_grade.node_id, source.mask_id)) {
-      enabled.push_back(source.effective_output);
-    }
+  const auto*               grade =
+      dynamic_cast<const ColorGradeNodeModel*>(document.Graph().FindNode(compiled_grade.node_id));
+  if (!grade || extent.Empty() || stack.sources.size() != grade->MaskCount()) {
+    throw std::runtime_error("ExecuteVulkanMaskUnion: invalid grade, source count or extent");
   }
-  if (enabled.empty()) {
-    auto& output = EnsureOutput(workspace, stack.union_output, extent);
-    EncodeFillZero(device, output.Texture());
-    return VulkanMaskResult{stack.union_output};
-  }
-  if (enabled.size() == 1) {
-    (void)workspace.AliasImageFrom(stack.union_output, enabled.front());
-    return VulkanMaskResult{stack.union_output};
-  }
-  // Every source must exist before the first command: a failure records nothing.
   std::vector<const VulkanBackend::Texture2D*> sources;
-  sources.reserve(enabled.size());
-  for (const auto& id : enabled) {
-    const auto* image = workspace.Images().Find(id);
-    if (image == nullptr || image->Empty()) {
-      throw std::runtime_error("ExecuteVulkanMaskUnion: missing enabled Mask source");
+  const GraphValueId*                          first = nullptr;
+  for (const auto& source : stack.sources) {
+    if (!MaskSourceIsEnabled(document, compiled_grade.node_id, source.mask_id)) continue;
+    const auto* image = workspace.Images().Find(source.effective_output);
+    if (!image || image->Empty() || image->Texture().Format() != TextureFormat::R8 ||
+        image->Texture().Width() != extent.width || image->Texture().Height() != extent.height) {
+      throw std::runtime_error("ExecuteVulkanMaskUnion: missing or invalid enabled Mask source: " +
+                               std::string{source.mask_id.Value()});
     }
+    if (!first) first = &source.effective_output;
     sources.push_back(&image->Texture());
+  }
+  if (!grade->Expression().empty()) return ComposeMasks(device, stack, extent, *grade);
+  if (sources.empty()) {
+    EncodeFillZero(device, EnsureOutput(workspace, stack.union_output, extent).Texture());
+    return {stack.union_output};
+  }
+  if (sources.size() == 1) {
+    (void)workspace.AliasImageFrom(stack.union_output, *first);
+    return {stack.union_output};
   }
   auto& output = EnsureOutput(workspace, stack.union_output, extent);
   workspace.Device().CopyTexture2D(*sources.front(), output.Texture(), device.CommandContext());

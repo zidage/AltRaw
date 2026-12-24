@@ -118,6 +118,7 @@ auto RenderReasonForBatch(const PipelineEditBatch& batch) -> std::optional<Edito
     case PipelineEditOperationKind::AddMask:
     case PipelineEditOperationKind::RemoveMask:
     case PipelineEditOperationKind::ReplaceMaskSource:
+    case PipelineEditOperationKind::SetMaskExpression:
     case PipelineEditOperationKind::SetMaskField:
       return EditorRenderReason::SettledMaskEdit;
     case PipelineEditOperationKind::SetParameter:
@@ -339,8 +340,22 @@ auto MakeSetNodeMixBatch(const NodeId& node_id, float before_mix, float after_mi
                                  std::move(args));
 }
 
+namespace {
+/// Keep every intermediate grade valid in either direction, including the last deletion.
+/// Only the settled batch is published. Old implicit lists still encode one change.
+auto MembershipChanges(PipelineEditChange member, const NodeId& node, const MaskExpression& before,
+                       MaskExpression after) -> std::vector<PipelineEditChange> {
+  std::vector<PipelineEditChange> changes;
+  if (!before.empty()) changes.emplace_back(SetMaskExpressionChange{node, before, {}});
+  changes.push_back(std::move(member));
+  if (!after.empty()) changes.emplace_back(SetMaskExpressionChange{node, {}, std::move(after)});
+  return changes;
+}
+}  // namespace
+
 auto MakeAddMaskBatch(const NodeId& node_id, MaskId mask_id, nlohmann::json mask,
-                      std::uint32_t display_index) -> PipelineEditBatch {
+                      std::uint32_t display_index, const MaskExpression& before)
+    -> PipelineEditBatch {
   AddMaskChange change;
   change.node_id       = node_id;
   change.mask_id       = std::move(mask_id);
@@ -351,13 +366,16 @@ auto MakeAddMaskBatch(const NodeId& node_id, MaskId mask_id, nlohmann::json mask
   if (change.mask.contains("display_name") && change.mask.at("display_name").is_string()) {
     args["mask_display_name"] = change.mask.at("display_name").get<std::string>();
   }
-  return PipelineEditBatch::Make(PipelineEditOperationKind::AddMask, {std::move(change)},
-                                 PresentationKeyForOperation(PipelineEditOperationKind::AddMask),
-                                 std::move(args));
+  auto after = AppendMaskOperand(before, change.mask_id);
+  return PipelineEditBatch::Make(
+      PipelineEditOperationKind::AddMask,
+      MembershipChanges(std::move(change), node_id, before, std::move(after)),
+      PresentationKeyForOperation(PipelineEditOperationKind::AddMask), std::move(args));
 }
 
 auto MakeRemoveMaskBatch(const NodeId& node_id, MaskId mask_id, nlohmann::json mask,
-                         std::uint32_t display_index) -> PipelineEditBatch {
+                         std::uint32_t display_index, const MaskExpression& before,
+                         const MaskExpressionEdit& replacement) -> PipelineEditBatch {
   RemoveMaskChange change;
   change.node_id       = node_id;
   change.mask_id       = std::move(mask_id);
@@ -368,9 +386,11 @@ auto MakeRemoveMaskBatch(const NodeId& node_id, MaskId mask_id, nlohmann::json m
   if (change.mask.contains("display_name") && change.mask.at("display_name").is_string()) {
     args["mask_display_name"] = change.mask.at("display_name").get<std::string>();
   }
-  return PipelineEditBatch::Make(PipelineEditOperationKind::RemoveMask, {std::move(change)},
-                                 PresentationKeyForOperation(PipelineEditOperationKind::RemoveMask),
-                                 std::move(args));
+  auto after = RemoveMaskOperand(before, change.mask_id, replacement);
+  return PipelineEditBatch::Make(
+      PipelineEditOperationKind::RemoveMask,
+      MembershipChanges(std::move(change), node_id, before, std::move(after)),
+      PresentationKeyForOperation(PipelineEditOperationKind::RemoveMask), std::move(args));
 }
 
 auto MakeReplaceMaskSourceBatch(const NodeId& node_id, const MaskId& mask_id,

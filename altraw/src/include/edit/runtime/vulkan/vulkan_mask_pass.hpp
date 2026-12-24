@@ -5,6 +5,8 @@
 
 #ifdef HAVE_VULKAN
 
+#include <cstddef>
+
 #include "edit/graph/graph_ids.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/mask/mask_model.hpp"
@@ -19,6 +21,8 @@ namespace altraw {
 /// The R8 output of one Mask pass on Vulkan: the form of `OpenClMaskResult`.
 struct VulkanMaskResult {
   GraphValueId output;
+  /// Maximum simultaneous temporary R8 leases, excluding sources and the final result.
+  std::size_t  peak_scratch_images = 0;
 };
 
 /**
@@ -45,13 +49,9 @@ struct VulkanMaskResult {
                                      const FrameSceneBinding&  range_scene) -> VulkanMaskResult;
 
 /**
- * @brief MaskUnion on Vulkan: the maximum of the enabled Mask sources of @p compiled_grade into
- * its Union output, the form of `ExecuteOpenClMaskUnion`.
- *
- * Zero enabled sources fill zeros. One enabled source aliases the source image. Two or more copy
- * the first source into the Union output and fold the others in place with `mask_union_max_r8`,
- * over the full render extent, so a lowered source can decrease coverage. Records into the open
- * recording; does not submit or wait.
+ * @brief Compose the live Grade expression or the implicit maximum in the open recording.
+ * An absent result fills zeros. An unchanged leaf aliases its source. All other results
+ * use separate R8 storage. Check every enabled input before recording.
  *
  * @throws std::runtime_error "ExecuteVulkanMaskUnion: ..." outside `BeginRender`, for a Grade
  *         without a Mask stack, or a missing enabled source image.

@@ -58,6 +58,8 @@ auto PipelineEditOperationKindText(PipelineEditOperationKind kind) -> std::strin
       return "remove_mask";
     case PipelineEditOperationKind::ReplaceMaskSource:
       return "replace_mask_source";
+    case PipelineEditOperationKind::SetMaskExpression:
+      return "set_mask_expression";
     case PipelineEditOperationKind::SetMaskField:
       return "set_mask_field";
     case PipelineEditOperationKind::Paste:
@@ -102,6 +104,7 @@ auto PipelineEditOperationKindFromText(std::string_view text) -> PipelineEditOpe
   if (text == "replace_mask_source") {
     return PipelineEditOperationKind::ReplaceMaskSource;
   }
+  if (text == "set_mask_expression") return PipelineEditOperationKind::SetMaskExpression;
   if (text == "set_mask_field") {
     return PipelineEditOperationKind::SetMaskField;
   }
@@ -138,6 +141,8 @@ auto PipelineEditChangeKindText(PipelineEditChangeKind kind) -> std::string_view
       return "remove_mask";
     case PipelineEditChangeKind::ReplaceMaskSource:
       return "replace_mask_source";
+    case PipelineEditChangeKind::SetMaskExpression:
+      return "set_mask_expression";
     case PipelineEditChangeKind::SetMaskField:
       return "set_mask_field";
     case PipelineEditChangeKind::NodeGraphTopologyChange:
@@ -172,6 +177,8 @@ auto PipelineEditChangeKindOf(const PipelineEditChange& change) -> PipelineEditC
           return PipelineEditChangeKind::RemoveMask;
         } else if constexpr (std::is_same_v<Typed, ReplaceMaskSourceChange>) {
           return PipelineEditChangeKind::ReplaceMaskSource;
+        } else if constexpr (std::is_same_v<Typed, SetMaskExpressionChange>) {
+          return PipelineEditChangeKind::SetMaskExpression;
         } else if constexpr (std::is_same_v<Typed, SetMaskFieldChange>) {
           return PipelineEditChangeKind::SetMaskField;
         } else if constexpr (std::is_same_v<Typed, NodeGraphTopologyChange>) {
@@ -289,7 +296,10 @@ auto ProjectPipelineEditHistory(const PipelineEditBatch& batch) -> PipelineEditH
   row.presentation_args = batch.presentation_args;
   row.node_display_name = StringArg(batch.presentation_args, "node_display_name");
   row.mask_display_name = StringArg(batch.presentation_args, "mask_display_name");
-  const auto& change    = batch.changes.front();
+  const auto member     = std::find_if(
+      batch.changes.begin(), batch.changes.end(),
+      [](const auto& item) { return !std::holds_alternative<SetMaskExpressionChange>(item); });
+  const auto& change = member == batch.changes.end() ? batch.changes.front() : *member;
   std::visit(
       [&row](const auto& typed) {
         using Typed = std::decay_t<decltype(typed)>;
@@ -342,6 +352,10 @@ auto ProjectPipelineEditHistory(const PipelineEditBatch& batch) -> PipelineEditH
           row.mask_id              = std::string{typed.mask_id.Value()};
           row.before_display_value = typed.before_source;
           row.after_display_value  = typed.after_source;
+        } else if constexpr (std::is_same_v<Typed, SetMaskExpressionChange>) {
+          row.node_id              = std::string{typed.node_id.Value()};
+          row.before_display_value = MaskExpressionToJson(typed.before);
+          row.after_display_value  = MaskExpressionToJson(typed.after);
         } else if constexpr (std::is_same_v<Typed, SetMaskFieldChange>) {
           row.node_id              = std::string{typed.node_id.Value()};
           row.mask_id              = std::string{typed.mask_id.Value()};

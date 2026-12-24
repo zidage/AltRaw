@@ -184,6 +184,54 @@ struct AnalyticCreationHarness {
 
 }  // namespace
 
+TEST(AnalyticMaskCreationTest, EditingAGroupChecksItsSpanAndPreservesSelectionOnFailure) {
+  AnalyticCreationHarness h;
+  const MaskTerm          a{MaskOp::Leaf, MaskId{"a"}}, b{MaskOp::Leaf, MaskId{"b"}};
+  grade_mask_test::AddRadialMask(h.document, a.mask);
+  grade_mask_test::AddRadialMask(h.document, b.mask);
+  auto*      grade = h.document.PrimaryGrade();
+  const auto id    = grade->Id();
+  ASSERT_TRUE(h.controller.SelectMask(id, b.mask, h.session).accepted);
+  const MaskExpressionEdit edit{
+      0, {a, b, {MaskOp::Add}}, {b, a, {MaskOp::Subtract}, {MaskOp::Group, {}, false}}};
+  auto apply = [&](const MaskExpressionEdit& command) {
+    return h.controller.SetMaskExpression(id, command);
+  };
+  ASSERT_TRUE(apply(edit).committed);
+  EXPECT_EQ(h.graph->CommitCount(), 1u);
+  const auto head = h.history.working_head();
+  EXPECT_FALSE(apply(edit).accepted);
+  EXPECT_FALSE(apply({0, edit.replacement, {b, a, {MaskOp::Subtract}}}).accepted);
+  EXPECT_FALSE(apply({1, {a}, {a}}).committed);
+  EXPECT_EQ(grade->Expression(), edit.replacement);
+  EXPECT_EQ(h.history.working_head(), head);
+  EXPECT_FALSE(h.controller.RemoveMask(id, b.mask).accepted);
+  EXPECT_EQ(grade->Expression(), edit.replacement);
+  auto enabled           = edit.replacement;
+  enabled.back().enabled = true;
+  ASSERT_TRUE(apply({0, edit.replacement, enabled}).committed);
+  const MaskExpression ungrouped{b, a, {MaskOp::Subtract}};
+  ASSERT_TRUE(apply({0, enabled, ungrouped}).committed);
+  EXPECT_EQ(grade->Expression(), ungrouped);
+  h.controller.SetSettlePublisher([](const PipelineEditBatch&, std::string* error) {
+    *error = "cannot append";
+    return false;
+  });
+  EXPECT_FALSE(apply({0, ungrouped, edit.expected}).accepted);
+  EXPECT_FALSE(h.controller.RemoveMask(id, a.mask).accepted);
+  EXPECT_EQ(grade->Expression(), ungrouped);
+  EXPECT_EQ(grade->MaskAt(0).id, a.mask);
+  EXPECT_EQ(h.graph->CommitCount(), 3u);
+  EXPECT_EQ(h.controller.selected_mask_id(), b.mask);
+  h.controller.SetSettlePublisher({});
+  const auto removed = h.controller.RemoveMask(id, b.mask, {0, ungrouped, {a}});
+  ASSERT_TRUE(removed.committed) << removed.error;
+  EXPECT_EQ(h.graph->CommitCount(), 4u);
+  EXPECT_EQ(grade->Expression(), MaskExpression{a});
+  EXPECT_EQ(grade->MaskCount(), 1u);
+  EXPECT_EQ(h.controller.selected_mask_id(), a.mask);
+}
+
 TEST(AnalyticMaskCreationTest, ExistingRadialMoveUpdatesInteractivePixelsBeforeRelease) {
   AnalyticCreationHarness harness;
   RadialMaskSource        radial;

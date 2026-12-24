@@ -3,13 +3,17 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "app/editor_pending_input.hpp"
 #include "app/editor_render_coordinator.hpp"
 #include "app/editor_session_bootstrap.hpp"
 #include "app/editor_session_service.hpp"
+#include "edit/graph/color_grade_node_model.hpp"
+#include "edit/graph/grade_owned_mask_support.hpp"
 #include "edit/graph/graph_ids.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/history/commit_graph.hpp"
@@ -476,6 +480,40 @@ class EditorMaskInputSealTest : public EditorPendingInputSessionTest {
 
   std::shared_ptr<MaskDocumentHistoryPort> mask_history_;
 };
+
+TEST_F(EditorMaskInputSealTest, SessionCommitsOnlyTheMatchingExpressionSpan) {
+  OpenInteractive();
+  auto&          doc = mask_history_->document;
+  const MaskTerm a{MaskOp::Leaf, MaskId{"a"}}, b{MaskOp::Leaf, MaskId{"b"}};
+  grade_mask_test::AddRadialMask(doc, a.mask);
+  grade_mask_test::AddRadialMask(doc, b.mask);
+  EditorMaskCreationCommand edit;
+  edit.kind            = EditorMaskCreationCommandKind::SetMaskExpression;
+  edit.node_id         = doc.DefaultGradeId();
+  edit.expression_edit = {0, {a, b, {MaskOp::Add}}, {b, a, {MaskOp::Subtract}}};
+  ASSERT_EQ(service_->EnqueueMaskCreation(edit).kind, EditorSessionResultKind::Accepted);
+  service_->DrainCommandQueueForTests();
+  ASSERT_EQ(doc.PrimaryGrade()->Expression(), edit.expression_edit.replacement);
+  ASSERT_EQ(mask_history_->settled.size(), 1u);
+  EXPECT_EQ(mask_history_->settled.front(), PipelineEditOperationKind::SetMaskExpression);
+  EXPECT_FALSE(mask_history_->input_open);
+
+  // The session admits the next edit after the previous frame completes.
+  runtime_->coordinator->NotifySchedulerCompleted(
+      runtime_->coordinator->last_scheduled_request_id(), true);
+  service_->DrainCommandQueueForTests();
+  const auto before = service_->results().size();
+  ASSERT_EQ(service_->EnqueueMaskCreation(edit).kind, EditorSessionResultKind::Accepted);
+  service_->DrainCommandQueueForTests();
+  EXPECT_EQ(doc.PrimaryGrade()->Expression(), edit.expression_edit.replacement);
+  EXPECT_EQ(mask_history_->settled.size(), 1u);
+  EXPECT_FALSE(mask_history_->input_open);
+  const auto& results = service_->results();
+  EXPECT_TRUE(std::any_of(results.begin() + before, results.end(), [](const auto& result) {
+    return result.kind == EditorSessionResultKind::Rejected &&
+           result.message.find("span") != std::string::npos;
+  }));
+}
 
 TEST_F(EditorMaskInputSealTest, OpenMaskDragIsReportedAsUncommittedInput) {
   OpenRadialCreationDrag();

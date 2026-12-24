@@ -395,6 +395,27 @@ TEST(PipelineEditBatch, ReconnectExpectedBytesRemainStable) {
             expected_bytes);
 }
 
+TEST(PipelineEditBatch, ExpressionHistoryRejectsUnknownOperationsAndUnchangedSides) {
+  const MaskTerm          a{MaskOp::Leaf, MaskId{"a"}}, b{MaskOp::Leaf, MaskId{"b"}};
+  const auto              kind = PipelineEditOperationKind::SetMaskExpression;
+  SetMaskExpressionChange change{
+      NodeId{"grade.primary"}, {}, {a, b, {MaskOp::Xor}, {MaskOp::Group, {}, false}}};
+  const auto make = [&] {
+    return PipelineEditBatch::Make(kind, {change}, "history.operation.set_mask_expression");
+  };
+  const auto batch = make();
+  ExpectRoundTrip(batch);
+  auto json = batch.CanonicalJSON();
+  EXPECT_TRUE(json.at("changes").at(0).at("before").is_null());
+  json["changes"][0]["after"][2] = "invalid";
+  EXPECT_THROW((void)PipelineEditBatch::FromJSON(json), std::runtime_error);
+  change.before = change.after;
+  EXPECT_THROW((void)make(), std::runtime_error);
+  change.before.clear();
+  change.after[1] = a;
+  EXPECT_THROW((void)make(), std::runtime_error);
+}
+
 TEST(PipelineEditBatch, RoundTripForEveryChangeVariant) {
   ExpectRoundTrip(MakeParameterBatch(0.0, 1.25));
 

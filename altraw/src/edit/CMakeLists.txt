@@ -31,6 +31,7 @@ def_library(EditGeometry
 # keys, and host Mix coverage.
 def_library(EditMaskCore
     SOURCES
+        ${ALCEDO_SRC_ROOT}/edit/mask/mask_expression.cpp
         ${ALCEDO_SRC_ROOT}/edit/mask/mask_model.cpp
         ${ALCEDO_SRC_ROOT}/edit/mask/mask_asset.cpp
         ${ALCEDO_SRC_ROOT}/edit/mask/ai_mask_recipe.cpp

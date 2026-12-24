@@ -196,7 +196,10 @@ auto CountLimitError(const nlohmann::json& json) -> std::string {
         return "a Color Grade has more than " + std::to_string(kPresetMaxAdjustmentsPerNode) +
                " adjustments";
       }
-      if (ArraySize(grade, "masks") > kPresetMaxMasksPerGrade) {
+      const auto count = grade.contains("masks") && grade.at("masks").is_object()
+                             ? ArraySize(grade.at("masks"), "items")
+                             : ArraySize(grade, "masks");
+      if (count > kPresetMaxMasksPerGrade) {
         return "a Color Grade has more than " + std::to_string(kPresetMaxMasksPerGrade) + " Masks";
       }
     }
