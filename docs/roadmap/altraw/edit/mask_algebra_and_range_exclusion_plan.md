@@ -1,6 +1,6 @@
 # Mask algebra and range exclusion
 
-2026-12-23 | Planned | Source audit at `e128c1b13` on `main`
+2026-12-23 | MA1 complete, MA2–MA4 planned | Source audit at `e128c1b13` on `main`
 
 [Tracking issue #1687](https://github.com/zidage/AltRaw/issues/1687) groups
 [mask algebra #1688](https://github.com/zidage/AltRaw/issues/1688) and
@@ -271,7 +271,7 @@ of the cache. A failed render does not reverse a valid history commit.
 
 | Phase | Result | Dependency | Reason for the boundary | Estimated changed lines | Status |
 | --- | --- | --- | --- | ---: | --- |
-| [MA1](#ma1-backend-for-mask-algebra) | Backend for #1688 | Existing grade masks | Verify composition through native APIs before panel work | 1,550–1,900 | Planned |
+| [MA1](#ma1-backend-for-mask-algebra) | Backend for #1688 | Existing grade masks | Verify composition through native APIs before panel work | 1,550–1,900 | Complete |
 | [MA2](#ma2-backend-for-range-exclusion) | Backend for #1689 | MA1 encoding and composition | Verify range weights independently of controls | 1,050–1,500 | Planned |
 | [MA3](#ma3-mask-group-ui) | Mask Group design and implementation | MA1 and MA2 | Inspect the complete expression and its coverage | 1,350–1,850 | Planned |
 | [MA4](#ma4-range-ui) | Range design, implementation and portrait verification | MA2 and MA3 | Verify exclusions in a composed selection | 900–1,400 | Planned |
@@ -311,14 +311,87 @@ Missing GPU input → fail the pass → leave the result unpublished.
 
 **Tests and exit criteria.** Run `MA1` in section 6. Add the following cases to the named suites.
 
-- [ ] `GpuDagModelGraphTest` — `InvalidExpressionLeavesMembershipAndOrderUnchanged` checks malformed sequences and duplicate IDs.
-- [ ] `PipelineHistoryApplierTest` — `UndoRestoresNestedSubtraction` checks delete, undo, redo and a mismatched before value.
-- [ ] `AdjustmentTransferServiceTest` — `PasteRemapsEachOperandOnce` checks two destinations and the mixed AI rejection path.
-- [ ] `GpuDagRawInputTest` — `ReversingSubtractionChangesOnlyDependentKeys` checks warm reuse and display-only moves.
-- [ ] `VulkanMaskTest` — `CompositionPreservesCoverageRules` checks binary pairs, soft edges, nesting, complement, disabled operands and immutable inputs.
-- [ ] Reopen an old Add project and a new grouped project. Record scratch use and the actual diff.
+- [x] `GpuDagModelGraphTest` — `InvalidExpressionLeavesMembershipAndOrderUnchanged` checks malformed sequences and duplicate IDs.
+- [x] `PipelineHistoryApplierTest` — `UndoRestoresNestedSubtraction` checks delete, undo, redo and a mismatched before value.
+- [x] `AdjustmentTransferServiceTest` — `PasteRemapsEachOperandOnce` checks two destinations and the mixed AI rejection path.
+- [x] `GpuDagRawInputTest` — `ReversingSubtractionChangesOnlyDependentKeys` checks warm reuse and display-only moves.
+- [x] `VulkanMaskTest` — `CompositionPreservesCoverageRules` checks binary pairs, soft edges, nesting, complement, disabled operands and immutable inputs.
+- [x] Reopen an old Add project and a new grouped project. Record scratch use and the actual diff.
 
-**Completion record MA1** — _Pending._
+**Completion record MA1** — 2026-12-23, complete on `feature/grade-mask-algebra`.
+[PR #1691](https://github.com/zidage/AltRaw/pull/1691) builds on #1690.
+[Implementation `a407de821`](https://github.com/zidage/AltRaw/commit/a407de821b98a09066faf6a683eea689c67ca2e8)
+changed 39 files (+1,353 / −101). The PR including this record changes 40 files (+1,436 / −111).
+
+**Edit and recovery.** The editor session sends the grade ID and expected subtree to
+`EditorMaskCreationController`. The grade validates the replacement and shares the immutable
+sequence with render readers. One `PipelineEditBatch` publishes the change. A membership
+edit records the old expression, the member edit and the new expression in the same batch.
+The intermediate implicit list keeps each step valid in either direction. Only the member
+edit stores the source. Undo and redo check the expected side and restore the exact grouping.
+
+A stale span, duplicate or missing ID, or ungrouping a disabled group fails before publication.
+Selection and history stay in place. A failed publish restores the prior expression.
+Deleting the left input of subtraction requires an explicit replacement of that subtraction.
+The [existing deletion rules](https://github.com/zidage/AltRaw/blob/3b5886102/docs/roadmap/altraw/ui/configurable_keyboard_shortcut_registry_plan.md#L1278)
+protect the grade. Legacy flags on individual masks remain inert.
+
+**Storage and transfer.** Implicit Add keeps the array. An explicit object requires
+`items` and `expression`. The document and transfer readers share these checks. Paste
+assigns each source and all its references the same new ID for each destination.
+Copying an expression that needs an excluded AI mask reports the grade and the mask before
+a package can reach the destination. Copying adjustments alone still works.
+`ReopenedProjectKeepsImplicitAddAndGroupedSubtraction` wrote, closed and reopened two DuckDB
+projects. It compared the complete serialized documents after reading the checkpoints.
+The test created the old-format two-mask array with the current writer. It used no archived project.
+
+**Render path.** The existing compiler already sorts the source table by ID. A change of
+operations retains the plan and leaf images. The ordered terms and enabled source keys
+identify the result. `ExecuteVulkanMaskUnion` reads the live expression and dispatches
+`mask_compose_r8` into the grade mask for the adjustment mix. Missing or incorrectly sized
+input fails before dispatch and leaves the result unpublished. A valid edit stays in history.
+The Exposure test reverses subtraction on the same plan and checks the affected pixels.
+
+The Vulkan tests checked all 65,536 input pairs for each binary operation, complement,
+disabled operands and zero coverage, grouping and preservation of cached inputs. For eight
+leaves the peak was **2** live R8 scratch images for a left fold and **4** for a balanced
+tree. These counts exclude inputs and final output. The pass releases each temporary after
+its final read on the same queue.
+
+**Verification.** Windows `win_debug`, NVIDIA GeForce RTX 3080 Laptop GPU, Vulkan 1.4.341.
+The first build reported MSVC C2666 for a JSON comparison with a string view.
+Reading the JSON string by reference resolved it. The section 6 commands used `MA1` with
+`PresetFileTest`, `EditorSessionHistoryPortTest`, `AnalyticMaskCreationTest`,
+`DocumentTransferTest` and `EditorPendingInputSessionTest` appended to `$tests`.
+The build included `alcedo_main` and all 13 test binaries. Build and discovery exited 0.
+The first serial CTest run exited 8 with 955 passes, 7 failures and 2 skips.
+`SessionCommitsOnlyTheMatchingExpressionSpan` checked rejection while the next command
+was waiting for the first frame. The test now reports scheduler completion before retrying
+the stale span. Only this test changed. The same build command exited 0. Repeating the
+section 6 serial command with `-R` selecting the entire `EditorPendingInputSessionTest`
+suite and all 14 new cases passed 29/29 (exit 0). All five named cases above passed.
+Across both runs, the latest results for the 964 discovered cases were **956 passed,
+6 failed and 2 skipped**. The remaining failures correspond to open issues.
+
+- [#553](https://github.com/zidage/AltRaw/issues/553) covers four stored root comparisons.
+  The differing fields were import saturation and, for film grain, automatic film settings
+  and OpenDRT. The mask fields matched.
+- [#554](https://github.com/zidage/AltRaw/issues/554) covers the transfer test that rejects
+  the existing `version` key.
+- [#555](https://github.com/zidage/AltRaw/issues/555) covers the pinned Paste head and chain.
+  This case transfers a document without masks. Checkout and Exposure assertions passed.
+  The head and chain here were `c609b37491b4f7a2af7d146f7d0694c7` and
+  `6066b2afb0170a803d22c19dca59cfa2`. The base was not rebuilt for a byte comparison.
+- The film grain lab check lacked `ALCEDO_FILM_PRINT_EXPECTED_DIR`. The Windows account
+  lacked permission to create a symbolic link for the preset check.
+
+**Review and limits.** Expression validation, editing and encoding live in the mask module.
+Four existing files exceed 1,000 lines. The creation controller (1,317), session service
+(4,270) and history mutation owner (1,051) keep their existing command responsibilities.
+The analytic creation tests (1,264) use the existing controller fixture.
+The results above replace the temporary logs in `build/tmp/mask_algebra/`.
+No full suite, offscreen QML input, interactive UI, Linux Vulkan or macOS MoltenVK run.
+MA2–MA4 retain range exclusion, panel work and the combined portrait checks. #1688 stays open.
 
 ### MA2. Backend for range exclusion
 
