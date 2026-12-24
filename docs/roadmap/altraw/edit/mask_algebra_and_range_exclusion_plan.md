@@ -1,6 +1,6 @@
 # Mask algebra and range exclusion
 
-2026-12-23 | MA1 complete, MA2–MA4 planned | Source audit at `e128c1b13` on `main`
+2026-12-23 | MA1 complete, MA3 next | MA2, MA4 and MA5 planned | Coverage audit at `6be43c9a5`
 
 [Tracking issue #1687](https://github.com/zidage/AltRaw/issues/1687) groups
 [mask algebra #1688](https://github.com/zidage/AltRaw/issues/1688) and
@@ -16,7 +16,7 @@ Use Exposure to verify this portrait example before [skin smoothing #1584](https
 
 1. Select a person with an AI People mask.
 2. Intersect that mask with a Radial mask around the face.
-3. Subtract a group of Radial masks over both eyes and the lips.
+3. Subtract the left eye, the right eye and the lips in three successive Radial rows.
 4. Exclude highlights on the face mask. Increase Exposure.
 
 The midtones of the face change. The background, eyes, lips and fully excluded highlights stay unchanged.
@@ -24,14 +24,21 @@ The photographer can still move one eye mask or change the highlight transition.
 
 ```text
 face       = Radial with a luminance exclusion
-features   = LeftEye OR RightEye OR Lips
-grade mask = (People AND face) SUBTRACT features
+grade mask = (((People AND face) SUBTRACT LeftEye) SUBTRACT RightEye) SUBTRACT Lips
 ```
 
-The user requested two backend phases followed by two UI phases.
-Complete the visual and interaction design at the start of each corresponding UI phase.
-This document specifies observable behavior now. It leaves layout, wording, icons, shortcuts
-and input sequences to those phases. The mathematical names below describe operations.
+Run MA3 after MA1. Run MA4 against MA3 with the existing range controls.
+MA2 adds range exclusion independently. MA5 needs both MA2 and MA4 for step 4.
+Use the current Include mode to check steps 1–3 before MA2.
+
+Start with one level of rows. Apply each operation to the result above it and the current mask.
+For the portrait, successive subtractions give the same result as subtracting the union of the three features.
+This identity follows from the minimum and maximum rules in section 3.2. Keep other parentheses intact.
+
+Select a mask to see its effective coverage in the context of its operation.
+Select the grade header to see the final selection. Hover and press duration never change the target.
+In an Add list, give the other coverage a different color. Keep the selected mask visible even
+when a larger mask covers it. A range edit must remain visible when the final selection stays constant.
 
 This plan covers Radial, Linear Gradient and AI masks. Keep AI prompt composition inside
 the AI source. Keep the current Brush build policy. Skin detection, facial landmarks and
@@ -39,6 +46,7 @@ smoothing belong to #1584. No change to the Color Grade graph or its adjustment 
 
 ## 2. Current implementation
 
+The table describes the baseline at `e128c1b13`, before MA1. See the MA1 record for the delivered changes.
 Paths in the following sections start at [altraw/src](../../../../altraw/src/) unless stated otherwise.
 
 | Owner | Behavior at the audited revision | Consequence |
@@ -52,6 +60,23 @@ Paths in the following sections start at [altraw/src](../../../../altraw/src/) u
 | `app/mask_thumbnail_spec.cpp` and `app/mask_thumbnail_evaluate.cpp` | Sort group layers and take their maximum. The spec has no grade input pixels. | A thumbnail needs the rendered coverage to show range exclusions. |
 | `include/edit/runtime/plan_executor.hpp` and `app/editor_mask_coverage_preview.cpp` | A probe can show a stored leaf or an AI candidate. | The user also needs to inspect the final group. |
 | `app/editor_node_graph_projection.cpp` and `ui/alcedo_main/qml/EditorMaskGroupMaskRow.qml` | Project a flat list. The Add icon is passive. | The projection must describe order and parentheses. |
+
+### Coverage after MA1
+
+At `6be43c9a5`, `EditorMaskCreationController::SetMaskExpression` accepts an expression edit.
+`EditorNodeGraphProjection::BuildMaskGroups` still iterates the stored mask list.
+`EditorMaskGroupMaskRow.qml` still shows a fixed Add icon.
+
+[PlanExecutor](../../../../altraw/src/include/edit/runtime/plan_executor.hpp) can display an effective leaf or an AI candidate.
+It binds the final R8 grade mask on both a cache hit and a new dispatch.
+[ComposeMasks](../../../../altraw/src/edit/runtime/vulkan/vulkan_mask_pass.cpp) releases temporary results after their last read.
+A cache hit skips composition. Neither path guarantees that the input to the selected operation survives.
+
+[The display kernel](../../../../altraw/src/edit/runtime/vulkan/shader/mask.slang) writes one value in red.
+[The viewport](../../../../altraw/src/ui/editor_rhi/shaders/editor_viewport.frag) reads red for both the base image and Detail.
+`MaskRangeCoverageProbeTest` checks the leaf, the result keys and the Detail region.
+`MaskCoveragePresentationTest` checks isolation from the photo and scopes.
+The thumbnail service still takes the maximum of the source shapes.
 
 This plan extends [NM3](node_mask_editor/phase_nm3_multi_mask_runtime_plan.md) for composition,
 [NM9](node_mask_editor/phase_nm9_mask_group_panel_plan.md) for the panel and
@@ -243,7 +268,8 @@ The user can select adjustments alone. Never send AI pixels to a different photo
 Editor command -> session owner -> validated grade edit -> history and document publication
 Document -> GraphCompiler -> PlanExecutor -> MaskEvaluate per enabled leaf
          -> ordered composition -> grade mask -> adjustment mix -> preview, Detail or export
-                                    |-> group probe and thumbnail
+         -> selected operation inputs and final mask -> coverage display
+         -> final mask -> group thumbnail
 ```
 
 Use the existing render thread and submission order. Bind the incoming grade scene for H and L.
@@ -263,22 +289,25 @@ Keep all arithmetic in 32-bit float. Use the existing R8 representation for mask
 Record peak live scratch images for a flat list and a nested expression of equal size.
 
 Publish a probe with the matching photo and output region. A leaf probe shows the effective
-leaf. A group probe shows the composed output. Use the existing coverage sink to clear an
-unavailable probe. On a render error, report the original error and keep failed results out
+leaf. A group probe shows the composed output. A relation probe also identifies the selected
+operation and its inputs. Keep these requests outside document history and photo result keys.
+Use the existing coverage sink to clear an unavailable probe.
+On a render error, report the original error and keep failed results out
 of the cache. A failed render does not reverse a valid history commit.
 
-## 5. Four implementation phases
+## 5. Five implementation phases
 
 | Phase | Result | Dependency | Reason for the boundary | Estimated changed lines | Status |
 | --- | --- | --- | --- | ---: | --- |
 | [MA1](#ma1-backend-for-mask-algebra) | Backend for #1688 | Existing grade masks | Verify composition through native APIs before panel work | 1,550–1,900 | Complete |
 | [MA2](#ma2-backend-for-range-exclusion) | Backend for #1689 | MA1 encoding and composition | Verify range weights independently of controls | 1,050–1,500 | Planned |
-| [MA3](#ma3-mask-group-ui) | Mask Group design and implementation | MA1 and MA2 | Inspect the complete expression and its coverage | 1,350–1,850 | Planned |
-| [MA4](#ma4-range-ui) | Range design, implementation and portrait verification | MA2 and MA3 | Verify exclusions in a composed selection | 900–1,400 | Planned |
+| [MA3](#ma3-backend-for-mask-coverage-and-thumbnails) | Backend for operation previews and group thumbnails | MA1 | Check GPU output, cache reuse and frame alignment before UI work | 1,450–1,850 | Next |
+| [MA4](#ma4-mask-group-ui) | Mask Group panel and viewport display | MA3 | Check selection, operations and existing range edits without MA2 | 1,200–1,750 | Planned |
+| [MA5](#ma5-range-ui) | Range UI and portrait verification | MA2 and MA4 | Check exclusions in a composed selection | 900–1,400 | Planned |
 
 Estimates include production code, tests, build registration, resources and documentation.
 Use the verification commands in section 6 for each phase. Use section 7 for its completion record.
-Keep #1688 open through MA3 and #1689 through MA4. Close #1687 after both issues and the
+Keep #1688 open through MA4 and #1689 through MA5. Close #1687 after both issues and the
 combined portrait checks pass.
 
 ### MA1. Backend for mask algebra
@@ -391,7 +420,7 @@ Four existing files exceed 1,000 lines. The creation controller (1,317), session
 The analytic creation tests (1,264) use the existing controller fixture.
 The results above replace the temporary logs in `build/tmp/mask_algebra/`.
 No full suite, offscreen QML input, interactive UI, Linux Vulkan or macOS MoltenVK run.
-MA2–MA4 retain range exclusion, panel work and the combined portrait checks. #1688 stays open.
+MA2–MA5 cover range exclusion, coverage display, panel work and the combined portrait checks. #1688 stays open.
 
 ### MA2. Backend for range exclusion
 
@@ -434,59 +463,150 @@ render error. Cancelling an open edit restores the previous interval and mode to
 
 **Completion record MA2** — _Pending._
 
-### MA3. Mask Group UI
+### MA3. Backend for mask coverage and thumbnails
 
-**Objective.** Let the photographer construct, inspect and revise the expression from section 1.
-Use the backend from MA1 and the effective coverage from MA2.
+**Objective.** Give the editor the inputs to the selected operation and the final grade mask.
+Generate the group thumbnail from the same final coverage. Use MA1 and existing Include ranges.
+MA3 requires no MA2 field, panel change or choice of overlay colors.
 
-**UI design to complete in MA3.** Before editing QML, add the selected design here.
-Show how the user reads order and parentheses, selects an operand, changes an operation,
-moves a mask, groups, ungroups and applies complement. Document the proposed layout,
-interaction sequence, focus order, keyboard access and accessible names.
-Include a narrow panel, a disabled group, a protected mask, an empty group panel and an error.
-Show how the user distinguishes leaf coverage from the final selection.
+**Data for one selected row.** Let M be the current operand after source inversion, ranges,
+opacity and any expression complement on that operand. Let P be the accumulator just before
+that row. Let G be the final grade mask after all rows. Preserve the distinction between
+an absent P and a present P with zero coverage. Apply section 3.3 in both cases.
 
-1. Read [DESIGN.md](../../../../altraw/src/ui/alcedo_main/DESIGN.md) and `alcedo-qml-ui`.
-   Record the design in this section. Update the relevant design rules when the UI changes.
-2. Extend `EditorNodeGraphProjection::BuildMaskGroups` with operation and nesting information.
-   Keep selection on the same ID through a move. Send focused commands through
-   `ui/alcedo_main/album_backend/editor_node_controller.cpp` to the session owner.
-3. Implement the design in `EditorMaskGroupsPanel.qml`, `EditorMaskGroupDelegate.qml`
-   and `EditorMaskGroupMaskRow.qml` under `ui/alcedo_main/qml/`.
-   Reuse AppTheme and shared controls. Register new QML resources in `ui/alcedo_main/CMakeLists.txt`.
-4. Give `MaskCoverageProbe` an explicit group target. An empty mask ID already identifies a candidate
-   when the candidate field is present. Reject conflicting targets. Record the group result after
-   the composition cache hit or dispatch in `plan_executor.hpp`.
-   Keep the selected leaf probe independent of the group probe.
-5. Feed the group thumbnail from the grade output at the corresponding photo geometry.
-   Sample the completed coverage into the thumbnail extent on the GPU. Transfer only the small result
-   to `MaskThumbnailCoordinator`. Key it by the grade coverage result and geometry.
-   Never use the sorted maximum of source shapes for an expression or a ranged mask.
-   Clear unavailable results on an image change. Keep letterbox pixels black.
-6. Verify that changing selection alone creates no history entry. Check undo, redo and reopen.
+For `((People ∩ Face) − LeftEye) − RightEye`, selecting LeftEye requires
+`P = People ∩ Face`, `M = LeftEye` and the complete G. A later row can change G independently.
+The display cannot recover P from M and G. A group request needs G alone.
 
-**Success.** Panel action → editor controller → MA1 command → refreshed projection →
-matching group thumbnail and overlay.
+1. Extend `MaskCoverageProbe` in `include/edit/runtime/mask_coverage_probe.hpp`.
+   Give leaf, AI candidate, relation and grade requests distinct targets.
+   Validate the grade and mask IDs in `app/editor_session_service.cpp`.
+   Reject conflicting targets. Keep the candidate local to its AI edit.
+   Use `app/editor_mask_coverage_preview.cpp` to publish the active target.
+2. Resolve the selected operation from the grade expression on the render thread.
+   Use display order for implicit Add. Read the existing effective R8 leaf images by ID.
+   Keep their input scene, range weights and opacity unchanged. Never apply them twice.
+   Use the local operands of a stored subtree. Preserve its parentheses.
+3. In `edit/runtime/vulkan/vulkan_mask_pass.cpp`, keep the required intermediate alive through
+   its last display read. On a composition cache hit, evaluate only the required missing
+   subexpression from the bound leaves. Use the same MA1 operations and scratch allocator.
+   Reuse G when available. For Add, M and G suffice for the selected color and the remaining area.
+   Skip extra composition when the display needs no P. Release temporary images after use.
+4. In `include/edit/runtime/plan_executor.hpp`, record the display write after binding
+   `compiled_grade.mask_output` on either path. Extend the existing display kernel in
+   `edit/runtime/vulkan/shader/mask.slang`. Use the existing RGBA target for M, P, G and 1.
+   Identify the operation and presence of P in the matching presentation.
+   Preserve the red channel for single-value probes. Keep the base and Detail regions aligned.
+   Leave photo pixels, scopes, export and result keys unchanged.
+5. For each requested group thumbnail, sample the final grade mask on the GPU.
+   Use the full photo geometry, including crop and rotation. Keep letterbox pixels black.
+   Transfer only the small R8 result to `ui/alcedo_main/album_backend/mask_thumbnail_coordinator.cpp`.
+   Use the grade coverage key and geometry for reuse. Keep thumbnail requests independent
+   of overlay visibility. Never reconstruct a group from a sorted maximum of source shapes.
+6. Clear unavailable coverage and thumbnail bindings on image changes.
+   Keep a missing target distinct from a valid zero result. Preserve the current empty grade behavior.
+   Do no relation work in export or when the editor requests no relation preview.
 
-**Failure.** Rejected move → retain the original rows, selection and scroll position →
-show the owner error. An unavailable group result clears the old display.
+**Success.** Session request → effective leaves → selected inputs and final mask → existing frame
+presenter and coverage sink. The thumbnail coordinator receives the reduced group result.
+
+**Failure.** Invalid target → reject before changing the selection. Missing input or failed GPU work
+→ clear the affected display → report the cause. Publish no partial result. Keep the committed edit.
 
 **Tests and exit criteria.** Run `MA3` in section 6.
 
-- [ ] `EditorSessionHistoryPortTest` — `GroupEditCommitsOnceAndRestoresSelection` checks one commit, undo and rejection.
-- [ ] `MaskThumbnailCoordinatorTest` — `GroupThumbnailUsesOperationAndGradeInput` checks a mode-only change, order reversal and an image switch.
-- [ ] `MaskRangeCoverageProbeTest` — `GroupProbeReadsComposedCoverageOnCacheHit` checks both execution paths and crop alignment.
-- [ ] Record the finished UI design and check it in the application. Use pointer and keyboard input.
-      Verify that `A − (B ∪ C)` and `(A − B) ∪ C` remain distinguishable after reopen.
+- [ ] `MaskRangeCoverageProbeTest` — `RelationProbeKeepsTheInputBeforeLaterSubtraction` checks M, P and G on a fresh render and a cache hit. Check crop and Detail coordinates.
+- [ ] `MaskRangeCoverageProbeTest` — `GroupProbeReadsComposedCoverageOnCacheHit` checks G alone after a cache hit and a dispatch.
+- [ ] `VulkanMaskTest` — `SelectedRangeChangesInsideAnUnchangedUnion` checks partial coverage inside a full Add operand. M changes and G stays constant.
+- [ ] `EditorMaskCoveragePreviewTest` — `ConflictingTargetsLeaveTheCandidateIntact` checks rejection, candidate lifetime and image changes.
+- [ ] `MaskCoveragePresentationTest` — `RelationPreviewLeavesPhotoAndScopeInputsUnchanged` checks the display channels and clearing.
+- [ ] `MaskThumbnailCoordinatorTest` — `GroupThumbnailUsesOperationAndGradeInput` checks an operation change, order reversal, range edit, black margins and image switch.
+- [ ] Record dispatch counts and peak live scratch images with the probe off and on. Check an Add list and a mixed expression on both cache paths.
 
 **Completion record MA3** — _Pending._
 
-### MA4. Range UI
+### MA4. Mask Group UI
+
+**Objective.** Edit the ordered masks of one grade. Show the selected mask as its range changes.
+Use MA3 with the existing Include controls. Leave the range exclusion controls to MA5.
+
+**Interaction.** Apply the following layout to the existing Mask Groups panel.
+
+```text
+[Group thumbnail]  Portrait
+  [AI]             People      Start
+  [Thumbnail]      Face        Intersect v
+  [Thumbnail]      Left eye    Subtract  v
+  [Thumbnail]      Right eye   Subtract  v
+  [Thumbnail]      Lips        Subtract  v
+```
+
+1. Extend `EditorNodeGraphProjection::BuildMaskGroups` in `app/editor_node_graph_projection.cpp`.
+   Project operation order, inversion and stored group boundaries from the owner.
+   Use one level for new rows. The first row starts the selection.
+   Each later row combines its operand with the accumulated result above it.
+   Preserve existing nested expressions on load, edit, undo and save. Never flatten them.
+2. In `EditorMaskGroupsPanel.qml`, `EditorMaskGroupDelegate.qml` and `EditorMaskGroupMaskRow.qml`,
+   replace the fixed Add icon with a dropdown. Offer Add, Intersect, Subtract and XOR.
+   Give Invert a separate checkable item. Use **反相** in Chinese.
+   This item inverts the effective operand. Keep the source Invert control in the mask properties.
+   The first row has no binary choice. Keep Invert available there.
+3. A click on the row or its thumbnail selects that mask. A click on the group header selects G.
+   The disclosure arrow only opens or closes the list. Keep action buttons independent.
+   Hover, a long press and pointer exit do not switch previews.
+   Selection alone creates no edit. Keep the selected ID during a move.
+4. Send operation edits and moves through `ui/alcedo_main/album_backend/editor_node_controller.cpp`
+   to `EditorMaskCreationController::SetMaskExpression`. Use one batch per edit.
+   A move changes evaluation order. Keep the operation with its row.
+   If a row moves to the top, give its operation to the old first row.
+   If the first row moves down, give it the operation of the new first row.
+   Check the resulting order before publication. Preserve explicit group boundaries.
+5. In `ui/editor_rhi/shaders/editor_viewport.frag`, use MA3 data in the existing viewport composite.
+   Show only the selected mask's editing controls. Keep the overlay independent of those controls.
+   Update the preview during edits to geometry, feather, opacity, hue and lightness.
+   Use the table below for a row with both operands present. Keep the whole M visible.
+   The group header always shows G, including all later operations.
+
+| Selected operation | Information to show |
+| --- | --- |
+| Start or Add | Give M visual priority even inside a larger mask. Use a different color for the remaining group coverage. |
+| Intersect | Distinguish the retained overlap `min(P, M)` from the rest of M. |
+| Subtract | Show the amount removed at this row, `P − min(P, 1 − M)`. Distinguish the rest of M. |
+| XOR | Distinguish the current excess `max(M − P, 0)` from the shared amount `min(P, M)` that cancels. |
+
+**Visual review before QML edits.** Read [DESIGN.md](../../../../altraw/src/ui/alcedo_main/DESIGN.md)
+and `alcedo-qml-ui`. Record the selected presentation here.
+The mock proposes area diagrams with labels, compact icons at 260 px, and separate colors
+for the selected, remaining and removed regions. Check the proposed hatching on soft edges.
+These visual choices still need review. Reuse AppTheme and the shared menu controls.
+Update `DESIGN.md` and the applicable VI entries. Register any new QML resources.
+Keep the neutral row outline. Give each action a localized accessible name.
+Use Tab for focus, arrow keys inside the menu, Enter to choose and Escape to dismiss.
+Support drag and Ctrl+Up or Ctrl+Down on the focused mask row.
+
+**Success.** Select a row → session requests its relation → viewport displays MA3 coverage.
+Change the operation → MA1 commits once → projection, overlay and group thumbnail agree.
+
+**Failure.** Rejected move → retain the rows, selection and scroll position → show the owner error.
+Clear unavailable coverage. Keep disabled masks out of evaluation. Respect deletion protection.
+
+**Tests and exit criteria.** Run `MA4` in section 6.
+
+- [ ] `EditorNodeGraphProjectionTest` — `MaskRowsFollowExpressionOrderAndKeepGroupBoundaries` checks implicit Add, explicit order and both groupings from section 3.2.
+- [ ] `EditorSessionHistoryPortTest` — `GroupEditCommitsOnceAndRestoresSelection` checks a move across the first row, rejection, undo, redo and reopen.
+- [ ] `MaskCoveragePresentationTest` — `RangeEditRemainsVisibleInsideAFullAddMask` checks that the selected display changes when G stays fixed.
+- [ ] Check all four operations in the application with partial overlap. Check row, thumbnail and header selection. Verify that hover does not change the preview.
+- [ ] Check pointer and keyboard input at 260, 320 and 460 px in both themes. Include empty, loading, disabled, protected and error states.
+- [ ] Reopen `A − (B ∪ C)` and `(A − B) ∪ C`. Check that their rows and results remain distinct.
+
+**Completion record MA4** — _Pending._
+
+### MA5. Range UI
 
 **Objective.** Let users exclude an interval or the overlap inside the selected mask.
-Use the MA2 mode field and the MA3 group display.
+Use the MA2 mode field with the MA4 panel. Verify the MA3 coverage output after each mode change.
 
-**UI design to complete in MA4.** Add the selected design here before editing QML.
+**UI design to complete in MA5.** Add the selected design here before editing QML.
 Specify how a user changes each axis, chooses joint exclusion and returns to independent modes.
 Show the difference between source inversion, range exclusion and expression complement.
 Include unrestricted and excluded full intervals, reset, a pending AI candidate and a missing target.
@@ -504,19 +624,19 @@ Document the preview lifetime, narrow panel, focus order, keyboard use, accessib
    with the portrait example. Repeat the transfer check with analytic masks on a second photo.
 
 **Success.** User changes exclusion → adapter submits one edit → leaf probe changes →
-group coverage changes → preview and export apply the same selection.
+the group recomputes its coverage → preview and export apply the same selection.
 
 **Failure.** Missing target or rejected field → stop the probe → restore the committed controls →
 report the error without modifying another mask.
 
-**Tests and exit criteria.** Run `MA4` in section 6.
+**Tests and exit criteria.** Run `MA5` in section 6.
 
 - [ ] `EditorMaskRangeAdapterTest` — `ModeChangePreservesEndpointsAndCommitsOnce` checks edits, reset, undo and changing the selected mask.
 - [ ] `EditorMaskCoveragePreviewTest` — `SwitchingPhotosClearsTheExcludedRangeProbe` checks that no old overlay remains.
 - [ ] `EditorAdjustmentTransferRealProjectE2eTest` — `PastedExpressionRetainsRangeModes` checks new IDs, Version changes and reopening the destination.
 - [ ] Record the completed design and the manual results in section 6. Report any missing platform evidence separately.
 
-**Completion record MA4** — _Pending._
+**Completion record MA5** — _Pending._
 
 ## 6. Verification
 
@@ -547,10 +667,15 @@ $common = @('GpuDagModelGraphTest', 'GpuDagRawInputTest', 'PipelineEditBatchTest
 $sets = @{
   MA1 = $common
   MA2 = $common + @('EditorMaskCoveragePreviewTest', 'MaskRangeCoverageProbeTest')
-  MA3 = @('EditorSessionHistoryPortTest', 'MaskThumbnailServiceTest',
+  MA3 = @('EditorMaskCoveragePreviewTest', 'MaskThumbnailServiceTest',
           'MaskThumbnailCoordinatorTest', 'MaskCoveragePresentationTest',
-          'MaskRangeCoverageProbeTest', 'VulkanMaskTest')
-  MA4 = @('EditorMaskRangeAdapterTest', 'EditorMaskCoveragePreviewTest',
+          'MaskRangeCoverageProbeTest', 'VulkanMaskTest', 'VulkanGradeDetailTest')
+  MA4 = @('EditorNodeGraphProjectionTest', 'EditorSessionHistoryPortTest',
+          'EditorPendingInputSessionTest', 'EditorMaskRangeAdapterTest',
+          'EditorMaskCoveragePreviewTest', 'MaskOverlayControlTest',
+          'MaskCoveragePresentationTest', 'MaskRangeCoverageProbeTest',
+          'MaskThumbnailCoordinatorTest')
+  MA5 = @('EditorMaskRangeAdapterTest', 'EditorMaskCoveragePreviewTest',
           'EditorAdjustmentTransferRealProjectE2eTest', 'MaskRangeCoverageProbeTest',
           'MaskThumbnailCoordinatorTest', 'VulkanMaskTest', 'VulkanGradeDetailTest')
 }
@@ -577,6 +702,8 @@ offscreen QML input tests. Only the user starts the full suite.
 
 | Check | Required observation |
 | --- | --- |
+| Add with full overlap | Change the selected mask's lightness range. Its overlay changes while the group thumbnail and the adjustment stay constant. |
+| Selection and operation | Switch between two masks and their header. Check Add, Intersect, Subtract and XOR with partial overlap. Hover leaves the selection unchanged. |
 | Portrait with Exposure | Brighten facial midtones. Keep fully protected skin highlights, eyes, lips and background unchanged. |
 | Preview, 100% Detail and export | Check equivalent image coordinates and aligned region edges. Check the full export at native resolution. |
 | Order and cache reuse | Change only operator, grouping or range mode with warm caches. Observe the new selection on the first completed frame. |
