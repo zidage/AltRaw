@@ -903,6 +903,10 @@ class IEditorSessionBackend {
    * interactive session, and for a Grade or Mask that the working document does not have. Writes
    * nothing.
    */
+  virtual auto ShowMaskCoverage(const NodeId&, const MaskId&, MaskCoverageTarget)
+      -> EditorSessionResult {
+    return RejectComparison("Mask coverage is not supported by this backend");
+  }
   virtual auto ShowMaskRangeCoverage(const NodeId& /*grade_id*/, const MaskId& /*mask_id*/)
       -> EditorSessionResult {
     return RejectComparison("Mask range coverage is not supported by this backend");
@@ -1301,6 +1305,8 @@ class EditorSessionService final : public IEditorSessionBackend {
                                  EditorMaskCoverageCompletion on_complete)
       -> EditorSessionResult override;
   auto ClearMaskCoveragePreview() -> EditorSessionResult override;
+  auto ShowMaskCoverage(const NodeId&, const MaskId&, MaskCoverageTarget)
+      -> EditorSessionResult override;
   auto ShowMaskRangeCoverage(const NodeId& grade_id, const MaskId& mask_id)
       -> EditorSessionResult override;
   auto HideMaskRangeCoverage() -> EditorSessionResult override;

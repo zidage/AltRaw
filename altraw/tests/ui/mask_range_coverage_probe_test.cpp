@@ -13,6 +13,8 @@
 /// device. The probe of the candidate of a new AI Mask (#604) is compared with the R8 of the same
 /// Mask after its commit.
 
+#include <QBuffer>
+#include <QImage>
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -23,11 +25,16 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <vector>
 
 #include "../edit/runtime/mask_range_test_support.hpp"
+#include "edit/graph/pipeline_graph_snapshot.hpp"
 #include "edit/runtime/mask_coverage_probe_record.hpp"
+#include "edit/runtime/vulkan/vulkan_renderer.hpp"
+#include "image/image_buffer.hpp"
+#include "image/raster_color_description.hpp"
 #include "viewport_coverage_composite_test_support.hpp"
 
 namespace altraw::editor_rhi {
@@ -101,6 +108,129 @@ class MaskRangeCoverageProbeTest : public ViewportCompositeFixture {
     }
   }
 };
+
+auto MixedDocument(PipelineDocument doc = MakePhotoDocument()) -> PipelineDocument {
+  auto& grade = *doc.PrimaryGrade();
+  for (const auto& name : {"people", "face", "left", "right"}) {
+    grade_mask_test::AddMask(grade, mask_range_test::MakeFullCoverageMask(name));
+  }
+  grade.SetMaskOpacity(MaskId{"face"}, 0.8f);
+  grade.SetMaskOpacity(MaskId{"left"}, 0.4f);
+  grade.SetMaskOpacity(MaskId{"right"}, 0.8f);
+  grade.SetMaskExpression({{MaskOp::Leaf, MaskId{"people"}},
+                           {MaskOp::Leaf, MaskId{"face"}},
+                           {MaskOp::Intersect},
+                           {MaskOp::Leaf, MaskId{"left"}},
+                           {MaskOp::Subtract},
+                           {MaskOp::Leaf, MaskId{"right"}},
+                           {MaskOp::Subtract}});
+  doc.Geometry().SetCropRect({0.1f, 0.15f, 0.8f, 0.7f});
+  doc.MarkTopologyChanged();
+  return doc;
+}
+
+TEST_F(MaskRangeCoverageProbeTest, FullPhotoPublishesGroupWithoutOverlayAndClearsOnImageChange) {
+  QImage photo(128, 96, QImage::Format_RGB32);
+  photo.fill(Qt::gray);
+  QBuffer encoded;
+  ASSERT_TRUE(encoded.open(QIODevice::WriteOnly));
+  ASSERT_TRUE(photo.save(&encoded, "PNG"));
+  const auto& bytes = encoded.data();
+  const auto  color = ResolveRasterColorDescription(
+      std::as_bytes(std::span(bytes.constData(), bytes.size())), RasterFileKind::Png);
+  const auto doc      = MixedDocument(CreateDefaultRasterPipelineDocument(color));
+  const auto snapshot = PipelineGraphSnapshot::Preview(doc.Freeze(), 1, PipelineLineageId::Next(),
+                                                       transaction_chain_hash_t{});
+  auto input = std::make_shared<ImageBuffer>(std::vector<std::uint8_t>(bytes.begin(), bytes.end()));
+  auto*                sink = viewport_->frameSink();
+  PipelineApplyRequest request;
+  request.role                = ExecutorRole::Interactive;
+  request.decode_res          = DecodeRes::FULL;
+  request.sink                = sink;
+  request.submission          = PhotoSubmission(75);
+  request.require_host_output = false;
+  RunOnRenderThread(
+      [&] {
+        VulkanRenderer renderer(ExecutorRole::Interactive);
+        (void)renderer.RenderImage(*snapshot, input, request);
+      },
+      nullptr, [this] { ServicePhotoTargets(); });
+  ReleasePhoto(ImportPhoto());
+  EXPECT_FALSE(Consume());
+  const auto thumbnails = sink->CurrentGradeThumbnails();
+  ASSERT_TRUE(thumbnails);
+  ASSERT_EQ(thumbnails->size(), 1u);
+  EXPECT_EQ(thumbnails->front().grade_id, kPrimaryGrade);
+  const auto& pixels = thumbnails->front().pixels;
+  ASSERT_TRUE(pixels);
+  ASSERT_EQ(pixels->size(), 128u * 128u);
+  EXPECT_EQ((*pixels)[64 * 128 + 64], 51);
+  viewport_->beginImageSession(kImage + 1);
+  EXPECT_TRUE(sink->CurrentGradeThumbnails()->empty());
+  sink->PublishGradeThumbnails(request.submission, thumbnails);
+  EXPECT_TRUE(sink->CurrentGradeThumbnails()->empty());
+}
+
+TEST_F(MaskRangeCoverageProbeTest, RelationProbeKeepsTheInputBeforeLaterSubtraction) {
+  const auto              doc = MixedDocument();
+  const MaskCoverageProbe probe{kPrimaryGrade, MaskId{"left"}, {}, MaskCoverageTarget::Relation};
+  for (int i = 0; i < 3; ++i) {
+    const bool    detail = i == 2;
+    auto          frame  = PhotoSubmission(81 + i);
+    RenderRequest request;
+    if (detail) {
+      frame.mode                     = FramePresentationMode::RoiFrame;
+      frame.metadata.frame_role      = FrameRole::DetailPatch;
+      frame.metadata.source_roi_norm = FrameRoiRect{0.3f, 0.25f, 0.4f, 0.5f};
+      request.view = ViewRequest{NormalizedRect{0.3f, 0.25f, 0.4f, 0.5f}, Extent2D{64, 48}};
+    }
+    const auto before = render_thread_.Post([this] { return producer_->PassStats(); }).get();
+    const auto render = RenderProbed(doc, probe, 81 + i, request, frame,
+                                     detail ? viewport_->detailMaskCoverageSink() : nullptr);
+    ReleasePhoto(ImportPhoto(frame.metadata.frame_role));
+    ASSERT_EQ(render.outcome, MaskCoverageProbeOutcome::Published);
+    ASSERT_TRUE(detail ? ConsumeDetail() : Consume());
+    const auto& layer = detail ? detail_layer_ : layer_;
+    const auto& info  = layer.Presentation();
+    EXPECT_EQ(info.operation, MaskOp::Subtract);
+    EXPECT_TRUE(info.has_previous);
+    EXPECT_EQ(info.mask_id, probe.mask_id);
+    EXPECT_EQ(info.geometry.render_extent, render.photo.geometry.render_extent);
+    EXPECT_EQ(info.geometry.render_to_reference.m[2],
+              render.photo.geometry.render_to_reference.m[2]);
+    const auto values = ReadBack(layer.Texture());
+    ASSERT_EQ(values.size(), render.probed_r8.size() * 4);
+    for (std::size_t p = 0; p < values.size(); p += 4) {
+      ASSERT_NEAR(values[p], 0.4f, 0.001f);
+      ASSERT_NEAR(values[p + 1], 0.8f, 0.001f);
+      ASSERT_NEAR(values[p + 2], 0.2f, 0.001f);
+      ASSERT_EQ(values[p + 3], 1.0f);
+    }
+    const auto after = render_thread_.Post([this] { return producer_->PassStats(); }).get();
+    EXPECT_EQ(after.mask_composition_dispatches - before.mask_composition_dispatches,
+              i == 1 ? 1u : 3u);
+    EXPECT_EQ(after.mask_display_dispatches - before.mask_display_dispatches, 1u);
+    EXPECT_EQ(after.mask_union_skip - before.mask_union_skip, i == 1 ? 1u : 0u);
+  }
+}
+
+TEST_F(MaskRangeCoverageProbeTest, GroupProbeReadsComposedCoverageOnCacheHit) {
+  const auto              doc = MixedDocument();
+  const MaskCoverageProbe probe{kPrimaryGrade, {}, {}, MaskCoverageTarget::Grade};
+  for (int i = 0; i < 2; ++i) {
+    const auto render = RenderProbed(doc, probe, 91 + i);
+    ReleasePhoto(ImportPhoto());
+    ASSERT_EQ(render.outcome, MaskCoverageProbeOutcome::Published);
+    ASSERT_TRUE(Consume());
+    EXPECT_EQ(layer_.Presentation().target, MaskCoverageTarget::Grade);
+    ExpectDisplayedCodes(std::vector<std::uint8_t>(render.photo.rgba.size() / 4, 51),
+                         "final group");
+    const auto stats = render_thread_.Post([this] { return producer_->PassStats(); }).get();
+    EXPECT_EQ(stats.mask_union_execute, 1u);
+    EXPECT_EQ(stats.mask_union_skip, i);
+    EXPECT_EQ(stats.mask_composition_dispatches, 3u);
+  }
+}
 
 TEST_F(MaskRangeCoverageProbeTest, PresentedCoverageEqualsTheProbedMaskR8) {
   const auto document = MakeRangedDocument();

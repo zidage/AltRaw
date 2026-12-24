@@ -13,7 +13,9 @@
 #include "edit/runtime/execution_plan.hpp"
 #include "edit/runtime/frame_scene_binding.hpp"
 #include "edit/runtime/mask_coverage_display.hpp"
+#include "edit/runtime/mask_coverage_probe_record.hpp"
 #include "edit/runtime/mask_coverage_texture_cache.hpp"
+#include "edit/runtime/texture_pool.hpp"
 #include "edit/runtime/vulkan/vulkan_render_device.hpp"
 
 namespace altraw {
@@ -23,6 +25,7 @@ struct VulkanMaskResult {
   GraphValueId output;
   /// Maximum simultaneous temporary R8 leases, excluding sources and the final result.
   std::size_t  peak_scratch_images = 0;
+  std::size_t  dispatches          = 0;
 };
 
 /**
@@ -56,10 +59,14 @@ struct VulkanMaskResult {
  * @throws std::runtime_error "ExecuteVulkanMaskUnion: ..." outside `BeginRender`, for a Grade
  *         without a Mask stack, or a missing enabled source image.
  */
-[[nodiscard]] auto ExecuteVulkanMaskUnion(VulkanRenderDevice& device, const ExecutionPlan& plan,
-                                          const PipelineDocument&  document,
-                                          const CompiledGradeNode& compiled_grade)
+[[nodiscard]] auto ExecuteVulkanMaskUnion(
+    VulkanRenderDevice& device, const ExecutionPlan& plan, const PipelineDocument& document,
+    const CompiledGradeNode&                compiled_grade,
+    MaskCoverageProbeRecord<VulkanBackend>* relation = nullptr, bool cached = false)
     -> VulkanMaskResult;
+
+auto ReduceGradeThumbnail(VulkanRenderDevice& device, const GraphValueId& output, Extent2D edit)
+    -> ResourceLease<VulkanBackend>;
 
 /**
  * @brief Every enabled source of @p compiled_grade, then the Union into its mask output.
@@ -116,7 +123,9 @@ void RecordMaskCandidateRangeDisplay(VulkanRenderDevice& device, const Execution
  *         same size.
  */
 void RecordMaskValueDisplay(VulkanRenderDevice& device, const VulkanBackend::Texture2D& mask,
-                            VulkanBackend::Texture2D& output);
+                            VulkanBackend::Texture2D&       output,
+                            const VulkanBackend::Texture2D* previous = nullptr,
+                            const VulkanBackend::Texture2D* group    = nullptr);
 
 }  // namespace altraw
 

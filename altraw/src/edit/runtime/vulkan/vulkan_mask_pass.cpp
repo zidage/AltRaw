@@ -209,8 +209,21 @@ void EncodeUnionMax(VulkanRenderDevice& device, const VulkanBackend::Texture2D& 
 
 /// Resolve absent operands before recording. Index zero represents absence, including
 /// a disabled group or a subtraction without its left operand.
+using Relation = MaskCoverageProbeRecord<VulkanBackend>;
+
+void DisplayRelation(VulkanRenderDevice& device, const CompiledMaskStack& stack, Extent2D extent,
+                     Relation& probe, const VulkanBackend::Texture2D& operand,
+                     const VulkanBackend::Texture2D* previous) {
+  auto&       workspace = device.Workspace();
+  auto&       target = workspace.AcquireMaskCoverageDisplayTarget(extent, device.CommandContext());
+  const auto& group  = workspace.Images().Find(stack.union_output)->Texture();
+  RecordMaskValueDisplay(device, operand, target.texture, previous, &group);
+  probe.target = &target;
+}
+
 auto ComposeMasks(VulkanRenderDevice& device, const CompiledMaskStack& stack, Extent2D extent,
-                  const ColorGradeNodeModel& grade) -> VulkanMaskResult {
+                  const ColorGradeNodeModel& grade, Relation* relation, bool cached)
+    -> VulkanMaskResult {
   struct Operand {
     MaskOp                       op     = MaskOp::Leaf;
     const GraphValueId*          source = nullptr;
@@ -222,6 +235,9 @@ auto ComposeMasks(VulkanRenderDevice& device, const CompiledMaskStack& stack, Ex
   auto&                    workspace = device.Workspace();
   std::vector<Operand>     nodes(1);
   std::vector<std::size_t> operands;
+  // Track the selected subtree by stack depth, even when a disabled sibling disappears.
+  std::size_t              selected = 0, previous = 0, depth = 0;
+  bool                     local = false;
   for (const auto& term : grade.Expression()) {
     if (term.op == MaskOp::Leaf) {
       const auto* source = stack.FindSource(term.mask);
@@ -232,15 +248,34 @@ auto ComposeMasks(VulkanRenderDevice& device, const CompiledMaskStack& stack, Ex
       }
       operands.push_back(nodes.size());
       nodes.emplace_back().source = &source->effective_output;
+      if (relation && term.mask == relation->probe.mask_id) {
+        selected = operands.back();
+        depth    = operands.size();
+        local    = true;
+      }
       continue;
     }
     if (term.op == MaskOp::Group) {
-      if (!term.enabled) operands.back() = 0;
+      if (!term.enabled) {
+        operands.back() = 0;
+        if (depth == operands.size()) selected = previous = depth = 0;
+      }
       continue;
     }
     std::size_t right = 0;
     if (term.op != MaskOp::Complement) {
       right = operands.back();
+      if (depth == operands.size()) {
+        --depth;
+        if (local) {
+          relation->operation    = term.op;
+          relation->has_previous = operands[depth - 1] != 0;
+          if (term.op != MaskOp::Add) previous = operands[depth - 1];
+        }
+        local = false;
+      } else if (depth + 1 == operands.size()) {
+        local = false;
+      }
       operands.pop_back();
       if (!right) continue;
       if (!operands.back()) {
@@ -254,18 +289,22 @@ auto ComposeMasks(VulkanRenderDevice& device, const CompiledMaskStack& stack, Ex
     node.left       = operands.back();
     node.right      = right;
     operands.back() = nodes.size() - 1;
+    if (local && depth == operands.size() && term.op == MaskOp::Complement) {
+      selected = operands.back();
+    }
   }
   const auto root = operands.back();
-  if (!root) {
+  std::size_t dispatches = 0;
+  if (!cached && !root) {
     EncodeFillZero(device, EnsureOutput(workspace, stack.union_output, extent).Texture());
-    return {stack.union_output};
-  }
-  if (nodes[root].source) {
+    ++dispatches;
+  } else if (!cached && nodes[root].source) {
     (void)workspace.AliasImageFrom(stack.union_output, *nodes[root].source);
-    return {stack.union_output};
   }
-  nodes[root].needed = true;
-  for (auto i = root; i > 0; --i) {
+  nodes[root].needed = !cached;
+  if (selected && selected != root) nodes[selected].needed = true;
+  if (previous && previous != root) nodes[previous].needed = true;
+  for (auto i = nodes.size() - 1; i > 0; --i) {
     if (nodes[i].needed) {
       nodes[nodes[i].left].needed  = true;
       nodes[nodes[i].right].needed = true;
@@ -273,13 +312,14 @@ auto ComposeMasks(VulkanRenderDevice& device, const CompiledMaskStack& stack, Ex
   }
   static const auto kernel  = kernels::ComposeDescriptor();
   const auto        texture = [&](std::size_t id) -> const VulkanBackend::Texture2D* {
+    if (id == root) return &workspace.Images().Find(stack.union_output)->Texture();
     const auto& node = nodes[id];
     return node.source ? &workspace.Images().Find(*node.source)->Texture()
                               : &node.scratch.Texture();
   };
   std::size_t live = 0;
   std::size_t peak = 0;
-  for (std::size_t i = 1; i <= root; ++i) {
+  for (std::size_t i = 1; i < nodes.size(); ++i) {
     auto& node = nodes[i];
     if (!node.needed || node.source) continue;
     if (i != root) {
@@ -294,15 +334,20 @@ auto ComposeMasks(VulkanRenderDevice& device, const CompiledMaskStack& stack, Ex
     kernels::ComposePushConstants push{extent.width, extent.height,
                                        static_cast<std::uint32_t>(node.op)};
     Dispatch(device, kernel, images, push, extent.width, extent.height, "ExecuteVulkanMaskUnion");
-    // Each result has one reader. RecordKernelDispatch orders the next use on this queue.
+    ++dispatches;
+    // Keep the two display inputs through the final read. Other children have one reader.
     for (const auto child : {node.left, node.right}) {
-      if (!nodes[child].scratch.Empty()) {
+      if (child != selected && child != previous && !nodes[child].scratch.Empty()) {
         nodes[child].scratch.Release();
         --live;
       }
     }
   }
-  return {stack.union_output, peak};
+  if (selected) {
+    DisplayRelation(device, stack, extent, *relation, *texture(selected),
+                    previous ? texture(previous) : nullptr);
+  }
+  return {stack.union_output, peak, dispatches};
 }
 
 void RequireDisplayOutput(const VulkanBackend::Texture2D& output, Extent2D extent,
@@ -350,7 +395,8 @@ auto ExecuteVulkanMask(VulkanRenderDevice& device, const ExecutionPlan& plan,
 
 auto ExecuteVulkanMaskUnion(VulkanRenderDevice& device, const ExecutionPlan& plan,
                             const PipelineDocument&  document,
-                            const CompiledGradeNode& compiled_grade) -> VulkanMaskResult {
+                            const CompiledGradeNode& compiled_grade, Relation* relation,
+                            bool cached) -> VulkanMaskResult {
   if (!device.Workspace().IsRendering()) {
     throw std::runtime_error("ExecuteVulkanMaskUnion: BeginRender has not been called");
   }
@@ -375,13 +421,35 @@ auto ExecuteVulkanMaskUnion(VulkanRenderDevice& device, const ExecutionPlan& pla
     if (!first) first = &source.effective_output;
     sources.push_back(&image->Texture());
   }
-  if (!grade->Expression().empty()) return ComposeMasks(device, stack, extent, *grade);
+  if (!grade->Expression().empty())
+    return ComposeMasks(device, stack, extent, *grade, relation, cached);
+  const auto display = [&] {
+    if (!relation) return;
+    bool prior = false;
+    for (const auto& mask : grade->Masks()) {
+      if (!mask.enabled) continue;
+      if (mask.id == relation->probe.mask_id) {
+        relation->operation    = prior ? MaskOp::Add : MaskOp::Leaf;
+        relation->has_previous = prior;
+        const auto& id         = stack.FindSource(mask.id)->effective_output;
+        DisplayRelation(device, stack, extent, *relation, workspace.Images().Find(id)->Texture(),
+                        nullptr);
+        return;
+      }
+      prior = true;
+    }
+  };
+  if (cached) {
+    display();
+    return {stack.union_output};
+  }
   if (sources.empty()) {
     EncodeFillZero(device, EnsureOutput(workspace, stack.union_output, extent).Texture());
-    return {stack.union_output};
+    return {stack.union_output, 0, 1};
   }
   if (sources.size() == 1) {
     (void)workspace.AliasImageFrom(stack.union_output, *first);
+    display();
     return {stack.union_output};
   }
   auto& output = EnsureOutput(workspace, stack.union_output, extent);
@@ -389,7 +457,8 @@ auto ExecuteVulkanMaskUnion(VulkanRenderDevice& device, const ExecutionPlan& pla
   for (std::size_t index = 1; index < sources.size(); ++index) {
     EncodeUnionMax(device, *sources[index], output.Texture());
   }
-  return VulkanMaskResult{stack.union_output};
+  display();
+  return VulkanMaskResult{stack.union_output, 0, sources.size() - 1};
 }
 
 auto ExecuteVulkanMask(VulkanRenderDevice& device, const ExecutionPlan& plan,
@@ -450,7 +519,9 @@ void RecordMaskCandidateRangeDisplay(VulkanRenderDevice& device, const Execution
 }
 
 void RecordMaskValueDisplay(VulkanRenderDevice& device, const VulkanBackend::Texture2D& mask,
-                            VulkanBackend::Texture2D& output) {
+                            VulkanBackend::Texture2D&       output,
+                            const VulkanBackend::Texture2D* previous,
+                            const VulkanBackend::Texture2D* group) {
   if (mask.Empty() || mask.Format() != TextureFormat::R8) {
     throw std::runtime_error("RecordMaskValueDisplay: the Mask coverage is not an R8 image");
   }
@@ -458,12 +529,33 @@ void RecordMaskValueDisplay(VulkanRenderDevice& device, const VulkanBackend::Tex
       output, Extent2D{mask.Width(), mask.Height()},
       "RecordMaskValueDisplay: the output is not an RGBA32F image of the Mask coverage size");
   static const auto                       kKernel = kernels::ValueDisplayDescriptor();
-  kernels::ExtentPushConstants            push{output.Width(), output.Height()};
-  const std::array<VulkanImageBinding, 2> images = {
+  kernels::ComposePushConstants           push{output.Width(), output.Height(),
+                                     (previous ? 1u : 0u) | (group ? 2u : 0u)};
+  const std::array<VulkanImageBinding, 4> images = {
+      VulkanImageBinding{kernels::kRightBinding, previous ? previous : &mask},
+      VulkanImageBinding{5, group ? group : &mask},
       VulkanImageBinding{kernels::kSourceBinding, &mask},
       VulkanImageBinding{kernels::kOutputRgbaBinding, &output}};
   Dispatch(device, kKernel, images, push, output.Width(), output.Height(),
            "RecordMaskValueDisplay");
+}
+
+auto ReduceGradeThumbnail(VulkanRenderDevice& device, const GraphValueId& output, Extent2D edit)
+    -> ResourceLease<VulkanBackend> {
+  auto& workspace = device.Workspace();
+  auto* source    = workspace.Images().Find(output);
+  if (!source || source->Empty() || edit.Empty()) {
+    throw std::runtime_error("Missing grade coverage or thumbnail geometry");
+  }
+  constexpr auto    side   = GradeThumbnail::size;
+  auto              result = workspace.Textures().Acquire({side, side, TextureFormat::R8});
+  static const auto kernel = kernels::ThumbnailDescriptor();
+  const std::array<VulkanImageBinding, 2> images = {
+      VulkanImageBinding{kernels::kSourceBinding, &source->Texture()},
+      VulkanImageBinding{kernels::kOutputR8Binding, &result.Texture()}};
+  Dispatch(device, kernel, images, kernels::ExtentPushConstants{edit.width, edit.height}, side,
+           side, "ReduceGradeThumbnail");
+  return result;
 }
 
 }  // namespace altraw

@@ -3714,18 +3714,30 @@ auto EditorSessionService::ClearMaskCoveragePreview() -> EditorSessionResult {
 
 auto EditorSessionService::ShowMaskRangeCoverage(const NodeId& grade_id, const MaskId& mask_id)
     -> EditorSessionResult {
+  return ShowMaskCoverage(
+      grade_id, mask_id,
+      mask_id.Empty() ? MaskCoverageTarget::Candidate : MaskCoverageTarget::Leaf);
+}
+
+auto EditorSessionService::ShowMaskCoverage(const NodeId& grade_id, const MaskId& mask_id,
+                                            MaskCoverageTarget target) -> EditorSessionResult {
   if (!InOwnerReduction()) {
     EditorSessionCommand command;
     command.kind    = EditorSessionCommandKind::ShowMaskRangeCoverage;
     command.node_id = grade_id;
-    return SubmitCommand(std::move(command), [this, mask_id](const EditorSessionCommand& queued) {
-      return ShowMaskRangeCoverage(queued.node_id, mask_id);
-    });
+    return SubmitCommand(std::move(command),
+                         [this, mask_id, target](const EditorSessionCommand& queued) {
+                           return ShowMaskCoverage(queued.node_id, mask_id, target);
+                         });
   }
   if (lifecycle_.state() != EditorSessionState::Interactive || !lifecycle_.has_image()) {
     return Reject("The Mask range coverage requires an interactive session");
   }
-  MaskCoverageProbe probe{grade_id, mask_id, std::nullopt};
+  MaskCoverageProbe probe{grade_id, mask_id, std::nullopt, target};
+  if (ai_mask_edit_ &&
+      (target == MaskCoverageTarget::Relation || target == MaskCoverageTarget::Grade)) {
+    return Reject("Commit or cancel the AI Mask candidate first");
+  }
   if (ai_mask_edit_.has_value()) {
     // The AI Mask edit of a stored Mask can show the range coverage of that Mask over its
     // candidate (MR4); the edit of a new Mask shows the range coverage of its candidate (#604).
@@ -3747,6 +3759,7 @@ auto EditorSessionService::ShowMaskRangeCoverage(const NodeId& grade_id, const M
                                      ai_mask_edit_->candidate_color_range};
     }
   }
+  if (!probe.Valid()) return Reject("Conflicting mask coverage targets");
   const auto working =
       dependencies_.pipeline
           ? dependencies_.pipeline->CurrentPreview(lifecycle_.identity().element_id)
@@ -3759,7 +3772,7 @@ auto EditorSessionService::ShowMaskRangeCoverage(const NodeId& grade_id, const M
   if (grade == nullptr) {
     return Reject("The Mask range coverage target is not a Color Grade");
   }
-  if (!probe.candidate.has_value() && grade->FindMask(mask_id) == nullptr) {
+  if (!mask_id.Empty() && grade->FindMask(mask_id) == nullptr) {
     return Reject("The Mask is missing");
   }
   const bool changed = coverage_preview_.RangeProbe() != probe;

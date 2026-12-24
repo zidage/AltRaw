@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <exception>
 #include <span>
 #include <stdexcept>
@@ -93,7 +94,10 @@ class PlanExecutor {
         }
       };
       if (probe != nullptr) {
+        if (!probe->probe.Valid()) throw std::runtime_error("Conflicting mask coverage targets");
         probe->target = nullptr;
+        probe->operation    = MaskOp::Leaf;
+        probe->has_previous = false;
       }
       if (histogram != nullptr) {
         histogram->recorded     = false;
@@ -309,6 +313,7 @@ class PlanExecutor {
               }
             }
             if (probe != nullptr && compiled_grade.node_id == probe->probe.grade_id &&
+                probe->probe.target == MaskCoverageTarget::Leaf &&
                 source.mask_id == probe->probe.mask_id) {
               RecordProbedMask(device, plan, source.effective_output, *probe);
             }
@@ -316,17 +321,29 @@ class PlanExecutor {
           {
             diag::PreviewPassInterval union_pass(compiled_grade.node_id.Value(),
                                                  diag::PreviewPassKind::MaskUnion);
-            if (BindOrMiss(workspace, invalidation, compiled_grade.mask_output, geometry_extent,
-                           completed, stats, TextureFormat::R8)) {
+            const bool requested = probe && compiled_grade.node_id == probe->probe.grade_id;
+            auto*      relation =
+                requested && probe->probe.target == MaskCoverageTarget::Relation ? probe : nullptr;
+            const bool cached = BindOrMiss(workspace, invalidation, compiled_grade.mask_output,
+                                           geometry_extent, completed, stats, TextureFormat::R8);
+            if (!cached || relation) {
+              GpuWorkSample<Device> gpu(device);
+              const auto            result = PassEncoder<Backend, GpuPassKind::MaskUnion>::Encode(
+                  device, plan, input, document, compiled_grade, relation, cached);
+              stats.mask_composition_dispatches += result.dispatches;
+              stats.mask_peak_scratch_images = std::max<std::uint64_t>(
+                  stats.mask_peak_scratch_images, result.peak_scratch_images);
+            }
+            if (cached) {
               union_pass.SetState(diag::PreviewExecutionState::Skipped);
               ++stats.mask_union_skip;
             } else {
-              GpuWorkSample<Device> gpu(device);
-              PassEncoder<Backend, GpuPassKind::MaskUnion>::Encode(device, plan, input, document,
-                                                                   compiled_grade);
               Record(device, invalidation, compiled_grade.mask_output, geometry_extent,
                      TextureFormat::R8);
               ++stats.mask_union_execute;
+            }
+            if (requested && probe->probe.target == MaskCoverageTarget::Grade) {
+              RecordProbedMask(device, plan, compiled_grade.mask_output, *probe);
             }
           }
           workspace.TransientBuffers().Reset();
@@ -426,6 +443,7 @@ class PlanExecutor {
         workspace.TransientBuffers().Reset();
       }
 
+      if (probe && probe->target) ++stats.mask_display_dispatches;
       stats.result_content_hits += workspace.Images().ContentHitCount() - hits_before;
       stats.result_content_misses += workspace.Images().ContentMissCount() - misses_before;
       stats.result_revision_misses += workspace.Images().RevisionMissCount() - revision_before;

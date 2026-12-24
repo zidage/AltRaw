@@ -139,6 +139,35 @@ TEST_F(EditorMaskRangeCoverageTest, ProbeOfAMissingMaskOrGradeIsRefused) {
   EXPECT_FALSE(Preview().range_probe.has_value());
 }
 
+TEST_F(EditorMaskRangeCoverageTest, ConflictingTargetsLeaveTheCandidateIntact) {
+  OpenInteractive();
+  const auto id   = CommitNewAiMask({{0.2f, 0.2f}, {0.4f, 0.4f}});
+  const auto show = [&](MaskCoverageTarget target, MaskId mask) {
+    return service_->ShowMaskCoverage(GradeId(), mask, target).kind;
+  };
+  EXPECT_EQ(show(MaskCoverageTarget::Grade, id), EditorSessionResultKind::Rejected);
+  EXPECT_EQ(show(MaskCoverageTarget::Relation, {}), EditorSessionResultKind::Rejected);
+  EXPECT_EQ(show(MaskCoverageTarget::Relation, id), EditorSessionResultKind::Accepted);
+  CompleteFrames();
+  ASSERT_EQ(Preview().range_probe->target, MaskCoverageTarget::Relation);
+  EXPECT_EQ(show(MaskCoverageTarget::Grade, {}), EditorSessionResultKind::Accepted);
+  CompleteFrames();
+  ASSERT_EQ(Preview().range_probe->target, MaskCoverageTarget::Grade);
+  const auto opened  = OpenAiMaskEdit(id);
+  auto       session = OpenedSession(opened);
+  Present(*session);
+  ASSERT_FALSE(coverage_->jobs.empty());
+  CompleteJob(coverage_->jobs.size() - 1, EditorMaskCoverageJobStatus::Presented);
+  const auto count = coverage_->jobs.size();
+  EXPECT_EQ(show(MaskCoverageTarget::Relation, id), EditorSessionResultKind::Rejected);
+  EXPECT_EQ(show(MaskCoverageTarget::Grade, {}), EditorSessionResultKind::Rejected);
+  EXPECT_EQ(Preview().source, EditorMaskCoveragePreviewSource::Candidate);
+  EXPECT_EQ(coverage_->jobs.size(), count);
+  (void)service_->Open(kOtherElementId, kOtherImageId);
+  CompleteFrames();
+  EXPECT_EQ(Preview().source, EditorMaskCoveragePreviewSource::None);
+}
+
 TEST_F(EditorMaskRangeCoverageTest, ImageChangeEndsTheProbe) {
   OpenInteractive();
   const auto mask_id = CommitNewAiMask({{0.2f, 0.2f}, {0.4f, 0.4f}});

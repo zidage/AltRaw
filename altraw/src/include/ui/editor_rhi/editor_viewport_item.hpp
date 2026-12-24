@@ -336,6 +336,7 @@ class EditorViewportItem : public QQuickRhiItem {
   void photoSlotTargetSizeRequested(int slot, int width, int height);
   /// Emitted after @ref NotePresentedFrameGeometry stores a newer frame geometry of slot 0.
   void PresentedMaskGeometryChanged();
+  void GradeThumbnailsChanged();
   /// Emitted after @ref NotePresentedFrameGeometry stores a newer frame geometry of @p slot.
   void PresentedFrameGeometryChanged(int slot);
   /// Emitted on the GUI thread when @ref presentationSuspended changes.

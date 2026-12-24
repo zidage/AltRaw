@@ -21,6 +21,7 @@
 #include "ui/alcedo_main/album_backend/editor_node_layout_store.hpp"
 #include "ui/alcedo_main/album_backend/editor_session_controller.hpp"
 #include "ui/alcedo_main/shortcut_registry.hpp"
+#include "ui/editor_rhi/direct_frame_sink.hpp"
 #include "ui/editor_rhi/editor_viewport_item.hpp"
 
 namespace altraw::ui {
@@ -130,6 +131,7 @@ void EditorNodeController::DisconnectSession() {
     QObject::disconnect(presentation_binding_connection_);
     presentation_binding_connection_ = {};
   }
+  QObject::disconnect(group_thumbnails_connection_);
   if (presented_geometry_connection_) {
     QObject::disconnect(presented_geometry_connection_);
     presented_geometry_connection_ = {};
@@ -698,10 +700,17 @@ void EditorNodeController::SyncMaskThumbnails(const PipelineDocument& document) 
   if (!has_mask_group_snapshot_) {
     return;
   }
+  if (session_) {
+    auto* viewport =
+        qobject_cast<editor_rhi::EditorViewportItem*>(session_->presentation_viewport());
+    mask_thumbnails_->SetGradeThumbnails(viewport ? viewport->frameSink()->CurrentGradeThumbnails()
+                                                  : nullptr);
+  }
   mask_thumbnails_->Sync(document, mask_group_snapshot_);
 }
 
 void EditorNodeController::BindThumbnailGeometry() {
+  QObject::disconnect(group_thumbnails_connection_);
   if (presented_geometry_connection_) {
     QObject::disconnect(presented_geometry_connection_);
     presented_geometry_connection_ = {};
@@ -714,6 +723,9 @@ void EditorNodeController::BindThumbnailGeometry() {
   if (viewport == nullptr) {
     return;
   }
+  group_thumbnails_connection_ =
+      connect(viewport, &editor_rhi::EditorViewportItem::GradeThumbnailsChanged, this,
+              &EditorNodeController::NotePhotographGeometry, Qt::QueuedConnection);
   presented_geometry_connection_ =
       connect(viewport, &altraw::editor_rhi::EditorViewportItem::PresentedMaskGeometryChanged, this,
               &EditorNodeController::NotePhotographGeometry);
@@ -729,6 +741,7 @@ void EditorNodeController::NotePhotographGeometry() {
   if (viewport == nullptr) {
     return;
   }
+  mask_thumbnails_->SetGradeThumbnails(viewport->frameSink()->CurrentGradeThumbnails());
   const auto extent = viewport->presentedMaskGeometry().full_reference_extent;
   if (!mask_thumbnails_->SetFullReference(extent)) {
     return;

@@ -22,6 +22,9 @@ struct GpuNodePassStats {
   std::uint64_t camera_color_skip      = 0;
   std::uint64_t display_to_ap1_execute       = 0;
   std::uint64_t display_to_ap1_skip          = 0;
+  std::uint64_t         mask_composition_dispatches   = 0;
+  std::uint64_t         mask_peak_scratch_images      = 0;
+  std::uint64_t         mask_display_dispatches       = 0;
   std::uint64_t mask_execute           = 0;
   std::uint64_t mask_skip              = 0;
   std::uint64_t mask_union_execute     = 0;

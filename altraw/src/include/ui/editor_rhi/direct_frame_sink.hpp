@@ -35,6 +35,10 @@ class DirectFrameSink final : public altraw::IFrameSink {
 
   [[nodiscard]] auto photo_slot() const -> int { return photo_slot_; }
 
+  auto CurrentGradeThumbnails() const -> std::shared_ptr<const GradeThumbnails> override;
+  void PublishGradeThumbnails(const FrameCompletionSubmission&       submission,
+                              std::shared_ptr<const GradeThumbnails> images) override;
+
   void EnsureSize(int width, int height) override;
   auto MapResourceForWrite(FrameMemoryDomain preferred_domain = FrameMemoryDomain::HostVisible)
       -> FrameWriteMapping override;
@@ -79,6 +83,9 @@ class DirectFrameSink final : public altraw::IFrameSink {
   FrameCompletionSubmission bound_submission_{};
   bool bound_submission_valid_ = false;
   std::uint64_t latest_accepted_request_id_ = 0;
+  std::shared_ptr<const GradeThumbnails> thumbnails_;
+  std::uint64_t                          thumbnail_session_ = 0;
+  std::uint64_t                          thumbnail_image_   = 0;
   ViewerViewState view_state_{};
   std::uint64_t submitted_frame_count_ = 0;
 };

@@ -34,6 +34,31 @@ DirectFrameSink::DirectFrameSink(EditorViewportItem* item, int photo_slot)
 
 DirectFrameSink::~DirectFrameSink() { ClearMappedSlot(); }
 
+auto DirectFrameSink::CurrentGradeThumbnails() const -> std::shared_ptr<const GradeThumbnails> {
+  if (!item_ || photo_slot_ != 0) return {};
+  std::lock_guard lock(mutex_);
+  if (thumbnails_ && thumbnail_session_ == SessionEpoch() && thumbnail_image_ == ImageIdentity()) {
+    return thumbnails_;
+  }
+  static const auto empty = std::make_shared<const GradeThumbnails>();
+  return empty;
+}
+
+void DirectFrameSink::PublishGradeThumbnails(const FrameCompletionSubmission&       submission,
+                                             std::shared_ptr<const GradeThumbnails> images) {
+  const auto& metadata = submission.metadata;
+  {
+    std::lock_guard lock(mutex_);
+    if (!item_ || metadata.presentation_request_id < latest_accepted_request_id_ ||
+        metadata.session_epoch != SessionEpoch() || metadata.image_identity != ImageIdentity())
+      return;
+    thumbnail_session_ = metadata.session_epoch;
+    thumbnail_image_   = metadata.image_identity;
+    thumbnails_        = std::move(images);
+  }
+  emit item_->GradeThumbnailsChanged();
+}
+
 auto DirectFrameSink::Queue() const -> DirectPresentQueue* {
   return item_ != nullptr ? item_->photoSlotQueue(photo_slot_).get() : nullptr;
 }

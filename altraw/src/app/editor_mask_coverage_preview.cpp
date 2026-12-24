@@ -103,6 +103,10 @@ auto EditorMaskCoveragePreview::PresentAgain(std::uint64_t                reques
 }
 
 void EditorMaskCoveragePreview::ShowRangeProbe(MaskCoverageProbe probe) {
+  if (!probe.Valid() || (candidate_active_ && (probe.target == MaskCoverageTarget::Relation ||
+                                               probe.target == MaskCoverageTarget::Grade))) {
+    throw std::logic_error("Conflicting mask coverage targets");
+  }
   if (CommitBlocked()) {
     throw std::logic_error(
         "EditorMaskCoveragePreview: a range probe cannot cover a candidate that failed to present");

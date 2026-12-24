@@ -76,9 +76,11 @@ struct PassEncoder<VulkanBackend, GpuPassKind::MaskEvaluate> {
 
 template <>
 struct PassEncoder<VulkanBackend, GpuPassKind::MaskUnion> {
-  static void Encode(VulkanRenderDevice& device, const ExecutionPlan& plan, const PreparedRawInput&,
-                     const PipelineDocument& document, const CompiledGradeNode& compiled_grade) {
-    (void)ExecuteVulkanMaskUnion(device, plan, document, compiled_grade);
+  static auto Encode(VulkanRenderDevice& device, const ExecutionPlan& plan, const PreparedRawInput&,
+                     const PipelineDocument& document, const CompiledGradeNode& compiled_grade,
+                     MaskCoverageProbeRecord<VulkanBackend>* relation = nullptr,
+                     bool                                    cached   = false) {
+    return ExecuteVulkanMaskUnion(device, plan, document, compiled_grade, relation, cached);
   }
 };
 

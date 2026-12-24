@@ -19,6 +19,7 @@
 #include "edit/runtime/develop_demosaic.hpp"
 #include "edit/runtime/drt_display.hpp"
 #include "edit/runtime/frame_presenter.hpp"
+#include "edit/runtime/grade_thumbnails.hpp"
 #include "edit/runtime/graph_compiler.hpp"
 #include "edit/runtime/mask_coverage_probe_record.hpp"
 #include "edit/runtime/pipeline_apply_request.hpp"
@@ -115,6 +116,17 @@ auto Renderer<Backend>::RenderImage(const PipelineGraphSnapshot&        snapshot
   try {
     return RenderImageWithMemoryRetry(snapshot, input, request);
   } catch (const std::exception& error) {
+    // Clear only after the last render attempt, including failures before plan execution.
+    if (role_ == ExecutorRole::Interactive && request.role == role_) {
+      if (request.mask_coverage_probe && request.mask_coverage_sink) {
+        request.mask_coverage_sink->ClearCoverage();
+      }
+      const auto& frame = request.submission;
+      if (request.sink && IsRenderReferenceFrame(frame.mode, frame.metadata.frame_role) &&
+          request.sink->CurrentGradeThumbnails()) {
+        request.sink->PublishGradeThumbnails(frame, {});
+      }
+    }
     // The point sample of a failed render: its receiver gets the reason once, after the last try.
     if (request.pipeline_point_sample.has_value() &&
         request.pipeline_point_sample->sink != nullptr) {
@@ -475,6 +487,12 @@ auto Renderer<Backend>::RenderImageOnce(const PipelineGraphSnapshot&        snap
     // (a point sample) reads the results of the target that rendered last.
     render_device->Workspace().SetResultView(reinterpret_cast<std::uintptr_t>(request.sink));
   }
+  const auto& frame = request.submission;
+  const auto  thumbnails =
+      interactive && request.sink && IsRenderReferenceFrame(frame.mode, frame.metadata.frame_role)
+           ? request.sink->CurrentGradeThumbnails()
+           : nullptr;
+  GradeThumbnailBatch<Backend> batch;
   GraphValueId output_id;
   try {
     diag::PreviewCpuInterval encode(diag::PreviewCpuStage::Encode);
@@ -583,6 +601,7 @@ auto Renderer<Backend>::RenderImageOnce(const PipelineGraphSnapshot&        snap
   };
 
   try {
+    if (thumbnails) batch.Record(*render_device, plan, prepared, document, *thumbnails);
     // The copies of the histogram for the host go into the recording of the frame, so the wait of
     // the presentation or of the host download completes them (issue #1639).
     if (histogram.has_value() && histogram->recorded) {
@@ -597,6 +616,9 @@ auto Renderer<Backend>::RenderImageOnce(const PipelineGraphSnapshot&        snap
       // (#1492).
       FramePresenter<Backend>::Present(*render_device, output_id, *request.sink, presented,
                                        display_config, plan.output_region);
+      if (auto images = batch.Download(*render_device)) {
+        request.sink->PublishGradeThumbnails(presented, std::move(images));
+      }
       if (IsRenderReferenceFrame(presented.mode, presented.metadata.frame_role)) {
         presented_frame_geometry_ = plan.output_geometry;
       }

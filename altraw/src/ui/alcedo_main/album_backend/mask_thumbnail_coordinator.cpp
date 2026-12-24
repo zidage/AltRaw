@@ -75,6 +75,7 @@ void MaskThumbnailCoordinator::Clear() {
     }
   }
   bindings_.clear();
+  groups_.reset();
 }
 
 auto MaskThumbnailCoordinator::MakeTarget(const QString& node_id, const QString& mask_id)
@@ -200,6 +201,42 @@ void MaskThumbnailCoordinator::OnResult(const Target& target, std::uint64_t requ
   emit thumbnailUrlChanged(TargetNodeString(target.node_id), TargetMaskString(target.mask_id));
 }
 
+void MaskThumbnailCoordinator::SetGradeThumbnails(std::shared_ptr<const GradeThumbnails> images) {
+  if (groups_ == images) return;
+  groups_ = std::move(images);
+  UpdateGroups();
+}
+
+void MaskThumbnailCoordinator::UpdateGroups() {
+  static_assert(GradeThumbnail::size == kMaskThumbnailSize);
+  if (!store_) return;
+  for (auto& [target, binding] : bindings_) {
+    if (!target.mask_id.Empty()) continue;
+    const GradeThumbnail* image = nullptr;
+    if (groups_) {
+      for (const auto& item : *groups_) {
+        if (item.grade_id == target.node_id) {
+          image = &item;
+          break;
+        }
+      }
+    }
+    if (image && binding.group_key == image->key && !binding.url.isEmpty()) continue;
+    if (!image && binding.url.isEmpty()) continue;
+    if (binding.request_id) store_->Remove(binding.request_id);
+    binding = {};
+    if (image && image->pixels &&
+        image->pixels->size() == kMaskThumbnailSize * kMaskThumbnailSize) {
+      QImage gray(image->pixels->data(), kMaskThumbnailSize, kMaskThumbnailSize, kMaskThumbnailSize,
+                  QImage::Format_Grayscale8);
+      binding.request_id = next_request_id_++;
+      binding.group_key  = image->key;
+      binding.url        = store_->Put(binding.request_id, gray.copy());
+    }
+    emit thumbnailUrlChanged(TargetNodeString(target.node_id), {});
+  }
+}
+
 void MaskThumbnailCoordinator::Sync(const altraw::PipelineDocument&        document,
                                     const altraw::EditorMaskGroupSnapshot& groups) {
   const auto geometry = MakeGeometry(document);
@@ -218,11 +255,7 @@ void MaskThumbnailCoordinator::Sync(const altraw::PipelineDocument&        docum
     }
     const Target group_target{group.node_id, altraw::MaskId{}};
     live.insert(group_target);
-    try {
-      Request(group_target, MakeGroupMaskThumbnailSpec(*geometry, grade->Masks()));
-    } catch (const std::exception&) {
-      continue;
-    }
+    bindings_.try_emplace(group_target);
     for (const auto& mask : grade->Masks()) {
       const Target mask_target{group.node_id, mask.id};
       live.insert(mask_target);
@@ -232,6 +265,7 @@ void MaskThumbnailCoordinator::Sync(const altraw::PipelineDocument&        docum
       }
     }
   }
+  UpdateGroups();
   std::vector<Target> stale;
   for (const auto& [target, binding] : bindings_) {
     if (live.find(target) == live.end()) {

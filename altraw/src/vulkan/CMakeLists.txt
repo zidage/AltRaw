@@ -152,7 +152,7 @@ alcedo_add_slang_kernels(AlcedoVulkanKernels
     GROUP mask
     SOURCE "${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/shader/mask.slang"
     KERNELS mask_analytic_r8 mask_raster_r8 mask_raster_rgba32f mask_fill_zero_r8
-            mask_union_max_r8 mask_compose_r8 mask_value_display_rgba32f
+            mask_union_max_r8 mask_compose_r8 mask_value_display_rgba32f mask_thumbnail_r8
     INCLUDE_DIRS "${ALCEDO_INCLUDE_ROOT}" "${ALCEDO_SRC_ROOT}"
 )
 alcedo_add_slang_kernels(AlcedoVulkanKernels

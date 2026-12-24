@@ -27,6 +27,13 @@ class PresentationRegistry::Route final : public altraw::IFrameSink {
   Route(std::shared_ptr<PresentationRegistryLock> shared_state, altraw::IFrameSink* target_sink)
       : shared_(std::move(shared_state)), target_(target_sink) {}
 
+  auto CurrentGradeThumbnails() const -> std::shared_ptr<const GradeThumbnails> override {
+    return target_->CurrentGradeThumbnails();
+  }
+  void PublishGradeThumbnails(const FrameCompletionSubmission&       frame,
+                              std::shared_ptr<const GradeThumbnails> images) override {
+    target_->PublishGradeThumbnails(frame, std::move(images));
+  }
   void EnsureSize(int width, int height) override { target_->EnsureSize(width, height); }
   auto MapResourceForWrite(altraw::FrameMemoryDomain preferred_domain)
       -> altraw::FrameWriteMapping override {
