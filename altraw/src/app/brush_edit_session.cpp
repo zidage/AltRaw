@@ -92,6 +92,9 @@ struct BrushEditSession::Impl {
   std::function<void()>                   notify;
   BrushCanonicalSampler                   sampler;
   std::size_t                             sent = 0;
+  bool                                    show_preview = false;
+  std::shared_ptr<const BrushPreviewDabs> preview;
+  std::string                             preview_parent;
   BrushRenderer                           renderer;
   EditorSessionThreadedCommandExecutor    render;
   EditorSessionThreadedCommandExecutor    writer;
@@ -109,9 +112,14 @@ struct BrushEditSession::Impl {
   /// New samples outlive the sampler's next reallocation on the editor thread.
   void Send(BrushStrokeMode mode, std::span<const BrushCanonicalSample> samples) {
     if (samples.empty()) return;
-    render.Post([this, mode, parent = source.state_key,
-                 span = std::vector<BrushCanonicalSample>(samples.begin(), samples.end())] {
-      renderer.Append(project.reader, reference, parent, mode, span);
+    auto span = std::make_shared<BrushPreviewDabs>(
+        preview, mode, std::vector<BrushCanonicalSample>(samples.begin(), samples.end()));
+    if (show_preview) {
+      if (!preview) preview_parent = source.state_key;
+      preview = span;
+    }
+    render.Post([this, span, parent = source.state_key] {
+      renderer.Append(project.reader, reference, parent, span->mode, span->samples);
     });
     sent += samples.size();
   }
@@ -145,6 +153,7 @@ struct BrushEditSession::Impl {
   void Cancel() {
     if (!sampler.IsOpen()) return;
     sampler.CancelStroke();
+    preview.reset();
     render.Post([this] { renderer.Reset(); });
     restart = true;
   }
@@ -194,6 +203,7 @@ void BrushEditSession::Poll(bool wait) {
       }
     } catch (const std::exception& ex) {
       s.sampler.CancelStroke();
+      s.preview.reset();
       s.render.Post([&s] { s.renderer.Reset(); });
       for (auto& item : s.pending) item.sealed = {};
       s.failure = "Brush stroke " + std::to_string(next.operation) + " failed (" + ex.what() +
@@ -201,8 +211,21 @@ void BrushEditSession::Poll(bool wait) {
       throw std::runtime_error(s.failure);
     }
     s.pending.pop_front();
+    if (s.pending.empty() && !s.sampler.IsOpen()) s.preview.reset();
     s.WriteNext();
   }
+}
+
+auto BrushEditSession::Preview() const -> std::shared_ptr<const BrushPreviewDabs> {
+  return impl_->preview;
+}
+
+auto BrushEditSession::PreviewFrame(std::shared_ptr<const PipelineGraphSnapshot> photo,
+                                    NodeId grade) const -> std::shared_ptr<const BrushPreview> {
+  const auto& s = *impl_;
+  if (!s.preview) return {};
+  return std::make_shared<BrushPreview>(std::move(photo), std::move(grade), s.mask, s.reference,
+                                        s.preview_parent, s.preview);
 }
 
 void BrushEditSession::Apply(const BrushInput& input, std::uint64_t operation) {
@@ -218,17 +241,23 @@ void BrushEditSession::Apply(const BrushInput& input, std::uint64_t operation) {
   if (input.kind == Kind::Cancel) return s.Cancel();
   if (Failed()) throw std::runtime_error(s.failure);
   switch (input.kind) {
+    case Kind::BeginSelected:
     case Kind::Begin:
       // Bound outstanding downloads. A cancelled draft restarts at the last published key.
       if (s.restart || s.pending.size() >= 3) Poll(true);
       s.restart = false;
+      s.show_preview = input.kind == Kind::BeginSelected;
       s.sampler.BeginStroke(input.mode, input.point, s.source.placement_translation, input.radius,
                             input.strength, input.hardness);
       s.sent = 0;
       s.Send(input.mode, s.sampler.DraftSamples());
       break;
+    case Kind::Resume:
     case Kind::Append:
-      s.sampler.AppendReference(input.point);
+      if (input.kind == Kind::Resume)
+        s.sampler.ResumeReference(input.point);
+      else
+        s.sampler.AppendReference(input.point);
       s.Send(s.sampler.Mode(), s.sampler.DraftSamples().subspan(s.sent));
       break;
     case Kind::Finish: {

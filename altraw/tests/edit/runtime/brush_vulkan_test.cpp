@@ -389,6 +389,50 @@ TEST_F(BrushVulkanTest, FailedStampDiscardsOnlyTheDraft) {
   EXPECT_EQ(before, Download(old));
 }
 
+TEST_F(BrushVulkanTest, ErasingAnAiSubtractionRestoresOnlyTheErasedPartOfTheGrade) {
+  constexpr Extent2D extent{128, 128};
+  auto&              draft = Start(extent);
+  Add(draft, paint, {{64, 64, 28, 1, 1}});
+  Wait();
+  auto       doc    = multi_grade_test::MakeIdentityGradeDocument();
+  auto&      grade  = *doc.PrimaryGrade();
+  const auto asset  = ai_mask_test::MakeEllipseAsset(extent, {0, 0, 128, 128});
+  auto       reader = std::make_shared<ai_mask_test::InMemoryMaskAssetReader>();
+  reader->Put(asset);
+  device_->Workspace().SetMaskAssets(reader);
+  const MaskId brush{"brush"}, ai{"ai"};
+  AddMask(doc, ai_mask_test::MakeAiMask(asset, extent, "ai"));
+  grade_mask_test::AddBrushMask(doc, brush, draft.Key());
+  grade.SetMaskExpression({{MaskOp::Leaf, ai}, {MaskOp::Leaf, brush}, {MaskOp::Subtract}});
+  const auto input = MakeInput(128, 128);
+  const auto check = [&](bool erased) {
+    const auto                             plan = Compile(doc, input);
+    MaskCoverageProbeRecord<VulkanBackend> probe{{grade.Id(), brush, {}, MaskCoverageTarget::Leaf}};
+    (void)device_->Execute(plan, input, doc, true, TransientAllocationPolicy::SessionPacked,
+                           ResultPersistenceScope::AllCurrentResults, &probe);
+    device_->WaitIdle();
+    ASSERT_NE(probe.target, nullptr);
+    std::vector<float> display(128 * 128 * 4);
+    device_->Workspace().Device().DownloadTexture2D(probe.target->texture,
+                                                    std::as_writable_bytes(std::span(display)),
+                                                    device_->CommandContext());
+    ASSERT_TRUE(std::ranges::all_of(display, [](float v) { return std::isfinite(v); }));
+    const auto combined = DownloadR8(*device_, plan.FirstGrade()->mask_output);
+    ASSERT_EQ(combined.size(), 128 * 128);
+    constexpr int center = 64 * 128 + 64, edge = 64 * 128 + 80;
+    EXPECT_NEAR(display[4 * center], erased ? 0.f : 1.f, 0.003f);
+    EXPECT_NEAR(display[4 * edge], 1.f, 0.003f);
+    EXPECT_EQ(combined[center], erased ? 255 : 0);
+    EXPECT_EQ(combined[edge], 0);
+  };
+  check(false);
+  device_->BeginCoverageWork();
+  Add(draft, erase, {{64, 64, 8, 1, 1}});
+  Wait();
+  grade.ReplaceMaskSource(brush, BrushMaskSource{draft.Key()});
+  check(true);
+}
+
 TEST_F(BrushVulkanTest, BrushMinusAiUsesSelectedOperand) {
   constexpr Extent2D extent{128, 128};
   auto&              draft = Start(extent);

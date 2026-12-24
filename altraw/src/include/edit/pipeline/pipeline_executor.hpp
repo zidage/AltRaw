@@ -11,6 +11,9 @@
 #include "edit/graph/pipeline_graph_snapshot.hpp"
 #include "edit/input/ai_denoise_model_session.hpp"
 #include "edit/pipeline/pipeline_accelerator.hpp"
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+#include "edit/runtime/brush_preview.hpp"
+#endif
 #include "edit/runtime/executor_role.hpp"
 #include "edit/runtime/lut_resource_resolver.hpp"
 #include "edit/runtime/mask_asset_reader.hpp"
@@ -76,6 +79,9 @@ class PipelineExecutor {
   };
 #ifdef HAVE_VULKAN
   RoleRenderers<VulkanRenderer> vulkan_renderers_;
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  std::weak_ptr<const BrushPreviewDabs> displayed_dabs_;
+#endif
 #endif
 
   /// Shared body of Apply and ApplyImage: the renderer of the resolved backend and request role.
@@ -83,6 +89,11 @@ class PipelineExecutor {
               const PipelineApplyRequest& request) -> RenderedPipelineImage;
 
  public:
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  /// Apply only new dabs on the interactive worker. Clear the draft on the next ordinary frame.
+  void PrepareBrushPreview(const std::shared_ptr<const BrushPreview>&    preview,
+                           std::shared_ptr<const PipelineGraphSnapshot>& photo);
+#endif
   /**
    * @brief Executor that serves only @p role. Resolves the Auto accelerator preference.
    * @param lut_resources Resolver for Color Grade LUT references, handed to every renderer this

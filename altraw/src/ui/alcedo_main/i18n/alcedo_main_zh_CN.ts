@@ -3000,6 +3000,10 @@ AltRaw 改用 %2。</translation>
         <source>Turn on</source>
         <translation>开启取色</translation>
     </message>
+    <message><source>Drag horizontally to resize</source><translation>左右拖动调整直径</translation></message>
+    <message><source>Hold to erase</source><translation>按住擦除</translation></message>
+    <message><source>Drag to pan</source><translation>拖动画面</translation></message>
+    <message><source>Space</source><translation>空格</translation></message>
 </context>
 <context>
     <name>EditorPresetsSection</name>
@@ -3588,6 +3592,7 @@ Original source files on disk will be kept.</source>
         <source>Add AI Mask</source>
         <translation>添加 AI 蒙版</translation>
     </message>
+    <message><source>Add Brush Mask</source><translation>添加画笔蒙版</translation></message>
 </context>
 <context>
     <name>EditorAdjustmentStack</name>
@@ -5625,6 +5630,7 @@ Refresh the library afterwards; they are listed under the User category. Import 
         <source>Invert after range and opacity</source>
         <translation>在范围和不透明度生效后反相</translation>
     </message>
+    <message><source>Brush</source><translation>画笔</translation></message>
 </context>
 <context>
     <name>EditorMaskGroupsPanel</name>
@@ -5975,6 +5981,7 @@ Refresh the library afterwards; they are listed under the User category. Import 
         <source>Delete %1</source>
         <translation>删除%1</translation>
     </message>
+    <message><source>Brush</source><translation>画笔</translation></message>
 </context>
 <context>
     <name>EditorNodePortDelegate</name>
@@ -12094,6 +12101,13 @@ The verified backup was restored and reopened.</source>
     <message><source>Pick photo and advance</source><translation>选片并前进</translation></message>
     <message><source>Clear photo flag and advance</source><translation>清除标记并前进</translation></message>
     <message><source>Mark photo for deletion and advance</source><translation>标记删除并前进</translation></message>
+    <message><source>Hold to erase</source><translation>按住擦除</translation></message>
+    <message><source>Drag horizontally to resize the brush</source><translation>左右拖动调整画笔直径</translation></message>
+    <message><source>Decrease brush diameter</source><translation>减小画笔直径</translation></message>
+    <message><source>Increase brush diameter</source><translation>增大画笔直径</translation></message>
+    <message><source>Decrease brush feather</source><translation>减小画笔蒙版羽化</translation></message>
+    <message><source>Increase brush feather</source><translation>增大画笔蒙版羽化</translation></message>
+    <message><source>Show brush shortcuts</source><translation>显示画笔快捷键</translation></message>
 </context>
 <context>
     <name>SourceChangedThumbnailIcon</name>
@@ -12207,5 +12221,40 @@ The verified backup was restored and reopened.</source>
     <message><source>Separate analysis of update and download requests can still use a code derived from the IP address to estimate usage. The statistics switch controls only the daily count.</source><translation>独立的更新和下载日志分析仍可能使用由 IP 地址生成的代号估算使用量。使用统计开关只控制每日计数请求。</translation></message>
     <message><source>Your choices</source><translation>你的选择</translation></message>
     <message><source>Change either choice in Settings → Updates. Both are optional. You can manage, edit and export photos locally with both off. For questions, contact the maintainers at github.com/zidage/AltRaw/discussions. Do not post private data there.</source><translation>在“设置 → 更新”中可随时更改这两项选择。两项都关闭也能在本地管理、编辑和导出照片。如有疑问，请到 github.com/zidage/AltRaw/discussions 联系维护者，请勿公开个人信息。</translation></message>
+</context>
+<context>
+    <name>EditorBrushPanel</name>
+    <message><source>Brush</source><translation>画笔</translation></message>
+    <message><source>Brush shortcuts</source><translation>画笔快捷键</translation></message>
+    <message><source>Close</source><translation>关闭</translation></message>
+    <message><source>Drag horizontally to resize</source><translation>左右拖动调整直径</translation></message>
+    <message><source>Hold to erase</source><translation>按住擦除</translation></message>
+    <message><source>Diameter</source><translation>直径</translation></message>
+    <message><source>Feather</source><translation>羽化</translation></message>
+    <message><source>Drag to pan</source><translation>拖动画面</translation></message>
+    <message><source>Space</source><translation>空格</translation></message>
+    <message><source>Zoom</source><translation>缩放</translation></message>
+    <message><source>Wheel</source><translation>滚轮</translation></message>
+    <message><source>Undo</source><translation>撤销</translation></message>
+    <message><source>Cancel or exit</source><translation>取消或退出</translation></message>
+    <message><source>Confirm</source><translation>确认</translation></message>
+    <message><source>Retry</source><translation>重试</translation></message>
+    <message><source>Discard unsaved strokes</source><translation>丢弃未保存的笔画</translation></message>
+    <message><source>Paint</source><translation>绘制</translation></message>
+    <message><source>Erase</source><translation>擦除</translation></message>
+    <message><source>Move</source><translation>移动</translation></message>
+    <message><source>Strength</source><translation>强度</translation></message>
+    <message><source>Limits the coverage of new dabs. Repeating a dab does not build up coverage.</source><translation>限制新笔画的覆盖强度。在同一位置重复涂抹不会叠加强度。</translation></message>
+    <message><source>Mask</source><translation>蒙版</translation></message>
+    <message><source>Opacity</source><translation>不透明度</translation></message>
+    <message><source>Invert</source><translation>反相</translation></message>
+</context>
+<context>
+    <name>EditorBrushCursor</name>
+    <message><source>%1 px</source><translation>%1 px</translation></message>
+</context>
+<context>
+    <name>altraw::ui::EditorBrushControls</name>
+    <message><source>Cannot edit this Brush mask.</source><translation>无法编辑此画笔蒙版。</translation></message>
 </context>
 </TS>

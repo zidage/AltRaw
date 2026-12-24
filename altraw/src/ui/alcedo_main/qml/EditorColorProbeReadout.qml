@@ -15,6 +15,7 @@ Item {
     objectName: "editorColorProbeReadout"
 
     property var probe: null
+    property var brush: null
 
     // During a comparison the samples show photo slot 0 (side A) and photo slot 1 (side B).
     readonly property bool comparison: probe ? probe.comparisonActive === true : false
@@ -250,6 +251,67 @@ Item {
         }
     }
 
+    // Brush takes the pointer. Keep pinned samples and use only the remaining width.
+    Row {
+        id: brushLegend
+        anchors.right: parent.right
+        anchors.rightMargin: appTheme.spaceSm
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: appTheme.spaceMd
+        readonly property real room: root.width - (root.probeEnabled ? sampleRow.width : 0)
+                                     - 2 * appTheme.spaceSm
+        visible: !!root.brush && implicitWidth <= room
+        component Hint: Row {
+            id: hint
+            required property string label
+            required property bool pressed
+            property string command: ""
+            property string keyName: ""
+            spacing: appTheme.spaceXs
+            Rectangle {
+                implicitWidth: caps.implicitWidth
+                implicitHeight: caps.implicitHeight
+                radius: appTheme.spaceXs
+                color: hint.pressed ? appTheme.editorListSelectedFillColor : "transparent"
+                KeyCapCombo {
+                    id: caps
+                    commandId: hint.command
+                    keys: hint.keyName ? [hint.keyName] : []
+                    textColor: hint.pressed ? appTheme.editorListSelectedInkColor
+                                            : appTheme.textMutedColor
+                }
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: hint.label
+                color: hint.pressed ? appTheme.textColor : appTheme.textMutedColor
+                font.family: appTheme.uiFontFamily
+                font.pixelSize: appTheme.fontSizeCaption
+            }
+        }
+        Hint {
+            id: sizeHint
+            label: qsTr("Drag horizontally to resize")
+            command: "brush.resize"
+            pressed: !!root.brush && root.brush.sizing
+            opacity: root.brush && root.brush.mode === "move" ? 0.38 : 1
+        }
+        Hint {
+            id: eraseHint
+            label: qsTr("Hold to erase")
+            command: "brush.erase"
+            pressed: !!root.brush && root.brush.temporaryErase
+            opacity: root.brush && root.brush.selected ? 1 : 0.38
+        }
+        Hint {
+            label: qsTr("Drag to pan")
+            keyName: qsTr("Space")
+            pressed: !!root.brush && root.brush.pan
+            visible: sizeHint.implicitWidth + eraseHint.implicitWidth + implicitWidth
+                     + 2 * brushLegend.spacing <= brushLegend.room
+        }
+    }
+
     // The shortcut legend (#1404) at the right end. The samples keep their room: without space
     // for the labels only the key caps show, and without space for those the legend hides.
     Row {
@@ -272,7 +334,7 @@ Item {
         anchors.right: parent.right
         anchors.rightMargin: appTheme.spaceSm
         anchors.verticalCenter: parent.verticalCenter
-        visible: room >= totalWidth(false)
+        visible: !root.brush && room >= totalWidth(false)
         spacing: 12
 
         LegendItem {

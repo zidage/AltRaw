@@ -30,6 +30,8 @@ Item {
     readonly property string sourceKind: root.maskCreation
                                            ? String(root.maskCreation.toolKind || "")
                                            : ""
+    readonly property var brush: root.sourceKind === "brush" && !root.aiMaskEditOpen
+                                 ? root.maskCreation.brush : null
     readonly property bool radialSelected: root.controlsEnabled
                                             && root.selectedMaskId.length > 0
                                             && root.sourceKind === "radial"
@@ -70,7 +72,7 @@ Item {
 
         Label {
             Layout.fillWidth: true
-            visible: !root.aiMaskEditOpen
+            visible: !root.aiMaskEditOpen && !root.brush
             text: qsTr("Mask")
             color: root.colText
             font.pixelSize: appTheme.fontSizeTitle
@@ -80,7 +82,7 @@ Item {
         Label {
             objectName: "editorMasksContextEmpty"
             Layout.fillWidth: true
-            visible: !root.maskSelected && !root.aiMaskEditOpen
+            visible: !root.maskSelected && !root.aiMaskEditOpen && !root.brush
             wrapMode: Text.WordWrap
             text: root.maskCreation && root.maskCreation.creating
                   ? qsTr("Draw on the photograph to create the Mask.")
@@ -97,7 +99,7 @@ Item {
             id: rangeShell
             objectName: "editorMasksRangeShell"
             Layout.fillWidth: true
-            visible: root.maskSelected || root.aiMaskEditOpen
+            visible: root.maskSelected || root.aiMaskEditOpen || !!root.brush
             title: qsTr("Luminance/Hue Range")
             headerActions: IconActionButton {
                 objectName: "editorMaskResetRanges"
@@ -173,6 +175,20 @@ Item {
                     width: parent.width
                     spacing: appTheme.spaceSm
 
+                    Loader {
+                        active: !!root.brush
+                        visible: active
+                        Layout.fillWidth: true
+                        enabled: root.controlsEnabled
+                        sourceComponent: Component {
+                            EditorBrushPanel {
+                                tool: root.maskCreation.brush
+                                mask: root.maskCreation
+                                scroll: maskScroll
+                            }
+                        }
+                    }
+
                     // A selected AI Mask: its edit starts only here or from the header
                     // AI Mask button, so a selection starts no AI runtime (#564).
                     DialogActionButton {
@@ -188,12 +204,12 @@ Item {
 
                     // Mask fields for the selected Mask. Each edit settles as one
                     // typed SetMaskField; opacity drags stay Interactive until release.
-                    ParameterLabel { visible: root.maskSelected; text: qsTr("Name") }
+                    ParameterLabel { visible: root.maskSelected && !root.brush; text: qsTr("Name") }
                     TextField {
                         id: maskNameField
                         objectName: "editorMasksNameField"
                         Layout.fillWidth: true
-                        visible: root.maskSelected
+                        visible: root.maskSelected && !root.brush
                         enabled: root.maskSelected
                         color: root.colText
                         font.pixelSize: appTheme.fontSizeBody
@@ -233,7 +249,7 @@ Item {
                     ThemeCheckBox {
                         objectName: "editorMasksEnabledCheck"
                         Layout.fillWidth: true
-                        visible: root.maskSelected
+                        visible: root.maskSelected && !root.brush
                         enabled: root.maskSelected
                         text: qsTr("Enabled")
                         checked: root.maskCreation ? root.maskCreation.maskEnabled : true
@@ -245,7 +261,7 @@ Item {
                     ThemeCheckBox {
                         objectName: "editorMasksInvertCheck"
                         Layout.fillWidth: true
-                        visible: root.maskSelected
+                        visible: root.maskSelected && !root.brush
                         enabled: root.maskSelected
                         text: qsTr("Invert")
                         // The owner toggles the stored value, so a click before the
@@ -263,7 +279,7 @@ Item {
                     EditorDragSlider {
                         objectName: "editorMasksOpacitySlider"
                         partName: "editorMasksOpacity"
-                        visible: root.maskSelected
+                        visible: root.maskSelected && !root.brush
                         enabled: root.maskSelected
                         label: qsTr("Opacity")
                         from: 0
@@ -479,7 +495,7 @@ Item {
             // The AI Mask panel has its own Confirm while its edit is open.
             visible: !root.aiMaskEditOpen
                      && (root.maskCreation ? root.maskCreation.maskControlsActive : false)
-            enabled: root.controlsEnabled
+            enabled: root.controlsEnabled && !(root.brush && root.brush.retryAvailable)
             buttonHeight: appTheme.iconButtonHitSizeCompact
             font.pixelSize: appTheme.fontSizeBody
             text: qsTr("Confirm")

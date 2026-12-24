@@ -665,6 +665,9 @@ struct EditorRenderCommand {
   /// While a comparison is open: the render region of the B target (slot 1) for a detail frame.
   /// `view_region` is that of A (the editor target, slot 0).
   std::optional<ViewportRenderRegion> comparison_view_region;
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  std::shared_ptr<const BrushPreview> brush_preview;
+#endif
 };
 
 /// Sole path from the session service into pipeline work. Production wraps

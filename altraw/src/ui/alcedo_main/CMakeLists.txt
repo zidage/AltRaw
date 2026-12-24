@@ -203,7 +203,13 @@ def_library(EditorPlotPane
         EditorViewerLogic
 )
 
+if(ALCEDO_ENABLE_BRUSH_MASK)
+    set(ALCEDO_BRUSH_CONTROLS
+        "${ALCEDO_UI_SHELL_ROOT}/album_backend/editor_brush_controls.cpp"
+        "${ALCEDO_INCLUDE_ROOT}/ui/alcedo_main/album_backend/editor_brush_controls.hpp")
+endif()
 add_library(AlbumBackendLib STATIC
+    ${ALCEDO_BRUSH_CONTROLS}
     "${ALCEDO_UI_SHELL_ROOT}/album_backend/photoshop_handoff.cpp"
     "${ALCEDO_INCLUDE_ROOT}/ui/alcedo_main/album_backend/photoshop_handoff.hpp"
     "${ALCEDO_UI_SHELL_ROOT}/album_backend/project_maintenance_controller.cpp"
@@ -1156,6 +1162,9 @@ set(ALCEDO_MAIN_QML_FILES
     "${ALCEDO_UI_SHELL_ROOT}/qml/EditorWhiteBalanceSliders.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/EditorInfoHint.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/EditorPostProcessPanel.qml"
+    "${ALCEDO_UI_SHELL_ROOT}/qml/EditorBrushPanel.qml"
+    "${ALCEDO_UI_SHELL_ROOT}/qml/EditorBrushCursor.qml"
+    "${ALCEDO_UI_SHELL_ROOT}/qml/EditorBrushShortcuts.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/EditorMasksContextPanel.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/EditorMaskRangeSection.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/RangeSelectorBar.qml"

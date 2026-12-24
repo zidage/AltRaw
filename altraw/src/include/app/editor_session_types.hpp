@@ -75,6 +75,10 @@ struct EditorSessionResult {
   std::string             message;
   /// The mask owner rejected a range input. End its preview and reload the committed fields.
   bool                    mask_range_rejected = false;
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  bool brush_input_rejected  = false;
+  bool brush_retry_available = false;
+#endif
 };
 
 /// Stage of a user-initiated history / Version operation as it crosses the

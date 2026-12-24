@@ -6,6 +6,17 @@ complements the global token, spacing, typography, icon, and motion rules in
 remains the runtime source of truth for values. This file records how each QML
 surface must use those values.
 
+## Brush masks
+
+- `EditorAdjustmentHeader.qml` places the Brush beside the other mask tools.
+  `EditorMaskGroupMaskRow.qml` and `EditorNodeMaskTypeRow.qml` use the paint icon on a saved row.
+- `EditorMasksContextPanel.qml` loads `EditorBrushPanel.qml` below Range. Check the three modes,
+  two tip controls, whole-mask controls and keyboard button at the minimum panel width.
+- `EditorWorkspace.qml` places `EditorBrushCursor.qml` over the photograph. Check the solid
+  Paint rings, dashed Erase rings with a minus sign, and anchored diameter readout during resize.
+- `EditorColorProbeReadout.qml` keeps pinned samples and shows the Brush bindings in spare space.
+  Check the held key highlight, narrow layout and the help list from `EditorBrushShortcuts.qml`.
+
 ## Background tasks and AI Mask
 
 - `BackgroundTaskBar.qml` keeps the folded lamp. Check the delayed expansion, the small task

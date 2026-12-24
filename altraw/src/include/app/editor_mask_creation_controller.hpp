@@ -49,6 +49,9 @@ struct MaskCreationSample {
   Vector2 reference_pixels{};
   bool    inside_photograph = false;
   float   reference_aspect  = 1.0f;
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  float brush_feather_px = 0;
+#endif
 };
 
 /**
@@ -420,6 +423,10 @@ class EditorMaskCreationController {
   AnalyticMaskHandle        handle_ = AnalyticMaskHandle::None;
   MaskPointerIdentity       pointer_{};
   Vector2                   press_normalized_{};
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  // Original placement minus press position. The live placement changes on each sample.
+  Vector2 brush_drag_offset_{};
+#endif
   float                     unwrapped_rotation_ = 0.0f;
   nlohmann::json            before_source_;
   std::uint32_t             display_index_ = 0;

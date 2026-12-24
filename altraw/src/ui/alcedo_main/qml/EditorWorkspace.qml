@@ -104,6 +104,13 @@ Item {
                                                        && aiMaskTool.active)
                                                  || (root.hasImage && root.comparisonShown))
     readonly property var maskCreation: editorSession ? editorSession.maskCreation : null
+    readonly property var brush: maskCreation && maskCreation.toolKind === "brush"
+                                 && !aiMaskToolActive ? maskCreation.brush : null
+
+    EditorBrushShortcuts {
+        tool: root.brush
+        inputEnabled: root.visible && root.viewportInputEnabled && !root.exportOpen
+    }
     // The AI Mask tool takes the left button for its Point, Box, or Path prompt tool while its
     // edit is open; the middle button and the wheel keep pan and zoom.
     readonly property var aiMaskTool: appModules ? appModules.aiMaskTool : null
@@ -523,6 +530,19 @@ Item {
                     // AI Mask input (QSG): the markers of the open prompt group, the stroke or
                     // box that the left button draws, the outline of the selected people, and
                     // the cursor of the selected prompt tool. Released input runs the model.
+                    EditorBrushCursor {
+                        id: brushCursor
+                        anchors.centerIn: parent
+                        width: viewportSlot.stageWidth
+                        height: viewportSlot.stageHeight
+                        scale: viewportSlot.stageScale
+                        tool: root.brush
+                        visible: !!tool && root.hasImage && root.viewportInputEnabled
+                                 && (viewportHover.hovered || viewportPointer._maskStream)
+                                 && tool.radius > 0
+                        z: 5
+                    }
+
                     AiMaskInputOverlayItem {
                         id: aiMaskInputOverlay
                         objectName: "editorAiMaskInputOverlay"
@@ -620,8 +640,10 @@ Item {
                         // shows that bitmap cursor, so it is not applied here.
                         // The AI Mask tool draws its own cursor in aiMaskInputOverlay.
                         // An armed eyedropper shows a cross.
-                        cursorShape: root.aiMaskOwnsLeftButton
+                        cursorShape: root.aiMaskOwnsLeftButton || brushCursor.visible
                                      ? Qt.BlankCursor
+                                     : root.brush && root.brush.pan ? Qt.OpenHandCursor
+                                     : root.brush && root.brush.mode === "move" ? Qt.SizeAllCursor
                                      : root.eyedropperOwnsLeftButton
                                      ? Qt.CrossCursor
                                      : (editorInteraction.hasCustomCursor
@@ -634,6 +656,8 @@ Item {
                                             point.position.x, point.position.y)
                                 editorInteraction.handleHoverMove(point.position.x - hoverOffset.x,
                                                                   point.position.y - hoverOffset.y)
+                                if (root.brush)
+                                    root.brush.setModifiers(point.modifiers)
                                 if (root.maskCreation)
                                     root.maskCreation.handleHover(point.position.x, point.position.y)
                                 viewportSlot.colorProbeHoverPoint =
@@ -694,6 +718,10 @@ Item {
                         }
 
                         function beginMaskOrPan() {
+                            if (root.brush) {
+                                viewportInteractionLayer.forceActiveFocus(Qt.MouseFocusReason)
+                                root.brush.setModifiers(point.modifiers)
+                            }
                             _activeButton = (point.pressedButtons & Qt.MiddleButton)
                                     ? Qt.MiddleButton : Qt.LeftButton
                             rememberItemPos(point.position.x, point.position.y)
@@ -763,11 +791,11 @@ Item {
                             _canceled = true
                         }
                         onActiveChanged: {
-                            if (active) {
+                            if (active && !_pressed) {
                                 _pressed = true
                                 _canceled = false
                                 beginMaskOrPan()
-                            } else if (_pressed) {
+                            } else if (!active && _pressed) {
                                 finishMaskOrPan()
                             }
                         }
@@ -1322,8 +1350,9 @@ Item {
                     id: colorProbeReadout
                     Layout.fillWidth: true
                     Layout.preferredHeight: implicitHeight
-                    visible: root.colorProbeShown
-                    probe: root.colorProbe
+                    visible: root.colorProbeShown || !!root.brush
+                    brush: root.brush
+                    probe: root.colorProbeShown ? root.colorProbe : null
                 }
 
                 EditorFilmstrip {
@@ -1498,7 +1527,14 @@ Item {
         commandId: "mask.finishEdit"
         activeScope: root.maskEditScopeActive ? "editor.maskEdit" : ""
         commandEnabled: root.editorEditControlsEnabled
-        onActivated: root.maskCreation.finishBody()
+        onActivated: {
+            if (root.brush && root.brush.helpOpen)
+                root.brush.helpOpen = false
+            else if (root.brush && root.brush.busy)
+                root.brush.cancelInput()
+            else
+                root.maskCreation.finishBody()
+        }
     }
 
     RegisteredShortcut {
@@ -1515,6 +1551,8 @@ Item {
         activeScope: root.maskEditScopeActive ? "editor.maskEdit" : ""
         commandEnabled: root.editorEditControlsEnabled
         onActivated: {
+            if (root.brush && (root.brush.busy || root.brush.retryAvailable))
+                return
             if (typeof adjustmentStack.confirmMaskEditAndReturn === "function")
                 adjustmentStack.confirmMaskEditAndReturn()
         }

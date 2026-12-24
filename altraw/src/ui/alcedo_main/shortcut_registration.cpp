@@ -6,6 +6,7 @@
 
 #include <QCoreApplication>
 #include <QKeyCombination>
+#include <tuple>
 
 #include "ui/alcedo_main/shortcut_registry.hpp"
 
@@ -170,6 +171,21 @@ void RegisterMaskShortcuts(ShortcutRegistry* registry) {
     AddSpec(registry, id, "Masks", description, std::move(defaults),
             shortcut_scope::kEditorMaskEdit, ShortcutInputKind::KeyChord, false);
   };
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  for (const auto& [id, description, key] :
+       {std::tuple{"brush.resize", "Drag horizontally to resize the brush", Qt::AltModifier},
+        std::tuple{"brush.erase", "Hold to erase", Qt::ControlModifier}}) {
+    AddSpec(registry, id, "Masks", description, {Modifier(key)}, shortcut_scope::kEditorMaskEdit,
+            ShortcutInputKind::Modifier, false);
+  }
+  add("brush.smaller", "Decrease brush diameter", {Chord(Qt::Key_BracketLeft)});
+  add("brush.larger", "Increase brush diameter", {Chord(Qt::Key_BracketRight)});
+  add("brush.lessFeather", "Decrease brush feather",
+      {Chord(Qt::Key_BracketLeft, Qt::ShiftModifier)});
+  add("brush.moreFeather", "Increase brush feather",
+      {Chord(Qt::Key_BracketRight, Qt::ShiftModifier)});
+  add("brush.help", "Show brush shortcuts", {Chord(Qt::Key_Slash, Qt::ControlModifier)});
+#endif
   add(shortcut_id::kMaskFinishEdit, "Finish mask edit", {Chord(Qt::Key_Escape)});
   add(shortcut_id::kMaskDeleteSelection, "Delete selected mask item", {Chord(Qt::Key_Delete)});
   add(shortcut_id::kMaskConfirmEdit, "Confirm mask edit",

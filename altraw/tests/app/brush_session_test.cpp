@@ -18,6 +18,7 @@
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/history/mini_git_working_history.hpp"
 #include "edit/mask/brush_state.hpp"
+#include "edit/runtime/ai_mask_raster_test_support.hpp"
 #include "edit/runtime/vulkan_workspace_test_support.hpp"
 #include "support/editor_history_port_test_reads.hpp"
 #include "support/editor_session_test_ports.hpp"
@@ -71,14 +72,14 @@ class BrushSessionTest : public vulkan_workspace_test::VulkanWorkspaceFixture {
     TimeProvider::Refresh();
     project_ = std::make_unique<ProjectService>(dir_ / "photo.db", dir_ / "photo.json");
     service_ = std::make_shared<PipelineMgmtService>(project_->GetStorage());
-    service_->InitializeImageRoot(52, CreateDefaultPipelineDocument(), nullptr);
-    writes_   = std::make_shared<ControlledWrites>(service_);
+    writes_  = std::make_shared<ControlledWrites>(service_);
+    service_->InitializeImageRoot(52, InitialPhoto(), nullptr);
     pipeline_ = std::make_shared<EditorSessionPipelinePort>();
     pipeline_->SetServices({[this] { return service_; }, {}});
     history_ = std::make_shared<EditorSessionHistoryPort>();
     history_->SetServices({[this](sl_element_id_t) { return path_; }});
     history_->SetPipelinePort(pipeline_);
-    auto scheduler = std::make_shared<EditorSessionBootstrapSchedulerPort>();
+    scheduler      = std::make_shared<EditorSessionBootstrapSchedulerPort>();
     runtime_       = EditorSessionRuntime::CreateWithPorts(
         pipeline_, history_, std::make_shared<test::FakeEditorTaskPort>(), scheduler,
         std::make_shared<test::FakeEditorCheckpointStore>(),
@@ -88,12 +89,30 @@ class BrushSessionTest : public vulkan_workspace_test::VulkanWorkspaceFixture {
     editor.SetPresentationSize(640, 480);
     editor.Open(52, 520);
     editor.DrainCommandQueueForTests();
-    for (std::size_t i = 0; i < scheduler->scheduled().size(); ++i) {
+    CompleteFrames();
+    ASSERT_EQ(editor.state(), EditorSessionState::Interactive);
+    Send(Kind::Open);
+  }
+
+  virtual auto InitialPhoto() -> PipelineDocument { return CreateDefaultPipelineDocument(); }
+
+  void         CompleteFrames() {
+    auto& editor = *runtime_->service;
+    editor.DrainCommandQueueForTests();
+    while (completed_ < scheduler->scheduled().size()) {
+      const auto i = completed_++;
       runtime_->coordinator->NotifySchedulerCompleted(scheduler->scheduled()[i].request_id, true);
       editor.DrainCommandQueueForTests();
     }
-    ASSERT_EQ(editor.state(), EditorSessionState::Interactive);
-    Send(Kind::Open);
+  }
+
+  void Arm() {
+    Send(Kind::Close);
+    EditorMaskCreationCommand command;
+    command.source_kind = MaskSourceKind::Brush;
+    command.node_id     = NodeId{"grade.primary"};
+    ASSERT_EQ(runtime_->service->EnqueueMaskCreation(command).kind,
+              EditorSessionResultKind::Accepted);
   }
 
   void TearDown() override {
@@ -104,7 +123,7 @@ class BrushSessionTest : public vulkan_workspace_test::VulkanWorkspaceFixture {
 
   auto Input(Kind kind, float x = 16, BrushStrokeMode mode = paint, float strength = 1)
       -> EditorSessionResult {
-    BrushInput input{kind, {52, 520}, NodeId{"grade.primary"}, {}, {640, 480}, {x, 16}, mode,
+    BrushInput input{kind, {52, 520}, NodeId{"grade.primary"}, {}, {640, 480}, {x, y_}, mode,
                      5,    strength};
     return runtime_->service->SubmitBrushInput(input);
   }
@@ -141,6 +160,9 @@ class BrushSessionTest : public vulkan_workspace_test::VulkanWorkspaceFixture {
                              : std::string{};
   }
   auto Read() { return project_->GetStorage()->OpenSession().Brushes().ReadRaster(Key()); }
+  float       y_         = 16;
+  std::size_t completed_ = 0;
+  std::shared_ptr<EditorSessionBootstrapSchedulerPort> scheduler;
   test::TestTempDirectory                    dir_;
   std::filesystem::path                      path_ = dir_ / "editor.wal";
   std::unique_ptr<ProjectService>            project_;
@@ -150,6 +172,154 @@ class BrushSessionTest : public vulkan_workspace_test::VulkanWorkspaceFixture {
   std::shared_ptr<EditorSessionHistoryPort>  history_;
   std::unique_ptr<EditorSessionRuntime>      runtime_;
 };
+
+TEST_F(BrushSessionTest, ThreeSelectedReleasesProduceThreeUndosWithoutReopeningTheTool) {
+  Arm();
+  auto& editor = *runtime_->service;
+  for (float x : {16.f, 48.f, 80.f}) {
+    Send(Kind::BeginSelected, x);
+    Send(Kind::Finish, x);
+  }
+  Send(Kind::Flush);
+  ASSERT_EQ(writes_->calls, 3);
+  EXPECT_FALSE(editor.mask_creation_mask_id().Empty());
+  for (int x : {80, 48, 16}) {
+    const auto pixels = BrushRasterPixels(Read());
+    EXPECT_NE(pixels.at(16 * 640 + x), 0);
+    EXPECT_EQ(pixels.at(16 * 640 + x + 32), 0);
+    ASSERT_EQ(editor.Undo().kind, EditorSessionResultKind::Accepted);
+  }
+  EXPECT_TRUE(Key().empty());
+  EXPECT_FALSE(Head());
+}
+
+TEST_F(BrushSessionTest, MoveAndFeatherKeepTheRasterAndUndoIndependently) {
+  Arm();
+  Send(Kind::BeginSelected);
+  Send(Kind::Finish);
+  Send(Kind::Flush);
+  CompleteFrames();
+  auto&      editor = *runtime_->service;
+  const auto key    = Key();
+  const auto stored = [&] {
+    const auto photo = test::EditorWorkingPreview(*pipeline_, 52);
+    return std::get<BrushMaskSource>(photo->Document().PrimaryGrade()->MaskAt(0).source);
+  };
+  using Command = EditorMaskCreationCommandKind;
+  auto drag     = [&](AnalyticMaskHandle handle, bool cancel) {
+    EditorMaskCreationCommand input;
+    input.node_id                 = NodeId{"grade.primary"};
+    input.mask_id                 = editor.mask_creation_mask_id();
+    input.source_kind             = MaskSourceKind::Brush;
+    input.handle                  = handle;
+    input.sample.reference_pixels = {137, 39};
+    for (auto kind :
+         {Command::BeginMove, Command::Append, cancel ? Command::Cancel : Command::Finish}) {
+      if (kind == Command::Append) {
+        input.sample.reference_pixels = {149, 29};
+        input.sample.brush_feather_px = 4.5f;
+      }
+      input.kind = kind;
+      ASSERT_EQ(editor.EnqueueMaskCreation(input).kind, EditorSessionResultKind::Accepted);
+    }
+    CompleteFrames();
+  };
+  const auto first = Head();
+  drag(AnalyticMaskHandle::BrushPlacement, true);
+  EXPECT_EQ(Head(), first);
+  drag(AnalyticMaskHandle::BrushPlacement, false);
+  const auto moved = stored();
+  EXPECT_EQ(moved.placement_translation, (Vector2{12, -10}));
+  EXPECT_EQ(moved.state_key, key);
+  drag(AnalyticMaskHandle::BrushFeather, false);
+  EXPECT_EQ(stored().feather_radius, 4.5f);
+  EXPECT_EQ(stored().placement_translation, moved.placement_translation);
+  EXPECT_EQ(stored().state_key, key);
+  ASSERT_EQ(editor.Undo().kind, EditorSessionResultKind::Accepted);
+  EXPECT_EQ(stored(), moved);
+  ASSERT_EQ(editor.Undo().kind, EditorSessionResultKind::Accepted);
+  EXPECT_EQ(Head(), first);
+  EXPECT_EQ(writes_->calls, 1);
+}
+
+TEST_F(BrushSessionTest, UnreleasedSpansReachThePhotoAndCancelLeavesNoRow) {
+  Arm();
+  Send(Kind::BeginSelected, 16);
+  Send(Kind::Append, 32);
+  CompleteFrames();
+  const auto preview = scheduler->scheduled().back().intent.brush_preview;
+  ASSERT_TRUE(preview);
+  ASSERT_TRUE(preview->last);
+  ASSERT_TRUE(preview->last->previous);
+  EXPECT_FALSE(preview->mask);
+  EXPECT_EQ(preview->photo->Document().PrimaryGrade()->MaskCount(), 0u);
+  EXPECT_TRUE(Key().empty());
+  Send(Kind::Cancel);
+  CompleteFrames();
+  EXPECT_FALSE(scheduler->scheduled().back().intent.brush_preview);
+  EXPECT_FALSE(Head());
+  EXPECT_EQ(writes_->calls, 0);
+}
+
+class SubjectBrushTest : public BrushSessionTest {
+ protected:
+  auto InitialPhoto() -> PipelineDocument override {
+    auto        photo = CreateDefaultPipelineDocument();
+    std::string error;
+    if (!writes_->PutMaskAsset(asset, &error)) throw std::runtime_error(error);
+    photo.PrimaryGrade()->AddMask(subject, 0);
+    return photo;
+  }
+
+  const MaskAsset asset   = ai_mask_test::MakeEllipseAsset({640, 480}, {0, 0, 640, 480});
+  const MaskModel subject = ai_mask_test::MakeAiMask(asset, {640, 480}, "mask.ai.1");
+};
+
+TEST_F(SubjectBrushTest, ErasingASubtractionKeepsTheSubjectItsRasterAndTheEarlierPaint) {
+  Arm();
+  y_ = 240;
+  Send(Kind::BeginSelected, 300);
+  Send(Kind::Finish, 350);
+  Send(Kind::Flush);
+  auto& editor = *runtime_->service;
+  CompleteFrames();
+  const auto  before = test::EditorWorkingPreview(*pipeline_, 52);
+  const auto* grade  = before->Document().PrimaryGrade();
+  ASSERT_EQ(grade->MaskCount(), 2u);
+  const auto                id    = grade->MaskAt(1).id;
+  const auto                first = std::get<BrushMaskSource>(grade->MaskAt(1).source).state_key;
+  EditorMaskCreationCommand command;
+  command.kind    = EditorMaskCreationCommandKind::SetMaskExpression;
+  command.node_id = grade->Id();
+  const MaskTerm ai{MaskOp::Leaf, subject.id}, brush{MaskOp::Leaf, id};
+  command.expression_edit = {0, {ai, brush, {MaskOp::Add}}, {ai, brush, {MaskOp::Subtract}}};
+  ASSERT_EQ(editor.EnqueueMaskCreation(command).kind, EditorSessionResultKind::Accepted);
+  CompleteFrames();
+  ASSERT_EQ(test::EditorWorkingPreview(*pipeline_, 52)->Document().PrimaryGrade()->Expression(),
+            command.expression_edit.replacement);
+  Send(Kind::BeginSelected, 320, erase);
+  Send(Kind::Finish, 320, erase);
+  Send(Kind::Flush);
+  CompleteFrames();
+  EXPECT_EQ(editor.mask_creation_mask_id(), id);
+  const auto after = test::EditorWorkingPreview(*pipeline_, 52);
+  grade            = after->Document().PrimaryGrade();
+  ASSERT_EQ(grade->MaskCount(), 2u);
+  EXPECT_EQ(grade->Expression(), command.expression_edit.replacement);
+  EXPECT_EQ(MaskModelToJson(grade->MaskAt(0)), MaskModelToJson(subject));
+  const auto second  = std::get<BrushMaskSource>(grade->MaskAt(1).source).state_key;
+  auto       session = project_->GetStorage()->OpenSession();
+  const auto painted = session.Brushes().ReadRaster(first);
+  const auto erased  = session.Brushes().ReadRaster(second);
+  EXPECT_EQ(session.Brushes().ReadStroke(erased.state.tip).previous, painted.state.tip);
+  EXPECT_GT(BrushRasterPixels(painted).at(240 * 640 + 320), 0);
+  EXPECT_EQ(BrushRasterPixels(erased).at(240 * 640 + 320), 0);
+  EXPECT_GT(BrushRasterPixels(erased).at(240 * 640 + 300), 0);
+  MaskAsset   read;
+  std::string error;
+  ASSERT_TRUE(writes_->ReadMaskAsset(asset.key, &read, &error)) << error;
+  EXPECT_EQ(read.pixels, asset.pixels);
+}
 
 TEST_F(BrushSessionTest, ClickCreatesExactlyOneDab) {
   Click();

@@ -47,6 +47,11 @@ constexpr std::string_view kAiMaskIdPrefix = "mask.ai.";
     case AnalyticMaskHandle::LinearStartBoundary:
     case AnalyticMaskHandle::LinearEndBoundary:
       return kind == MaskSourceKind::LinearGradient;
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+    case AnalyticMaskHandle::BrushPlacement:
+    case AnalyticMaskHandle::BrushFeather:
+      return kind == MaskSourceKind::Brush;
+#endif
     case AnalyticMaskHandle::None:
       return false;
   }
@@ -427,8 +432,12 @@ auto EditorMaskCreationController::BeginCreation(MaskSourceKind kind, const Node
   if (open_) {
     return Reject("finish or cancel the open Mask operation before changing tools");
   }
-  if (kind != MaskSourceKind::Radial && kind != MaskSourceKind::LinearGradient) {
-    return Reject("creation supports Radial and Linear Gradient");
+  if (kind != MaskSourceKind::Radial && kind != MaskSourceKind::LinearGradient
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+      && kind != MaskSourceKind::Brush
+#endif
+  ) {
+    return Reject("This mask requires a dedicated creation tool");
   }
   if (document_ == nullptr || history_ == nullptr) {
     return Reject("Mask creation controller is not bound to a document");
@@ -1077,6 +1086,9 @@ auto EditorMaskCreationController::BeginMaskInput(MaskCreationSample  sample,
   if (expected_source != kind_) {
     return Reject("stale Mask tool dispatch does not match the armed source kind");
   }
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  if (kind_ == MaskSourceKind::Brush) return Reject("Use Brush input for this mask");
+#endif
   if (state_ != EditorMaskCreationState::Creating || open_) {
     return Reject("BeginMaskInput requires an armed creation tool");
   }
@@ -1135,6 +1147,12 @@ auto EditorMaskCreationController::BeginMaskMove(AnalyticMaskHandle  handle,
   }
   pointer_          = identity;
   press_normalized_ = sample.normalized;
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  if (const auto* brush = std::get_if<BrushMaskSource>(&mask->source)) {
+    brush_drag_offset_ = {brush->placement_translation.x - sample.reference_pixels.x,
+                          brush->placement_translation.y - sample.reference_pixels.y};
+  }
+#endif
   handle_           = handle;
   creating_         = false;
   inserted_         = false;
@@ -1193,8 +1211,23 @@ auto EditorMaskCreationController::UpdateExisting(const MaskCreationSample& samp
   if (mask == nullptr) {
     return Reject("Mask is missing");
   }
-  auto next = ApplyAnalyticMaskHandle(handle_, mask->source, sample.normalized,
-                                      sample.reference_aspect, unwrapped_rotation_);
+  std::optional<MaskSource> next;
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  if (const auto* brush = std::get_if<BrushMaskSource>(&mask->source)) {
+    auto changed = *brush;
+    if (handle_ == AnalyticMaskHandle::BrushPlacement) {
+      changed.placement_translation = {brush_drag_offset_.x + sample.reference_pixels.x,
+                                       brush_drag_offset_.y + sample.reference_pixels.y};
+    } else {
+      changed.feather_radius = sample.brush_feather_px;
+    }
+    next = std::move(changed);
+  } else
+#endif
+  {
+    next = ApplyAnalyticMaskHandle(handle_, mask->source, sample.normalized,
+                                   sample.reference_aspect, unwrapped_rotation_);
+  }
   if (!next) {
     return Reject("analytic handle update is not valid");
   }
@@ -1204,7 +1237,7 @@ auto EditorMaskCreationController::UpdateExisting(const MaskCreationSample& samp
     return result;
   }
   if (!ApplyLiveSource(*next)) {
-    return Reject("analytic source update was rejected");
+    return Reject("Mask source update was rejected");
   }
   auto result    = Ok();
   result.mask_id = mask_id_;

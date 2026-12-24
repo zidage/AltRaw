@@ -71,6 +71,9 @@ auto EditorSessionRenderController::MakeRenderIntent(const EditorRenderCommand& 
     return std::nullopt;
   }
   EditorRenderIntent intent;
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  intent.brush_preview = command.brush_preview;
+#endif
   intent.element_id            = identity.element_id;
   intent.image_id              = identity.image_id;
   intent.operation_id          = command.operation_id;

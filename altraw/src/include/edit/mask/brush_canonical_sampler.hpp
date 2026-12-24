@@ -57,6 +57,9 @@ class BrushCanonicalSampler {
    */
   void AppendReference(Vector2 reference);
 
+  /// Start another segment of the same stroke after leaving the displayed photograph.
+  void ResumeReference(Vector2 reference);
+
   /**
    * @brief Seal the stroke, emitting the endpoint once if it is not already a dab.
    *

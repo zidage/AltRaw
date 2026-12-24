@@ -1609,7 +1609,10 @@ class EditorSessionService final : public IEditorSessionBackend {
   std::unique_ptr<BrushEditSession> brush_;
   /// Finish released work before the next history operation reads or changes the document.
   auto                              FinishBrushWork(bool close) -> bool;
-  void                              OpenBrush(const BrushInput& input);
+  void                              OpenBrush(BrushInput input);
+  void                              RouteBrushPreview();
+  /// Report failed input and distinguish recoverable stroke writes from admission errors.
+  auto                              RejectBrush(std::string message) -> EditorSessionResult;
   auto PublishBrush(const NodeId& grade, const std::optional<MaskId>& mask,
                     const BrushMaskSource& source, std::uint64_t operation) -> MaskId;
 #endif
