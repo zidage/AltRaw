@@ -24,4 +24,11 @@ auto ProjectMaskAssetReader::Read(const MaskAssetKey& key) const -> MaskAsset {
   return store.Read(key);
 }
 
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+auto ProjectMaskAssetReader::ReadBrush(std::string_view key) const -> altraw::BrushRaster {
+  if (!storage_) throw std::runtime_error("No project storage for Brush");
+  return storage_->OpenSession().Brushes().ReadRaster(key);
+}
+#endif
+
 }  // namespace altraw

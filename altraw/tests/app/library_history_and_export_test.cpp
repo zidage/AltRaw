@@ -27,6 +27,11 @@
 
 #include "../support/default_document_render_backend.hpp"
 #include "../support/storage_test_access.hpp"
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+#include "edit/mask/brush_state.hpp"
+#include "edit/runtime/vulkan/vulkan_render_device.hpp"
+#include "storage/store/storage_session.hpp"
+#endif
 #include "app/export_service.hpp"
 #include "app/pipeline_service.hpp"
 #include "app/project_service.hpp"
@@ -448,6 +453,88 @@ TEST_F(LibraryHistoryAndExportTest, ExportRendersTheCommittedStateCapturedAtEnqu
   EXPECT_LE(MeanAbsoluteDifference(queued_before, reference), kSameStateDifference);
   EXPECT_GT(MeanAbsoluteDifference(queued_after, reference), kDistinctStateDifference);
 }
+
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+TEST_F(LibraryHistoryAndExportTest, ExportReadsOnlyTheSavedBrushCoverageForTheGrade) {
+  ProjectService project(db_path_, meta_path_);
+  auto           pipelines = std::make_shared<PipelineMgmtService>(project.GetStorage(),
+                                                                   test::kDefaultDocumentRenderBackend);
+  const auto     ids       = ImportLinearDng(project, pipelines);
+  ASSERT_NE(ids.first, 0u);
+  ExportService service(project.GetSleeveService(), project.GetImagePoolService(), pipelines);
+  auto          edited = AddExposureCommit(*pipelines, ids.first, 2.0f);
+  (void)pipelines->PersistHistory(edited.base, edited.graph);
+  service.EnqueueExportTask(MakeExportTask(ids, export_dir_ / "exposed.jpg"));
+
+  // A hard vertical stripe covers the left quarter of the reference grid.
+  const Extent2D extent{512, 512};
+  auto           stroke = MakeBrushStroke(
+      StrokeId{"stripe"}, BrushStrokeMode::Paint,
+      {{64, 64, 84, 1, 1}, {64, 192, 84, 1, 1}, {64, 320, 84, 1, 1}, {64, 448, 84, 1, 1}});
+  (void)ResolveAcceleratorBackend(test::kDefaultDocumentRenderBackend);
+  VulkanRenderDevice device;
+  device.BeginCoverageWork();
+  auto& draft = device.Workspace().BeginBrushDraft(extent, {}, device.CommandContext());
+  ASSERT_TRUE(draft.Append(device.CommandContext(), stroke.mode, *stroke.samples));
+  auto release = draft.Seal(device.CommandContext());
+  device.EndCoverageWork();
+  device.WaitIdle();
+  auto tiles = release.Tiles();
+  ASSERT_EQ(tiles.size(), 2u);
+  const auto key =
+      project.GetStorage()->OpenSession().Brushes().PutStroke("", extent, stroke, tiles).value();
+  MaskModel mask;
+  mask.id     = MaskId{"brush"};
+  mask.source = BrushMaskSource{key, {}, 1.5f};
+  AddMaskChange change;
+  change.node_id     = NodeId{"grade.primary"};
+  change.mask_id     = mask.id;
+  change.mask        = MaskModelToJson(mask);
+  auto       add     = PipelineEditBatch::Make(PipelineEditOperationKind::AddMask, {change},
+                                               "history.operation.add_mask");
+  const auto persist = [&](const PipelineEditBatch& batch) {
+    auto        base   = pipelines->LoadHistorySnapshot(ids.first);
+    CommitGraph graph  = *base.graph_;
+    auto        commit = EditCommit::MakePipelineEdit(graph.GetRootId(),
+                                                      graph.GetActiveVersionRef().head_commit_hash, batch);
+    const auto  head   = commit.GetCommitHash();
+    if (!graph.InsertCommit(std::move(commit)))
+      throw std::runtime_error("Cannot insert grade change");
+    graph.MoveWorkingHead(graph.GetActiveVersionId(), head);
+    return pipelines->PersistHistory(base, graph);
+  };
+  const auto saved = persist(add);
+  ASSERT_EQ(saved->Document().PrimaryGrade()->MaskCount(), 1u);
+  const auto* stored = saved->Document().PrimaryGrade()->FindMask(mask.id);
+  ASSERT_NE(stored, nullptr);
+  ASSERT_EQ(std::get<BrushMaskSource>(stored->source).state_key, key);
+  service.EnqueueExportTask(MakeExportTask(ids, export_dir_ / "masked.jpg"));
+  // Zero mask coverage bypasses the entire grade, including the RAW import curve.
+  persist(PipelineEditBatch::Make(PipelineEditOperationKind::SetNodeMix,
+                                  {SetNodeMixChange{change.node_id, 1, 0}},
+                                  "history.operation.set_node_mix"));
+  service.EnqueueExportTask(MakeExportTask(ids, export_dir_ / "bypassed.jpg"));
+  const auto results = RunQueuedExports(service);
+  ASSERT_EQ(results.size(), 3u);
+  for (const auto& result : results) ASSERT_TRUE(result.success_) << result.message_;
+  const auto bypassed = ReadExportedPixels(export_dir_ / "bypassed.jpg");
+  const auto exposed  = ReadExportedPixels(export_dir_ / "exposed.jpg");
+  const auto masked   = ReadExportedPixels(export_dir_ / "masked.jpg");
+  ASSERT_FALSE(bypassed.empty());
+  ASSERT_EQ(bypassed.size(), masked.size());
+  ASSERT_EQ(exposed.size(), masked.size());
+  const int  width = masked.cols;
+  const auto left = cv::Range(width / 16, width / 6), right = cv::Range(width / 2, width);
+  EXPECT_GT(MeanAbsoluteDifference(bypassed.colRange(left), masked.colRange(left)),
+            kDistinctStateDifference);
+  EXPECT_LT(MeanAbsoluteDifference(exposed.colRange(left), masked.colRange(left)),
+            kSameStateDifference);
+  EXPECT_LT(MeanAbsoluteDifference(bypassed.colRange(right), masked.colRange(right)),
+            kSameStateDifference);
+  EXPECT_GT(MeanAbsoluteDifference(exposed.colRange(right), masked.colRange(right)),
+            kDistinctStateDifference);
+}
+#endif
 
 // With no explicit output color in the recipe, the embedded ICC profile is the encoding of the
 // DRT node of the committed snapshot the export renders.

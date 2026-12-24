@@ -248,4 +248,33 @@ auto DecodeBrushState(std::span<const std::uint8_t> bytes) -> BrushState {
   CheckState(state);
   return state;
 }
+
+auto BrushRasterPixels(const BrushRaster& raster) -> BrushBytes {
+  const auto& state = raster.state;
+  CheckState(state);
+  std::map<std::string_view, const MaskAsset*> assets;
+  for (const auto& asset : raster.tiles) {
+    Require(asset.descriptor.extent == Extent2D{state.side, state.side} &&
+                asset.pixels.size() == state.side * state.side,
+            "Invalid Brush tile size");
+    assets.emplace(asset.key.Value(), &asset);
+  }
+  const auto [width, height] = state.raster;
+  BrushBytes pixels(static_cast<std::size_t>(width) * height);
+  for (const auto& [row, columns] : raster.rows) {
+    for (const auto& [column, key] : columns) {
+      const auto it = assets.find(key);
+      Require(it != assets.end(), "Missing Brush tile");
+      const auto x = static_cast<std::int64_t>(column) * state.side;
+      const auto y = static_cast<std::int64_t>(row) * state.side;
+      if (x < 0 || y < 0 || x >= width || y >= height) continue;
+      const auto count = std::min(state.side, width - static_cast<std::uint32_t>(x));
+      for (std::uint32_t i = 0; i < state.side && y + i < height; ++i)
+        std::copy_n(it->second->pixels.data() + i * state.side, count,
+                    pixels.data() + (y + i) * width + x);
+    }
+  }
+  return pixels;
+}
+
 }  // namespace altraw

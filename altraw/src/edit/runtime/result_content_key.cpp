@@ -14,6 +14,9 @@
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/graph/develop_node_model.hpp"
 #include "edit/graph/drt_node_model.hpp"
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+#include "edit/mask/brush_raster_encoding.hpp"
+#endif
 #include "edit/mask/mask_model.hpp"
 #include "edit/operators/models/builtin_type_ids.hpp"
 #include "edit/runtime/compiled_mask_stack.hpp"
@@ -255,6 +258,8 @@ auto MixMaskSourceModel(ContentHash& hash, const MaskModel& model,
   }
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
   if (const auto* brush = std::get_if<BrushMaskSource>(&model.source)) {
+    // A saved state or a scoped draft already identifies its input. Never visit stroke bodies.
+    hash.MixU32(kBrushRasterAlgorithmVersion);
     hash.MixText(brush->state_key);
     hash.MixF32(brush->feather_radius);
     hash.MixF32(brush->placement_translation.x);

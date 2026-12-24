@@ -46,6 +46,14 @@ TEST(BrushParameterizedSource, OnlyFixedSourceFieldsRoundTrip) {
   EXPECT_THROW((void)MaskSourceFromJson(malformed), std::runtime_error);
 }
 
+TEST(BrushParameterizedSource, FeatherAcceptsTheSharedGaussianSigmaRange) {
+  const BrushMaskSource source{std::string(32, 'f'), {}, 50};
+  auto                  fields = MaskSourceToJson(source);
+  EXPECT_EQ(std::get<BrushMaskSource>(MaskSourceFromJson(fields)), source);
+  fields["feather_radius"] = 50.01f;
+  EXPECT_THROW((void)MaskSourceFromJson(fields), std::runtime_error);
+}
+
 TEST(BrushParameterizedSource, TranslationKeepsKeyAndRejectsStaleRevision) {
   auto              document = CreateDefaultPipelineDocument();
   auto*             grade    = document.PrimaryGrade();

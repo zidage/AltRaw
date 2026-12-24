@@ -348,8 +348,7 @@ auto SceneImageIncoming(const PipelineDocument& document, const NodeId& node_id)
 }
 
 auto CompileGradeOwnedMaskStack(const ColorGradeNodeModel& grade, GraphValueId scene_input,
-                                const DevelopCompileSource& source, ExecutionPlan& plan)
-    -> std::optional<CompiledMaskStack> {
+                                ExecutionPlan& plan) -> std::optional<CompiledMaskStack> {
   if (grade.MaskCount() == 0) {
     return std::nullopt;
   }
@@ -382,12 +381,6 @@ auto CompileGradeOwnedMaskStack(const ColorGradeNodeModel& grade, GraphValueId s
              {{compiled.source_output, CompiledValueKind::Mask}}, {}, {}, compiled.mask_id);
     union_inputs.push_back({PortId{std::string{compiled.mask_id.Value()}},
                             compiled.effective_output, CompiledValueKind::Mask});
-#ifdef ALCEDO_ENABLE_BRUSH_MASK
-    if (compiled.source_kind == MaskSourceKind::Brush) {
-      throw std::runtime_error(
-          "GraphCompiler: Brush mask rasterization is not available in this build");
-    }
-#endif
   }
   PushPass(plan, GpuPassKind::MaskUnion, grade.Id(), std::move(union_inputs),
            {{stack.union_output, CompiledValueKind::Mask}});
@@ -398,8 +391,7 @@ auto CompileGradeOwnedMaskStack(const ColorGradeNodeModel& grade, GraphValueId s
 /// hidden or not); @p scene_input is the compiled value the grade reads (the last visible one).
 auto CompileColorGrade(const PipelineDocument& document, const ColorGradeNodeModel& grade,
                        const GraphValueId& backbone_input, GraphValueId scene_input,
-                       const DevelopCompileSource& source, ExecutionPlan& plan)
-    -> CompiledGradeNode {
+                       ExecutionPlan& plan) -> CompiledGradeNode {
   const auto incoming = SceneImageIncoming(document, grade.Id());
   if (incoming != backbone_input) {
     throw std::runtime_error(
@@ -410,7 +402,7 @@ auto CompileColorGrade(const PipelineDocument& document, const ColorGradeNodeMod
   compiled.node_id      = grade.Id();
   compiled.scene_input  = scene_input;
   compiled.scene_output = GraphValueId{grade.Id(), PortId{"image"}};
-  compiled.mask_stack   = CompileGradeOwnedMaskStack(grade, scene_input, source, plan);
+  compiled.mask_stack   = CompileGradeOwnedMaskStack(grade, scene_input, plan);
   if (compiled.mask_stack.has_value()) {
     compiled.mask_output = compiled.mask_stack->union_output;
   }
@@ -603,7 +595,7 @@ auto GraphCompiler::CompileStatic(const PipelineDocument&     document,
     if (!grade->Enabled()) {
       continue;
     }
-    auto compiled = CompileColorGrade(document, *grade, document_input, scene, plan.source, plan);
+    auto compiled = CompileColorGrade(document, *grade, document_input, scene, plan);
     scene         = compiled.scene_output;
     plan.grade_nodes.push_back(std::move(compiled));
   }

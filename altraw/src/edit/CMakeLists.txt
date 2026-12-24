@@ -270,6 +270,10 @@ if(ALCEDO_VULKAN_ENABLED)
         PUBLIC_DEPS EditRuntime VulkanContext
         PRIVATE_DEPS AlcedoLog PreviewPerformance
     )
+    if(ALCEDO_ENABLE_BRUSH_MASK)
+        target_sources(EditRuntimeVulkan PRIVATE runtime/vulkan/vulkan_brush_draft.cpp)
+    endif()
+
     # The lens calibration of the Develop pass on Vulkan (#1036, phase VK5); its kernel group is
     # in src/vulkan/CMakeLists.txt.
     def_library(EditRuntimeLensVulkan

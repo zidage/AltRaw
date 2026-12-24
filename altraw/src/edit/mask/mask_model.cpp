@@ -17,6 +17,7 @@
 #include <utility>
 #include <variant>
 
+#include "edit/mask/ai_mask_recipe.hpp"
 #include "edit/operators/models/json_read.hpp"
 
 namespace altraw {
@@ -108,7 +109,10 @@ auto IsLowercaseHex128(std::string_view text) -> bool {
 
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
 void ValidateBrush(const BrushMaskSource& brush) {
+  // The saved value is Gaussian sigma in canonical raster texels.
   RequireNonNegative(brush.feather_radius, "feather_radius");
+  if (brush.feather_radius > kAiMaskMaximumFeatherPx)
+    Fail("Brush Feather exceeds 50 source texels");
   RequireFinite(brush.placement_translation.x, "placement_translation.x");
   RequireFinite(brush.placement_translation.y, "placement_translation.y");
   if (!IsLowercaseHex128(brush.state_key)) {

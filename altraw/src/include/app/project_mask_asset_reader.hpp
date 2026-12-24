@@ -29,6 +29,11 @@ class ProjectMaskAssetReader final : public MaskAssetReader {
    */
   [[nodiscard]] auto Read(const MaskAssetKey& key) const -> MaskAsset override;
 
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  /// Resolve the verified raster of a Brush state in this project.
+  auto ReadBrush(std::string_view key) const -> altraw::BrushRaster override;
+#endif
+
  private:
   std::shared_ptr<Storage> storage_;
 };

@@ -19,20 +19,6 @@
 
 namespace altraw {
 
-/// Signed tile slot and final full-size, unit-bounds pixels. All zero clears a slot.
-struct BrushTile {
-  std::int32_t x;
-  std::int32_t y;
-  MaskAsset    asset;
-};
-
-/// Selected sparse coverage. Equal tiles share one decoded asset.
-struct BrushRaster {
-  BrushState                         state;
-  std::map<std::int32_t, BrushIndex> rows;
-  std::vector<MaskAsset>             tiles;
-};
-
 /// Immutable project objects on the connection and lock of a StorageSession.
 class BrushStore {
  public:

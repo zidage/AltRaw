@@ -1,14 +1,16 @@
 //  Copyright 2026 Yurun Zi
 //  SPDX-License-Identifier: Apache-2.0
 
-#include "edit/mask/brush_source_geometry.hpp"
 #include "edit/mask/brush_spatial_index.hpp"
-#include "edit/mask/brush_stroke.hpp"
-#include "edit/mask/mask_model.hpp"
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <stdexcept>
+
+#include "edit/mask/brush_source_geometry.hpp"
+#include "edit/mask/brush_stroke.hpp"
+#include "edit/mask/mask_model.hpp"
 
 namespace altraw {
 namespace {
@@ -34,6 +36,25 @@ TEST(BrushSpatialIndex, WindingStrokeDoesNotMarkInteriorTiles) {
   const auto corner = index.QueryLocal({0, 0, 16, 16});
   ASSERT_EQ(corner.size(), 1u);
   EXPECT_EQ(corner.front().sample_begin, 0u);
+}
+
+TEST(BrushSpatialIndex, AppendingOnlyIndexesTheNewSpanInEachOverlappingBin) {
+  BrushSpatialIndex index;
+  index.Rebuild({}, {256, 256}, {512, 512});
+  const StrokeId   id{"paint"};
+  const std::array initial{BrushCanonicalSample{128, 128, 3, 1, 1}};
+  const auto       first = index.Append(id, 0, 0, initial);
+  ASSERT_EQ(first.size(), 4u);
+  const std::array next{BrushCanonicalSample{128, 128, 3, 1, 1},
+                        BrushCanonicalSample{129, 129, 4, 1, 1}};
+  const auto       second = index.Append(id, 0, 1, next);
+  ASSERT_EQ(second.size(), 4u);
+  for (const auto& bin : second) {
+    EXPECT_EQ(bin.samples, (std::vector<std::uint32_t>{0, 1}));
+  }
+  const auto found = index.QueryLocal({60, 60, 8, 8});
+  ASSERT_EQ(found.size(), 3u);
+  for (std::size_t i = 0; i < found.size(); ++i) EXPECT_EQ(found[i].sample_begin, i);
 }
 
 TEST(BrushSpatialIndex, TranslationQueryUsesLocalIndexWithoutRebuild) {
