@@ -25,7 +25,9 @@
 #include "app/editor_adjustment_pipeline.hpp"
 #include "app/editor_aldrt_fields.hpp"
 #include "app/editor_history_types.hpp"
+#include "app/editor_mask_creation_controller.hpp"
 #include "app/editor_mini_git_materializer.hpp"
+#include "app/editor_node_graph_projection.hpp"
 #include "app/editor_pipeline_command_service.hpp"
 #include "app/editor_session_edit_controller.hpp"
 #include "app/pipeline_document_history.hpp"
@@ -305,6 +307,58 @@ TEST_F(EditorSessionHistoryPortTest, SaveCaptureAndHistoryReadDescribeTheSameWor
   EXPECT_EQ(capture->transaction_chain_hash, Chain());
   ASSERT_EQ(capture->journal_records.size(), 1u);
   EXPECT_EQ(capture->journal_records.front().target_head, snapshot.active_head);
+}
+
+TEST_F(EditorSessionHistoryPortTest, GroupEditCommitsOnceAndRestoresSelection) {
+  auto           doc = CreateDefaultPipelineDocument();
+  const MaskTerm a{MaskOp::Leaf, MaskId{"a"}}, b{MaskOp::Leaf, MaskId{"b"}},
+      c{MaskOp::Leaf, MaskId{"c"}};
+  auto& grade = *doc.PrimaryGrade();
+  for (const auto& term : {a, b, c}) {
+    MaskModel mask;
+    mask.id           = term.mask;
+    mask.display_name = "Mask";
+    mask.source       = RadialMaskSource{};
+    grade.AddMask(std::move(mask), grade.MaskCount());
+  }
+  const auto           id = grade.Id();
+  const MaskExpression initial{a, b, {MaskOp::Subtract}, c, {MaskOp::Add}};
+  const MaskExpression moved{b, a, {MaskOp::Subtract}, c, {MaskOp::Add}};
+  grade.SetMaskExpression(initial);
+  const auto edit = MakeMaskRowEdit(doc, id, b.mask, MaskOp::Leaf, 0);
+  lease_          = altraw::test::MakeInMemoryEditorLease(42, std::move(doc));
+  std::string error;
+  const auto  handle = history_.Acquire(42, &error);
+  ASSERT_TRUE(handle.valid) << error;
+  EditorMaskCreationController owner;
+  const auto apply = [&](PipelineDocument& working, MiniGitWorkingHistory& history,
+                         const IEditorHistoryPort::MaskSettle& settle, bool* open,
+                         std::string* why) {
+    *open = false;
+    owner.Bind(working, history);
+    owner.SetSettlePublisher(settle);
+    EXPECT_TRUE(owner.SelectMask(id, b.mask, {42, 1}).accepted);
+    const auto result = owner.SetMaskExpression(id, edit);
+    *why              = result.error;
+    EXPECT_FALSE(owner.SetMaskExpression(id, edit).accepted);
+    EXPECT_EQ(owner.selected_mask_id(), b.mask);
+    return result.committed;
+  };
+  ASSERT_TRUE(history_.WithWorkingDocument(handle, apply, &error)) << error;
+  EXPECT_EQ(Graph()->CommitCount(), 1u);
+  EXPECT_EQ(Working()->Document().PrimaryGrade()->Expression(), moved);
+  ASSERT_TRUE(history_.Undo(handle, &error)) << error;
+  EXPECT_EQ(Working()->Document().PrimaryGrade()->Expression(), initial);
+  ASSERT_TRUE(history_.Redo(handle, &error)) << error;
+  EXPECT_EQ(Working()->Document().PrimaryGrade()->Expression(), moved);
+  const auto reopened =
+      DecodePipelineRootState(EncodePipelineRootState(42, Working()->Document(), std::nullopt));
+  EXPECT_EQ(reopened.document.PrimaryGrade()->Expression(), moved);
+  EXPECT_EQ(EditorNodeGraphProjection::BuildMaskGroups(reopened.document)
+                .groups.front()
+                .masks.front()
+                .mask_id,
+            owner.selected_mask_id());
 }
 
 TEST_F(EditorSessionHistoryPortTest, SettledAdjustmentCreatesOneCommitAndUndoRedoMovesHead) {

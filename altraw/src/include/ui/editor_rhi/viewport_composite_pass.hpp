@@ -19,9 +19,16 @@
 #include "edit/geometry/resolved_render_geometry.hpp"
 #include "ui/edit_viewer/display_color_transform.hpp"
 #include "ui/edit_viewer/frame_sink.hpp"
+#include "ui/edit_viewer/mask_coverage_sink.hpp"
 #include "ui/editor_rhi/viewport_photo_slots.hpp"
 
 namespace altraw::editor_rhi {
+
+/// Zero selects the single-channel display. A missing accumulator starts with M.
+inline auto CoverageOperation(const MaskCoveragePresentation& frame) -> float {
+  if (frame.target != MaskCoverageTarget::Relation) return 0;
+  return static_cast<float>(frame.has_previous ? frame.operation : MaskOp::Add);
+}
 
 /**
  * @brief Presentation state of the coverage composite (SM8 C10, section 5.3).
@@ -114,6 +121,8 @@ struct ViewportCompositeLayout {
   /// ranges D10), or null. Used only inside a visible DetailPatch ROI.
   const ResolvedRenderGeometry* detail_coverage_geometry = nullptr;
   MaskCoverageDisplayStyle      coverage_style{};
+  float                         coverage_operation        = 0;
+  float                         detail_coverage_operation = 0;
 };
 
 /**

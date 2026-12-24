@@ -10,6 +10,7 @@
 #include "edit/graph/graph_ids.hpp"
 #include "edit/graph/i_node_model.hpp"
 #include "edit/graph/pipeline_document.hpp"
+#include "edit/mask/mask_expression.hpp"
 #include "edit/mask/mask_model.hpp"
 
 namespace altraw {
@@ -92,6 +93,11 @@ struct EditorNodeGraphSnapshot {
  * existing Mask page.
  */
 struct EditorMaskGroupMaskRow {
+  MaskOp         operation          = MaskOp::Leaf;
+  bool           operand_inverted   = false;
+  bool           deletion_protected = false;
+  std::string    opening;
+  std::string    closing;
   NodeId         node_id;
   MaskId         mask_id;
   MaskSourceKind source_kind = MaskSourceKind::Radial;
@@ -193,5 +199,10 @@ class EditorNodeGraphProjection {
   [[nodiscard]] static auto BuildMaskGroups(const PipelineDocument& document)
       -> EditorMaskGroupSnapshot;
 };
+
+/// A binary operation replaces the incoming operator. Complement toggles the leaf.
+/// Leaf moves the operand to the requested display index.
+auto MakeMaskRowEdit(const PipelineDocument& document, const NodeId& node, const MaskId& mask,
+                     MaskOp operation, int destination = -1) -> MaskExpressionEdit;
 
 }  // namespace altraw

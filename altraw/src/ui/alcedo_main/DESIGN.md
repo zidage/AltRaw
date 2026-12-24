@@ -1479,6 +1479,18 @@ of the node; the card uses `z: 2` and the port dock uses `z: 3` so Mask rows
 and ports stay the pointer target. Do not set `selectionDelegate` to null in
 QML; null resets the QuickQanava default instead of disabling it.
 
+### Mask Group operations
+
+The header selects the group result. The arrow controls expansion. A group thumbnail shows
+the final coverage even with AI operands. The AI lettermark belongs to the individual row.
+The selected row retains its neutral outline. Use a shared menu with a separate Invert item.
+Show the same two-circle area diagram in the row and in the menu. At row widths below
+260 px, hide the row label. The menu always shows the label, diagram and current check mark. Ctrl+Up/Down and drag move the focused operand inside its group.
+
+Coverage colors are independent of UI selection. Use the selected tint and cyan for context.
+Subtract leaves the removed area clear. XOR shows only the unmatched parts of the operands.
+Equal coverage cancels completely and exposes the photo. Keep soft edges continuous.
+
 ### Editor viewport Mask overlay
 
 Retained QSG Mask controls sit on `EditorOverlayItem` above the photograph. They

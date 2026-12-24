@@ -224,6 +224,9 @@ class EditorNodeController : public QObject {
    * index is an accepted no-op that submits nothing. Rejects endpoints,
    * non-Color-Grade ids, and any live draft.
    */
+  Q_INVOKABLE bool   editMaskRow(const QString& node_id, const QString& mask_id, int operation,
+                                 int destination);
+  Q_INVOKABLE void   previewMaskGroup(const QString& node_id);
   Q_INVOKABLE bool moveMaskGroupToIndex(const QString& node_id, int target_index);
   /**
    * @brief Switch the tool panel to the Nodes page and select @p node_id.

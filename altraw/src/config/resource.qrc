@@ -119,6 +119,10 @@
     <file>panel_icons/pick-flag.svg</file>
     <file>panel_icons/pick-flag-outline.svg</file>
     <file>panel_icons/mask-invert.svg</file>
+    <file>panel_icons/mask-add.svg</file>
+    <file>panel_icons/mask-intersect.svg</file>
+    <file>panel_icons/mask-subtract.svg</file>
+    <file>panel_icons/mask-xor.svg</file>
     <file>panel_icons/retry.svg</file>
     <file>panel_icons/github.svg</file>
     <file>panel_icons/heart.svg</file>

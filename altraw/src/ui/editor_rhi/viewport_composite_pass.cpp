@@ -154,6 +154,8 @@ auto BuildViewportCompositeUniforms(const ViewportCompositeLayout& layout)
   if (!base && !detail) {
     return uniforms;
   }
+  uniforms.coverage_v[3]        = layout.coverage_operation;
+  uniforms.detail_coverage_v[3] = layout.detail_coverage_operation;
   uniforms.coverage_tint[0] = style.red;
   uniforms.coverage_tint[1] = style.green;
   uniforms.coverage_tint[2] = style.blue;

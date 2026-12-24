@@ -1,6 +1,6 @@
 # Mask algebra and range exclusion
 
-2026-12-23 | MA1 and MA3 complete, MA4 next | MA2 and MA5 planned | Coverage audit at `6be43c9a5`
+2026-12-23 | MA1, MA3 and MA4 implemented | MA2 and MA5 planned | Coverage audit at `6be43c9a5`
 
 [Tracking issue #1687](https://github.com/zidage/AltRaw/issues/1687) groups
 [mask algebra #1688](https://github.com/zidage/AltRaw/issues/1688) and
@@ -302,7 +302,7 @@ of the cache. A failed render does not reverse a valid history commit.
 | [MA1](#ma1-backend-for-mask-algebra) | Backend for #1688 | Existing grade masks | Verify composition through native APIs before panel work | 1,550–1,900 | Complete |
 | [MA2](#ma2-backend-for-range-exclusion) | Backend for #1689 | MA1 encoding and composition | Verify range weights independently of controls | 1,050–1,500 | Planned |
 | [MA3](#ma3-backend-for-mask-coverage-and-thumbnails) | Backend for operation previews and group thumbnails | MA1 | Check GPU output, cache reuse and frame alignment before UI work | 1,450–1,850 | Complete |
-| [MA4](#ma4-mask-group-ui) | Mask Group panel and viewport display | MA3 | Check selection, operations and existing range edits without MA2 | 1,200–1,750 | Next |
+| [MA4](#ma4-mask-group-ui) | Mask Group panel and viewport display | MA3 | Check selection, operations and existing range edits without MA2 | 1,200–1,750 | Implemented |
 | [MA5](#ma5-range-ui) | Range UI and portrait verification | MA2 and MA4 | Check exclusions in a composed selection | 900–1,400 | Planned |
 
 Estimates include production code, tests, build registration, resources and documentation.
@@ -575,7 +575,7 @@ Use MA3 with the existing Include controls. Leave the range exclusion controls t
 
 ```text
 [Group thumbnail]  Portrait
-  [AI]             People      Start
+  [AI]             People      Add
   [Thumbnail]      Face        Intersect v
   [Thumbnail]      Left eye    Subtract  v
   [Thumbnail]      Right eye   Subtract  v
@@ -584,7 +584,7 @@ Use MA3 with the existing Include controls. Leave the range exclusion controls t
 
 1. Extend `EditorNodeGraphProjection::BuildMaskGroups` in `app/editor_node_graph_projection.cpp`.
    Project operation order, inversion and stored group boundaries from the owner.
-   Use one level for new rows. The first row starts the selection.
+   Use one level for new rows. The first row displays Add and starts the selection.
    Each later row combines its operand with the accumulated result above it.
    Preserve existing nested expressions on load, edit, undo and save. Never flatten them.
 2. In `EditorMaskGroupsPanel.qml`, `EditorMaskGroupDelegate.qml` and `EditorMaskGroupMaskRow.qml`,
@@ -605,21 +605,25 @@ Use MA3 with the existing Include controls. Leave the range exclusion controls t
 5. In `ui/editor_rhi/shaders/editor_viewport.frag`, use MA3 data in the existing viewport composite.
    Show only the selected mask's editing controls. Keep the overlay independent of those controls.
    Update the preview during edits to geometry, feather, opacity, hue and lightness.
-   Use the table below for a row with both operands present. Keep the whole M visible.
+   Use the table below for a row with both operands present. Keep the whole M visible for Add and Intersect.
    The group header always shows G, including all later operations.
 
 | Selected operation | Information to show |
 | --- | --- |
-| Start or Add | Give M visual priority even inside a larger mask. Use a different color for the remaining group coverage. |
-| Intersect | Distinguish the retained overlap `min(P, M)` from the rest of M. |
-| Subtract | Show the amount removed at this row, `P − min(P, 1 − M)`. Distinguish the rest of M. |
-| XOR | Distinguish the current excess `max(M − P, 0)` from the shared amount `min(P, M)` that cancels. |
+| Add, including the first row | Give M visual priority even inside a larger mask. Use a different color for the remaining group coverage. |
+| Intersect | Highlight the retained overlap and show the remaining coverage of P, M and G. |
+| Subtract | Show the remaining group coverage G. Leave holes clear so the photo is visible. |
+| XOR | Tint the unmatched parts of M and P. Leave the shared amount clear and keep surrounding group coverage visible. |
 
 **Visual review before QML edits.** Read [DESIGN.md](../../../../altraw/src/ui/alcedo_main/DESIGN.md)
 and `alcedo-qml-ui`. Record the selected presentation here.
-The mock proposes area diagrams with labels, compact icons at 260 px, and separate colors
-for the selected, remaining and removed regions. Check the proposed hatching on soft edges.
-These visual choices still need review. Reuse AppTheme and the shared menu controls.
+Selected presentation (2026-12-23). Use filled area diagrams and a disclosure mark at
+260 px and labeled controls on wider rows. Parentheses mark stored subtrees. Use continuous
+coverage weights for soft edges. Hatching would vary with zoom and interrupt feather gradients.
+Use the same diagrams with full labels and check marks in the menu. Cyan shows surrounding
+coverage. Subtraction and XOR cancellation expose the photo without a tint. Draw one check mark per checked menu item.
+
+Reuse AppTheme and the shared menu controls.
 Update `DESIGN.md` and the applicable VI entries. Register any new QML resources.
 Keep the neutral row outline. Give each action a localized accessible name.
 Use Tab for focus, arrow keys inside the menu, Enter to choose and Escape to dismiss.
@@ -633,14 +637,71 @@ Clear unavailable coverage. Keep disabled masks out of evaluation. Respect delet
 
 **Tests and exit criteria.** Run `MA4` in section 6.
 
-- [ ] `EditorNodeGraphProjectionTest` — `MaskRowsFollowExpressionOrderAndKeepGroupBoundaries` checks implicit Add, explicit order and both groupings from section 3.2.
-- [ ] `EditorSessionHistoryPortTest` — `GroupEditCommitsOnceAndRestoresSelection` checks a move across the first row, rejection, undo, redo and reopen.
-- [ ] `MaskCoveragePresentationTest` — `RangeEditRemainsVisibleInsideAFullAddMask` checks that the selected display changes when G stays fixed.
+- [x] `EditorNodeGraphProjectionTest` — `MaskRowsFollowExpressionOrderAndKeepGroupBoundaries` checks implicit Add, explicit order and both groupings from section 3.2.
+- [x] `EditorSessionHistoryPortTest` — `GroupEditCommitsOnceAndRestoresSelection` checks a move across the first row, rejection, undo, redo and reopen.
+- [x] `MaskCoveragePresentationTest` — `RangeEditRemainsVisibleInsideAFullAddMask` checks that the selected display changes when G stays fixed.
 - [ ] Check all four operations in the application with partial overlap. Check row, thumbnail and header selection. Verify that hover does not change the preview.
 - [ ] Check pointer and keyboard input at 260, 320 and 460 px in both themes. Include empty, loading, disabled, protected and error states.
-- [ ] Reopen `A − (B ∪ C)` and `(A − B) ∪ C`. Check that their rows and results remain distinct.
+- [x] Reopen `A − (B ∪ C)` and `(A − B) ∪ C`. Check that their rows and results remain distinct.
 
-**Completion record MA4** — _Pending._
+**Completion record MA4 — 2026-12-23.** Implementation complete on
+`feature/mask-group-operations`, commit `c449fbecc`, based on #1693. The implementation,
+tests and VI changes cover 23 files (+862 / −138) before this plan update.
+The two open checks above require a manual pass in the full application.
+
+**Selection and editing.** Click a row or thumbnail → `selectMask` → `ShowMaskCoverage(Relation)`
+→ the renderer publishes M, P and G → the base or Detail composite uses the operation of
+that frame. Click the header → finish the mask controls → `ShowMaskCoverage(Grade)` → show G.
+The thumbnail uses the grade result even when a child is an AI mask. The AI edit keeps its
+own candidate. No new texture, render pass or persistent field is necessary.
+
+Menu or move → `EditorNodeController::editMaskRow` → `MakeMaskRowEdit` → session queue →
+`EditorMaskCreationController::SetMaskExpression` → one history batch → projection and render.
+The first slot in a subtree retains the operation of the subtree. Its local successor supplies
+the binary operation when the leading operand moves down. A move across a boundary returns
+an error before publication. A mismatched span fails in the owner. Neither path edits the
+selection or rebuilds the list. Undo and redo restore the expression. New edits use one level.
+The broader request for controls to create and dissolve subgroups remains in #1688.
+
+**Verification.** Windows Debug, NVIDIA GeForce RTX 3080 Laptop GPU, Vulkan 1.4.341.
+Used the section 6 commands with `$phase = 'MA4'`, plus `ViewportCoverageCompositeTest`
+and the build target `EditorNodesPanelQmlTest`. Build and discovery returned 0. Serial CTest
+returned 8. Of 302 discovered cases, 301 passed and one failed. The existing paste history
+assertions in `CheckoutAndPasteHashesAreUnchanged` failed (#555). No expected values changed.
+
+- The three named cases above passed. The history test checks the selected ID through the move
+  and rejection, the expression through undo and redo, and the row ID after serialization.
+- `PartialOverlapDisplaysEachOperationWithDistinctWeights` ran all four operations through
+  the production Vulkan and QRhi composite. The range case changed the displayed pixels
+  while G stayed full. `ReopenedSubtractionKeepsTheGroupedUnionDistinct` read both document
+  forms back and rendered different group results. The GPU test uses the document JSON API
+  because its target does not link the history checkpoint library.
+- Ran `EditorNodesPanelQmlTest.exe -platform windows` with
+  `--gtest_filter=*MaskGroup*:*MaskMenu*:*MaskRow*:*AiMaskKeeps*:*GroupHeader*` (40/40).
+  After adding deletion protection and extending keyboard checks, ran
+  `--gtest_filter=*MaskGroupProtection*:*MaskMenu*:*MaskGroupOperationMenu*:*MaskGroupsNarrow*:*MaskGroupHeaderClears*:*SimplifiedChineseMaskGroup*:*MaskGroupChevron*:*MaskRowDeleteQueues*`
+  (8/8, seven repeated). Both runs returned 0. The windows used production QML and a test
+  session. They checked both themes at 260, 320 and 460 px, pointer and keyboard selection,
+  hover, drag, Ctrl+arrows, all four menu choices, inversion, empty and disabled rows,
+  deletion protection, rejection and Chinese accessible names. The tests did not check each
+  state at every width or inspect thumbnail loading by eye.
+- No manual full-application pass, offscreen QML input run, Linux, macOS or full suite run.
+  The test sources and commands above reproduce the evidence. Temporary logs were under
+  `build/tmp/mask-group-operations/`.
+
+**Operation display revision.** Rows and menu items use the same filled area diagrams.
+Intersect and XOR retain surrounding coverage. Subtract shows G in cyan and leaves the
+removed area clear. Windows Debug passed 42/42 serial Vulkan cases in
+`MaskCoveragePresentationTest`, `ViewportCoverageCompositeTest` and `MaskRangeCoverageProbeTest`.
+`OtherMasksStayVisibleAndSubtractionExposesThePhoto` checked the context at zero current
+opacity and pixel equality with the original photo after complete subtraction. Five native
+Windows menu, layout and localization tests passed, including all five menu icon sources.
+
+**XOR and menu check marks.** The shared menu draws one check mark in its state gutter.
+The native Windows menu checks passed (5 mask panel cases and 3 image context menu cases).
+The same 42 Vulkan cases passed with the expanded
+`OtherMasksStayVisibleAndSubtractionAndXorLeaveHoles` test. Full and half coverage cancelled
+to the original photo in XOR. Each operand alone remained visible.
 
 ### MA5. Range UI
 

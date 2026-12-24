@@ -8,6 +8,7 @@
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QQmlExpression>
 #include <QQmlProperty>
 #include <QQmlPropertyMap>
 #include <QQuickItem>
@@ -1977,14 +1978,14 @@ TEST_F(EditorNodesPanelQmlTest, MaskGroupsRestoreScrollAndExpansionAcrossLoaderT
   EXPECT_FALSE(primary->property("expanded").toBool());
 }
 
-TEST_F(EditorNodesPanelQmlTest, MaskGroupHeaderClickTogglesDrawerInBothDirections) {
+TEST_F(EditorNodesPanelQmlTest, MaskGroupChevronAloneTogglesDrawerInBothDirections) {
   ASSERT_NE(window_, nullptr) << warnings_.join('\n').toStdString();
   backend_.AddMaskToPrimaryGrade(MakeMask(MaskId{"mask.one"}, RadialMaskSource{}));
   OpenMaskGroupsPage();
   QTRY_VERIFY_WITH_TIMEOUT(MaskGroupDelegates().size() == 1, 2000);
   auto* primary = MaskGroupDelegateFor(QStringLiteral("grade.primary"));
   ASSERT_NE(primary, nullptr);
-  auto* header = primary->findChild<QQuickItem*>(QStringLiteral("editorMaskGroupHeader"));
+  auto* header = primary->findChild<QQuickItem*>(QStringLiteral("editorMaskGroupChevronZone"));
   auto* layout = LayoutStore();
   ASSERT_NE(header, nullptr);
   ASSERT_NE(layout, nullptr);
@@ -2028,7 +2029,7 @@ TEST_F(EditorNodesPanelQmlTest, MaskGroupCardFollowsDrawerStoreWithoutAModelRefr
   }
 }
 
-TEST_F(EditorNodesPanelQmlTest, MaskGroupHeaderTogglesDrawerAfterSelectingOneOfItsMasks) {
+TEST_F(EditorNodesPanelQmlTest, MaskGroupHeaderClearsMaskControlsWithoutFolding) {
   ASSERT_NE(window_, nullptr) << warnings_.join('\n').toStdString();
   backend_.AddMaskToPrimaryGrade(MakeMask(MaskId{"mask.one"}, RadialMaskSource{}));
   backend_.AddColorGradeBefore(NodeId{"drt"}, NodeId{"grade.b"});
@@ -2041,27 +2042,19 @@ TEST_F(EditorNodesPanelQmlTest, MaskGroupHeaderTogglesDrawerAfterSelectingOneOfI
   ASSERT_NE(layout, nullptr);
   const auto node_id = QStringLiteral("grade.primary");
 
-  // Editing a Mask is the usual state before folding its group.
+  // Selecting the group keeps the list open.
   auto* row = MaskRowIn(MaskGroupDelegateFor(node_id), QStringLiteral("mask.one"));
   ASSERT_NE(row, nullptr);
   Click(window_, row);
   ProcessEvents();
 
-  for (int round = 0; round < 3; ++round) {
-    auto* delegate = MaskGroupDelegateFor(node_id);
-    ASSERT_NE(delegate, nullptr);
-    auto* header = delegate->findChild<QQuickItem*>(QStringLiteral("editorMaskGroupHeader"));
-    ASSERT_NE(header, nullptr);
-    const bool before = layout->drawerOpen(node_id);
-    Click(window_, header);
-    QTRY_VERIFY_WITH_TIMEOUT(layout->drawerOpen(node_id) != before, 2000);
-    QTRY_VERIFY_WITH_TIMEOUT(
-        MaskGroupDelegateFor(node_id)->property("expanded").toBool() == !before, 2000);
-    QTRY_VERIFY_WITH_TIMEOUT(
-        qFuzzyCompare(MaskGroupDelegateFor(node_id)->property("foldProgress").toReal() + 1.0,
-                      before ? 1.0 : 2.0),
-        2000);
-  }
+  auto* header =
+      MaskGroupChild(MaskGroupDelegateFor(node_id), QStringLiteral("editorMaskGroupHeader"));
+  ASSERT_NE(header, nullptr);
+  Click(window_, header);
+  EXPECT_TRUE(layout->drawerOpen(node_id));
+  EXPECT_TRUE(MaskAdapter()->selected_mask_id().isEmpty());
+  EXPECT_FALSE(MaskAdapter()->mask_controls_active());
 }
 
 TEST_F(EditorNodesPanelQmlTest, MaskGroupsAccessiblePhrasesCoverRowsActionsAndReasons) {
@@ -2188,10 +2181,111 @@ TEST_F(EditorNodesPanelQmlTest, MaskPanelConfirmFinishesMaskEditAndReturnsToPrio
   EXPECT_EQ(controller_.active_adjustment_panel(), QStringLiteral("lut"));
 }
 
-// Issue #930: the Mask row strip shows a passive "+" combine slot (Add is the only mode) where
-// the Invert button was. It carries an accessible state, issues no Mask command, and does not
-// select the row. Invert stays on the Mask panel checkbox.
-TEST_F(EditorNodesPanelQmlTest, MaskGroupRowShowsPassiveAddCombineSlotInsteadOfInvert) {
+TEST_F(EditorNodesPanelQmlTest, MaskMenuAndMovesSubmitOneExpressionWithoutChangingSelection) {
+  ASSERT_NE(window_, nullptr);
+  const MaskTerm a{MaskOp::Leaf, MaskId{"a"}}, b{MaskOp::Leaf, MaskId{"b"}};
+  backend_.AddMaskToPrimaryGrade(MakeMask(a.mask, RadialMaskSource{}));
+  backend_.AddMaskToPrimaryGrade(MakeMask(b.mask, RadialMaskSource{}));
+  OpenMaskGroupsPage();
+  QTRY_VERIFY_WITH_TIMEOUT(MaskGroupDelegates().size() == 1, 2000);
+  auto* group  = MaskGroupDelegateFor(QStringLiteral("grade.primary"));
+  auto* first  = MaskRowIn(group, QStringLiteral("a"));
+  auto* second = MaskRowIn(group, QStringLiteral("b"));
+  ASSERT_NE(first, nullptr);
+  ASSERT_NE(second, nullptr);
+  auto* preview = FindVisualItem(first, QStringLiteral("editorMaskGroupMaskPreview"));
+  ASSERT_NE(preview, nullptr);
+  Click(window_, preview);
+  ProcessEvents();
+  EXPECT_EQ(MaskAdapter()->selected_mask_id(), QStringLiteral("a"));
+  QTest::mouseMove(window_, SceneCenterOf(second));
+  ProcessEvents();
+  EXPECT_EQ(MaskAdapter()->selected_mask_id(), QStringLiteral("a"));
+  auto* button = FindVisualItem(second, QStringLiteral("editorMaskGroupMaskCombineMode"));
+  ASSERT_NE(button, nullptr);
+  auto* icon = FindVisualItem(button, QStringLiteral("editorMaskOperationIcon"));
+  ASSERT_NE(icon, nullptr);
+  QTRY_VERIFY_WITH_TIMEOUT(icon->property("status").toInt() == 1, 2000);
+  EXPECT_TRUE(icon->property("source").toUrl().path().endsWith(QStringLiteral("mask-add.svg")));
+  auto count = backend_.mask_commands().size();
+  for (int steps = 0; steps <= 3; ++steps) {
+    button->forceActiveFocus();
+    QTest::keyClick(window_, Qt::Key_Return);
+    ProcessEvents();
+    if (steps == 0) {
+      int index = 0;
+      for (const auto* name : {"add", "intersect", "subtract", "xor", "invert"}) {
+        QQmlExpression source(qmlContext(button), button,
+                              QStringLiteral("relationMenu.itemAt(%1).icon.source.toString()")
+                                  .arg(index++));
+        EXPECT_EQ(source.evaluate().toString(),
+                  QStringLiteral("qrc:/panel_icons/mask-%1.svg").arg(QString::fromLatin1(name)));
+      }
+    }
+    for (int k = 0; k < steps; ++k) QTest::keyClick(window_, Qt::Key_Down);
+    QTest::keyClick(window_, Qt::Key_Return);
+    ProcessEvents();
+    // The fake records edits without changing the implicit Add expression.
+    if (steps == 0) {
+      EXPECT_EQ(backend_.mask_commands().size(), count);
+      continue;
+    }
+    ++count;
+    ASSERT_EQ(backend_.mask_commands().size(), count);
+    EXPECT_EQ(LastMaskCommand()->kind, EditorMaskCreationCommandKind::SetMaskExpression);
+    EXPECT_EQ(LastMaskCommand()->expression_edit.replacement,
+              (MaskExpression{a, b, {static_cast<MaskOp>(steps + 1)}}));
+  }
+  EXPECT_FALSE(
+      Controller()->editMaskRow(QStringLiteral("grade.primary"), QStringLiteral("a"), 0, -1));
+  EXPECT_FALSE(Controller()->last_error().isEmpty());
+  EXPECT_EQ(MaskAdapter()->selected_mask_id(), QStringLiteral("a"));
+  EXPECT_EQ(backend_.mask_commands().size(), count);
+  second->forceActiveFocus();
+  QTest::keyClick(window_, Qt::Key_Up, Qt::ControlModifier);
+  ProcessEvents();
+  ASSERT_EQ(backend_.mask_commands().size(), count + 1);
+  EXPECT_EQ(LastMaskCommand()->expression_edit.replacement, (MaskExpression{b, a, {MaskOp::Add}}));
+  QTest::mousePress(window_, Qt::LeftButton, Qt::NoModifier, SceneCenterOf(first));
+  QTest::mouseMove(window_, SceneCenterOf(second));
+  QTest::mouseRelease(window_, Qt::LeftButton, Qt::NoModifier, SceneCenterOf(second));
+  ProcessEvents();
+  ASSERT_EQ(backend_.mask_commands().size(), count + 2);
+  EXPECT_EQ(LastMaskCommand()->expression_edit.replacement, (MaskExpression{b, a, {MaskOp::Add}}));
+  EXPECT_EQ(MaskAdapter()->selected_mask_id(), QStringLiteral("a"));
+}
+
+TEST_F(EditorNodesPanelQmlTest, MaskGroupProtectionStopsDeleteAndLeavesOperationsAvailable) {
+  ASSERT_NE(window_, nullptr);
+  auto mask               = MakeMask(MaskId{"locked"}, RadialMaskSource{});
+  mask.deletion_protected = true;
+  mask.enabled            = false;
+  backend_.AddMaskToPrimaryGrade(std::move(mask));
+  OpenMaskGroupsPage();
+  QTRY_VERIFY_WITH_TIMEOUT(MaskGroupDelegates().size() == 1, 2000);
+  auto* row =
+      MaskRowIn(MaskGroupDelegateFor(QStringLiteral("grade.primary")), QStringLiteral("locked"));
+  ASSERT_NE(row, nullptr);
+  EXPECT_FALSE(row->property("maskEnabled").toBool());
+  auto* remove = FindVisualItem(row, QStringLiteral("editorMaskGroupMaskDeleteButton"));
+  ASSERT_NE(remove, nullptr);
+  EXPECT_FALSE(remove->isEnabled());
+  row->forceActiveFocus();
+  QTest::keyClick(window_, Qt::Key_Delete);
+  EXPECT_TRUE(backend_.mask_commands().empty());
+  auto* button = FindVisualItem(row, QStringLiteral("editorMaskGroupMaskCombineMode"));
+  ASSERT_NE(button, nullptr);
+  EXPECT_TRUE(button->isEnabled());
+  Click(window_, button);
+  ProcessEvents();
+  QTest::keyClick(window_, Qt::Key_Return);
+  ProcessEvents();
+  ASSERT_EQ(backend_.mask_commands().size(), 1u);
+  EXPECT_EQ(LastMaskCommand()->expression_edit.replacement,
+            (MaskExpression{{MaskOp::Leaf, MaskId{"locked"}}, {MaskOp::Complement}}));
+}
+
+TEST_F(EditorNodesPanelQmlTest, MaskGroupOperationMenuOpensWithoutSelectingOrEditing) {
   ASSERT_NE(window_, nullptr) << warnings_.join('\n').toStdString();
   backend_.AddMaskToPrimaryGrade(MakeMask(MaskId{"mask.radial"}, RadialMaskSource{}));
   backend_.AddMaskToPrimaryGrade(grade_mask_test::MakeAiSegmentationMask(MaskId{"mask.ai"}));
@@ -2218,17 +2312,28 @@ TEST_F(EditorNodesPanelQmlTest, MaskGroupRowShowsPassiveAddCombineSlotInsteadOfI
     auto* combine = FindVisualItem(row, QStringLiteral("editorMaskGroupMaskCombineMode"));
     ASSERT_NE(combine, nullptr) << mask_text.toStdString();
     EXPECT_TRUE(combine->isVisible());
-    EXPECT_EQ(AttachedName(combine), QStringLiteral("Combine mode: Add"));
+    EXPECT_EQ(combine->property("text").toString(), QStringLiteral("Add"));
+    EXPECT_TRUE(AttachedName(combine).contains(QStringLiteral("Add")));
+    auto* icon = FindVisualItem(combine, QStringLiteral("editorMaskOperationIcon"));
+    ASSERT_NE(icon, nullptr);
+    EXPECT_TRUE(icon->property("source").toUrl().path().endsWith(QStringLiteral("mask-add.svg")));
+    ASSERT_TRUE(row->setProperty("operandInverted", true));
     Click(window_, combine);
+    ProcessEvents();
+    QQmlExpression single_check(
+        qmlContext(combine), combine,
+        QStringLiteral("relationMenu.itemAt(4).checked && relationMenu.itemAt(4).indicator === null"
+                       " && relationMenu.itemAt(4).contentItem.children[0].text === '✓'"));
+    EXPECT_TRUE(single_check.evaluate().toBool()) << single_check.error().toString().toStdString();
+    QTest::keyClick(window_, Qt::Key_Escape);
+    ProcessEvents();
   }
   EXPECT_EQ(backend_.mask_commands().size(), commands_before);
   EXPECT_TRUE(MaskAdapter()->selected_mask_id().isEmpty());
   EXPECT_TRUE(backend_.ai_mask_edit_open_requests().empty());
 }
 
-// Issue #930: any AI Mask turns the group preview into the AI lettermark; the AI Mask row shows
-// the same tile in its own well, and other rows keep their regular well.
-TEST_F(EditorNodesPanelQmlTest, MaskGroupWithAiMaskShowsTheAiPreviewTile) {
+TEST_F(EditorNodesPanelQmlTest, AiMaskKeepsItsTileAndGroupShowsCompositeCoverage) {
   ASSERT_NE(window_, nullptr) << warnings_.join('\n').toStdString();
   backend_.AddMaskToPrimaryGrade(MakeMask(MaskId{"mask.radial"}, RadialMaskSource{}));
   OpenMaskGroupsPage();
@@ -2241,18 +2346,14 @@ TEST_F(EditorNodesPanelQmlTest, MaskGroupWithAiMaskShowsTheAiPreviewTile) {
     auto* preview = group_child(QStringLiteral("editorMaskGroupPreview"));
     return preview != nullptr && preview->isVisible();
   })) << warnings_.join('\n').toStdString();
-  auto* ai_tile = group_child(QStringLiteral("editorMaskGroupPreviewAiTile"));
-  ASSERT_NE(ai_tile, nullptr);
-  EXPECT_FALSE(ai_tile->isVisible());
 
   backend_.AddMaskToPrimaryGrade(grade_mask_test::MakeAiSegmentationMask(MaskId{"mask.ai"}));
   auto* nodes = Controller();
   ASSERT_NE(nodes, nullptr);
   ASSERT_TRUE(nodes->refreshFromSession());
   ASSERT_TRUE(WaitFor([&] {
-    auto* tile = group_child(QStringLiteral("editorMaskGroupPreviewAiTile"));
     auto* preview = group_child(QStringLiteral("editorMaskGroupPreview"));
-    return tile != nullptr && tile->isVisible() && preview != nullptr && !preview->isVisible();
+    return preview != nullptr && preview->isVisible();
   })) << warnings_.join('\n').toStdString();
 
   const auto row_tile = [&](const QString& mask_id) {
@@ -2399,30 +2500,49 @@ TEST_F(EditorNodesPanelQmlTest, MaskGroupsNarrowPanelKeepsActionsInsideRows) {
   SetRailPanelWidth(260);
   OpenMaskGroupsPage();
   QTRY_VERIFY_WITH_TIMEOUT(MaskGroupDelegates().size() == 1, 2000);
-  auto* delegate = MaskGroupDelegateFor(QStringLiteral("grade.primary"));
-  ASSERT_NE(delegate, nullptr);
-  auto* list = Find(QStringLiteral("editorMaskGroupsList"));
-  ASSERT_NE(list, nullptr);
-  EXPECT_LE(delegate->width(), list->width() + 1.0);
+  const int  theme   = AppTheme::Instance().currentThemeIndex();
+  const auto restore = qScopeGuard([theme] { AppTheme::Instance().setCurrentThemeIndex(theme); });
+  for (int mode : {0, 1}) {
+    AppTheme::Instance().setCurrentThemeIndex(mode);
+    for (int width : {260, 320, 460}) {
+      SetRailPanelWidth(width);
+      ProcessEvents();
+      auto* delegate = MaskGroupDelegateFor(QStringLiteral("grade.primary"));
+      ASSERT_NE(delegate, nullptr);
+      auto* list = Find(QStringLiteral("editorMaskGroupsList"));
+      ASSERT_NE(list, nullptr);
+      EXPECT_LE(delegate->width(), list->width() + 1.0);
 
-  auto* group_remove =
-      delegate->findChild<QQuickItem*>(QStringLiteral("editorMaskGroupDeleteButton"));
-  ASSERT_NE(group_remove, nullptr);
-  const QPointF button_right =
-      delegate->mapFromItem(group_remove, QPointF(group_remove->width(), 0.0));
-  EXPECT_LE(button_right.x(), delegate->width());
-  auto* name = delegate->findChild<QQuickItem*>(QStringLiteral("editorMaskGroupName"));
-  ASSERT_NE(name, nullptr);
-  EXPECT_GT(name->width(), 0.0);
+      auto* group_remove =
+          delegate->findChild<QQuickItem*>(QStringLiteral("editorMaskGroupDeleteButton"));
+      ASSERT_NE(group_remove, nullptr);
+      const QPointF button_right =
+          delegate->mapFromItem(group_remove, QPointF(group_remove->width(), 0.0));
+      EXPECT_LE(button_right.x(), delegate->width());
+      auto* name = delegate->findChild<QQuickItem*>(QStringLiteral("editorMaskGroupName"));
+      ASSERT_NE(name, nullptr);
+      EXPECT_GT(name->width(), 0.0);
 
-  auto* row = MaskRowIn(delegate, QStringLiteral("mask.one"));
-  ASSERT_NE(row, nullptr);
-  auto* mask_remove =
-      row->findChild<QQuickItem*>(QStringLiteral("editorMaskGroupMaskDeleteButton"));
-  ASSERT_NE(mask_remove, nullptr);
-  const QPointF row_button_right =
-      row->mapFromItem(mask_remove, QPointF(mask_remove->width(), 0.0));
-  EXPECT_LE(row_button_right.x(), row->width());
+      auto* row = MaskRowIn(delegate, QStringLiteral("mask.one"));
+      ASSERT_NE(row, nullptr);
+      auto* mask_remove =
+          row->findChild<QQuickItem*>(QStringLiteral("editorMaskGroupMaskDeleteButton"));
+      ASSERT_NE(mask_remove, nullptr);
+      const QPointF row_button_right =
+          row->mapFromItem(mask_remove, QPointF(mask_remove->width(), 0.0));
+      EXPECT_LE(row_button_right.x(), row->width());
+      auto* combine = row->findChild<QQuickItem*>(QStringLiteral("editorMaskGroupMaskCombineMode"));
+      ASSERT_NE(combine, nullptr);
+      Click(window_, combine);
+      ProcessEvents();
+      QTest::keyClick(window_, Qt::Key_Escape);
+      combine->forceActiveFocus();
+      QTest::keyClick(window_, Qt::Key_Return);
+      ProcessEvents();
+      QTest::keyClick(window_, Qt::Key_Escape);
+      EXPECT_TRUE(MaskAdapter()->selected_mask_id().isEmpty());
+    }
+  }
 }
 
 TEST_F(EditorNodesPanelQmlTest, MaskGroupsKeyboardNavigatesHeadersAndMaskRows) {
@@ -3272,7 +3392,7 @@ TEST_F(EditorNodesPanelQmlTest,
   EXPECT_EQ(AttachedName(row_delete), QStringLiteral("删除Mask"));
   auto* combine = row->findChild<QQuickItem*>(QStringLiteral("editorMaskGroupMaskCombineMode"));
   ASSERT_NE(combine, nullptr);
-  EXPECT_EQ(AttachedName(combine), QStringLiteral("合并方式：添加"));
+  EXPECT_TRUE(AttachedName(combine).contains(QStringLiteral("添加")));
 
   // No accessible phrase may carry banned separators or the unapproved
   // Mask Group wording anywhere on the page.

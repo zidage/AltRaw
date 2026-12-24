@@ -118,7 +118,27 @@ Item {
         if (groupsList) {
             groupsList.captureScrollBeforeReset()
         }
+        // A row move replaces the delegates. Restore keyboard focus by identity.
+        const focused = root.Window.window ? root.Window.window.activeFocusItem : null
+        const focusedMask = focused && focused.objectName === "editorMaskGroupMaskRow"
+                            ? focused.maskId : ""
+        const focusedGrade = focusedMask ? focused.nodeId : ""
         root.groupsModel = root.nodeController ? root.nodeController.maskGroups : []
+        if (focusedMask) {
+            Qt.callLater(function () {
+                for (let g = 0; g < root.groupsModel.length; ++g) {
+                    const group = root.groupsModel[g]
+                    if (group.nodeId !== focusedGrade)
+                        continue
+                    for (let m = 0; m < group.masks.length; ++m) {
+                        if (group.masks[m].maskId === focusedMask) {
+                            root.focusRow(g, m)
+                            return
+                        }
+                    }
+                }
+            })
+        }
         if (groupsList) {
             groupsList.restoreScrollAfterReset()
         }
@@ -665,7 +685,13 @@ Item {
                     maskThumbnails: root.maskThumbnails
                     width: groupsList.width
 
-                    onHeaderClicked: root.selectGroup(nodeId)
+                    onHeaderClicked: {
+                        root.selectGroup(nodeId)
+                        root.nodeController.previewMaskGroup(nodeId)
+                    }
+                    onMaskEditRequested: function (maskId, code, destination) {
+                        root.nodeController.editMaskRow(nodeId, maskId, code, destination)
+                    }
                     onExpansionToggled: function (nextExpanded) {
                         if (root.nodeLayoutStore) {
                             root.nodeLayoutStore.setDrawerOpen(nodeId, nextExpanded)
