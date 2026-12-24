@@ -2,7 +2,7 @@
 
 Updated 2026-12-24. In progress. [Tracking issue #1698](https://github.com/zidage/AltRaw/issues/1698).
 Source audit at [1dcd00955](https://github.com/zidage/AltRaw/tree/1dcd00955f8b62666eb12075222e2ac91bd67225).
-B1 storage and B2 rendering are complete. The product presets still disable Brush.
+B1 storage, B2 rendering and B3 stroke history are complete. The product presets still disable Brush.
 
 ## Goal
 
@@ -233,7 +233,7 @@ Recheck the branch and callers. All new APIs, files and tests below are proposal
 | --- | --- | --- | --- | --- |
 | [B1](https://github.com/zidage/AltRaw/issues/1699) | Save changed tiles and reopen the selected result | Source audit | Encoding 1100–1650, storage 1100–1650 | Complete |
 | [B2](https://github.com/zidage/AltRaw/issues/1700) | Paint on Vulkan and render with the shared Gaussian Feather | B1 | Stamps 1000–1600, shared coverage and display 1250–1750 | Complete |
-| [B3](https://github.com/zidage/AltRaw/issues/1701) | Publish one reversible edit per effective release | B1, B2 | History 1000–1550, input 1100–1650 | Proposed |
+| [B3](https://github.com/zidage/AltRaw/issues/1701) | Publish one reversible edit per effective release | B1, B2 | History 1000–1550, input 1100–1650 | Complete |
 | [B4](https://github.com/zidage/AltRaw/issues/1702) | Draw, erase and move with the editor controls | B3 | Controls 1050–1650 | Proposed |
 | [B5](https://github.com/zidage/AltRaw/issues/1703) | Transfer, verify and enable the complete tool | B4 | Transfer 900–1500, package and device checks 500–1100 | Proposed |
 
@@ -539,10 +539,105 @@ The final configuration restored the default Brush switch to OFF.
 
 Each effective release publishes one verified root through the journal. Restore the prior document and selection on failure.
 Report dependent strokes that could not commit.
-- [ ] `ClickCreatesExactlyOneDab` and `EmptyEraseCreatesNoHistory` check input boundaries.
-- [ ] `TwoReleasesBeforeFirstWriteKeepTwoUndos` preserves order. `FailedParentCannotPublishChild` keeps the last valid head.
-- [ ] `EraseUndoRestoresOverlappingPaint` restores the prior root. `BranchAfterUndoSharesUntouchedRows` preserves the other version.
-- [ ] `CheckoutReadsOnlyChangedTilesWhenWarm` counts reads. Draw three strokes, undo three times and redo three times.
+- [x] `ClickCreatesExactlyOneDab` and `EmptyEraseCreatesNoHistory` check input boundaries.
+- [x] `TwoReleasesBeforeFirstWriteKeepTwoUndos` preserves order. `FailedParentCannotPublishChild` keeps the last valid head.
+- [x] `EraseUndoRestoresOverlappingPaint` restores the prior root. `BranchAfterUndoSharesUntouchedRows` preserves the other version.
+- [x] `CheckoutReadsOnlyChangedTilesWhenWarm` counts reads. Draw three strokes, undo three times and redo three times.
+
+#### B3 completion record (2026-12-24)
+
+**Complete.** Implemented [#1701](https://github.com/zidage/AltRaw/issues/1701) in d903cf316 on 205eb7c08.
+The editor accepts full reference positions through `IEditorSessionBackend::SubmitBrushInput`.
+The tool binds one image, grade, optional mask and project. The sampler runs on the session owner.
+The render worker takes only new dabs. It seals each release before it changes the same pixels again.
+The storage worker waits for that release before it opens a storage session. Up to three releases
+can hold downloads. Further input waits in the editor queue until the owner drains those releases.
+This bounds the number of downloads while keeping the caller of the desktop queue free.
+
+```text
+Open -> Begin / Append / Finish -> BrushCanonicalSampler -> Vulkan BrushDraft::Append
+  -> Seal -> wait for readback -> BrushStore::PutStroke -> commit objects -> return state key
+  -> owner Poll -> CommitBrushSource -> AddMask or ReplaceMaskSource -> verify tip and raster
+  -> PublishPreparedEdit -> journal append -> head and selection -> render -> next write
+Undo during a write -> drain released strokes -> verify target -> move head -> restore source
+Open image -> check stored document and journal objects -> replay complete records
+  -> verify selected document -> persist checkpoint -> clear covered journal
+Cancel -> discard unfinished draft after earlier readbacks -> no history change
+Failed write or journal append -> restore prior source and selection -> discard draft
+  -> report failed operation and dependent count -> explicit Retry or DiscardFailed
+Missing object -> refuse the change before publication -> keep the prior head and journal
+```
+
+The project reader reuses verified assets by key when it exclusively holds the last raster.
+Another reader can retain an immutable raster during a checkout. That case loads a separate
+raster. The read counter measures database tile reads. It excludes index reads and GPU uploads.
+A journal frame ends with a newline. Recovery removes an unfinished final frame. Complete frames
+still require a valid checksum. A prefix rewrite replaces the file only after the new file closes.
+
+| Check | Observed result |
+| --- | --- |
+| ClickCreatesExactlyOneDab, EmptyEraseCreatesNoHistory | A click stored one dab. An empty erase and repeated paint added no edit. |
+| TwoReleasesBeforeFirstWriteKeepTwoUndos | Two more releases arrived while the first write waited. Undo requested before publication and two more Undos restored the original document. Three Redos restored the separate results. |
+| FailedParentCannotPublishChild | One failed write left two dependent strokes unpublished. Explicit retry published all three in order. |
+| EraseUndoRestoresOverlappingPaint | Undo restored the original key and all raw bytes. |
+| BranchAfterUndoSharesUntouchedRows | Both Versions reopened with distinct changed rows, a shared untouched row and the correct prior tip. |
+| CheckoutReadsOnlyChangedTilesWhenWarm | One of two tiles changed. The same root needed zero additional tile reads. Undo and Redo each needed one. |
+| Recovery and failure tests | Reopened the database after objects alone, a partial append, a complete append and a checkpoint commit before log cleanup. A failed rewrite preserved both records. A missing state prevented recovery and Undo. |
+
+**Verification.** Windows x64 MSVC Debug with Brush enabled. Vulkan validation ran on an
+NVIDIA GeForce RTX 3080 Laptop GPU. For the two-release recovery test, the first journal
+frame took 1140 bytes and the second took 1193 bytes. The serialized checkpoint took
+5218 bytes of JSON. These counts exclude database pages and filesystem overhead.
+
+```powershell
+cmd /c scripts\msvc_env.cmd --preset win_debug -DALCEDO_BUILD_TESTS=ON -DALCEDO_ENABLE_BRUSH_MASK=ON
+$names = @(
+  'BrushSessionTest'
+  'BrushHistoryTest'
+  'EditorSessionHistoryPortTest'
+  'PipelineHistoryApplierTest'
+  'EditorComparisonServiceTest'
+  'EditorMaskCoveragePreviewTest'
+  'EditorHistoryMoveDuringInputTest'
+  'BrushStoreTest'
+  'BrushVulkanTest'
+  'BrushCanonicalSamplerTest'
+  'EditorMiniGitJournalRecoveryTest'
+  'EditorMiniGitMaterializerTest'
+  'EditorMiniGitJournalFoldTest'
+)
+cmd /c scripts\msvc_env.cmd --build build\debug --parallel 4 --target $names
+$env:PATH = "$PWD\build\debug\vcpkg_installed\x64-windows\debug\bin;$env:PATH"
+$filter = '^(' + ($names -join '|') + ')\.'
+ctest --test-dir build/debug -N -R $filter
+ctest --test-dir build/debug -j 1 -R $filter --no-tests=error --output-on-failure
+python scripts/check_storage_boundary.py
+python scripts/check_std_jthread.py
+cmd /c scripts\msvc_env.cmd --preset win_debug
+```
+
+Configuration, build, discovery, source checks and preset restoration returned 0.
+CTest returned 8. Of 322 discovered tests, 321 passed and none skipped in 102.23 seconds.
+All 19 new tests passed. The seven planned targets passed 253 of 254 tests.
+All 68 additional checks passed. The Paste assertion in
+[`CheckoutAndPasteHashesAreUnchanged`](https://github.com/zidage/AltRaw/issues/555)
+expected a different commit and chain. The same test on the unmodified base 205eb7c08
+produced the same Paste head `c609b37491b4f7a2af7d146f7d0694c7` and chain
+`6066b2afb0170a803d22c19dca59cfa2` as this branch. No expected values changed.
+For that comparison, build only `EditorSessionHistoryPortTest` with the same options and run
+`ctest --test-dir build/debug -j 1 -R '^EditorSessionHistoryPortTest\.EditorSessionHistoryPortTest\.CheckoutAndPasteHashesAreUnchanged$' --no-tests=error --output-on-failure`.
+
+Temporary evidence used
+`build/tmp/brush_history/`. The new session owns the sampler, workers, release order and retry
+state. The existing session facade (4443 lines and 1672 header lines) routes input and results.
+The existing mask controller (1416) owns provisional changes and selection. The history mutation
+module (1123) checks the direction of typed changes. The UI test registration file (3816) links
+the two tests to the same production adapters. New files stay below 350 lines.
+
+The tests used the C++ editor owner, real Vulkan submissions and DuckDB files. They reproduced
+interruption by truncating a frame and stopping at persistence boundaries. They do not establish
+power-loss durability. No full suite, QML input, pen, Release timing, other platform or disabled
+build ran. The product presets remain unchanged. B4 owns the viewport and controls.
 
 ### B4. Use the Brush on a photograph
 
@@ -622,7 +717,7 @@ Record discovered, passed, failed, skipped and unavailable checks separately. In
 | --- | --- | --- |
 | B1 | [Immutable strokes and shared tiles](#b1-completion-record-2026-12-24) | 79 of 79 planned tests passed. See the record for caller results. |
 | B2 | [Vulkan painting and shared Feather](#b2-completion-record-2026-12-24) | All 122 planned tests and 95 related checks passed. |
-| B3 | | |
+| B3 | [Stroke history and recovery](#b3-completion-record-2026-12-24) | 19 new checks passed. 321 of 322 passed overall. See #555. |
 | B4 | | |
 | B5 | | |
 
