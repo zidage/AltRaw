@@ -10,6 +10,9 @@ MenuItem {
     id: control
     property bool singleLine: false
 
+    // The state gutter below draws the check mark for every checked item.
+    indicator: null
+
     leftPadding: appTheme.spaceSm
     rightPadding: appTheme.spaceSm
     topPadding: appTheme.spaceXs

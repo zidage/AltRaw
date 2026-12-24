@@ -289,7 +289,7 @@ TEST_F(RelationPresentationTest, PartialOverlapDisplaysEachOperationWithDistinct
   }
 }
 
-TEST_F(RelationPresentationTest, OtherMasksStayVisibleAndSubtractionExposesThePhoto) {
+TEST_F(RelationPresentationTest, OtherMasksStayVisibleAndSubtractionAndXorLeaveHoles) {
   auto  doc   = MakePhotoDocument();
   auto& grade = *doc.PrimaryGrade();
   grade_mask_test::AddMask(grade, mask_range_test::MakeFullCoverageMask("previous"));
@@ -297,9 +297,22 @@ TEST_F(RelationPresentationTest, OtherMasksStayVisibleAndSubtractionExposesThePh
   doc.MarkTopologyChanged();
   const auto              input = MakePhotoInput();
   const MaskCoverageProbe probe{grade.Id(), MaskId{"current"}, {}, MaskCoverageTarget::Relation};
-  grade.SetMaskOpacity(probe.mask_id, 0.0f);
+  struct Case {
+    MaskOp op;
+    float  previous;
+    float  current;
+    bool   clear;
+  };
+  constexpr Case cases[] = {
+      {MaskOp::Intersect, 1.0f, 0.0f, false}, {MaskOp::Subtract, 1.0f, 0.0f, false},
+      {MaskOp::Subtract, 1.0f, 1.0f, true},   {MaskOp::Xor, 1.0f, 0.0f, false},
+      {MaskOp::Xor, 0.0f, 1.0f, false},       {MaskOp::Xor, 1.0f, 1.0f, true},
+      {MaskOp::Xor, 0.5f, 0.5f, true},
+  };
   int request = 110;
-  for (auto op : {MaskOp::Intersect, MaskOp::Xor, MaskOp::Subtract, MaskOp::Subtract}) {
+  for (const auto& [op, previous, current, clear] : cases) {
+    grade.SetMaskOpacity(MaskId{"previous"}, previous);
+    grade.SetMaskOpacity(probe.mask_id, current);
     grade.SetMaskExpression(
         {{MaskOp::Leaf, MaskId{"previous"}}, {MaskOp::Leaf, probe.mask_id}, {op}});
     const auto shown = RunOnRenderThread(
@@ -319,12 +332,11 @@ TEST_F(RelationPresentationTest, OtherMasksStayVisibleAndSubtractionExposesThePh
     ReleasePhoto(photo);
     ASSERT_FALSE(visible.empty());
     ASSERT_EQ(visible.size(), original.size());
-    if (grade.FindMask(probe.mask_id)->opacity == 1.0f) {
+    if (clear) {
       EXPECT_EQ(visible, original);
     } else {
       EXPECT_NE(visible, original);
     }
-    if (op == MaskOp::Subtract) grade.SetMaskOpacity(probe.mask_id, 1.0f);
   }
 }
 

@@ -605,7 +605,7 @@ Use MA3 with the existing Include controls. Leave the range exclusion controls t
 5. In `ui/editor_rhi/shaders/editor_viewport.frag`, use MA3 data in the existing viewport composite.
    Show only the selected mask's editing controls. Keep the overlay independent of those controls.
    Update the preview during edits to geometry, feather, opacity, hue and lightness.
-   Use the table below for a row with both operands present. Keep the whole M visible except for Subtract.
+   Use the table below for a row with both operands present. Keep the whole M visible for Start, Add and Intersect.
    The group header always shows G, including all later operations.
 
 | Selected operation | Information to show |
@@ -613,7 +613,7 @@ Use MA3 with the existing Include controls. Leave the range exclusion controls t
 | Start or Add | Give M visual priority even inside a larger mask. Use a different color for the remaining group coverage. |
 | Intersect | Highlight the retained overlap and show the remaining coverage of P, M and G. |
 | Subtract | Show the remaining group coverage G. Leave holes clear so the photo is visible. |
-| XOR | Distinguish the current excess `max(M − P, 0)` from the shared amount `min(P, M)` that cancels. Keep the rest of P and G visible. |
+| XOR | Tint the unmatched parts of M and P. Leave the shared amount clear and keep surrounding group coverage visible. |
 
 **Visual review before QML edits.** Read [DESIGN.md](../../../../altraw/src/ui/alcedo_main/DESIGN.md)
 and `alcedo-qml-ui`. Record the selected presentation here.
@@ -621,7 +621,7 @@ Selected presentation (2026-12-23). Use filled area diagrams and a disclosure ma
 260 px and labeled controls on wider rows. Parentheses mark stored subtrees. Use continuous
 coverage weights for soft edges. Hatching would vary with zoom and interrupt feather gradients.
 Use the same diagrams with full labels and check marks in the menu. Cyan shows surrounding
-coverage. Reserve amber for XOR cancellation. Subtraction exposes the photo with no removal tint.
+coverage. Subtraction and XOR cancellation expose the photo without a tint. Draw one check mark per checked menu item.
 
 Reuse AppTheme and the shared menu controls.
 Update `DESIGN.md` and the applicable VI entries. Register any new QML resources.
@@ -696,6 +696,12 @@ removed area clear. Windows Debug passed 42/42 serial Vulkan cases in
 `OtherMasksStayVisibleAndSubtractionExposesThePhoto` checked the context at zero current
 opacity and pixel equality with the original photo after complete subtraction. Five native
 Windows menu, layout and localization tests passed, including all five menu icon sources.
+
+**XOR and menu check marks.** The shared menu draws one check mark in its state gutter.
+The native Windows menu checks passed (5 mask panel cases and 3 image context menu cases).
+The same 42 Vulkan cases passed with the expanded
+`OtherMasksStayVisibleAndSubtractionAndXorLeaveHoles` test. Full and half coverage cancelled
+to the original photo in XOR. Each operand alone remained visible.
 
 ### MA5. Range UI
 

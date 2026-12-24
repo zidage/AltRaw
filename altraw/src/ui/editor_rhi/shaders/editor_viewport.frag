@@ -80,7 +80,6 @@ void main() {
     float group = values.b;
     float selected = m;
     float context = 0.0;
-    float cancelled = 0.0;
     // Retain the previous selection and later additions around the current operand.
     if (op == 1.0) {
       context = max(group - m, 0.0);
@@ -92,13 +91,12 @@ void main() {
       selected = 0.0;
       context = group;
     } else if (op == 4.0) {
-      cancelled = min(p, m);
-      selected = m - cancelled;
+      // Only the unmatched coverage contributes tint. Equal weights expose the photo.
+      selected = max(m - p, 0.0);
       context = max(max(p, group) - m, 0.0);
     }
-    vec3 tint = selected * ubo.coverageTint.rgb + context * vec3(0.04, 0.76, 0.94)
-                + cancelled * vec3(1.0, 0.57, 0.04);
-    float a = (selected + context + cancelled) * ubo.coverageTint.a;
+    vec3 tint = selected * ubo.coverageTint.rgb + context * vec3(0.04, 0.76, 0.94);
+    float a = (selected + context) * ubo.coverageTint.a;
     // An uncovered pixel keeps its photo value, including negative and above-one values.
     if (a > 0.0) {
       color.rgb = color.rgb * (1.0 - a) + tint * ubo.coverageTint.a;

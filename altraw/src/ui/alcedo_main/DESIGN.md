@@ -1487,10 +1487,9 @@ The selected row retains its neutral outline. Use a shared menu with a separate 
 Show the same two-circle area diagram in the row and in the menu. At row widths below
 260 px, hide the row label. The menu always shows the label, diagram and current check mark. Ctrl+Up/Down and drag move the focused operand inside its group.
 
-Coverage colors are independent of UI selection. Blend the selected tint with cyan for context
-and amber for XOR cancellation. Subtract shows the remaining group in cyan and leaves the
-removed area clear. Intersect and XOR keep the surrounding coverage visible. Use continuous
-weights across soft edges.
+Coverage colors are independent of UI selection. Use the selected tint and cyan for context.
+Subtract leaves the removed area clear. XOR shows only the unmatched parts of the operands.
+Equal coverage cancels completely and exposes the photo. Keep soft edges continuous.
 
 ### Editor viewport Mask overlay
 

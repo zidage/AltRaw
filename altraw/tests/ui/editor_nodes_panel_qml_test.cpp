@@ -2314,8 +2314,14 @@ TEST_F(EditorNodesPanelQmlTest, MaskGroupOperationMenuOpensWithoutSelectingOrEdi
     EXPECT_TRUE(combine->isVisible());
     EXPECT_TRUE(AttachedName(combine).contains(
         row->property("operation").toInt() == 0 ? QStringLiteral("Start") : QStringLiteral("Add")));
+    ASSERT_TRUE(row->setProperty("operandInverted", true));
     Click(window_, combine);
     ProcessEvents();
+    QQmlExpression single_check(
+        qmlContext(combine), combine,
+        QStringLiteral("relationMenu.itemAt(4).checked && relationMenu.itemAt(4).indicator === null"
+                       " && relationMenu.itemAt(4).contentItem.children[0].text === '✓'"));
+    EXPECT_TRUE(single_check.evaluate().toBool()) << single_check.error().toString().toStdString();
     QTest::keyClick(window_, Qt::Key_Escape);
     ProcessEvents();
   }
