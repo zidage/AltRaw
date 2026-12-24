@@ -5,6 +5,7 @@
 
 #include <QUuid>
 #include <chrono>
+#include <cmath>
 #include <deque>
 #include <exception>
 #include <future>
@@ -13,6 +14,7 @@
 #include <vector>
 
 #include "app/editor_session_command_queue.hpp"
+#include "edit/mask/ai_mask_recipe.hpp"
 #include "edit/mask/brush_canonical_sampler.hpp"
 #include "edit/runtime/brush_draft.hpp"
 #include "edit/runtime/vulkan/vulkan_render_device.hpp"
@@ -225,7 +227,7 @@ auto BrushEditSession::PreviewFrame(std::shared_ptr<const PipelineGraphSnapshot>
   const auto& s = *impl_;
   if (!s.preview) return {};
   return std::make_shared<BrushPreview>(std::move(photo), std::move(grade), s.mask, s.reference,
-                                        s.preview_parent, s.preview);
+                                        s.preview_parent, s.preview, s.source.feather_radius);
 }
 
 void BrushEditSession::Apply(const BrushInput& input, std::uint64_t operation) {
@@ -247,6 +249,12 @@ void BrushEditSession::Apply(const BrushInput& input, std::uint64_t operation) {
       if (s.restart || s.pending.size() >= 3) Poll(true);
       s.restart = false;
       s.show_preview = input.kind == Kind::BeginSelected;
+      if (s.show_preview && !s.mask && s.pending.empty()) {
+        if (!std::isfinite(input.initial_feather) || input.initial_feather < 0 ||
+            input.initial_feather > kAiMaskMaximumFeatherPx)
+          throw std::invalid_argument("Invalid Brush feather");
+        s.source.feather_radius = input.initial_feather;
+      }
       s.sampler.BeginStroke(input.mode, input.point, s.source.placement_translation, input.radius,
                             input.strength, input.hardness);
       s.sent = 0;

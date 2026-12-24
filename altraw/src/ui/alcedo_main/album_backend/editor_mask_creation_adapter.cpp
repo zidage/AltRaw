@@ -666,6 +666,9 @@ void EditorMaskCreationAdapter::finishBody() {
   if (BrushActive()) {
     if (brush_->retryAvailable()) return;
     brush_->cancelInput();
+    // During the first stroke the display owns a draft, before the panel has a row to hide.
+    if (selected_mask_id_.isEmpty() && session_ && session_->session_backend())
+      (void)session_->session_backend()->HideMaskRangeCoverage();
   }
 #endif
   EditorMaskCreationCommand finish;

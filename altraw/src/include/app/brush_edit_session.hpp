@@ -57,6 +57,7 @@ struct BrushInput {
   float                 radius   = 1;
   float                 strength = 1;
   float                 hardness = 1;
+  float                 initial_feather = 0;
 };
 
 /// One editor-owner tool. The render worker owns the mutable Vulkan draft. The storage worker

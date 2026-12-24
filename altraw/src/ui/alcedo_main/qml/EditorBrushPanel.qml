@@ -172,7 +172,6 @@ ColumnLayout {
     Heading { text: qsTr("Mask") }
     EditorDragSlider {
         partName: "editorBrushFeather"
-        enabled: root.tool.selected
         label: qsTr("Feather")
         from: 0
         to: 50

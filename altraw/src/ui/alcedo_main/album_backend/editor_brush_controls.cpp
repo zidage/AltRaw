@@ -6,6 +6,7 @@
 #include <QGuiApplication>
 #include <QKeyEvent>
 #include <QLineF>
+#include <QSettings>
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -17,6 +18,11 @@
 namespace altraw::ui {
 using Command = EditorMaskCreationCommandKind;
 using Kind    = BrushInput::Kind;
+
+namespace {
+constexpr auto kDiameterKey = "editor/brushDiameterPx";
+constexpr auto kFeatherKey  = "editor/brushFeatherPx";
+}  // namespace
 
 EditorBrushControls::EditorBrushControls(Mapping mapping, Submit submit, Edit edit, QObject* parent)
     : QObject(parent),
@@ -37,7 +43,12 @@ void EditorBrushControls::Activate(EditorSessionIdentity image, NodeId grade, Ma
   image_ = image;
   grade_ = std::move(grade);
   mask_  = std::move(mask);
-  if (action_ != Action::Feather) feather_ = feather;
+  if (action_ != Action::Feather) {
+    // Selecting a saved mask loads its own value without changing the next mask's default.
+    feather_ = selected() ? feather
+                          : std::clamp(QSettings{}.value(kFeatherKey, 0).toDouble(), 0.,
+                                       double(kAiMaskMaximumFeatherPx));
+  }
   MappingChanged();
   emit changed();
 }
@@ -64,7 +75,8 @@ void EditorBrushControls::MappingChanged() {
   const auto extent = view.geometry.full_reference_extent;
   if (!extent.Empty() && (extent.width != reference_.width || extent.height != reference_.height)) {
     reference_ = extent;
-    diameter_  = defaultDiameter();
+    diameter_  = std::clamp(QSettings{}.value(kDiameterKey, defaultDiameter()).toDouble(), 1.,
+                            maximumDiameter());
     emit changed();
   }
   UpdateCursor();
@@ -81,6 +93,7 @@ auto EditorBrushControls::maximumDiameter() const -> qreal {
 void EditorBrushControls::setDiameter(qreal value) {
   if (!std::isfinite(value) || (busy() && action_ != Action::Size)) return;
   diameter_ = std::clamp(std::round(value), 1., maximumDiameter());
+  if (action_ != Action::Size) QSettings{}.setValue(kDiameterKey, diameter_);
   UpdateCursor();
   emit changed();
 }
@@ -171,6 +184,7 @@ bool EditorBrushControls::Send(Kind kind, Vector2 point) {
   input.mode        = action_ == Action::Erase ? BrushStrokeMode::Erase : BrushStrokeMode::Paint;
   input.radius      = float(diameter_ / 2);
   input.strength    = float(strength_ / 100);
+  input.initial_feather = float(feather_);
   const auto result = submit_(std::move(input));
   if (result.kind == EditorSessionResultKind::Accepted) return true;
   error_  = QString::fromStdString(result.message);
@@ -208,9 +222,10 @@ bool EditorBrushControls::Transform(Command kind, Vector2 point) {
 }
 
 void EditorBrushControls::beginFeather() {
-  if (!selected() || busy() || retry_) return;
+  if (grade_.Empty() || busy() || retry_) return;
   action_        = Action::Feather;
   initial_value_ = feather_;
+  if (!selected()) return;
   ++pointer_.sequence_id;
   Transform(Command::BeginMove);
 }
@@ -218,17 +233,19 @@ void EditorBrushControls::beginFeather() {
 void EditorBrushControls::updateFeather(qreal value) {
   if (action_ != Action::Feather || !std::isfinite(value)) return;
   feather_ = std::clamp(value, 0., double(kAiMaskMaximumFeatherPx));
-  Transform(Command::Append);
+  if (selected()) Transform(Command::Append);
   UpdateCursor();
   emit changed();
 }
 
 void EditorBrushControls::finishFeather() {
-  if (action_ == Action::Feather) FinishTransform();
+  if (action_ != Action::Feather) return;
+  QSettings{}.setValue(kFeatherKey, feather_);
+  FinishTransform();
 }
 
 void EditorBrushControls::FinishTransform() {
-  Transform(Command::Finish);
+  if (selected()) Transform(Command::Finish);
   action_ = Action::None;
   UpdateCursor();
   emit changed();
@@ -300,6 +317,7 @@ void EditorBrushControls::Move(QPointF point, bool release) {
     }
   }
   if (release) {
+    if (action_ == Action::Size) QSettings{}.setValue(kDiameterKey, diameter_);
     action_ = Action::None;
     emit changed();
   }
@@ -310,7 +328,7 @@ void EditorBrushControls::cancelInput() {
   if (!busy()) return;
   if (action_ == Action::Move || action_ == Action::Feather) {
     if (action_ == Action::Feather) feather_ = initial_value_;
-    Transform(Command::Cancel);
+    if (selected()) Transform(Command::Cancel);
   } else if (action_ == Action::Size) {
     diameter_ = initial_value_;
   } else {

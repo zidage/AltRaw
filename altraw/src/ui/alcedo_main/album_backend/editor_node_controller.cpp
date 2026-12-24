@@ -1495,6 +1495,11 @@ void EditorNodeController::previewMaskGroup(const QString& node_id) {
   auto* backend = session_->session_backend();
   if (!backend) return;
   session_->mask_creation()->finishBody();
+  const auto shown = backend->mask_coverage_preview_state().range_probe;
+  if (shown && shown->target == MaskCoverageTarget::Grade && shown->grade_id == selected_node_id_) {
+    (void)backend->HideMaskRangeCoverage();
+    return;
+  }
   const auto result = backend->ShowMaskCoverage(selected_node_id_, {}, MaskCoverageTarget::Grade);
   if (result.kind == EditorSessionResultKind::Rejected ||
       result.kind == EditorSessionResultKind::Failed) {

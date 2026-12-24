@@ -1520,10 +1520,13 @@ not use Material controls, badges, pills, or status dots on this overlay.
 
 The Brush page keeps Range above the scrolling controls. Paint, Erase and Move share a
 single segmented selector. Diameter in photograph pixels and Strength affect future dabs.
-Mask Feather, Opacity and Invert affect the whole operand. Disable Erase, Move and mask
-edits until the first effective release creates a row. Move hides the tip and changes
-only placement. Erase uses dashed rings and a minus sign. The second ring estimates the
-transition at two Gaussian standard deviations beyond the tip.
+Remember Diameter and Feather across sessions. A new mask uses these values on its first
+press. A saved mask retains its own Feather. Show coverage while the first stroke is down.
+Disable Erase, Move, Opacity and Invert until the first effective release creates a row.
+Move hides the tip and changes only placement. Draw antialiased rings with a solid Paint tip
+and a dashed Erase tip with a minus sign. The dashed outer ring estimates the transition at
+two Gaussian standard deviations beyond the tip. Leaving the node ends the preview. Clicking
+the active Brush group header again toggles combined coverage.
 
 While the Brush owns input, keep pinned samples in the readout above the filmstrip.
 Show the resize and erase keys there, then Space when it fits. Highlight a held key.

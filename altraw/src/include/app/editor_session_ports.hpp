@@ -689,6 +689,8 @@ class IEditorRenderSubmitPort {
       on_idle(session_generation);
     }
   }
+  /// Queued renderers must remove coverage requests before the display channel is cleared.
+  virtual void DropPendingMaskCoverage() {}
   /// Cancel the pending and the in-flight detail region request of one region target
   /// (`EditorRenderIntent::region_target`, #1489). Called before that target goes.
   virtual void CancelRegionTarget(PresentationSinkId /*region_target*/) {}

@@ -104,6 +104,7 @@ class EditorRenderCoordinator final : public IEditorRenderSubmitPort {
   /// Cancel the pending and the in-flight region request of @p region_target.
   void CancelRegionTarget(PresentationSinkId region_target) override;
   void ReleaseRegionHold() override;
+  void DropPendingMaskCoverage() override;
 
   /// Cancel one request by id (token or explicit). Starts the next runnable request.
   auto CancelRequest(std::uint64_t request_id) -> bool;

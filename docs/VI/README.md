@@ -13,7 +13,8 @@ surface must use those values.
 - `EditorMasksContextPanel.qml` loads `EditorBrushPanel.qml` below Range. Check the three modes,
   two tip controls, whole-mask controls and keyboard button at the minimum panel width.
 - `EditorWorkspace.qml` places `EditorBrushCursor.qml` over the photograph. Check the solid
-  Paint rings, dashed Erase rings with a minus sign, and anchored diameter readout during resize.
+  Paint tip, dashed Erase tip with a minus sign, dashed feather guide and anchored resize readout.
+  Check coverage during the first press and its removal after switching nodes.
 - `EditorColorProbeReadout.qml` keeps pinned samples and shows the Brush bindings in spare space.
   Check the held key highlight, narrow layout and the help list from `EditorBrushShortcuts.qml`.
 

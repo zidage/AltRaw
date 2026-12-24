@@ -99,6 +99,21 @@ class EditorRenderCoordinatorTest : public ::testing::Test {
   std::unique_ptr<EditorRenderCoordinator> coordinator_;
 };
 
+TEST_F(EditorRenderCoordinatorTest, ClearingCoverageKeepsTheQueuedPhotoWithoutTheOldProbe) {
+  auto frame = MakeIntent(EditorRenderQuality::Interactive, EditorRenderPriority::Normal);
+  frame.mask_coverage_probe = MaskCoverageProbe{
+      NodeId{"grade.primary"}, MaskId{"mask.brush.1"}, {}, MaskCoverageTarget::Relation};
+  const auto first = coordinator_->Submit(frame);
+  const auto next  = coordinator_->Submit(frame);
+  ASSERT_EQ(scheduler_->scheduled_.size(), 1u);
+  ASSERT_TRUE(scheduler_->scheduled_.front().intent.mask_coverage_probe);
+  coordinator_->DropPendingMaskCoverage();
+  coordinator_->NotifySchedulerCompleted(first.request_id, true);
+  ASSERT_EQ(scheduler_->scheduled_.size(), 2u);
+  EXPECT_EQ(scheduler_->scheduled_.back().request_id, next.request_id);
+  EXPECT_FALSE(scheduler_->scheduled_.back().intent.mask_coverage_probe);
+}
+
 TEST_F(EditorRenderCoordinatorTest, AcceptsIntentAndSchedulesThroughSingleOwner) {
   const auto accepted = coordinator_->Submit(
       MakeIntent(EditorRenderQuality::Interactive, EditorRenderPriority::Normal));

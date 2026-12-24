@@ -106,6 +106,8 @@ class BrushSessionTest : public vulkan_workspace_test::VulkanWorkspaceFixture {
     }
   }
 
+  float initial_feather_ = 0;
+
   void Arm() {
     Send(Kind::Close);
     EditorMaskCreationCommand command;
@@ -125,6 +127,7 @@ class BrushSessionTest : public vulkan_workspace_test::VulkanWorkspaceFixture {
       -> EditorSessionResult {
     BrushInput input{kind, {52, 520}, NodeId{"grade.primary"}, {}, {640, 480}, {x, y_}, mode,
                      5,    strength};
+    input.initial_feather = initial_feather_;
     return runtime_->service->SubmitBrushInput(input);
   }
   void Send(Kind kind, float x = 16, BrushStrokeMode mode = paint, float strength = 1) {
@@ -247,7 +250,11 @@ TEST_F(BrushSessionTest, UnreleasedSpansReachThePhotoAndCancelLeavesNoRow) {
   Send(Kind::BeginSelected, 16);
   Send(Kind::Append, 32);
   CompleteFrames();
-  const auto preview = scheduler->scheduled().back().intent.brush_preview;
+  const auto& frame = scheduler->scheduled().back().intent;
+  ASSERT_TRUE(frame.mask_coverage_probe);
+  EXPECT_EQ(frame.mask_coverage_probe->mask_id, BrushPreview::DraftId());
+  EXPECT_EQ(frame.mask_coverage_probe->target, MaskCoverageTarget::Relation);
+  const auto preview = frame.brush_preview;
   ASSERT_TRUE(preview);
   ASSERT_TRUE(preview->last);
   ASSERT_TRUE(preview->last->previous);
@@ -257,8 +264,48 @@ TEST_F(BrushSessionTest, UnreleasedSpansReachThePhotoAndCancelLeavesNoRow) {
   Send(Kind::Cancel);
   CompleteFrames();
   EXPECT_FALSE(scheduler->scheduled().back().intent.brush_preview);
+  EXPECT_FALSE(scheduler->scheduled().back().intent.mask_coverage_probe);
+  EXPECT_FALSE(runtime_->service->mask_coverage_preview_state().range_probe);
   EXPECT_FALSE(Head());
   EXPECT_EQ(writes_->calls, 0);
+}
+
+TEST_F(BrushSessionTest, FirstPressShowsFeatherAndSwitchingAwayEndsCoverageUntilReselection) {
+  Arm();
+  auto& editor     = *runtime_->service;
+  initial_feather_ = 3.5f;
+  Send(Kind::BeginSelected);
+  CompleteFrames();
+  const auto& frame = scheduler->scheduled().back().intent;
+  ASSERT_TRUE(frame.mask_coverage_probe);
+  ASSERT_TRUE(frame.brush_preview);
+  EXPECT_EQ(frame.brush_preview->initial_feather, 3.5f);
+  EXPECT_TRUE(Key().empty());
+  Send(Kind::Finish);
+  Send(Kind::Flush);
+  CompleteFrames();
+  const auto id = editor.mask_creation_mask_id();
+  ASSERT_FALSE(id.Empty());
+  const auto probe = editor.mask_coverage_preview_state().range_probe;
+  ASSERT_TRUE(probe);
+  EXPECT_EQ(probe->mask_id, id);
+  const auto  saved  = test::EditorWorkingPreview(*pipeline_, 52);
+  const auto& source = saved->Document().PrimaryGrade()->MaskAt(0).source;
+  EXPECT_EQ(std::get<BrushMaskSource>(source).feather_radius, 3.5f);
+  EditorMaskCreationCommand finish;
+  finish.kind    = EditorMaskCreationCommandKind::FinishMode;
+  finish.node_id = NodeId{"grade.primary"};
+  finish.mask_id = id;
+  ASSERT_EQ(editor.EnqueueMaskCreation(finish).kind, EditorSessionResultKind::Accepted);
+  ASSERT_EQ(editor.SetAdjustmentProjectionNode(NodeId{"develop"}).kind,
+            EditorSessionResultKind::Accepted);
+  CompleteFrames();
+  ASSERT_EQ(editor.SetAdjustmentProjectionNode(finish.node_id).kind,
+            EditorSessionResultKind::Accepted);
+  CompleteFrames();
+  EXPECT_FALSE(editor.mask_coverage_preview_state().range_probe);
+  EXPECT_EQ(editor.mask_creation_state(), EditorMaskCreationState::Inactive);
+  EXPECT_EQ(writes_->calls, 1);
 }
 
 class SubjectBrushTest : public BrushSessionTest {

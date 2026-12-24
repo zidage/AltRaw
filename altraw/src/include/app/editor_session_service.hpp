@@ -1439,6 +1439,7 @@ class EditorSessionService final : public IEditorSessionBackend {
   /// close, and shutdown call this before they release the image.
   void               EndAiMaskWorkForImageChange();
   /// The image that coverage preview requests present on: the held image and its load request.
+  void               EndMaskRangeCoverage();
   [[nodiscard]] auto CoveragePreviewTarget() const -> EditorMaskCoveragePreview::ImageTarget;
   /**
    * @brief Read the committed AI Mask @p mask_id of Grade @p grade_id from the working document.

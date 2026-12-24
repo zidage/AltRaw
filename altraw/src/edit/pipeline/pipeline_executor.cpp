@@ -194,9 +194,9 @@ void PipelineExecutor::PrepareBrushPreview(const std::shared_ptr<const BrushPrev
     grade->ReplaceMaskSource(*preview->mask, std::move(source));
   } else {
     MaskModel mask;
-    mask.id           = MaskId{"mask.brush.preview"};
+    mask.id           = BrushPreview::DraftId();
     mask.display_name = "Brush";
-    mask.source       = BrushMaskSource{draft->Key()};
+    mask.source       = BrushMaskSource{draft->Key(), {}, preview->initial_feather};
     grade->AddMask(std::move(mask), grade->MaskCount());
   }
   photo = PipelineGraphSnapshot::Preview(std::move(document), preview->photo->ElementId(),

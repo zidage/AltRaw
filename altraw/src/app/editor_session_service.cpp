@@ -2759,6 +2759,10 @@ auto EditorSessionService::SetAdjustmentProjectionNode(const NodeId& node_id)
   result.kind     = EditorSessionResultKind::Accepted;
   result.state    = lifecycle_.state();
   result.identity = lifecycle_.identity();
+  if (const auto& shown = coverage_preview_.RangeProbe();
+      shown && !shown->candidate && shown->grade_id != node_id) {
+    EndMaskRangeCoverage();
+  }
   result.message  = "Selected node panel projection updated";
   return Emit(std::move(result));
 }
@@ -3513,7 +3517,7 @@ auto EditorSessionService::OpenAiMaskEdit(const NodeId& grade_id, std::optional<
   ai_mask_edit_ = AiMaskEditTarget{grade_id, std::move(mask_id)};
   ai_mask_edit_active_.store(true, std::memory_order_release);
   // The AI Mask edit shows its candidate; the range probe of a committed Mask ends (D11).
-  coverage_preview_.HideRangeProbe(current_operation_id_);
+  EndMaskRangeCoverage();
   return finish(EditorSessionResultKind::Accepted, "AI Mask edit opened", std::move(opened));
 }
 
@@ -3576,6 +3580,18 @@ void EditorSessionService::RouteBrushPreview() {
   command.operation_id  = current_operation_id_;
   command.brush_preview = brush_->PreviewFrame(
       dependencies_.pipeline->CurrentPreview(image.element_id), mask_creation_.node_id());
+  const auto& probe = coverage_preview_.RangeProbe();
+  if (command.brush_preview && !command.brush_preview->mask) {
+    // A new Brush has no document row until its first effective release.
+    if (!probe || probe->mask_id != BrushPreview::DraftId()) {
+      coverage_preview_.ShowRangeProbe({command.brush_preview->grade,
+                                        BrushPreview::DraftId(),
+                                        {},
+                                        MaskCoverageTarget::Relation});
+    }
+  } else if (probe && probe->mask_id == BrushPreview::DraftId()) {
+    EndMaskRangeCoverage();
+  }
   command.reason = command.brush_preview ? EditorRenderReason::InteractiveAdjustment
                                          : EditorRenderReason::SettledMaskEdit;
   render_.RouteInitialRender(command, image, lifecycle_.active_image_load_request());
@@ -3656,6 +3672,10 @@ auto EditorSessionService::PublishBrush(const NodeId& grade, const std::optional
           &error))
     throw std::runtime_error(error);
   RefreshMaskCreationReadState();
+  const auto& probe = coverage_preview_.RangeProbe();
+  if (!mask && probe && probe->mask_id == BrushPreview::DraftId()) {
+    coverage_preview_.ShowRangeProbe({grade, result.mask_id, {}, MaskCoverageTarget::Relation});
+  }
   const auto previous = std::exchange(current_operation_id_, operation);
   (void)PublishTypedNodeHistorySuccess("Brush stroke committed");
   current_operation_id_ = previous;
@@ -3668,6 +3688,7 @@ auto EditorSessionService::FinishBrushWork(bool close) -> bool {
     if (close) {
       brush_.reset();
       if (mask_creation_.source_kind() == MaskSourceKind::Brush) {
+        EndMaskRangeCoverage();
         mask_creation_.DetachClosedDocument();
         RefreshMaskCreationReadState();
       }
@@ -4006,6 +4027,12 @@ auto EditorSessionService::ShowMaskCoverage(const NodeId& grade_id, const MaskId
   return result;
 }
 
+void EditorSessionService::EndMaskRangeCoverage() {
+  if (!coverage_preview_.RangeProbe()) return;
+  if (dependencies_.render) dependencies_.render->DropPendingMaskCoverage();
+  coverage_preview_.HideRangeProbe(current_operation_id_);
+}
+
 auto EditorSessionService::HideMaskRangeCoverage() -> EditorSessionResult {
   if (!InOwnerReduction()) {
     EditorSessionCommand command;
@@ -4013,7 +4040,7 @@ auto EditorSessionService::HideMaskRangeCoverage() -> EditorSessionResult {
     return SubmitCommand(std::move(command),
                          [this](const EditorSessionCommand&) { return HideMaskRangeCoverage(); });
   }
-  coverage_preview_.HideRangeProbe(current_operation_id_);
+  EndMaskRangeCoverage();
   EditorSessionResult result;
   result.kind     = EditorSessionResultKind::Accepted;
   result.state    = lifecycle_.state();

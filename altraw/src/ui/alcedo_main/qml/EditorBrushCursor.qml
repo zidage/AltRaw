@@ -15,6 +15,9 @@ Item {
     component Ring: Shape {
         id: ring
         required property real r
+        property bool featherGuide: false
+        preferredRendererType: Shape.CurveRenderer
+        antialiasing: true
         x: root.tool ? root.tool.center.x - r : 0
         y: root.tool ? root.tool.center.y - r : 0
         width: 2 * r
@@ -24,8 +27,9 @@ Item {
             strokeColor: appTheme.maskOverlayControlOutlineColor
             strokeWidth: appTheme.maskOverlayGuideOuterWidth
             fillColor: "transparent"
-            strokeStyle: root.erase ? ShapePath.DashLine : ShapePath.SolidLine
-            dashPattern: [5 / strokeWidth, 4 / strokeWidth]
+            strokeStyle: ring.featherGuide || root.erase ? ShapePath.DashLine : ShapePath.SolidLine
+            capStyle: ShapePath.RoundCap
+            dashPattern: [4 / strokeWidth, 6 / strokeWidth]
             PathAngleArc {
                 centerX: ring.r
                 centerY: ring.r
@@ -38,8 +42,9 @@ Item {
             strokeColor: appTheme.maskOverlayControlColor
             strokeWidth: appTheme.maskOverlayGuideInnerWidth
             fillColor: "transparent"
-            strokeStyle: root.erase ? ShapePath.DashLine : ShapePath.SolidLine
-            dashPattern: [5 / strokeWidth, 4 / strokeWidth]
+            strokeStyle: ring.featherGuide || root.erase ? ShapePath.DashLine : ShapePath.SolidLine
+            capStyle: ShapePath.RoundCap
+            dashPattern: [4 / strokeWidth, 6 / strokeWidth]
             PathAngleArc {
                 centerX: ring.r
                 centerY: ring.r
@@ -49,7 +54,10 @@ Item {
             }
         }
     }
-    Ring { r: root.tool && root.tool.feather > 0 ? root.tool.outerRadius : 0 }
+    Ring {
+        featherGuide: true
+        r: root.tool && root.tool.feather > 0 ? root.tool.outerRadius : 0
+    }
     Ring { r: root.tool ? root.tool.radius : 0 }
     Text {
         visible: root.erase || !!root.tool && root.tool.sizing

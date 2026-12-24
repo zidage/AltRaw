@@ -26,11 +26,14 @@ struct BrushPreviewDabs {
 /// Render the unpublished spans against the photo selected at submission. A release can add
 /// the first row before dispatch, so a later document would apply the same correction twice.
 struct BrushPreview {
+  /// This row exists only in the working copy that the display worker renders.
+  static auto DraftId() -> MaskId { return MaskId{"mask.brush.preview"}; }
   std::shared_ptr<const PipelineGraphSnapshot> photo;
   NodeId                                       grade;
   std::optional<MaskId>                        mask;
   Extent2D                                     reference;
   std::string                                  parent;
   std::shared_ptr<const BrushPreviewDabs>      last;
+  float                                        initial_feather = 0;
 };
 }  // namespace altraw

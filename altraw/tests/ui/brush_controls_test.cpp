@@ -11,6 +11,8 @@
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickStyle>
+#include <QSettings>
+#include <QTemporaryDir>
 #include <memory>
 #include <vector>
 
@@ -28,6 +30,7 @@ using Command = EditorMaskCreationCommandKind;
 
 class BrushControlsTest : public testing::Test {
  protected:
+  QTemporaryDir                          preferences_;
   MaskEditViewMapping                    view;
   std::vector<BrushInput>                inputs;
   std::vector<EditorMaskCreationCommand> edits;
@@ -41,6 +44,10 @@ class BrushControlsTest : public testing::Test {
                              return true;
                            }};
   void                                   SetUp() override {
+    ASSERT_TRUE(preferences_.isValid());
+    QCoreApplication::setOrganizationName("BrushControlsTest");
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, preferences_.path());
     view.widget     = {640, 480, 1};
     view.photograph = {640, 480};
     view.geometry = MaskEditGeometry::MakeIdentityPhotographGeometry({640, 480});
@@ -82,6 +89,46 @@ TEST_F(BrushControlsTest, PanelCursorAndHintsLoadWithTheRegisteredBrushBindings)
   tool.setModifiers(Qt::AltModifier);
   EXPECT_TRUE(tool.sizing());
   EXPECT_FALSE(cursor->property("erase").toBool());
+}
+
+TEST_F(BrushControlsTest, NewMasksRecallResizeAndFeatherWhileExistingMasksKeepTheirOwnFeather) {
+  tool.setDiameter(45);
+  tool.setModifiers(Qt::AltModifier);
+  ASSERT_TRUE(tool.Press({120, 100}));
+  tool.Move({206, 100}, true);
+  tool.setModifiers(0);
+  tool.beginFeather();
+  tool.updateFeather(7.5);
+  tool.finishFeather();
+  tool.Deactivate();
+  tool.Activate({2, 3}, NodeId{"grade.next"}, MaskId{"existing"}, 3);
+  EXPECT_EQ(tool.feather(), 3);
+  EXPECT_EQ(tool.diameter(), 90);
+  tool.Deactivate();
+  tool.Activate({2, 3}, NodeId{"grade.next"}, {}, 0);
+  EXPECT_EQ(tool.feather(), 7.5);
+  EXPECT_EQ(tool.diameter(), 90);
+  edits.clear();
+  tool.beginFeather();
+  tool.updateFeather(12);
+  tool.finishFeather();
+  tool.beginFeather();
+  tool.updateFeather(15);
+  tool.cancelInput();
+  EXPECT_TRUE(edits.empty());
+  EXPECT_EQ(tool.feather(), 12);
+  tool.setModifiers(Qt::AltModifier);
+  tool.Press({120, 100});
+  tool.Move({206, 100}, false);
+  tool.cancelInput();
+  tool.Deactivate();
+  tool.Activate({2, 3}, NodeId{"grade.next"}, {}, 0);
+  EXPECT_EQ(tool.diameter(), 90);
+  EXPECT_EQ(tool.feather(), 12);
+  tool.Press({60, 60});
+  ASSERT_EQ(inputs.size(), 1u);
+  EXPECT_EQ(inputs.front().initial_feather, 12);
+  EXPECT_EQ(inputs.front().radius, 45);
 }
 
 TEST_F(BrushControlsTest, TipChangesDoNotEditHistory) {

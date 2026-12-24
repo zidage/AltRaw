@@ -681,6 +681,12 @@ The frame holds the document that existed at submission. This prevents a queued 
 adding a second row if the journal publishes the new row before the display worker starts.
 Only the display device can resolve its temporary key. No draft key enters project storage.
 
+The first press requests coverage of the draft relation. Publication moves this request to the
+saved row. Leaving the node clears the tint from queued frames and returning selects the group
+without reopening coverage. The active header toggles combined coverage. New masks recall the last
+diameter and feather in photograph pixels. Each saved mask keeps its own feather. The cursor uses
+antialiased curves and a dashed outer feather guide.
+
 **Verification.** Windows Debug with Brush enabled, Vulkan on the NVIDIA GeForce RTX 3080 Laptop GPU.
 The enabled build included the desktop application. The targeted tests ran serially.
 Discovery found 210 tests. CTest passed all 210 in 98.92 seconds with no skips.
@@ -699,6 +705,12 @@ coverage and Vulkan checks passed the other 125. The storage boundary and thread
 - The Interactive executor decoded `raw/street/_DSC0155.NEF` at FULL with a 1024-pixel preview
   edge. With tint off, both painting and erasing changed the photo by more than 0.001.
   Repeating a frame and cancelling the draft each stayed within 0.00001 of the expected frame.
+
+**Windows Release verification after desktop feedback.** All 143 targeted tests passed in
+26.06 seconds with Brush enabled. The Vulkan test read back the first dab before release and
+checked the center, feather transition and exterior. Session and UI tests covered publication,
+cancel, queued photo frames, node changes and remembered settings. Qt rendered the Paint and
+Erase cursors separately for visual inspection. This run did not drive physical pointer input.
 
 ```powershell
 cmd /c scripts\msvc_env.cmd --preset win_debug -DALCEDO_BUILD_TESTS=ON -DALCEDO_ENABLE_BRUSH_MASK=ON
