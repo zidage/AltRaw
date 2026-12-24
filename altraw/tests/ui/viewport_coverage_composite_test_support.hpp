@@ -257,6 +257,7 @@ class ViewportCompositeFixture : public CoverageChannelTest {
     layout.primary     = {photo.width, photo.height, photo.mode, photo.geometry};
     layout.coverage_geometry =
         layer_.Texture() != nullptr ? &layer_.Presentation().geometry : nullptr;
+    if (layer_.Texture()) layout.coverage_operation = CoverageOperation(layer_.Presentation());
     layout.coverage_style = style;
     return BuildViewportCompositeUniforms(layout);
   }

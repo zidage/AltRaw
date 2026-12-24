@@ -54,6 +54,43 @@ TEST(EditorNodeGraphProjection, DefaultSnapshotContainsBackboneValuesAndEdges) {
   EXPECT_EQ(snapshot.edges[1].destination_node_id, NodeId{"drt"});
 }
 
+TEST(EditorNodeGraphProjection, MaskRowsFollowExpressionOrderAndKeepGroupBoundaries) {
+  auto           doc   = CreateDefaultPipelineDocument();
+  auto&          grade = *doc.PrimaryGrade();
+  const MaskTerm a{MaskOp::Leaf, MaskId{"a"}}, b{MaskOp::Leaf, MaskId{"b"}},
+      c{MaskOp::Leaf, MaskId{"c"}};
+  for (const auto& term : {a, b, c})
+    grade.AddMask(MakeMask(term.mask, RadialMaskSource{}), grade.MaskCount());
+  const auto rows = [&] {
+    return EditorNodeGraphProjection::BuildMaskGroups(doc).groups.front().masks;
+  };
+  EXPECT_EQ(rows()[0].operation, MaskOp::Leaf);
+  EXPECT_EQ(rows()[1].operation, MaskOp::Add);
+  grade.SetMaskExpression({a, c, b, {MaskOp::Add}, {MaskOp::Group}, {MaskOp::Subtract}});
+  EXPECT_EQ(rows()[1].mask_id, c.mask);
+  EXPECT_EQ(rows()[1].opening, "(");
+  EXPECT_EQ(rows()[2].closing, ")");
+  EXPECT_EQ(rows()[1].operation, MaskOp::Subtract);
+  EXPECT_EQ(MakeMaskRowEdit(doc, grade.Id(), c.mask, MaskOp::Leaf, 2).replacement,
+            (MaskExpression{a, b, c, {MaskOp::Add}, {MaskOp::Group}, {MaskOp::Subtract}}));
+  const auto inverted = MakeMaskRowEdit(doc, grade.Id(), a.mask, MaskOp::Complement);
+  grade.SetMaskExpression(inverted.replacement);
+  EXPECT_TRUE(rows()[0].operand_inverted);
+  EXPECT_FALSE(rows()[0].invert);
+  grade.SetMaskExpression(MakeMaskRowEdit(doc, grade.Id(), a.mask, MaskOp::Complement).replacement);
+  EXPECT_EQ(grade.Expression(), inverted.expected);
+  EXPECT_THROW(MakeMaskRowEdit(doc, grade.Id(), a.mask, MaskOp::Leaf, 1), std::invalid_argument);
+  grade.SetMaskExpression({a, b, {MaskOp::Subtract}, {MaskOp::Group}, c, {MaskOp::Add}});
+  EXPECT_EQ(rows()[0].opening, "(");
+  EXPECT_EQ(rows()[1].closing, ")");
+  EXPECT_TRUE(rows()[2].closing.empty());
+  grade.SetMaskExpression({a, b, {MaskOp::Subtract}, c, {MaskOp::Xor}});
+  EXPECT_EQ(MakeMaskRowEdit(doc, grade.Id(), a.mask, MaskOp::Leaf, 2).replacement,
+            (MaskExpression{b, c, {MaskOp::Xor}, a, {MaskOp::Subtract}}));
+  EXPECT_EQ(MakeMaskRowEdit(doc, grade.Id(), c.mask, MaskOp::Leaf, 0).replacement,
+            (MaskExpression{c, a, {MaskOp::Xor}, b, {MaskOp::Subtract}}));
+}
+
 TEST(EditorNodeGraphProjection, MaskProjectionPreservesDocumentDisplayOrderAndSourceKinds) {
   auto  document = CreateDefaultPipelineDocument();
   auto* grade    = document.PrimaryGrade();

@@ -1620,7 +1620,18 @@ void EditorMaskCreationAdapter::ShowRangeCoverage(const RangeTarget& target) {
   if (backend == nullptr || target.Empty()) {
     return;
   }
-  (void)backend->ShowMaskRangeCoverage(target.grade_id, target.mask_id);
+  if (ai_mask_edit_open_ || target.mask_id.Empty()) {
+    (void)backend->ShowMaskRangeCoverage(target.grade_id, target.mask_id);
+  } else {
+    const auto result =
+        backend->ShowMaskCoverage(target.grade_id, target.mask_id, MaskCoverageTarget::Relation);
+    if (result.kind == EditorSessionResultKind::Rejected ||
+        result.kind == EditorSessionResultKind::Failed) {
+      (void)backend->HideMaskRangeCoverage();
+      shown_range_coverage_ = {};
+      return;
+    }
+  }
   shown_range_coverage_ = target;
 }
 
@@ -1977,6 +1988,12 @@ void EditorMaskCreationAdapter::SetAiMaskEditRangeTarget(bool open, const NodeId
 
 void EditorMaskCreationAdapter::OnAdjustmentInputStarted() {
   if (!range_coverage_requested_ && shown_range_coverage_.Empty()) {
+    if (auto* backend = session_ ? session_->session_backend() : nullptr) {
+      const auto probe = backend->mask_coverage_preview_state().range_probe;
+      if (probe && probe->target == MaskCoverageTarget::Grade) {
+        (void)backend->HideMaskRangeCoverage();
+      }
+    }
     return;
   }
   // Master plan 10.4: an adjustment input hides the coverage, and it is not shown again by itself.

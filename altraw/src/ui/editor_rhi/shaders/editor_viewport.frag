@@ -22,7 +22,7 @@ layout(std140, binding = 0) uniform ViewerUniforms {
 
 layout(binding = 1) uniform sampler2D baseTexture;
 layout(binding = 2) uniform sampler2D detailTexture;
-// Effective Mask coverage in red (SM8.5 coverage channel).
+// Relation RGB holds selected, previous and final coverage. Other targets use red.
 layout(binding = 3) uniform sampler2D coverageTexture;
 // Coverage of the detail ROI render (Mask ranges D10), in red.
 layout(binding = 4) uniform sampler2D detailCoverageTexture;
@@ -55,26 +55,50 @@ void main() {
   // coverage frame. A coverage frame has no texels outside its photo frame: there it is 0.
   if (ubo.coverageU.w > 0.5 || ubo.detailCoverageU.w > 0.5) {
     vec3 photoUv = vec3(vUv, 1.0);
-    float coverage = 0.0;
+    vec3 values = vec3(0.0);
+    float op = 0.0;
     bool sampled = false;
     if (inDetail && ubo.detailCoverageU.w > 0.5) {
       vec2 detailUv = vec2(dot(ubo.detailCoverageU.xyz, photoUv),
                            dot(ubo.detailCoverageV.xyz, photoUv));
       if (insideFrame(detailUv)) {
-        coverage = texture(detailCoverageTexture, detailUv).r;
+        values = texture(detailCoverageTexture, detailUv).rgb;
+        op = ubo.detailCoverageV.w;
         sampled = true;
       }
     }
     if (!sampled && ubo.coverageU.w > 0.5) {
       vec2 coverageUv = vec2(dot(ubo.coverageU.xyz, photoUv), dot(ubo.coverageV.xyz, photoUv));
       if (insideFrame(coverageUv)) {
-        coverage = texture(coverageTexture, coverageUv).r;
+        values = texture(coverageTexture, coverageUv).rgb;
+        op = ubo.coverageV.w;
       }
     }
-    float a = clamp(coverage, 0.0, 1.0) * ubo.coverageTint.a;
+    values = clamp(values, 0.0, 1.0);
+    float m = values.r;
+    float p = values.g;
+    float selected = m;
+    float context = 0.0;
+    float removed = 0.0;
+    // MaskOp codes. Keep soft weights continuous across the feather.
+    if (op == 1.0) {
+      context = max(values.b - m, 0.0);
+    } else if (op == 2.0) {
+      selected = min(p, m);
+      context = m - selected;
+    } else if (op == 3.0) {
+      removed = p - min(p, 1.0 - m);
+      selected = m - removed;
+    } else if (op == 4.0) {
+      removed = min(p, m);
+      selected = max(m - p, 0.0);
+    }
+    vec3 tint = selected * ubo.coverageTint.rgb + context * vec3(0.04, 0.76, 0.94)
+                + removed * vec3(1.0, 0.57, 0.04);
+    float a = (selected + context + removed) * ubo.coverageTint.a;
     // An uncovered pixel keeps its photo value, including negative and above-one values.
     if (a > 0.0) {
-      color.rgb = color.rgb * (1.0 - a) + ubo.coverageTint.rgb * a;
+      color.rgb = color.rgb * (1.0 - a) + tint * ubo.coverageTint.a;
     }
   }
   // The display conversion is the last step: the coverage tint has the photo encoding and is

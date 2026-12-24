@@ -95,6 +95,111 @@ auto EditorNodeGraphProjection::Build(const PipelineDocument& document,
   return snapshot;
 }
 
+namespace {
+struct OperandPosition {
+  std::size_t leaf;
+  std::size_t end;
+  std::size_t incoming;
+  std::string opening;
+  std::string closing;
+};
+
+auto OrderedTerms(const ColorGradeNodeModel& grade) -> MaskExpression {
+  if (!grade.Expression().empty()) return grade.Expression();
+  MaskExpression terms;
+  for (const auto& mask : grade.Masks()) {
+    terms.push_back({MaskOp::Leaf, mask.id});
+    if (terms.size() > 1) terms.push_back({MaskOp::Add});
+  }
+  return terms;
+}
+
+// The first leaf of a right subtree carries its incoming operator. Parentheses
+// distinguish right subtrees from the ordinary left-to-right accumulation.
+auto LocateOperands(const MaskExpression& terms) -> std::vector<OperandPosition> {
+  std::vector<OperandPosition> rows;
+  std::vector<std::size_t>     stack;
+  for (std::size_t i = 0; i < terms.size(); ++i) {
+    const auto op = terms[i].op;
+    if (op == MaskOp::Leaf) {
+      stack.push_back(rows.size());
+      rows.push_back({i, i + 1, terms.size(), {}, {}});
+      continue;
+    }
+    const auto first = stack.back();
+    auto&      row   = rows[first];
+    if (op == MaskOp::Complement && row.end == i) {
+      ++row.end;
+      continue;
+    }
+    const bool unary = op == MaskOp::Group || op == MaskOp::Complement;
+    if (unary || (first + 1 < rows.size() && terms[i - 1].op != MaskOp::Group)) {
+      row.opening.insert(0, op == MaskOp::Complement                   ? "¬("
+                            : op == MaskOp::Group && !terms[i].enabled ? "⊘("
+                                                                       : "(");
+      rows.back().closing += ")";
+    }
+    if (!unary) {
+      row.incoming = i;
+      stack.pop_back();
+    }
+  }
+  return rows;
+}
+}  // namespace
+
+auto MakeMaskRowEdit(const PipelineDocument& document, const NodeId& node, const MaskId& mask,
+                     MaskOp operation, int destination) -> MaskExpressionEdit {
+  const auto* grade = dynamic_cast<const ColorGradeNodeModel*>(document.Graph().FindNode(node));
+  if (!grade) throw std::invalid_argument("Select a Color Grade");
+  MaskExpressionEdit edit;
+  edit.expected     = OrderedTerms(*grade);
+  const auto& terms = edit.expected;
+  const auto  rows  = LocateOperands(terms);
+  const auto  it    = std::find_if(rows.begin(), rows.end(),
+                                   [&](const auto& row) { return terms[row.leaf].mask == mask; });
+  if (it == rows.end()) throw std::invalid_argument("Mask is no longer in this group");
+  auto& next = edit.replacement;
+  next       = terms;
+  if (operation == MaskOp::Complement) {
+    if (it->end > it->leaf + 1)
+      next.erase(next.begin() + it->end - 1);
+    else
+      next.insert(next.begin() + it->end, MaskTerm{MaskOp::Complement});
+  } else if (operation == MaskOp::Leaf) {
+    const auto from = static_cast<int>(it - rows.begin());
+    if (destination < 0 || destination >= static_cast<int>(rows.size()))
+      throw std::invalid_argument("Move within the Mask Group");
+    const int lo = std::min(from, destination), hi = std::max(from, destination);
+    for (int i = lo; i < hi; ++i) {
+      if (!rows[i].closing.empty() || !rows[i + 1].opening.empty())
+        throw std::invalid_argument("Cannot move a mask across a group boundary");
+    }
+    // The incoming operation of a subtree belongs to the entire subtree.
+    const bool starts_group = lo == 0 || !rows[lo].opening.empty();
+    const auto source_at    = [&](int i) {
+      return i == destination ? from : i + (from < destination ? 1 : -1);
+    };
+    for (int i = lo + (starts_group ? 1 : 0); i <= hi; ++i) {
+      int source = source_at(i);
+      if (starts_group && source == lo) source = source_at(lo);
+      next[rows[i].incoming] = terms[rows[source].incoming];
+    }
+    // Replace from the end so earlier indices survive variable-length complements.
+    for (int i = hi; i >= lo; --i) {
+      const int  source = source_at(i);
+      const auto pos    = next.erase(next.begin() + rows[i].leaf, next.begin() + rows[i].end);
+      next.insert(pos, terms.begin() + rows[source].leaf, terms.begin() + rows[source].end);
+    }
+  } else {
+    if (operation < MaskOp::Add || operation > MaskOp::Xor || it == rows.begin())
+      throw std::invalid_argument("The first mask starts the selection");
+    next[it->incoming].op = operation;
+  }
+  ValidateMaskExpression(next, grade->Masks());
+  return edit;
+}
+
 auto EditorNodeGraphProjection::BuildMaskGroups(const PipelineDocument& document)
     -> EditorMaskGroupSnapshot {
   const auto backbone = document.Graph().ImageBackboneNodeIds();
@@ -130,13 +235,20 @@ auto EditorNodeGraphProjection::BuildMaskGroups(const PipelineDocument& document
     group.detached           = !ContainsNode(backbone, node_id);
     group.deletion_protected = grade->DeletionProtected();
     group.masks.reserve(grade->MaskCount());
-    for (const auto& mask : grade->Masks()) {
+    const auto terms = OrderedTerms(*grade);
+    for (const auto& pos : LocateOperands(terms)) {
+      const auto&            mask = *grade->FindMask(terms[pos.leaf].mask);
       EditorMaskGroupMaskRow row;
+      row.operation          = pos.incoming == terms.size() ? MaskOp::Leaf : terms[pos.incoming].op;
+      row.operand_inverted   = (pos.end - pos.leaf - 1) % 2 != 0;
+      row.opening            = pos.opening;
+      row.closing            = pos.closing;
       row.node_id            = node_id;
       row.mask_id            = mask.id;
       row.source_kind        = GetMaskSourceKind(mask.source);
       row.display_name       = mask.display_name;
       row.enabled            = mask.enabled;
+      row.deletion_protected = mask.deletion_protected;
       row.invert             = mask.invert;
       row.opacity            = mask.opacity;
       group.masks.push_back(std::move(row));

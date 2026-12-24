@@ -7,10 +7,6 @@ import QtQuick.Layouts
 // (NodeId, MaskId): selection and delete commands target this Mask even when
 // another Mask is currently selected for editing.
 //
-// Icon strip slots: combine mode, delete. The combine slot shows how this Mask
-// joins the group coverage. Add is the only mode today, so the slot is a
-// passive "+" glyph; a later Subtract mode turns it into a toggle. Invert lives
-// on the Mask panel checkbox.
 // Selection follows docs/VI/README.md: the row keeps its fill, text, and SVG
 // colors and changes only its neutral outer outline.
 Item {
@@ -22,6 +18,7 @@ Item {
     property string sourceKind: ""
     property string displayName: ""
     property bool maskEnabled: true
+    property bool deletionProtected: false
     property bool maskInverted: false
     property real opacityValue: 1.0
     property bool selected: false
@@ -38,6 +35,15 @@ Item {
     property var maskThumbnails: null
     property string maskThumbUrl: ""
 
+    property int operation: 0
+    property bool operandInverted: false
+    property string opening: ""
+    property string closing: ""
+    readonly property var labels: [qsTr("Start"), qsTr("Add"), qsTr("Intersect"),
+                                   qsTr("Subtract"), qsTr("XOR")]
+    readonly property var symbols: ["●", "∪", "∩", "−", "⊕"]
+    signal operationRequested(int code)
+    signal moveRequested(int delta)
     signal clicked()
     signal deleteClicked()
     signal navigateUp()
@@ -92,6 +98,9 @@ Item {
         if (root.selected) {
             parts.push(qsTr("selected"))
         }
+        parts.push(root.labels[root.operation])
+        if (root.operandInverted)
+            parts.push(qsTr("Invert"))
         return parts.join(", ")
     }
     Accessible.description: {
@@ -122,7 +131,12 @@ Item {
     }
 
     Keys.onPressed: function (event) {
-        if (event.key === Qt.Key_Space || event.key === Qt.Key_Return
+        if ((event.modifiers & Qt.ControlModifier)
+                && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)) {
+            if (root.actionsEnabled)
+                root.moveRequested(event.key === Qt.Key_Up ? -1 : 1)
+            event.accepted = true
+        } else if (event.key === Qt.Key_Space || event.key === Qt.Key_Return
                 || event.key === Qt.Key_Enter) {
             root.clicked()
             event.accepted = true
@@ -133,7 +147,7 @@ Item {
             root.navigateDown()
             event.accepted = true
         } else if ((event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace)
-                   && root.actionsEnabled) {
+                   && root.actionsEnabled && !root.deletionProtected) {
             root.deleteClicked()
             event.accepted = true
         }
@@ -244,35 +258,89 @@ Item {
             Layout.alignment: Qt.AlignVCenter
             spacing: 0
 
-            // Combine mode slot. Add is the only mode, so the glyph is passive:
-            // it reads as state and keeps the slot for a later Subtract toggle.
-            Item {
+            AbstractButton {
                 id: combineSlot
                 objectName: "editorMaskGroupMaskCombineMode"
-                width: appTheme.layerIconHitSize
+                width: root.width >= 340 ? Math.max(implicitContentWidth + appTheme.spaceSm * 2,
+                                                    appTheme.layerIconHitSize)
+                                         : appTheme.layerIconHitSize + appTheme.spaceMd
                 height: appTheme.layerIconHitSize
-                Accessible.role: Accessible.StaticText
-                Accessible.name: qsTr("Combine mode: Add")
-
-                ColorImage {
-                    anchors.centerIn: parent
-                    width: appTheme.layerIconGlyphSize
-                    height: appTheme.layerIconGlyphSize
-                    source: "qrc:/panel_icons/plus.svg"
-                    sourceSize.width: appTheme.layerIconGlyphSize
-                    sourceSize.height: appTheme.layerIconGlyphSize
-                    fillMode: Image.PreserveAspectFit
-                    smooth: true
-                    color: root.mutedColor
-                }
-
-                HoverHandler {
-                    id: combineHover
-                }
-
-                ToolTip.visible: combineHover.hovered
-                ToolTip.text: qsTr("Add")
+                enabled: root.actionsEnabled
+                activeFocusOnTab: true
+                hoverEnabled: true
+                text: root.labels[root.operation]
+                Accessible.name: qsTr("Combine %1: %2").arg(root.rowName).arg(text)
+                ToolTip.visible: hovered && !relationMenu.visible
+                ToolTip.text: Accessible.name
                 ToolTip.delay: 400
+                background: Rectangle {
+                    color: combineSlot.hovered || relationMenu.visible ? root.hoverColor : "transparent"
+                    radius: appTheme.controlRadiusSmall
+                    border.width: combineSlot.visualFocus ? 1 : 0
+                    border.color: root.inkColor
+                }
+                contentItem: Text {
+                    text: root.opening + (root.operandInverted ? "¬" : "")
+                          + (root.width >= 340 ? combineSlot.text : root.symbols[root.operation])
+                          + root.closing + " ▾"
+                    color: root.inkColor
+                    font.family: appTheme.uiFontFamily
+                    font.pixelSize: appTheme.fontSizeBody
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: appTheme.fontSizeCaption
+                }
+                Keys.onReturnPressed: clicked()
+                Keys.onEnterPressed: clicked()
+                onClicked: {
+                    relationMenu.popup(combineSlot, 0, height)
+                    relationMenu.currentIndex = root.operation === 0 ? 4 : root.operation - 1
+                }
+
+                AppContextMenu {
+                    id: relationMenu
+                    objectName: "editorMaskRelationMenu"
+                    AppMenuItem {
+                        visible: root.operation !== 0
+                        enabled: visible
+                        height: visible ? implicitHeight : 0
+                        text: root.labels[1]
+                        checked: root.operation === 1
+                        onTriggered: root.operationRequested(1)
+                    }
+                    AppMenuItem {
+                        visible: root.operation !== 0
+                        enabled: visible
+                        height: visible ? implicitHeight : 0
+                        text: root.labels[2]
+                        checked: root.operation === 2
+                        onTriggered: root.operationRequested(2)
+                    }
+                    AppMenuItem {
+                        visible: root.operation !== 0
+                        enabled: visible
+                        height: visible ? implicitHeight : 0
+                        text: root.labels[3]
+                        checked: root.operation === 3
+                        onTriggered: root.operationRequested(3)
+                    }
+                    AppMenuItem {
+                        visible: root.operation !== 0
+                        enabled: visible
+                        height: visible ? implicitHeight : 0
+                        text: root.labels[4]
+                        checked: root.operation === 4
+                        onTriggered: root.operationRequested(4)
+                    }
+                    AppMenuItem {
+                        text: qsTr("Invert")
+                        checkable: true
+                        checked: root.operandInverted
+                        Accessible.description: qsTr("Invert after range and opacity")
+                        onTriggered: root.operationRequested(5)
+                    }
+                }
             }
 
             Item {
@@ -283,18 +351,29 @@ Item {
                     id: deleteButton
                     objectName: "editorMaskGroupMaskDeleteButton"
                     anchors.fill: parent
-                    enabled: root.actionsEnabled
+                    enabled: root.actionsEnabled && !root.deletionProtected
                     iconSrc: "qrc:/panel_icons/trash.svg"
                     activeColor: root.textColor
                     idleColor: root.mutedColor
                     hoverColor: root.hoverColor
                     focusRingColor: root.inkColor
                     actionName: qsTr("Delete %1").arg(root.rowName)
-                    disabledReason: root.actionsDisabledReason
+                    disabledReason: root.deletionProtected ? qsTr("Unlock %1 before deleting").arg(root.rowName)
+                                                           : root.actionsDisabledReason
                     onClicked: root.deleteClicked()
                 }
             }
         }
+    }
+
+    Rectangle {
+        visible: rowMouse.moving
+        width: parent.width
+        height: 2
+        color: root.selectionOutlineColor
+        y: Math.round(rowMouse.offset / root.height) * root.height
+           + (rowMouse.offset > 0 ? root.height - height : 0)
+        z: 2
     }
 
     MouseArea {
@@ -305,11 +384,34 @@ Item {
         anchors.rightMargin: iconStrip.width + appTheme.spaceXs
         hoverEnabled: true
         preventStealing: true
-        cursorShape: Qt.PointingHandCursor
+        property real startY: 0
+        property real offset: 0
+        property bool moving: false
+        property bool held: false
         onPressed: function (mouse) {
-            mouse.accepted = true
+            startY = mouse.y
+            offset = 0
+            moving = false
+            held = false
             root.forceActiveFocus(Qt.MouseFocusReason)
-            root.clicked()
         }
+        onPressAndHold: held = true
+        onPositionChanged: function (mouse) {
+            if (pressed && root.actionsEnabled
+                    && Math.abs(mouse.y - startY) >= Qt.styleHints.startDragDistance)
+                moving = true
+            if (moving)
+                offset = mouse.y - startY
+        }
+        onCanceled: moving = false
+        onReleased: function (mouse) {
+            if (moving) {
+                moving = false
+                root.moveRequested(Math.round((mouse.y - startY) / root.height))
+            } else if (!held && containsMouse) {
+                root.clicked()
+            }
+        }
+        cursorShape: moving ? Qt.ClosedHandCursor : Qt.PointingHandCursor
     }
 }

@@ -214,6 +214,38 @@ TEST_F(MaskRangeCoverageProbeTest, RelationProbeKeepsTheInputBeforeLaterSubtract
   }
 }
 
+TEST_F(MaskRangeCoverageProbeTest, ReopenedSubtractionKeepsTheGroupedUnionDistinct) {
+  auto  doc   = MakePhotoDocument();
+  auto& grade = *doc.PrimaryGrade();
+  for (const auto& name : {"a", "b", "c"})
+    grade_mask_test::AddMask(grade, mask_range_test::MakeFullCoverageMask(name));
+  grade.SetMaskOpacity(MaskId{"b"}, 0.6f);
+  grade.SetMaskOpacity(MaskId{"c"}, 0.8f);
+  doc.MarkTopologyChanged();
+  const MaskTerm a{MaskOp::Leaf, MaskId{"a"}}, b{MaskOp::Leaf, MaskId{"b"}},
+      c{MaskOp::Leaf, MaskId{"c"}};
+  const MaskCoverageProbe probe{grade.Id(), {}, {}, MaskCoverageTarget::Grade};
+  std::vector<float>      previous;
+  for (const MaskExpression& terms :
+       {MaskExpression{a, b, c, {MaskOp::Add}, {MaskOp::Group}, {MaskOp::Subtract}},
+        MaskExpression{a, b, {MaskOp::Subtract}, {MaskOp::Group}, c, {MaskOp::Add}}}) {
+    grade.SetMaskExpression(terms);
+    const auto reopened = PipelineDocument::FromJson(doc.ToJson());
+    EXPECT_EQ(reopened.PrimaryGrade()->Expression(), terms);
+    const auto render = RenderProbed(reopened, probe, previous.empty() ? 110 : 111);
+    ReleasePhoto(ImportPhoto());
+    ASSERT_EQ(render.outcome, MaskCoverageProbeOutcome::Published);
+    ASSERT_TRUE(Consume());
+    const auto values = ReadBack(layer_.Texture());
+    ASSERT_FALSE(values.empty());
+    if (!previous.empty()) {
+      ASSERT_EQ(previous.size(), values.size());
+      EXPECT_LT(previous.front(), values.front());
+    }
+    previous = values;
+  }
+}
+
 TEST_F(MaskRangeCoverageProbeTest, GroupProbeReadsComposedCoverageOnCacheHit) {
   const auto              doc = MixedDocument();
   const MaskCoverageProbe probe{kPrimaryGrade, {}, {}, MaskCoverageTarget::Grade};

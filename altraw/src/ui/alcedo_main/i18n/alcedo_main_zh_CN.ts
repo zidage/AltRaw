@@ -5530,6 +5530,14 @@ Refresh the library afterwards; they are listed under the User category. Import 
         <source>Detached</source>
         <translation>已断开</translation>
     </message>
+    <message>
+        <source>Collapse group</source>
+        <translation>折叠蒙版组</translation>
+    </message>
+    <message>
+        <source>Expand group</source>
+        <translation>展开蒙版组</translation>
+    </message>
 </context>
 <context>
     <name>EditorMaskGroupMaskRow</name>
@@ -5586,12 +5594,40 @@ Refresh the library afterwards; they are listed under the User category. Import 
         <translation>已反相</translation>
     </message>
     <message>
-        <source>Combine mode: Add</source>
-        <translation>合并方式：添加</translation>
+        <source>Unlock %1 before deleting</source>
+        <translation>删除前请先解锁%1</translation>
     </message>
     <message>
         <source>Add</source>
         <translation>添加</translation>
+    </message>
+    <message>
+        <source>Start</source>
+        <translation>起始</translation>
+    </message>
+    <message>
+        <source>Intersect</source>
+        <translation>相交</translation>
+    </message>
+    <message>
+        <source>Subtract</source>
+        <translation>减去</translation>
+    </message>
+    <message>
+        <source>XOR</source>
+        <translation>异或</translation>
+    </message>
+    <message>
+        <source>Invert</source>
+        <translation>反相</translation>
+    </message>
+    <message>
+        <source>Combine %1: %2</source>
+        <translation>组合 %1：%2</translation>
+    </message>
+    <message>
+        <source>Invert after range and opacity</source>
+        <translation>在范围和不透明度生效后反相</translation>
     </message>
 </context>
 <context>
@@ -10428,6 +10464,10 @@ CLIP / SigLIP 这类视觉语言模型会把图像和文字映射到同一语义
 </context>
 <context>
     <name>altraw::ui::EditorNodeController</name>
+    <message>
+        <source>Cannot edit this mask operation</source>
+        <translation>无法编辑此蒙版运算</translation>
+    </message>
     <message>
         <location filename="../album_backend/editor_node_controller.cpp" line="+461"/>
         <source>Connect Color Grades into one Develop to DRT path.</source>

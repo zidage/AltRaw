@@ -126,7 +126,7 @@ blue fill, blue outline, side bar, glow, or thumbnail frame.
   header wash and strong group label, while leaving the group card on its
   standard outline.
 - Keep one disclosure chevron at the leading edge. Activating the main header
-  selects the group and toggles its drawer. Clicking the chevron toggles the
+  selects the final group coverage and leaves the drawer unchanged. Clicking the chevron toggles the
   drawer without invoking an action button. Lock and delete hit areas remain
   exclusive and never toggle the drawer.
 - The header stays visible in both drawer states. The body clips and changes
@@ -136,6 +136,11 @@ blue fill, blue outline, side bar, glow, or thumbnail frame.
 
 ### `EditorMaskGroupMaskRow.qml`
 
+- Use the operation menu for Start, Add, Intersect, Subtract and XOR. Start permits
+  only Invert. Keep source inversion in the properties panel. Show parentheses for
+  stored subexpressions and use compact symbols on narrow rows.
+- Click the thumbnail or name to select. Drag or use Ctrl+Up/Down to change order.
+  Pointer movement without a drag leaves the selection unchanged.
 - Keep each Mask row flat and transparent over the group card body.
 - For a selected Mask, draw only the neutral outline around the complete row.
   Keep the interior transparent except for transient hover or focus wash.
@@ -161,8 +166,9 @@ Review the panel at 260 px, 320 px, and 460 px widths in both themes:
 3. Hover and keyboard-focus selected and unselected rows. Confirm that hover,
    focus, and persistent selection remain distinguishable.
 4. Click the main group header once in each drawer state. Confirm that it
-   closes when open and opens when closed. Confirm that lock and delete clicks
-   do not toggle it.
+   selects the group and keeps the drawer state. Only the arrow toggles it.
+5. Open the operation menu. Check the first row, the four binary operations on
+   later rows, and Invert. Verify the group thumbnail after a change.
 
 ## Adjustment Transfer dialog
 

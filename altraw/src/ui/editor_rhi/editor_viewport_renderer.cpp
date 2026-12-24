@@ -21,7 +21,6 @@
 using altraw::diag::editorPresentLog;
 namespace altraw::editor_rhi {
 namespace {
-
 auto BuildNormalizedRoi(const std::optional<ViewportRenderRegion>& region)
     -> std::optional<FrameRoiRect> {
   if (!region.has_value() || region->reference_width_ <= 0 || region->reference_height_ <= 0) {
@@ -864,10 +863,14 @@ void EditorViewportRenderer::render(QRhiCommandBuffer* command_buffer) {
       layout.detail_roi = detail_layer->preview_metadata.source_roi_norm;
     }
     if (coverage != nullptr) {
-      layout.coverage_geometry = &coverage_layer_.Presentation().geometry;
+      const auto& frame         = coverage_layer_.Presentation();
+      layout.coverage_geometry  = &frame.geometry;
+      layout.coverage_operation = CoverageOperation(frame);
     }
     if (detail_coverage != nullptr) {
-      layout.detail_coverage_geometry = &detail_coverage_layer_.Presentation().geometry;
+      const auto& frame                = detail_coverage_layer_.Presentation();
+      layout.detail_coverage_geometry  = &frame.geometry;
+      layout.detail_coverage_operation = CoverageOperation(frame);
     }
     layout.coverage_style = coverage_style_;
 

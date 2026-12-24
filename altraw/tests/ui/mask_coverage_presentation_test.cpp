@@ -10,6 +10,7 @@
 
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "../edit/runtime/mask_range_test_support.hpp"
@@ -211,6 +212,82 @@ TEST_F(MaskCoveragePresentationTest, CoverageChannelClosesBeforeImageReplacement
 }
 
 class RelationPresentationTest : public ViewportCompositeFixture {};
+
+TEST_F(RelationPresentationTest, RangeEditRemainsVisibleInsideAFullAddMask) {
+  auto  doc   = MakePhotoDocument();
+  auto& grade = *doc.PrimaryGrade();
+  grade_mask_test::AddMask(grade, mask_range_test::MakeFullCoverageMask("base"));
+  grade_mask_test::AddMask(grade, mask_range_test::MakeFullCoverageMask("detail"));
+  doc.MarkTopologyChanged();
+  const auto               input = MakePhotoInput();
+  FinalDisplayFrameTapSink tap(viewport_->frameSink(), nullptr);
+  tap.SetFrameIdentity(kImage, kEpoch);
+  const MaskCoverageProbe probe{grade.Id(), MaskId{"detail"}, {}, MaskCoverageTarget::Relation};
+  auto                    render = [&](int request) {
+    const auto shown = RunOnRenderThread(
+        [&] {
+          return producer_->RenderPhotoWithProbe(doc, input, {}, tap, PhotoSubmission(request),
+                                                                    probe, *viewport_->maskCoverageSink());
+        },
+        nullptr, [this] { ServicePhotoTargets(); });
+    auto& photo = ImportPhoto();
+    EXPECT_EQ(shown.outcome, MaskCoverageProbeOutcome::Published);
+    EXPECT_TRUE(Consume());
+    EXPECT_EQ(layer_.Presentation().operation, MaskOp::Add);
+    const auto composite = CompositeFor(photo, {});
+    ReleasePhoto(photo);
+    return std::make_pair(ReadBack(layer_.Texture()), composite);
+  };
+  const auto [before, first] = render(80);
+  grade.SetMaskLuminanceRange(probe.mask_id, LuminanceRangeModel{0.95f, 1.0f, 0.01f});
+  const auto [after, second] = render(81);
+  EXPECT_NE(first, second);
+  ASSERT_FALSE(before.empty());
+  ASSERT_EQ(before.size(), after.size());
+  bool changed = false;
+  for (std::size_t i = 0; i < before.size(); i += 4) {
+    EXPECT_EQ(before[i + 2], 1.0f);
+    EXPECT_EQ(after[i + 2], 1.0f);
+    EXPECT_GE(after[i], 0.0f);
+    EXPECT_LE(after[i], 1.0f);
+    changed |= before[i] > after[i];
+  }
+  EXPECT_TRUE(changed);
+}
+
+TEST_F(RelationPresentationTest, PartialOverlapDisplaysEachOperationWithDistinctWeights) {
+  auto  doc   = MakePhotoDocument();
+  auto& grade = *doc.PrimaryGrade();
+  grade_mask_test::AddMask(grade, mask_range_test::MakeFullCoverageMask("previous"));
+  grade_mask_test::AddMask(grade, mask_range_test::MakeFullCoverageMask("current"));
+  grade.SetMaskOpacity(MaskId{"previous"}, 0.6f);
+  grade.SetMaskOpacity(MaskId{"current"}, 0.8f);
+  doc.MarkTopologyChanged();
+  const auto              input = MakePhotoInput();
+  const MaskCoverageProbe probe{grade.Id(), MaskId{"current"}, {}, MaskCoverageTarget::Relation};
+  std::vector<std::vector<float>> outputs;
+  for (auto op : {MaskOp::Add, MaskOp::Intersect, MaskOp::Subtract, MaskOp::Xor}) {
+    grade.SetMaskExpression(
+        {{MaskOp::Leaf, MaskId{"previous"}}, {MaskOp::Leaf, probe.mask_id}, {op}});
+    const auto shown = RunOnRenderThread(
+        [&] {
+          return producer_->RenderPhotoWithProbe(doc, input, {}, *viewport_->frameSink(),
+                                                 PhotoSubmission(90 + static_cast<int>(op)), probe,
+                                                 *viewport_->maskCoverageSink());
+        },
+        nullptr, [this] { ServicePhotoTargets(); });
+    auto& photo = ImportPhoto();
+    ASSERT_EQ(shown.outcome, MaskCoverageProbeOutcome::Published);
+    ASSERT_TRUE(Consume());
+    EXPECT_EQ(layer_.Presentation().operation, op);
+    const auto composite = CompositeFor(photo, {});
+    ReleasePhoto(photo);
+    ASSERT_EQ(composite.size(), shown.photo.rgba.size());
+    ASSERT_FALSE(composite.empty());
+    for (const auto& prior : outputs) EXPECT_NE(prior, composite);
+    outputs.push_back(composite);
+  }
+}
 
 TEST_F(RelationPresentationTest, RelationPreviewLeavesPhotoAndScopeInputsUnchanged) {
   auto  doc   = MakePhotoDocument();

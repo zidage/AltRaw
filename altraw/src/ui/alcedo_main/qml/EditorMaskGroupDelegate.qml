@@ -15,7 +15,7 @@ import QtQuick.Layouts
 // Reordering follows the Nodes card: the card itself owns unclaimed pointer
 // input (the same role Qan.NodeItem plays for a Color Grade). Nested Mask
 // rows and lock/delete buttons keep their own MouseAreas and consume those
-// presses; name, chevron, preview, and empty drawer chrome bubble to the
+// presses. Name, preview, and empty drawer chrome bubble to the
 // card. A sibling MouseArea behind the drawer never sees those events, and
 // MouseArea.drag cannot move an anchored target — dragBody is sized by
 // width/height only so the whole card (open drawer included) can travel on
@@ -78,20 +78,6 @@ Item {
         }
         return root.masks.length !== undefined ? root.masks.length : 0
     }
-    // Any AI segmentation Mask turns the group preview into the AI lettermark.
-    readonly property bool hasAiMask: {
-        if (root.maskCount === 0) {
-            return false
-        }
-        for (let i = 0; i < root.maskCount; ++i) {
-            const mask = root.masks[i]
-            if (mask && mask.sourceKind !== undefined
-                    && String(mask.sourceKind) === "aiSegmentation") {
-                return true
-            }
-        }
-        return false
-    }
     readonly property real headerHeight: Math.max(
                                              appTheme.layerIconHitSize,
                                              appTheme.maskGroupPreviewSize
@@ -149,6 +135,7 @@ Item {
     signal reorderPressChanged(bool pressed)
     signal reorderCanceled()
     signal reorderStepRequested(int delta)
+    signal maskEditRequested(string maskId, int operation, int destination)
     signal maskClicked(int maskIndex)
     signal maskDeleteClicked(int maskIndex)
     signal maskNavigateUp(int maskIndex)
@@ -161,7 +148,6 @@ Item {
 
     function activateHeader() {
         root.headerClicked()
-        root.toggle()
     }
 
     // Shared drop handling for the card MouseArea: report the card position
@@ -452,7 +438,24 @@ Item {
                         objectName: "editorMaskGroupChevronZone"
                         Layout.preferredWidth: appTheme.spaceMd + appTheme.spaceXs
                         Layout.preferredHeight: root.headerHeight
-                        Accessible.ignored: true
+                        activeFocusOnTab: true
+                        Accessible.role: Accessible.Button
+                        Accessible.name: root.expanded ? qsTr("Collapse group") : qsTr("Expand group")
+                        Accessible.onPressAction: root.toggle()
+                        Keys.onReturnPressed: root.toggle()
+                        Keys.onEnterPressed: root.toggle()
+                        Keys.onSpacePressed: root.toggle()
+                        Rectangle {
+                            anchors.fill: parent
+                            color: "transparent"
+                            border.width: chevronZone.activeFocus ? 1 : 0
+                            border.color: root.headerInkColor
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.toggle()
+                        }
 
                         Canvas {
                             id: chevron
@@ -495,9 +498,7 @@ Item {
                     // Composite preview slot. The column stays reserved for empty
                     // groups so every group name starts at the same x; the dark
                     // well only appears once the group actually owns Masks — an
-                    // empty box would pretend coverage exists. Any AI Mask turns
-                    // the well into the AI lettermark; otherwise the composite
-                    // coverage thumbnail fills it. A hidden group dims the well.
+                    // empty box would pretend coverage exists.
                     Item {
                         objectName: "editorMaskGroupPreviewSlot"
                         Layout.preferredWidth: appTheme.maskGroupPreviewSize
@@ -506,17 +507,10 @@ Item {
                         opacity: root.contentDimmed ? appTheme.layerHiddenContentOpacity : 1.0
                         Accessible.ignored: true
 
-                        EditorAiMaskTile {
-                            objectName: "editorMaskGroupPreviewAiTile"
-                            anchors.fill: parent
-                            visible: root.hasAiMask
-                            inkColor: root.textColor
-                        }
-
                         Rectangle {
                             objectName: "editorMaskGroupPreview"
                             anchors.fill: parent
-                            visible: root.maskCount > 0 && !root.hasAiMask
+                            visible: root.maskCount > 0
                             radius: appTheme.controlRadiusSmall
                             color: appTheme.bgBaseColor
                             border.width: 1
@@ -666,6 +660,7 @@ Item {
                             maskEnabled: modelData.enabled !== undefined ? modelData.enabled === true
                                                                          : true
                             maskInverted: modelData.invert === true
+                            deletionProtected: modelData.deletionProtected === true
                             opacityValue: modelData.opacity !== undefined
                                           ? Number(modelData.opacity) : 1.0
                             selected: root.selectedMaskId.length > 0
@@ -678,6 +673,18 @@ Item {
                             selectionOutlineColor: root.selectionOutlineColor
                             selectionOutlineWidth: root.selectionOutlineWidth
                             maskThumbnails: root.maskThumbnails
+                            operation: Number(modelData.operation || 0)
+                            operandInverted: modelData.operandInverted === true
+                            opening: String(modelData.opening || "")
+                            closing: String(modelData.closing || "")
+                            onOperationRequested: function (code) {
+                                root.maskEditRequested(maskId, code, -1)
+                            }
+                            onMoveRequested: function (delta) {
+                                const dest = Math.max(0, Math.min(root.maskCount - 1, index + delta))
+                                if (dest !== index)
+                                    root.maskEditRequested(maskId, 0, dest)
+                            }
                             onClicked: root.maskClicked(index)
                             onDeleteClicked: root.maskDeleteClicked(index)
                             onNavigateUp: root.maskNavigateUp(index)

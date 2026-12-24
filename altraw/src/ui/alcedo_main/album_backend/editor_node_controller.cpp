@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "app/editor_adjustment_context.hpp"
+#include "app/editor_session_service.hpp"
 #include "ui/alcedo_main/album_backend/alcedo_qan_graph.hpp"
 #include "ui/alcedo_main/album_backend/editor_node_graph_presentation.hpp"
 #include "ui/alcedo_main/album_backend/editor_node_layout_store.hpp"
@@ -1489,6 +1490,51 @@ bool EditorNodeController::removeMaskGroup(const QString& node_id) {
   return true;
 }
 
+void EditorNodeController::previewMaskGroup(const QString& node_id) {
+  if (!session_ || selected_node_id_ != NodeIdFromQString(node_id)) return;
+  auto* backend = session_->session_backend();
+  if (!backend) return;
+  session_->mask_creation()->finishBody();
+  const auto result = backend->ShowMaskCoverage(selected_node_id_, {}, MaskCoverageTarget::Grade);
+  if (result.kind == EditorSessionResultKind::Rejected ||
+      result.kind == EditorSessionResultKind::Failed) {
+    (void)backend->HideMaskRangeCoverage();
+    SetLastError(QString::fromStdString(result.message));
+  }
+}
+
+bool EditorNodeController::editMaskRow(const QString& node_id, const QString& mask_id,
+                                       int operation, int destination) {
+  if (!ValidateCommandState()) return false;
+  if (draft_ || operation < 0 || operation > static_cast<int>(MaskOp::Complement)) {
+    SetLastError(tr("Cannot edit this mask operation"));
+    return false;
+  }
+  const auto document = session_->pipeline_document();
+  if (!document) {
+    SetLastError(tr("No editable node graph is available"));
+    return false;
+  }
+  EditorMaskCreationCommand command;
+  command.kind    = EditorMaskCreationCommandKind::SetMaskExpression;
+  command.node_id = NodeIdFromQString(node_id);
+  try {
+    command.expression_edit =
+        MakeMaskRowEdit(*document, command.node_id, MaskId{mask_id.toStdString()},
+                        static_cast<MaskOp>(operation), destination);
+  } catch (const std::exception& error) {
+    SetLastError(QString::fromUtf8(error.what()));
+    return false;
+  }
+  if (command.expression_edit.expected == command.expression_edit.replacement) return true;
+  if (!session_->EnqueueMaskCreation(std::move(command))) {
+    SetLastError(tr("Cannot edit this mask operation"));
+    return false;
+  }
+  SetLastError({});
+  return true;
+}
+
 bool EditorNodeController::moveMaskGroupToIndex(const QString& node_id, int target_index) {
   if (!ValidateCommandState()) {
     return false;
@@ -1634,7 +1680,12 @@ auto EditorNodeController::mask_groups() const -> QVariantList {
       mask_row.insert(QStringLiteral("sourceKind"), MaskSourceKindKey(mask.source_kind));
       mask_row.insert(QStringLiteral("displayName"), QString::fromStdString(mask.display_name));
       mask_row.insert(QStringLiteral("enabled"), mask.enabled);
+      mask_row.insert(QStringLiteral("deletionProtected"), mask.deletion_protected);
       mask_row.insert(QStringLiteral("invert"), mask.invert);
+      mask_row.insert(QStringLiteral("operation"), static_cast<int>(mask.operation));
+      mask_row.insert(QStringLiteral("operandInverted"), mask.operand_inverted);
+      mask_row.insert(QStringLiteral("opening"), QString::fromStdString(mask.opening));
+      mask_row.insert(QStringLiteral("closing"), QString::fromStdString(mask.closing));
       mask_row.insert(QStringLiteral("opacity"), static_cast<double>(mask.opacity));
       masks.push_back(mask_row);
     }

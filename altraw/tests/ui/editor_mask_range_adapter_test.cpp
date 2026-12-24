@@ -132,7 +132,9 @@ class EditorMaskRangeAdapterTest : public EditorMaskCoveragePreviewTest {
     return working_->Document().PrimaryGrade()->FindMask(mask_id);
   }
 
-  auto Probe(const MaskId& mask_id) -> MaskCoverageProbe { return {GradeId(), mask_id}; }
+  auto Probe(const MaskId& mask_id) -> MaskCoverageProbe {
+    return {GradeId(), mask_id, {}, MaskCoverageTarget::Relation};
+  }
 
   /// The production AI Mask tool on this session with an installed AI Mask model set. Each
   /// sidecar runtime request (the first step of opening an AI Mask edit) is counted; the runtime
@@ -723,7 +725,7 @@ TEST_F(EditorMaskRangeAdapterTest, AiMaskEditTargetsItsStoredMaskOrItsNewCandida
   adapter_->updateRangeEdit(QStringLiteral("hue"), 100.0, 200.0);
   Settle();
   EXPECT_EQ(Preview().source, EditorMaskCoveragePreviewSource::RangeProbe);
-  EXPECT_EQ(Preview().range_probe, Probe(mask_id));
+  EXPECT_EQ(Preview().range_probe, (MaskCoverageProbe{GradeId(), mask_id}));
   adapter_->finishRangeEdit(QStringLiteral("hue"));
   Settle();
   EXPECT_EQ(Graph()->CommitCount(), commits + 1);
