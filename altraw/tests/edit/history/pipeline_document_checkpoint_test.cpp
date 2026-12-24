@@ -630,6 +630,25 @@ TEST(PipelineDocumentCheckpointFormat, RoundTripPreservesDefaultIdentityAndIndep
   EXPECT_EQ(without_default.document.ToJson(), document.ToJson());
 }
 
+TEST(PipelineDocumentCheckpointFormat, ModeAloneChangesRootAndSurvivesCheckpoint) {
+  auto         doc      = MultiGradeDocument();
+  const auto   original = ComputeRootId(7, doc, std::nullopt);
+  const MaskId id{"mask.radial"};
+  doc.PrimaryGrade()->SetMaskRangeMode(id, MaskRangeMode::ExcludeLuminance);
+  const auto root_id = ComputeRootId(7, doc, std::nullopt);
+  EXPECT_NE(original, root_id);
+  const auto root       = DecodePipelineRootState(EncodePipelineRootState(7, doc, std::nullopt));
+  const auto checkpoint = DecodePipelineDocumentCheckpoint(
+      EncodePipelineDocumentCheckpoint(root_id, std::nullopt, ComputeRootChainHash(root_id), doc));
+  for (const auto* restored : {&root.document, &checkpoint.document}) {
+    EXPECT_EQ(restored->ToJson().dump(), doc.ToJson().dump());
+    const auto* mask = restored->PrimaryGrade()->FindMask(id);
+    ASSERT_NE(mask, nullptr);
+    EXPECT_EQ(mask->range_mode, MaskRangeMode::ExcludeLuminance);
+    EXPECT_FALSE(mask->luminance_range.has_value());
+  }
+}
+
 TEST(PipelineDocumentCheckpointFormat, RootAndCheckpointRoundTripRestoreMaskRanges) {
   auto  document = MultiGradeDocument();
   auto* grade    = document.PrimaryGrade();

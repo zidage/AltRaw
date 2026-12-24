@@ -24,6 +24,7 @@ struct MaskCoverageProbeCandidate {
   MaskCoverageCandidateSelection     selection;
   std::optional<LuminanceRangeModel> luminance_range;
   std::optional<ColorRangeModel>     color_range;
+  MaskRangeMode                      range_mode                    = MaskRangeMode::Include;
 
   auto operator==(const MaskCoverageProbeCandidate&) const -> bool = default;
 };
@@ -34,6 +35,7 @@ struct MaskCoverageProbeCandidate {
   MaskModel mask;
   mask.luminance_range = candidate.luminance_range;
   mask.color_range     = candidate.color_range;
+  mask.range_mode      = candidate.range_mode;
   return mask;
 }
 

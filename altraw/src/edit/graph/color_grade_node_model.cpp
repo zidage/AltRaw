@@ -493,6 +493,14 @@ void ColorGradeNodeModel::SetMaskInvert(const MaskId& mask_id, bool invert) {
   StoreMask(index, std::move(candidate), MaskWriteKind::Content);
 }
 
+void ColorGradeNodeModel::SetMaskRangeMode(const MaskId& mask_id, MaskRangeMode mode) {
+  const auto index = RequireMaskIndex(mask_id);
+  if (MaskAt(index).range_mode == mode) return;
+  auto candidate       = MaskAt(index);
+  candidate.range_mode = mode;
+  StoreMask(index, std::move(candidate), MaskWriteKind::Content);
+}
+
 void ColorGradeNodeModel::SetMaskColorRange(const MaskId&                  mask_id,
                                             std::optional<ColorRangeModel> range) {
   const auto index = RequireMaskIndex(mask_id);

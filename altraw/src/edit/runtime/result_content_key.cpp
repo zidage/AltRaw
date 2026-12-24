@@ -242,6 +242,7 @@ auto MixMaskSourceModel(ContentHash& hash, const MaskModel& model,
   hash.MixF32(model.opacity);
   hash.MixBool(model.invert);
   hash.MixU32(static_cast<std::uint32_t>(GetMaskSourceKind(model.source)));
+  hash.MixU32(static_cast<std::uint32_t>(model.range_mode));
   hash.MixBool(model.color_range.has_value());
   if (model.color_range.has_value()) {
     hash.MixF32(model.color_range->hue_start);

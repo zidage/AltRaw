@@ -58,9 +58,10 @@ auto RemoveMaskOperand(const MaskExpression& expression, const MaskId& id,
 auto MaskExpressionToJson(const MaskExpression& expression) -> nlohmann::json;
 /// Decode a history side. Reject malformed or empty explicit sequences.
 auto MaskExpressionFromJson(const nlohmann::json& json) -> MaskExpression;
-/// Shared document and transfer format. Implicit Add keeps its original array.
+/// Shared document and transfer format. Implicit Add with Include keeps its original array.
 auto GradeMasksToJson(MaskListView masks, const MaskExpression& expression) -> nlohmann::json;
-/// Read the original array or a strict items/expression object into new storage.
+/// Read the original array or a strict object with items and an optional expression into new
+/// storage.
 auto GradeMasksFromJson(const nlohmann::json& json, MaskExpression& expression)
     -> std::vector<MaskModel>;
 

@@ -1076,6 +1076,36 @@ TEST_F(EditorDocumentHistoryTest, MaskProtectionFlagRoundTripsAcrossUndoAndRedo)
   EXPECT_FALSE(history_.LastPublishedRenderReason().has_value());
 }
 
+TEST_F(EditorDocumentHistoryTest, RangeModeAndIntervalResetShareOneUndoStep) {
+  std::string error;
+  const auto  handle = history_.Acquire(42, &error);
+  ASSERT_TRUE(handle.valid) << error;
+  const altraw::NodeId grade{"grade.primary"};
+  const altraw::MaskId id{"face"};
+  auto                 mask = altraw::grade_mask_test::MakeRadialMask(id);
+  mask.color_range          = altraw::ColorRangeModel{335, 10, 12};
+  ASSERT_TRUE(history_.AddMask(handle, grade, mask, 0, &error)) << error;
+  const auto count = Graph()->CommitCount();
+  const auto set   = [&](std::string key, nlohmann::json value) {
+    return history_.SetMaskField(handle, grade, id, key, value, &error);
+  };
+  ASSERT_TRUE(set("range_mode", "exclude_overlap")) << error;
+  EXPECT_EQ(history_.LastPublishedRenderReason(), altraw::EditorRenderReason::SettledMaskEdit);
+  EXPECT_FALSE(set("range_mode", "invalid"));
+  ASSERT_TRUE(set("range_mode", "exclude_overlap"));
+  EXPECT_EQ(Graph()->CommitCount(), count + 1);
+  ASSERT_TRUE(set("color_range", nullptr)) << error;
+  EXPECT_EQ(Graph()->CommitCount(), count + 2);
+  EXPECT_EQ(WorkingGrade(grade)->MaskAt(0).range_mode, altraw::MaskRangeMode::Include);
+  EXPECT_FALSE(WorkingGrade(grade)->MaskAt(0).color_range);
+  ASSERT_TRUE(history_.Undo(handle, &error)) << error;
+  EXPECT_EQ(WorkingGrade(grade)->MaskAt(0).range_mode, altraw::MaskRangeMode::ExcludeOverlap);
+  EXPECT_EQ(WorkingGrade(grade)->MaskAt(0).color_range, mask.color_range);
+  ASSERT_TRUE(history_.Redo(handle, &error)) << error;
+  EXPECT_EQ(WorkingGrade(grade)->MaskAt(0).range_mode, altraw::MaskRangeMode::Include);
+  EXPECT_FALSE(WorkingGrade(grade)->MaskAt(0).color_range);
+}
+
 TEST_F(EditorDocumentHistoryTest, MaskRangeFieldsCommitRenderAndRoundTripAcrossUndoAndRedo) {
   std::string error;
   const auto  handle = history_.Acquire(42, &error);

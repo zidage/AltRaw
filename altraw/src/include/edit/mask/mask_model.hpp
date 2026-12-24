@@ -230,6 +230,20 @@ void ValidateLuminanceRange(const LuminanceRangeModel& range);
 [[nodiscard]] auto LuminanceRangeFromJson(const nlohmann::json& json)
     -> std::optional<LuminanceRangeModel>;
 
+/// Values also encode the operation in bits 1 to 3 of the Vulkan hue word.
+enum class MaskRangeMode : std::uint8_t {
+  Include          = 0,
+  ExcludeHue       = 1,
+  ExcludeLuminance = 2,
+  ExcludeEach      = 3,
+  ExcludeOverlap   = 4,
+};
+
+/// Return the stored name. Throw for an unknown mode.
+[[nodiscard]] auto MaskRangeModeText(MaskRangeMode mode) -> std::string_view;
+/// Accept only an exact stored string. Throw on invalid input.
+[[nodiscard]] auto MaskRangeModeFromJson(const nlohmann::json& value) -> MaskRangeMode;
+
 /**
  * @brief One Color Grade Mask: identity, display metadata, source, and range fields.
  *
@@ -246,6 +260,7 @@ struct MaskModel {
   MaskSource                         source{RadialMaskSource{}};
   std::optional<ColorRangeModel>     color_range;
   std::optional<LuminanceRangeModel> luminance_range;
+  MaskRangeMode                      range_mode = MaskRangeMode::Include;
 
   friend auto operator==(const MaskModel&, const MaskModel&) -> bool = default;
 };
@@ -451,21 +466,20 @@ struct LinearGradientMaskParams {
 /**
  * @brief Packed Luminance Range and Hue Range of one Mask for the native MaskEvaluate kernels.
  *
- * CUDA takes this struct by value; `MaskRangeParams` in mask.cl and mask.metal has the same
- * layout (nine 4-byte fields). A zero `*_restricted` flag is the full range, and the kernel does
- * not read the other fields of that range. The kernels evaluate both ranges on the owning Grade's
- * input image:
+ * Slang reads nine 4-byte words. Bit 0 of each restriction word indicates a restricted
+ * interval. Bits 1 to 3 of the hue word hold MaskRangeMode. Only restricted intervals
+ * read the input image of the owning grade.
  *
  * - Luminance: OkLab L clamped to [0, 1];
  *   `weight = smoothstep(low - softness, low, L) * (1 - smoothstep(high, high + softness, L))`.
  * - Hue: OkLCh hue in degrees. `d` is the circular distance outside `[hue_start, hue_end]`
  *   (0 inside); `weight = (1 - smoothstep(0, softness, d)) * smoothstep(0.015 + t, 0.045 + t, C)`
  *   with `t = hue_min_chroma - 0.03`, where C is OkLCh chroma, so pixels less saturated than the
- *   threshold are not selected. The gate is centered on `hue_min_chroma` and 0.03 wide; the
+ *   threshold are not selected. The transition is centered on `hue_min_chroma` and 0.03 wide; the
  *   kernels add the offset `t` to the fixed edges, so the default threshold (0.03) gives exactly
  *   the float edges 0.015 and 0.045.
  *
- * Effective coverage is `clamp(invert(source) * hue_weight * luminance_weight * opacity, 0, 1)`.
+ * Effective coverage is `clamp(invert(source) * range_weight * opacity, 0, 1)`.
  */
 struct MaskRangeParams {
   std::uint32_t luminance_restricted = 0;
@@ -483,7 +497,7 @@ static_assert(sizeof(MaskRangeParams) == 36);
 
 /// Whether @p mask stores a Luminance Range or a Hue Range, so its coverage reads the Grade input.
 [[nodiscard]] auto MaskHasRestrictedRange(const MaskModel& mask) -> bool;
-/// Packed ranges of @p mask; an empty range has a zero `*_restricted` flag.
+/// Pack both intervals and the mode. Throw for an unknown mode.
 [[nodiscard]] auto MaskRangeParamsFromMask(const MaskModel& mask) -> MaskRangeParams;
 
 enum class AnalyticMaskKind : std::uint8_t {

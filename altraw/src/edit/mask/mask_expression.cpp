@@ -223,23 +223,36 @@ auto MaskExpressionFromJson(const nlohmann::json& json) -> MaskExpression {
 
 auto GradeMasksToJson(MaskListView masks, const MaskExpression& expression) -> nlohmann::json {
   auto items = nlohmann::json::array();
-  for (const auto& mask : masks) items.push_back(MaskModelToJson(mask));
-  if (expression.empty()) return items;
+  bool exclusion = false;
+  for (const auto& mask : masks) {
+    exclusion |= mask.range_mode != MaskRangeMode::Include;
+    items.push_back(MaskModelToJson(mask));
+  }
+  if (expression.empty()) {
+    if (!exclusion) return items;
+    return {{"items", std::move(items)}};
+  }
   return {{"items", std::move(items)}, {"expression", MaskExpressionToJson(expression)}};
 }
 
 auto GradeMasksFromJson(const nlohmann::json& json, MaskExpression& expression)
     -> std::vector<MaskModel> {
+  const bool explicit_order = json.contains("expression");
   if (!json.is_array() &&
-      !(json.size() == 2 && json.contains("items") && json.at("items").is_array() &&
-        json.contains("expression") && json.at("expression").is_array())) {
-    throw std::runtime_error("Expected a masks array or an items and expression object");
+      !(json.size() == (explicit_order ? 2U : 1U) && json.contains("items") &&
+        json.at("items").is_array() && (!explicit_order || json.at("expression").is_array()))) {
+    throw std::runtime_error("Expected a masks array or items with an optional expression");
   }
+  bool                   exclusion = false;
   const auto&            items = json.is_array() ? json : json.at("items");
   std::vector<MaskModel> masks;
   masks.reserve(items.size());
   for (const auto& item : items) {
+    if (json.is_array() && item.contains("range_mode")) {
+      throw std::runtime_error("Mask range_mode requires a masks object");
+    }
     auto mask = MaskModelFromJson(item);
+    exclusion |= mask.range_mode != MaskRangeMode::Include;
     if (json.is_object()) {
       const auto fields = MaskModelToJson(mask);
       for (const auto& [key, value] : fields.items()) {
@@ -249,7 +262,10 @@ auto GradeMasksFromJson(const nlohmann::json& json, MaskExpression& expression)
     }
     masks.push_back(std::move(mask));
   }
-  expression = json.is_array() ? MaskExpression{} : MaskExpressionFromJson(json.at("expression"));
+  if (json.is_object() && !explicit_order && !exclusion) {
+    throw std::runtime_error("Implicit Add with Include requires a masks array");
+  }
+  expression = explicit_order ? MaskExpressionFromJson(json.at("expression")) : MaskExpression{};
   ValidateMaskExpression(expression, masks);
   return masks;
 }

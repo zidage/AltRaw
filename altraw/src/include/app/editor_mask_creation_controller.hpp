@@ -114,6 +114,14 @@ inline constexpr std::string_view kMaskFieldColorRange     = "color_range";
 /// Luminance Range: a @ref LuminanceRangeToJson value (`null` selects every luminance).
 inline constexpr std::string_view kMaskFieldLuminanceRange = "luminance_range";
 
+/// A settled null interval resets that axis and its exclusion.
+/// Live interval writes, including full width, preserve the operation.
+inline constexpr std::string_view kMaskFieldRangeMode      = "range_mode";
+
+/// Remove the exclusion of one interval. A reset also ends joint exclusion.
+[[nodiscard]] auto ModeAfterRangeReset(MaskRangeMode mode, std::string_view field_key)
+    -> MaskRangeMode;
+
 struct EditorMaskCreationCommand {
   EditorMaskCreationCommandKind kind        = EditorMaskCreationCommandKind::BeginCreation;
   MaskSourceKind                source_kind = MaskSourceKind::Radial;
@@ -126,15 +134,15 @@ struct EditorMaskCreationCommand {
   /**
    * @brief Mask-level value edit target.
    *
-   * `enabled`, `invert`, `opacity`, `display_name`, `color_range`, and `luminance_range`
-   * settle as SetMaskField.
+   * `enabled`, `invert`, `opacity`, `display_name`, `color_range`, `range_mode` and
+   * `luminance_range` settle as SetMaskField.
    */
   std::string                   field_key;
   nlohmann::json                field_value;
   MaskExpressionEdit            expression_edit;
 };
 
-/// True for `luminance_range` and `color_range`.
+/// True for either interval or its range mode.
 [[nodiscard]] auto IsMaskRangeFieldKey(std::string_view field_key) -> bool;
 
 /**
@@ -238,7 +246,8 @@ class EditorMaskCreationController {
   auto CommitAiMaskSource(const NodeId& grade_id, const std::optional<MaskId>& mask_id,
                           const AiSegmentationMaskSource&           source,
                           const std::optional<LuminanceRangeModel>& luminance_range = std::nullopt,
-                          const std::optional<ColorRangeModel>&     color_range     = std::nullopt)
+                          const std::optional<ColorRangeModel>&     color_range     = std::nullopt,
+                          MaskRangeMode range_mode = MaskRangeMode::Include)
       -> EditorMaskCreationResult;
 
   /**
@@ -251,7 +260,7 @@ class EditorMaskCreationController {
   auto BeginMaskFieldEdit(std::string field_key) -> EditorMaskCreationResult;
 
   /**
-   * @brief Open a range edit (`luminance_range` or `color_range`) of the Mask (@p grade_id,
+   * @brief Open a range edit (interval or mode) of the Mask (@p grade_id,
    *        @p mask_id), of any source kind (Mask ranges MR4).
    *
    * The edit does not change the selection or the mode: the controller can be Inactive (an AI

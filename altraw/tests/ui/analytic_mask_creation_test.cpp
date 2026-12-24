@@ -1224,6 +1224,89 @@ TEST(AnalyticMaskCreationTest, FullHueRangeEditStoresNullAndUndoRestoresTheRange
   EXPECT_EQ(grade->FindMask(mask_id)->color_range, wrap);
 }
 
+TEST(AnalyticMaskCreationTest, AxisResetUndoesBothFieldsAndRestoresThemOnPublishFailure) {
+  AnalyticCreationHarness h;
+  const MaskId            id{"face"};
+  grade_mask_test::AddRadialMask(h.document, id);
+  auto&                     grade = *h.document.PrimaryGrade();
+  const ColorRangeModel     hue{320, 20, 8, 0.08f};
+  const LuminanceRangeModel light{0.2f, 0.6f, 0.1f};
+  grade.SetMaskEnabled(id, false);
+  grade.SetMaskColorRange(id, hue);
+  grade.SetMaskLuminanceRange(id, light);
+  auto set = [&](std::string_view key, nlohmann::json value) {
+    return h.controller.ApplyMaskFieldValue(grade.Id(), id, std::string{key}, std::move(value));
+  };
+  ASSERT_TRUE(set(kMaskFieldRangeMode, "exclude_each").committed);
+  EXPECT_FALSE(set(kMaskFieldRangeMode, "invalid").accepted);
+  EXPECT_FALSE(set(kMaskFieldRangeMode, "exclude_each").committed);
+  const auto initial = grade.ToJson();
+  ASSERT_TRUE(
+      h.controller.BeginMaskRangeEdit(grade.Id(), id, std::string{kMaskFieldRangeMode}).accepted);
+  ASSERT_TRUE(set(kMaskFieldRangeMode, "include").accepted);
+  EXPECT_EQ(grade.MaskAt(0).range_mode, MaskRangeMode::Include);
+  ASSERT_TRUE(h.controller.CancelMaskInput().accepted);
+  EXPECT_EQ(grade.ToJson(), initial);
+  ASSERT_TRUE(set(kMaskFieldColorRange, nullptr).committed);
+  EXPECT_EQ(h.graph->CommitCount(), 2u);
+  EXPECT_FALSE(grade.MaskAt(0).enabled);
+  EXPECT_FALSE(grade.MaskAt(0).color_range);
+  EXPECT_EQ(grade.MaskAt(0).range_mode, MaskRangeMode::ExcludeLuminance);
+  EXPECT_EQ(grade.MaskAt(0).luminance_range, light);
+  EXPECT_FALSE(set(kMaskFieldColorRange, nullptr).committed);
+  const auto reset = grade.ToJson();
+  const auto undo  = h.history.Undo();
+  ASSERT_TRUE(undo.moved);
+  const auto batch = BatchFromCommit(*undo.selected_commit);
+  ASSERT_EQ(batch.changes.size(), 2u);
+  std::string error;
+  ASSERT_TRUE(
+      ApplyPipelineEditBatch(h.document, batch, PipelineEditApplyDirection::Inverse, &error))
+      << error;
+  EXPECT_EQ(grade.ToJson(), initial);
+  grade.SetMaskRangeMode(id, MaskRangeMode::ExcludeOverlap);
+  const auto mismatch = grade.ToJson();
+  EXPECT_FALSE(
+      ApplyPipelineEditBatch(h.document, batch, PipelineEditApplyDirection::Forward, &error));
+  EXPECT_EQ(grade.ToJson(), mismatch);
+  grade.SetMaskRangeMode(id, MaskRangeMode::ExcludeEach);
+  ASSERT_TRUE(
+      ApplyPipelineEditBatch(h.document, batch, PipelineEditApplyDirection::Forward, &error))
+      << error;
+  EXPECT_EQ(grade.ToJson(), reset);
+  h.controller.SetSettlePublisher([](const PipelineEditBatch&, std::string* reason) {
+    *reason = "cannot append";
+    return false;
+  });
+  EXPECT_FALSE(set(kMaskFieldLuminanceRange, nullptr).accepted);
+  EXPECT_EQ(grade.ToJson(), reset);
+  EXPECT_EQ(h.graph->CommitCount(), 2u);
+}
+
+TEST(AnalyticMaskCreationTest, FullWidthKeepsJointExclusionUntilExplicitReset) {
+  AnalyticCreationHarness h;
+  const MaskId            id{"face"};
+  grade_mask_test::AddRadialMask(h.document, id);
+  auto& grade = *h.document.PrimaryGrade();
+  grade.SetMaskRangeMode(id, MaskRangeMode::ExcludeOverlap);
+  grade.SetMaskColorRange(id, ColorRangeModel{320, 20, 8});
+  const LuminanceRangeModel light{0.2f, 0.6f, 0.1f};
+  grade.SetMaskLuminanceRange(id, light);
+  const auto set = [&](nlohmann::json value) {
+    return h.controller.ApplyMaskFieldValue(grade.Id(), id, std::string{kMaskFieldColorRange},
+                                            std::move(value));
+  };
+  ASSERT_TRUE(set({{"hue_start", 0}, {"hue_end", 360}, {"softness", 8}}).committed);
+  EXPECT_FALSE(grade.MaskAt(0).color_range);
+  EXPECT_EQ(grade.MaskAt(0).range_mode, MaskRangeMode::ExcludeOverlap);
+  ASSERT_TRUE(set(nullptr).committed);
+  EXPECT_EQ(grade.MaskAt(0).range_mode, MaskRangeMode::Include);
+  EXPECT_EQ(grade.MaskAt(0).luminance_range, light);
+  const auto batch = BatchFromCommit(h.graph->GetCommit(*h.history.working_head()));
+  ASSERT_EQ(batch.changes.size(), 1u);
+  EXPECT_EQ(std::get<SetMaskFieldChange>(batch.changes.front()).field_key, kMaskFieldRangeMode);
+}
+
 TEST(AnalyticMaskCreationTest, InvalidRangeValueIsRejectedWithoutHistoryOrMaskChange) {
   AnalyticCreationHarness harness;
   const MaskId            mask_id{"mask.invalid"};

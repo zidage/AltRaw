@@ -501,7 +501,7 @@ class IEditorSessionBackend {
    *
    * Does not mutate the working Grade. Latest Append
    * samples with the same pointer identity coalesce. Default backends reject.
-   * A BeginMaskField of `luminance_range` or `color_range` opens a range edit of the command's
+   * A BeginMaskField of a range interval or `range_mode` opens a range edit of the command's
    * Mask, of any kind, without a selection change. During an AI Mask edit only Cancel and the
    * range edit of its stored Mask (BeginMaskField, SetMaskField, Finish) are admitted (MR4).
    */
@@ -1604,6 +1604,7 @@ class EditorSessionService final : public IEditorSessionBackend {
     /// writes them with the new Mask, and the end of the edit discards them.
     std::optional<LuminanceRangeModel> candidate_luminance_range;
     std::optional<ColorRangeModel>     candidate_color_range;
+    MaskRangeMode                      candidate_range_mode = MaskRangeMode::Include;
     /// Field key of the open range edit of the candidate (BeginMaskField to Finish), and its value
     /// before the edit, which Cancel restores.
     std::string                        candidate_range_edit_key;
