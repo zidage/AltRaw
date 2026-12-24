@@ -138,10 +138,8 @@ void ValidateDocumentShape(const nlohmann::json& json) {
                                    adjustment_path);
         }
       }
-      if (type == type_ids::ColorGradeNode().Text() &&
-          (!node.contains("masks") || !node["masks"].is_array())) {
-        throw std::runtime_error("Pipeline document ColorGrade is missing a masks array at " +
-                                 path);
+      if (type == type_ids::ColorGradeNode().Text() && !node.contains("masks")) {
+        throw std::runtime_error("Pipeline document ColorGrade is missing masks at " + path);
       }
       if (type == type_ids::ColorGradeNode().Text() &&
           (!node.contains("display_name") || !node["display_name"].is_string() ||
@@ -593,6 +591,7 @@ auto DocumentRevisionFingerprint(const PipelineDocument& document) -> std::uint6
         CombineModelRevisions(hash, drt->AdjustmentAt(index));
       }
     } else if (const auto* grade = Downcast<ColorGradeNodeModel>(node.get()); grade != nullptr) {
+      CombineFingerprint(hash, grade->ExpressionRevision());
       CombineFingerprint(hash, grade->MixRevision());
       for (std::size_t index = 0; index < grade->AdjustmentCount(); ++index) {
         CombineModelRevisions(hash, grade->AdjustmentAt(index));

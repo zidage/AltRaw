@@ -16,6 +16,7 @@
 #include "edit/history/mini_git_working_history.hpp"
 #include "edit/history/pipeline_edit_batch.hpp"
 #include "edit/mask/analytic_mask_edit.hpp"
+#include "edit/mask/mask_expression.hpp"
 #include "edit/mask/mask_id.hpp"
 #include "edit/mask/mask_model.hpp"
 #include "json.hpp"
@@ -99,6 +100,7 @@ enum class EditorMaskCreationCommandKind : std::uint8_t {
   BeginMaskField,
   SetMaskField,
   ToggleMaskInvert,
+  SetMaskExpression,
 };
 
 /// Mask value keys used by BeginMaskField / SetMaskField commands, committed
@@ -129,6 +131,7 @@ struct EditorMaskCreationCommand {
    */
   std::string                   field_key;
   nlohmann::json                field_value;
+  MaskExpressionEdit            expression_edit;
 };
 
 /// True for `luminance_range` and `color_range`.
@@ -213,7 +216,11 @@ class EditorMaskCreationController {
    * changing selection. Cancelling a provisional creation is rollback, not deletion.
    * Other Masks' open edits are left alone. Failed publish leaves the committed Mask in place.
    */
-  auto RemoveMask(const NodeId& grade_id, const MaskId& mask_id) -> EditorMaskCreationResult;
+  auto RemoveMask(const NodeId& grade_id, const MaskId& mask_id,
+                  const MaskExpressionEdit& replacement = {}) -> EditorMaskCreationResult;
+  /// Replace a current expression span on the bound session thread. Publish once or roll back.
+  auto SetMaskExpression(const NodeId& grade_id, const MaskExpressionEdit& edit)
+      -> EditorMaskCreationResult;
 
   /**
    * @brief Publish the result of an AI Mask edit session as one typed history operation.

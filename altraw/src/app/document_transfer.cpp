@@ -108,11 +108,7 @@ auto ColorGradeEntryJson(const TransferColorGradeValue& grade) -> nlohmann::json
     json["mix"] = *grade.mix;
   }
   if (grade.masks.has_value()) {
-    nlohmann::json masks = nlohmann::json::array();
-    for (const auto& mask : *grade.masks) {
-      masks.push_back(MaskModelToJson(mask));
-    }
-    json["masks"] = std::move(masks);
+    json["masks"] = GradeMasksToJson(*grade.masks, grade.expression);
   }
   return json;
 }
@@ -174,13 +170,7 @@ auto ColorGradeEntryFromJson(const nlohmann::json& json) -> TransferColorGradeVa
     grade.adjustments.push_back(AdjustmentValueFromJson(item, "color grade adjustment"));
   }
   if (json.contains("masks")) {
-    if (!json.at("masks").is_array()) {
-      Fail("color grade masks must be an array");
-    }
-    grade.masks = std::vector<MaskModel>{};
-    for (const auto& item : json.at("masks")) {
-      grade.masks->push_back(MaskModelFromJson(item));
-    }
+    grade.masks = GradeMasksFromJson(json.at("masks"), grade.expression);
   }
   return grade;
 }
@@ -356,6 +346,7 @@ void ValidateDocumentTransfer(const AdjustmentTransferPackage& package) {
       ValidateAdjustmentParams(adjustment, "transfer Color Grade");
     }
     if (grade.masks.has_value()) {
+      ValidateMaskExpression(grade.expression, *grade.masks);
       if (HasDuplicateOrEmptyMaskId(*grade.masks)) {
         Fail("transfer Color Grade has an empty or duplicate MaskId");
       }
@@ -368,6 +359,7 @@ void ValidateDocumentTransfer(const AdjustmentTransferPackage& package) {
         }
       }
     }
+    if (!grade.masks && !grade.expression.empty()) Fail("Mask expression without members");
     if (grade.source_node_id == package.default_grade_id_) {
       ++default_matches;
     }

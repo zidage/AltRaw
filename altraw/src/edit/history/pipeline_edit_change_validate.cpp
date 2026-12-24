@@ -297,6 +297,11 @@ void ValidateChange(const PipelineEditChange& change) {
           ValidateAddOrRemoveMask(typed.node_id, typed.mask_id, typed.mask, "RemoveMask");
         } else if constexpr (std::is_same_v<Typed, ReplaceMaskSourceChange>) {
           ValidateReplaceMaskSource(typed);
+        } else if constexpr (std::is_same_v<Typed, SetMaskExpressionChange>) {
+          if (typed.node_id.Empty() || typed.before == typed.after)
+            Fail("Invalid mask expression edit");
+          ValidateMaskExpression(typed.before);
+          ValidateMaskExpression(typed.after);
         } else if constexpr (std::is_same_v<Typed, SetMaskFieldChange>) {
           ValidateSetMaskField(typed);
         } else if constexpr (std::is_same_v<Typed, NodeGraphTopologyChange>) {

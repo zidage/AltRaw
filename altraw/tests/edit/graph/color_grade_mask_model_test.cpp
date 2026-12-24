@@ -43,6 +43,60 @@ TEST(GpuDagModelGraph, MultipleMasksBelongToOneColorGrade) {
   EXPECT_EQ(grade->MaskAt(1).id, MaskId{"mask.linear"});
 }
 
+TEST(GpuDagModelGraph, InvalidExpressionLeavesMembershipAndOrderUnchanged) {
+  auto           doc   = CreateDefaultPipelineDocument();
+  auto*          grade = doc.PrimaryGrade();
+  const MaskTerm a{MaskOp::Leaf, MaskId{"a"}}, b{MaskOp::Leaf, MaskId{"b"}};
+  grade->AddMask(grade_mask_test::MakeRadialMask(a.mask), 0);
+  grade->AddMask(grade_mask_test::MakeRadialMask(b.mask), 1);
+  const auto legacy = doc.ToJson();
+  ASSERT_TRUE(grade->ToJson().at("masks").is_array());
+  EXPECT_EQ(PipelineDocument::FromJson(legacy).ToJson().dump(), legacy.dump());
+  const MaskExpression valid{a, b, {MaskOp::Group}, {MaskOp::Subtract}};
+  grade->SetMaskExpression(valid);
+  const auto                        before   = doc.ToJson();
+  const auto                        revision = grade->ExpressionRevision();
+  const std::vector<MaskExpression> invalid{
+      {a, a, {MaskOp::Add}},
+      {a, b},
+      {a},
+      {{MaskOp::Group}},
+      {a, {MaskOp::Subtract}},
+      {a, {MaskOp::Leaf, MaskId{"unknown"}}, {MaskOp::Group, {}, false}, {MaskOp::Add}},
+      {a, b, {static_cast<MaskOp>(99)}},
+      {a, b, {MaskOp::Xor, {}, false}}};
+  for (const auto& expression : invalid) {
+    EXPECT_THROW(grade->SetMaskExpression(expression), std::runtime_error);
+    EXPECT_EQ(doc.ToJson(), before);
+    EXPECT_EQ(grade->ExpressionRevision(), revision);
+  }
+  EXPECT_THROW(grade->RemoveMask(a.mask), std::runtime_error);
+  EXPECT_EQ(doc.ToJson(), before);
+  for (const auto* text : {"[]", "[1]", "[\"unknown\"]", "[{}]", "[{\"group\":{\"enabled\":1}}]"}) {
+    auto json                   = grade->ToJson();
+    json["masks"]["expression"] = nlohmann::json::parse(text);
+    EXPECT_THROW((void)ColorGradeNodeModel::FromJson(json), std::runtime_error);
+  }
+  auto unsupported                                = grade->ToJson();
+  unsupported["masks"]["items"][0]["unsupported"] = 1;
+  EXPECT_THROW((void)ColorGradeNodeModel::FromJson(unsupported), std::runtime_error);
+  const MaskExpression disabled{a, {MaskOp::Group, {}, false}, b, {MaskOp::Group}, {MaskOp::Add}};
+  grade->SetMaskExpression(disabled);
+  EXPECT_THROW((void)ReplaceMaskSpan(grade->Expression(), grade->Masks(),
+                                     {0, disabled, {a, b, {MaskOp::Group}, {MaskOp::Add}}}),
+               std::runtime_error);
+  grade->SetMaskExpression(valid);
+  auto extra                = grade->ToJson();
+  extra["masks"]["unknown"] = 1;
+  EXPECT_THROW((void)ColorGradeNodeModel::FromJson(extra), std::runtime_error);
+  EXPECT_EQ(PipelineDocument::FromJson(before).ToJson(), before);
+  grade->RemoveMask(b.mask);
+  EXPECT_EQ(grade->Expression(), MaskExpression{a});
+  grade->RemoveMask(a.mask);
+  EXPECT_TRUE(grade->Expression().empty());
+  EXPECT_TRUE(grade->Masks().empty());
+}
+
 TEST(GpuDagModelGraph, DuplicateMaskIdLeavesGradeUnchanged) {
   auto  document = CreateDefaultPipelineDocument();
   auto* grade    = document.PrimaryGrade();
@@ -510,8 +564,7 @@ TEST(GpuDagModelGraph, HueRangeMinChromaIsPackedForTheKernels) {
   const auto params = MaskRangeParamsFromMask(mask);
   EXPECT_EQ(params.hue_restricted, 1u);
   EXPECT_EQ(params.hue_min_chroma, 0.1f);
-  // The kernels add (min_chroma - 0.03) to the fixed gate edges: at the default the edges are the
-  // exact float constants 0.015 and 0.045 of the gate before the threshold was stored.
+  // At the default min_chroma, the transition retains the original 0.015 and 0.045 endpoints.
   const float offset = kColorRangeDefaultMinChroma - 0.03f;
   EXPECT_EQ(0.015f + offset, 0.015f);
   EXPECT_EQ(0.045f + offset, 0.045f);

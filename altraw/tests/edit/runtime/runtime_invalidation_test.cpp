@@ -560,6 +560,43 @@ TEST(RuntimeInvalidation, MiddleGradeEditLeavesUpstreamValid) {
   EXPECT_GT(harness.Required(tail.scene_output), harness.Completed(tail.scene_output));
 }
 
+TEST(RuntimeInvalidation, ReversingSubtractionChangesOnlyDependentKeys) {
+  ValidityHarness h;
+  const MaskTerm  a{MaskOp::Leaf, MaskId{"a"}}, z{MaskOp::Leaf, MaskId{"z"}};
+  grade_mask_test::AddRadialMask(h.document, a.mask);
+  grade_mask_test::AddRadialMask(h.document, z.mask);
+  auto* grade = h.document.PrimaryGrade();
+  grade->SetMaskExpression({z, a, {MaskOp::Subtract}});
+  h.Recompile();
+  h.PublishCurrent();
+  const auto keys   = [&] { return BuildFrameResultContentKeys(h.plan, h.prepared, h.document); };
+  const auto before = keys();
+  grade->SetMaskExpression({a, z, {MaskOp::Subtract}});
+  EXPECT_FALSE(GraphCompiler::NeedsRecompile(h.plan, h.document, h.prepared.CompileSource()));
+  h.Collect();
+  const auto after = keys();
+  EXPECT_EQ(before.develop_image, after.develop_image);
+  EXPECT_TRUE(h.Current(h.plan.develop_output));
+  for (const auto& source : h.Primary().mask_stack->sources) {
+    EXPECT_TRUE(h.Current(source.effective_output));
+    EXPECT_EQ(before.Value(source.effective_output), after.Value(source.effective_output));
+  }
+  EXPECT_NE(before.mask, after.mask);
+  EXPECT_NE(before.primary_grade, after.primary_grade);
+  EXPECT_FALSE(h.Current(h.Primary().mask_output));
+  EXPECT_FALSE(h.Current(h.Primary().scene_output));
+  h.Complete();
+  grade->MoveMaskForDisplay(z.mask, 0);
+  grade->SetMaskDisplayName(z.mask, "Face");
+  h.Collect();
+  EXPECT_TRUE(h.Current(h.Primary().mask_output));
+  EXPECT_TRUE(h.Current(h.Primary().scene_output));
+  EXPECT_EQ(after.mask, keys().mask);
+  EXPECT_EQ(after.primary_grade, keys().primary_grade);
+  grade->SetMaskExpression({a, z, {MaskOp::Subtract}, {MaskOp::Group, {}, false}});
+  EXPECT_NE(after.mask, keys().mask);
+}
+
 TEST(RuntimeInvalidation, SiblingMaskSourceStaysValidWhenOneMaskChanges) {
   ValidityHarness harness;
   grade_mask_test::AddRadialMask(harness.document, MaskId{"mask.a"});

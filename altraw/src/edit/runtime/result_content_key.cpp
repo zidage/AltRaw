@@ -321,6 +321,18 @@ auto MixMaskSourceModel(ContentHash& hash, const MaskModel& model,
                            " has no content key");
 }
 
+/// Preserve the original hash stream for implicit Add.
+void MixMaskExpression(ContentHash& hash, const MaskExpression& expression) {
+  if (expression.empty()) return;
+  hash.MixText("mask.expression");
+  hash.MixU64(expression.size());
+  for (const auto& term : expression) {
+    hash.MixU32(static_cast<std::uint32_t>(term.op));
+    hash.MixText(term.mask.Value());
+    hash.MixU32(term.enabled ? 1U : 0U);
+  }
+}
+
 auto MixCompiledMaskStack(ContentHash& hash, const PipelineDocument& document,
                           const CompiledMaskStack& stack) -> void {
   const auto* grade =
@@ -329,6 +341,7 @@ auto MixCompiledMaskStack(ContentHash& hash, const PipelineDocument& document,
     return;
   }
   hash.MixText(stack.owner_node_id.Value());
+  MixMaskExpression(hash, grade->Expression());
   hash.MixU64(stack.sources.size());
   for (const auto& source : stack.sources) {
     const auto* model = grade->FindMask(source.mask_id);
@@ -597,6 +610,9 @@ auto BuildFrameResultContentKeys(const ExecutionPlan& plan, const PreparedRawInp
                                  std::string{compiled.node_id.Value()} +
                                  "' is missing from the document");
       }
+      if (compiled.mask_stack->sources.size() != grade_model->MaskCount()) {
+        throw std::runtime_error("Mask stack membership changed");
+      }
       std::vector<std::pair<MaskId, ContentKey>> enabled_source_keys;
       for (const auto& source : compiled.mask_stack->sources) {
         const auto* model = grade_model->FindMask(source.mask_id);
@@ -616,7 +632,7 @@ auto BuildFrameResultContentKeys(const ExecutionPlan& plan, const PreparedRawInp
           enabled_source_keys.emplace_back(source.mask_id, source_key);
         }
       }
-      if (enabled_source_keys.empty()) {
+      if (enabled_source_keys.empty() && grade_model->Expression().empty()) {
         mask_key = AllDisabledMaskUnionKey();
       } else {
         std::sort(enabled_source_keys.begin(), enabled_source_keys.end(),
@@ -624,6 +640,7 @@ auto BuildFrameResultContentKeys(const ExecutionPlan& plan, const PreparedRawInp
                      const std::pair<MaskId, ContentKey>& rhs) { return lhs.first < rhs.first; });
         ContentHash union_hash;
         union_hash.MixKey(keys.geometry_scene_source);
+        MixMaskExpression(union_hash, grade_model->Expression());
         union_hash.MixU64(enabled_source_keys.size());
         for (const auto& [mask_id, source_key] : enabled_source_keys) {
           union_hash.MixText(mask_id.Value());

@@ -69,6 +69,7 @@ auto PipelineEditChangeKindFromText(std::string_view text) -> PipelineEditChange
   if (text == "replace_mask_source") {
     return PipelineEditChangeKind::ReplaceMaskSource;
   }
+  if (text == "set_mask_expression") return PipelineEditChangeKind::SetMaskExpression;
   if (text == "set_mask_field") {
     return PipelineEditChangeKind::SetMaskField;
   }
@@ -98,11 +99,15 @@ auto PipelineEditChangeCompatible(PipelineEditOperationKind operation,
     case PipelineEditOperationKind::ReconnectColorGrade:
       return change == PipelineEditChangeKind::ReconnectColorGrade;
     case PipelineEditOperationKind::AddMask:
-      return change == PipelineEditChangeKind::AddMask;
+      return change == PipelineEditChangeKind::AddMask ||
+             change == PipelineEditChangeKind::SetMaskExpression;
     case PipelineEditOperationKind::RemoveMask:
-      return change == PipelineEditChangeKind::RemoveMask;
+      return change == PipelineEditChangeKind::RemoveMask ||
+             change == PipelineEditChangeKind::SetMaskExpression;
     case PipelineEditOperationKind::ReplaceMaskSource:
       return change == PipelineEditChangeKind::ReplaceMaskSource;
+    case PipelineEditOperationKind::SetMaskExpression:
+      return change == PipelineEditChangeKind::SetMaskExpression;
     case PipelineEditOperationKind::SetMaskField:
       return change == PipelineEditChangeKind::SetMaskField;
     case PipelineEditOperationKind::Paste:
@@ -196,6 +201,11 @@ auto EncodePipelineEditChange(const PipelineEditChange& change) -> nlohmann::jso
                   {"kind", "replace_mask_source"},
                   {"mask_id", std::string{typed.mask_id.Value()}},
                   {"node_id", std::string{typed.node_id.Value()}}};
+        } else if constexpr (std::is_same_v<Typed, SetMaskExpressionChange>) {
+          return {{"kind", "set_mask_expression"},
+                  {"node_id", std::string{typed.node_id.Value()}},
+                  {"before", MaskExpressionToJson(typed.before)},
+                  {"after", MaskExpressionToJson(typed.after)}};
         } else if constexpr (std::is_same_v<Typed, SetMaskFieldChange>) {
           return {{"after_value", typed.after_value},
                   {"before_value", typed.before_value},
@@ -414,6 +424,14 @@ auto DecodePipelineEditChange(const nlohmann::json& json) -> PipelineEditChange 
           CanonicalMaskSourceJson(json.at("before_source"), "ReplaceMaskSource before_source");
       change.after_source =
           CanonicalMaskSourceJson(json.at("after_source"), "ReplaceMaskSource after_source");
+      ValidatePipelineEditChange(change);
+      return change;
+    }
+    case PipelineEditChangeKind::SetMaskExpression: {
+      RequireExactObjectKeys(json, {"before", "after", "kind", "node_id"}, "SetMaskExpression");
+      SetMaskExpressionChange change{
+          NodeId{RequiredIdFromJson(json, "node_id", "SetMaskExpression")},
+          MaskExpressionFromJson(json.at("before")), MaskExpressionFromJson(json.at("after"))};
       ValidatePipelineEditChange(change);
       return change;
     }

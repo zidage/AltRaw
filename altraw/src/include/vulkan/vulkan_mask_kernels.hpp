@@ -30,6 +30,14 @@ inline constexpr std::string_view kRasterDisplay     = "mask_raster_rgba32f";
 inline constexpr std::string_view kFillZero          = "mask_fill_zero_r8";
 /// The Union maximum in place: output = max(output, source).
 inline constexpr std::string_view kUnionMax          = "mask_union_max_r8";
+inline constexpr std::string_view kCompose           = "mask_compose_r8";
+inline constexpr uint32_t         kRightBinding      = 4;
+struct ComposePushConstants {
+  uint32_t width;
+  uint32_t height;
+  uint32_t operation;
+};
+static_assert(sizeof(ComposePushConstants) == 12);
 /// The R8 value of a probed Mask into an RGBA32F display: (value, 0, 0, 1).
 inline constexpr std::string_view kValueDisplay      = "mask_value_display_rgba32f";
 
@@ -150,16 +158,25 @@ template <class PushConstants>
                                           {kOutputR8Binding, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}});
 }
 
+/// Two read-only operands and a distinct R8 result. Complement reads only the first.
+[[nodiscard]] inline auto ComposeDescriptor() -> VulkanKernelDescriptor {
+  return Descriptor<ComposePushConstants>(kCompose,
+                                          {{kSourceBinding, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+                                           {kRightBinding, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+                                           {kOutputR8Binding, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}});
+}
+
 [[nodiscard]] inline auto ValueDisplayDescriptor() -> VulkanKernelDescriptor {
   return Descriptor<ExtentPushConstants>(kValueDisplay,
                                          {{kSourceBinding, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
                                           {kOutputRgbaBinding, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}});
 }
 
-/// The descriptors of the six kernels of the group, for the kernel catalog.
-[[nodiscard]] inline auto AllDescriptors() -> std::array<VulkanKernelDescriptor, 6> {
-  return {AnalyticDescriptor(), RasterDescriptor(),   RasterDisplayDescriptor(),
-          FillZeroDescriptor(), UnionMaxDescriptor(), ValueDisplayDescriptor()};
+/// The descriptors of the seven kernels of the group, for the kernel catalog.
+[[nodiscard]] inline auto AllDescriptors() -> std::array<VulkanKernelDescriptor, 7> {
+  return {AnalyticDescriptor(),    RasterDescriptor(),   RasterDisplayDescriptor(),
+          FillZeroDescriptor(),    UnionMaxDescriptor(), ComposeDescriptor(),
+          ValueDisplayDescriptor()};
 }
 
 }  // namespace altraw::vulkan::mask_kernels

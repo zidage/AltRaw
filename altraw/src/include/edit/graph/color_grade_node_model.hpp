@@ -19,6 +19,7 @@
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
 #include "edit/mask/brush_mask_commands.hpp"
 #endif
+#include "edit/mask/mask_expression.hpp"
 #include "edit/mask/mask_model.hpp"
 #include "edit/operators/models/builtin_type_ids.hpp"
 #include "edit/operators/models/i_operator_model.hpp"
@@ -157,6 +158,16 @@ class ColorGradeNodeModel final : public INodeModel {
   void RemoveAdjustment(const AdjustmentInstanceId& id);
   void MoveAdjustment(const AdjustmentInstanceId& id, std::size_t index);
 
+  /// View expires at the next structural edit. Empty means implicit Add.
+  [[nodiscard]] auto Expression() const -> const MaskExpression& { return *expression_; }
+  /// On the document owner thread, validate all references before replacing the operations.
+  /// Throws std::runtime_error on invalid input. No leaf or plan revision changes.
+  void               SetMaskExpression(MaskExpression expression);
+  /// Content stamp for the composed output, independent of source stamps.
+  [[nodiscard]] auto ExpressionRevision() const -> ParameterRevision {
+    return expression_revision_;
+  }
+
   /**
    * @brief Insert a validated Mask at @p index. Display order only; not pixel order.
    *
@@ -167,10 +178,11 @@ class ColorGradeNodeModel final : public INodeModel {
    */
   void AddMask(MaskModel mask, std::size_t index);
   /**
-   * @brief Remove the Mask with @p mask_id.
+   * @brief Remove the Mask with @p mask_id. An optional replacement explicitly rewrites
+   * a whole subtraction containing the removed operand, preserving all other operands.
    * @throws std::runtime_error when @p mask_id is missing. The Mask list is unchanged.
    */
-  void RemoveMask(const MaskId& mask_id);
+  void RemoveMask(const MaskId& mask_id, const MaskExpressionEdit& replacement = {});
   /**
    * @brief Replace the source variant of an existing Mask.
    * @throws std::runtime_error when @p mask_id is missing or @p source is invalid.
@@ -327,6 +339,8 @@ class ColorGradeNodeModel final : public INodeModel {
   std::vector<AdjustmentModelEntry> adjustments_;
   /// Shared with frozen documents; freezing and cloning this node do not copy it.
   std::shared_ptr<const MaskEntryList> mask_entries_;
+  std::shared_ptr<const MaskExpression> expression_;
+  ParameterRevision                     expression_revision_ = kNoParameterRevision;
   bool  enabled_ = true;
   float mix_     = 1.0f;
   ParameterRevision                 mix_revision_       = NextParameterRevision();

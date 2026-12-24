@@ -277,6 +277,17 @@ TEST(PresetFileTest, PresetWithNumberAboveFloatRangeIsRefused) {
   EXPECT_EQ(ParsePresetText(WithMatchingFingerprint(mix)).rule, PresetFileRule::kInvalidPackage);
 }
 
+TEST(PresetFileTest, ExplicitMaskExpressionRetainsThePerGradeCountLimit) {
+  auto document = test::DocumentWithExposureEv(1.0);
+  grade_mask_test::AddRadialMask(document, MaskId{"a"});
+  document.PrimaryGrade()->SetMaskExpression({{MaskOp::Leaf, MaskId{"a"}}, {MaskOp::Complement}});
+  auto json = CanonicalJson(CaptureDocumentTransfer(document));
+  ASSERT_TRUE(ParsePresetText(json.dump()).Ok());
+  auto& items = json.at("color_grades").at(0).at("masks").at("items");
+  while (items.size() <= kPresetMaxMasksPerGrade) items.push_back(nullptr);
+  EXPECT_EQ(ParsePresetText(WithMatchingFingerprint(json)).rule, PresetFileRule::kCountLimit);
+}
+
 TEST(PresetFileTest, PresetAboveGradeCountLimitIsRefused) {
   auto       json      = CanonicalJson(test::MakeExposureTransferPackage(1.0));
   const auto grade     = json["color_grades"][0];

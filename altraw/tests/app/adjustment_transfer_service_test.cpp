@@ -10,6 +10,8 @@
 #include <vector>
 
 #include "app/adjustment_transfer_package_builder.hpp"
+#include "app/document_transfer_planner.hpp"
+#include "app/pipeline_history_applier.hpp"
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/graph/drt_node_model.hpp"
 #include "edit/graph/grade_owned_mask_support.hpp"
@@ -18,6 +20,7 @@
 #include "edit/history/commit_types.hpp"
 #include "edit/history/edit_commit.hpp"
 #include "edit/history/edit_commit_attribution.hpp"
+#include "edit/history/pipeline_document_checkpoint.hpp"
 #include "edit/history/pipeline_edit_batch.hpp"
 #include "edit/history/pipeline_history_format.hpp"
 #include "edit/mask/mask_model.hpp"
@@ -64,6 +67,105 @@ auto PrimaryGradeEntry(const AdjustmentTransferPackage& package, const PipelineD
     }
   }
   return nullptr;
+}
+
+TEST(AdjustmentTransferServiceTest, PasteRemapsEachOperandOnce) {
+  auto           source = DocumentWithMasks(true, false);
+  const MaskTerm a{MaskOp::Leaf, MaskId{"mask.radial.1"}}, b{MaskOp::Leaf, MaskId{"second"}};
+  grade_mask_test::AddLinearGradientMask(source, b.mask);
+  const MaskExpression expression{b, a, {MaskOp::Group}, {MaskOp::Subtract}};
+  source.PrimaryGrade()->SetMaskExpression(expression);
+  const auto json =
+      AdjustmentTransferService::ExportPackage(AdjustmentTransferService::Capture(source));
+  const auto                     package = AdjustmentTransferService::ImportPackage(json);
+  CountingTransferIdentitySource ids;
+  std::vector<MaskId>            assigned;
+  for (int i = 0; i < 2; ++i) {
+    auto        target = CreateDefaultPipelineDocument();
+    const auto  paste  = DocumentTransferPlanner::Plan(package, target, {&ids});
+    std::string error;
+    ASSERT_TRUE(
+        ApplyPipelineEditBatch(target, paste.batch, PipelineEditApplyDirection::Forward, &error))
+        << error;
+    const auto* grade = target.PrimaryGrade();
+    ASSERT_NE(grade, nullptr);
+    ASSERT_EQ(grade->MaskCount(), 2u);
+    for (const auto& mask : grade->Masks()) {
+      EXPECT_NE(mask.id, a.mask);
+      EXPECT_NE(mask.id, b.mask);
+      for (const auto& previous : assigned) EXPECT_NE(previous, mask.id);
+      assigned.push_back(mask.id);
+    }
+    const MaskExpression expected{{MaskOp::Leaf, grade->MaskAt(1).id},
+                                  {MaskOp::Leaf, grade->MaskAt(0).id},
+                                  {MaskOp::Group},
+                                  {MaskOp::Subtract}};
+    EXPECT_EQ(grade->Expression(), expected);
+    ASSERT_EQ(paste.package.color_grades_.size(), 1u);
+    EXPECT_EQ(paste.package.color_grades_.front().expression, expected);
+  }
+  EXPECT_EQ(source.PrimaryGrade()->Expression(), expression);
+  auto mixed = DocumentWithMasks(true, true);
+  mixed.PrimaryGrade()->SetMaskExpression(
+      {a, {MaskOp::Leaf, MaskId{"mask.ai.1"}}, {MaskOp::Subtract}});
+  auto selection = SelectAllTransferableItems(mixed);
+  try {
+    (void)AdjustmentTransferPackageBuilder::Build(mixed, selection);
+    FAIL() << "Copied incomplete subtraction";
+  } catch (const std::runtime_error& ex) {
+    EXPECT_NE(std::string{ex.what()}.find("mask.ai.1"), std::string::npos);
+    EXPECT_NE(std::string{ex.what()}.find(mixed.PrimaryGrade()->Id().Value()), std::string::npos);
+  }
+  for (auto& node : selection.nodes) {
+    std::erase_if(node.items,
+                  [](const auto& item) { return item.kind == AdjustmentTransferItemKind::Masks; });
+  }
+  const auto adjustments = AdjustmentTransferPackageBuilder::Build(mixed, selection);
+  ASSERT_FALSE(adjustments.color_grades_.empty());
+  EXPECT_FALSE(adjustments.color_grades_.front().masks);
+  EXPECT_TRUE(adjustments.color_grades_.front().expression.empty());
+}
+
+TEST(AdjustmentTransferServiceTest, ReopenedProjectKeepsImplicitAddAndGroupedSubtraction) {
+  for (bool grouped : {false, true}) {
+    SCOPED_TRACE(grouped);
+    test::EditorMiniGitProjectFixture project;
+    project.SetUp();
+    const auto element = project.kElementA;
+    auto       source  = DocumentWithMasks(true, false);
+    grade_mask_test::AddLinearGradientMask(source, MaskId{"gradient"});
+    if (grouped) {
+      source.PrimaryGrade()->SetMaskExpression({{MaskOp::Leaf, MaskId{"gradient"}},
+                                                {MaskOp::Leaf, MaskId{"mask.radial.1"}},
+                                                {MaskOp::Group},
+                                                {MaskOp::Subtract}});
+    }
+    auto       document = CreateDefaultPipelineDocument();
+    const auto paste =
+        DocumentTransferPlanner::Plan(AdjustmentTransferService::Capture(source), document);
+    std::string error;
+    ASSERT_TRUE(
+        ApplyPipelineEditBatch(document, paste.batch, PipelineEditApplyDirection::Forward, &error))
+        << error;
+    ASSERT_TRUE(project.working_history(element).AppendEdit(paste.batch).committed);
+    auto       capture    = project.CaptureWorkingState(element, 0.0f);
+    const auto serialized = MakeEditorSerializedPipelineState(
+        capture.root_id, capture.working_head, capture.transaction_chain_hash, document);
+    capture.materialization =
+        project.graph(element)->CaptureMaterializationWithSerializedPipelineState(serialized);
+    ASSERT_TRUE(project.MaterializeUnderSaveLock(capture, &error).materialized) << error;
+    project.CloseAndReopenProject();
+    const auto graph = project.LoadStoredGraph(element);
+    ASSERT_TRUE(graph);
+    const auto& state = graph->GetImageEditState();
+    ASSERT_TRUE(state.serialized_pipeline_state);
+    const auto restored = DecodePipelineDocumentCheckpoint(*state.serialized_pipeline_state);
+    EXPECT_EQ(restored.document.ToJson().dump(), document.ToJson().dump());
+    EXPECT_EQ(restored.document.PrimaryGrade()->ToJson().at("masks").is_object(), grouped);
+    EXPECT_EQ(restored.document.PrimaryGrade()->MaskCount(), 2u);
+    EXPECT_EQ(restored.document.PrimaryGrade()->Expression().size(), grouped ? 4u : 0u);
+    project.TearDown();
+  }
 }
 
 TEST(AdjustmentTransferServiceTest, PasteBuildSkipsAiMasks) {

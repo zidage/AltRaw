@@ -1377,6 +1377,7 @@ namespace {
          kind == EditorMaskCreationCommandKind::Cancel ||
          kind == EditorMaskCreationCommandKind::FinishMode ||
          kind == EditorMaskCreationCommandKind::CancelMode ||
+         kind == EditorMaskCreationCommandKind::SetMaskExpression ||
          kind == EditorMaskCreationCommandKind::RemoveMask;
 }
 
@@ -1583,8 +1584,10 @@ auto EditorSessionService::ApplyMaskCreationCommand(const EditorMaskCreationComm
       return mask_creation_.FinishCreationMode();
     case EditorMaskCreationCommandKind::CancelMode:
       return mask_creation_.CancelCreationMode();
+    case EditorMaskCreationCommandKind::SetMaskExpression:
+      return mask_creation_.SetMaskExpression(command.node_id, command.expression_edit);
     case EditorMaskCreationCommandKind::RemoveMask:
-      return mask_creation_.RemoveMask(command.node_id, command.mask_id);
+      return mask_creation_.RemoveMask(command.node_id, command.mask_id, command.expression_edit);
     case EditorMaskCreationCommandKind::BeginMaskField:
       return mask_creation_.BeginMaskFieldEdit(command.field_key);
     case EditorMaskCreationCommandKind::SetMaskField:
@@ -1818,7 +1821,8 @@ auto EditorSessionService::ApplyMaskCommandsToLiveDocument(
               *op_error =
                   result.error.empty() ? "Mask creation command was rejected" : result.error;
             }
-            if (mask_creation_.HasOpenOperation()) {
+            if (mask_creation_.HasOpenOperation() &&
+                command.kind != EditorMaskCreationCommandKind::SetMaskExpression) {
               // The cancel can remove a provisional Mask that the presented frame shows.
               record(mask_creation_.CancelMaskInput());
             }
