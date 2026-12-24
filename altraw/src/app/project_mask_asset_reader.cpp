@@ -25,9 +25,18 @@ auto ProjectMaskAssetReader::Read(const MaskAssetKey& key) const -> MaskAsset {
 }
 
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
-auto ProjectMaskAssetReader::ReadBrush(std::string_view key) const -> altraw::BrushRaster {
+auto ProjectMaskAssetReader::ReadBrush(std::string_view key) const
+    -> std::shared_ptr<const altraw::BrushRaster> {
   if (!storage_) throw std::runtime_error("No project storage for Brush");
-  return storage_->OpenSession().Brushes().ReadRaster(key);
+  auto session = storage_->OpenSession();
+  if (!resident_ || resident_.use_count() != 1) {
+    auto next = std::make_shared<BrushRaster>();
+    tile_reads_ += session.Brushes().Checkout(key, *next);
+    resident_ = std::move(next);
+  } else {
+    tile_reads_ += session.Brushes().Checkout(key, *resident_);
+  }
+  return resident_;
 }
 #endif
 

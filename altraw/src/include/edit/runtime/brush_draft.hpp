@@ -71,6 +71,8 @@ class BrushDraft {
   /// Content key for the render-only document. Never publish this key to history.
   auto               Key() const -> const std::string& { return key_; }
   auto               Counts() const -> const BrushWorkCounts& { return counts_; }
+  /// Tile side inherited from the selected project state.
+  auto               TileSide() const -> std::uint32_t { return side_; }
   auto               LastWrite() const -> std::uint64_t { return written_; }
 
  private:

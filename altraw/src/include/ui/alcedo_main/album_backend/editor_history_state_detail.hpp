@@ -132,6 +132,11 @@ class EditorHistoryState {
   /// Resolve the pipeline service through the current pipeline port.
   [[nodiscard]] auto PipelineMapper() const -> std::shared_ptr<altraw::PipelineMgmtService>;
 
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  /// Check stored sources before a document becomes the selected history state.
+  auto CheckBrushSources(const PipelineDocument& document, std::string* error) const -> bool;
+#endif
+
   /// Compare the live working head with the last materialized head.
   auto HasUnmaterializedChanges(sl_element_id_t element_id, std::string* error) -> bool;
 

@@ -281,7 +281,7 @@ class RasterReader final : public MaskAssetReader {
   auto Read(const MaskAssetKey&) const -> MaskAsset override {
     throw std::runtime_error("Unexpected AI read");
   }
-  auto ReadBrush(std::string_view key) const -> BrushRaster override {
+  auto ReadBrush(std::string_view key) const -> std::shared_ptr<const BrushRaster> override {
     ++reads;
     BrushRaster raster;
     raster.state = {{1024, 512}, {1024, 512}, 128, std::string(key), std::string(32, 'f')};
@@ -294,7 +294,7 @@ class RasterReader final : public MaskAssetReader {
       raster.tiles.push_back(std::move(tile));
     else
       raster.state.root = std::string(32, 'd');
-    return raster;
+    return std::make_shared<const BrushRaster>(std::move(raster));
   }
   mutable int reads = 0;
 };

@@ -14,6 +14,9 @@
 #include <string_view>
 #include <vector>
 
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+#include "app/brush_edit_session.hpp"
+#endif
 #include "app/adjustment_transfer_types.hpp"
 #include "app/editor_action_policy.hpp"
 #include "app/editor_comparison_service.hpp"
@@ -217,6 +220,12 @@ struct EditorAiMaskCommit {
 class IEditorSessionBackend {
  public:
   virtual ~IEditorSessionBackend() = default;
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  /// Queue mapped input for the Brush tool of the specified image.
+  virtual auto SubmitBrushInput(BrushInput) -> EditorSessionResult {
+    return RejectComparison("This backend does not support Brush input");
+  }
+#endif
 
   using ChangeNotifier             = std::function<void()>;
   /// Optional: notified when render-busy or inflight reason changes. Does not
@@ -1099,6 +1108,10 @@ class EditorSessionService final : public IEditorSessionBackend {
 
   explicit EditorSessionService(Dependencies dependencies);
   ~EditorSessionService() override;
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  /// Queue one mapped Brush input. Publication follows object completion on the session owner.
+  auto SubmitBrushInput(BrushInput input) -> EditorSessionResult override;
+#endif
 
   /// Runs the session work that is already due, joins the session-owner worker, and discards
   /// work that has not started. After this returns, no result, change, progress, or availability
@@ -1592,6 +1605,14 @@ class EditorSessionService final : public IEditorSessionBackend {
   EditorPendingInputQueue                        pending_input_;
   EditorSerialFrameAdmission                     serial_admission_;
   EditorMaskCreationController                   mask_creation_;
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  std::unique_ptr<BrushEditSession> brush_;
+  /// Finish released work before the next history operation reads or changes the document.
+  auto                              FinishBrushWork(bool close) -> bool;
+  void                              OpenBrush(const BrushInput& input);
+  auto PublishBrush(const NodeId& grade, const std::optional<MaskId>& mask,
+                    const BrushMaskSource& source, std::uint64_t operation) -> MaskId;
+#endif
   /// Open editor comparison. Its action restriction is the Comparison operation lease.
   EditorComparisonService                        comparison_;
   /// True from comparison entry to close. Read by input admission off the owner thread.

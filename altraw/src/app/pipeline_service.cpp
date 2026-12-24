@@ -489,6 +489,20 @@ auto PipelineMgmtService::CollectUnreachableEditCommits() -> std::size_t {
   return session.CommitGraph().DeleteUnreachableCommitsForProject();
 }
 
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+auto PipelineMgmtService::PutBrushStroke(std::string_view parent, Extent2D reference,
+                                         const BrushStroke&         stroke,
+                                         std::span<const BrushTile> tiles, std::uint32_t side)
+    -> std::optional<std::string> {
+  return storage_->OpenSession().Brushes().PutStroke(parent, reference, stroke, tiles, side);
+}
+
+void PipelineMgmtService::VerifyBrush(std::string_view key) const {
+  storage_->OpenSession().Brushes().CheckTip(key);
+  (void)mask_assets_->ReadBrush(key);
+}
+#endif
+
 void PipelineMgmtService::PutMaskAsset(const MaskAsset& asset) {
   auto session = storage_->OpenSession();
   (void)session.MaskAssets().Put(asset);

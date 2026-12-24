@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <memory>
 
 #include "edit/mask/mask_asset.hpp"
@@ -31,10 +32,17 @@ class ProjectMaskAssetReader final : public MaskAssetReader {
 
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
   /// Resolve the verified raster of a Brush state in this project.
-  auto ReadBrush(std::string_view key) const -> altraw::BrushRaster override;
-#endif
+  auto ReadBrush(std::string_view key) const -> std::shared_ptr<const altraw::BrushRaster> override;
 
+  /// Number of unique Brush tiles fetched from the project across all calls.
+  auto BrushTileReads() const -> std::size_t { return tile_reads_.load(); }
+#endif
  private:
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  // The storage session serializes replacement. Renderers keep immutable reads until upload.
+  mutable std::shared_ptr<BrushRaster> resident_;
+  mutable std::atomic<std::size_t>     tile_reads_{0};
+#endif
   std::shared_ptr<Storage> storage_;
 };
 

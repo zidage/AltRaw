@@ -65,6 +65,12 @@ auto CheckoutCreatedVersion(HistoryWorkingState& state, EditorHistoryState& hist
     restore_or_report(error ? *error : std::string{"Version replay failed"});
     return false;
   }
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  if (!history_state.CheckBrushSources(*document, error)) {
+    restore_or_report(error ? *error : std::string{"Brush verification failed"});
+    return false;
+  }
+#endif
   altraw::NodeId                projection_node_id = state.panel_projection_node_id;
   altraw::EditorPanelProjection projection;
   try {

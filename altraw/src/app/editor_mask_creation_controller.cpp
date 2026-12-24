@@ -55,6 +55,10 @@ constexpr std::string_view kAiMaskIdPrefix = "mask.ai.";
 
 [[nodiscard]] auto CreationDisplayName(MaskSourceKind kind) -> std::string {
   switch (kind) {
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+    case MaskSourceKind::Brush:
+      return "Brush";
+#endif
     case MaskSourceKind::Radial:
       return "Radial";
     case MaskSourceKind::LinearGradient:
@@ -266,6 +270,9 @@ auto EditorMaskCreationController::AllocateMaskId() const -> MaskId {
   } else if (kind_ == MaskSourceKind::AiSegmentation) {
     prefix = kAiMaskIdPrefix.data();
   }
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  if (kind_ == MaskSourceKind::Brush) prefix = "mask.brush.";
+#endif
   for (std::uint32_t i = 1; i < 1000000; ++i) {
     MaskId id{std::string{prefix} + std::to_string(i)};
     if (grade != nullptr && grade->FindMask(id) == nullptr) {
@@ -469,6 +476,9 @@ auto EditorMaskCreationController::SelectMask(const NodeId& grade_id, const Mask
   // handles here (HandleMatchesKind refuses every move), and only the AI Mask edit changes it.
   const auto kind = GetMaskSourceKind(mask->source);
   if (kind != MaskSourceKind::Radial && kind != MaskSourceKind::LinearGradient &&
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+      kind != MaskSourceKind::Brush &&
+#endif
       kind != MaskSourceKind::AiSegmentation) {
     return Reject("Mask source kind is not selectable");
   }
@@ -606,6 +616,44 @@ auto EditorMaskCreationController::RemoveMask(const NodeId& grade_id, const Mask
   RequestInteractive(result);
   return result;
 }
+
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+auto EditorMaskCreationController::CommitBrushSource(const NodeId&                grade,
+                                                     const std::optional<MaskId>& mask,
+                                                     const BrushMaskSource&       source,
+                                                     EditorSessionIdentity        session)
+    -> EditorMaskCreationResult {
+  if (!document_ || !history_ || HasOpenOperation()) return Reject("Brush target unavailable");
+  // Keep the current tool selection until the journal accepts the provisional change.
+  EditorMaskCreationController edit;
+  edit.Bind(*document_, *history_);
+  edit.SetSettlePublisher(settle_publisher_);
+  edit.node_id_ = grade;
+  edit.kind_    = MaskSourceKind::Brush;
+  if (!edit.Grade()) return Reject("Brush target is not a Color Grade");
+  EditorMaskCreationResult result;
+  try {
+    if (mask) {
+      const auto* current = edit.Grade()->FindMask(*mask);
+      if (!current || !std::holds_alternative<BrushMaskSource>(current->source))
+        return Reject("Missing Brush mask");
+      edit.mask_id_       = *mask;
+      edit.before_source_ = MaskSourceToJson(current->source);
+      if (!edit.ApplyLiveSource(source)) return Reject("Cannot update Brush source");
+      result = edit.PublishReplaceSource();
+    } else {
+      edit.creating_ = true;
+      if (!edit.InsertProvisional(source)) return Reject("Cannot add Brush");
+      result = edit.PublishAddMask();
+    }
+  } catch (const std::exception& ex) {
+    edit.RestoreLive();
+    return Reject(ex.what());
+  }
+  if (result.committed) (void)SelectMask(grade, result.mask_id, session);
+  return result;
+}
+#endif
 
 auto EditorMaskCreationController::CommitAiMaskSource(
     const NodeId& grade_id, const std::optional<MaskId>& mask_id,

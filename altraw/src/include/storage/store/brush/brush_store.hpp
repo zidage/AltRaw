@@ -32,6 +32,11 @@ class BrushStore {
 
   /// Read the selected index and its verified pixels without loading a stroke body.
   auto ReadRaster(std::string_view key) -> BrushRaster;
+  /// Reuse verified tiles of an exclusively held raster. Return the number of new asset reads.
+  /// A failed read leaves the previous raster intact.
+  auto Checkout(std::string_view key, BrushRaster& resident) -> std::size_t;
+  /// Check a directly referenced tip without replaying previous samples.
+  void CheckTip(std::string_view key);
   /// Read and verify one immutable stroke for editing.
   auto ReadStroke(std::string_view tip) -> StoredBrushStroke;
 

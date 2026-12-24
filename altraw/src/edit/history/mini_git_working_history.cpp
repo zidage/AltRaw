@@ -10,6 +10,7 @@
 #include <fstream>
 #include <json.hpp>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 #include "edit/history/pipeline_history_format.hpp"
@@ -201,14 +202,17 @@ auto MiniGitJournal::AppendUnlocked(const MiniGitJournalRecord& record, std::str
       if (!parent.empty()) {
         std::filesystem::create_directories(parent);
       }
+      const auto    offset = std::filesystem::exists(path_) ? std::filesystem::file_size(path_) : 0;
+      const auto    bytes  = frame.dump() + '\n';
       std::ofstream output(path_, std::ios::binary | std::ios::app);
       if (!output.is_open()) {
         SetError(error, "mini-Git journal file could not be opened for append");
         return false;
       }
-      output << frame.dump() << '\n';
-      output.flush();
+      output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+      output.close();
       if (!output.good()) {
+        std::filesystem::resize_file(path_, offset);
         SetError(error, "mini-Git journal file append failed");
         return false;
       }
@@ -248,6 +252,15 @@ auto MiniGitJournal::Load(std::string* error) -> bool {
     std::uint64_t                     next_sequence  = 1;
     while (std::getline(input, line)) {
       ++line_number;
+      // The newline completes a frame. A process exit can leave a prefix of the last append.
+      // Keep every complete frame and remove only the unfinished suffix before another append.
+      constexpr std::string_view prefix = R"({"checksum":")";
+      if (input.eof() && !input.bad() && (line.starts_with(prefix) || prefix.starts_with(line))) {
+        const auto end = std::filesystem::file_size(path_) - line.size();
+        input.close();
+        std::filesystem::resize_file(path_, end);
+        break;
+      }
       if (line.empty()) {
         continue;
       }
@@ -322,7 +335,8 @@ void MiniGitJournal::SetRecords(std::vector<MiniGitJournalRecord> records) {
   next_sequence_ = next;
 }
 
-auto MiniGitJournal::RewriteFileUnlocked(std::string* error) -> bool {
+auto MiniGitJournal::RewriteFileUnlocked(std::span<const MiniGitJournalRecord> keep,
+                                         std::string*                          error) -> bool {
   if (path_.empty()) {
     return true;
   }
@@ -331,22 +345,26 @@ auto MiniGitJournal::RewriteFileUnlocked(std::string* error) -> bool {
     if (!parent.empty()) {
       std::filesystem::create_directories(parent);
     }
-    std::ofstream output(path_, std::ios::binary | std::ios::trunc);
+    // Keep the complete journal until the unmaterialized suffix is ready to replace it.
+    auto replacement = path_;
+    replacement += ".rewrite";
+    std::ofstream output(replacement, std::ios::binary | std::ios::trunc);
     if (!output.is_open()) {
       SetError(error, "mini-Git journal file could not be rewritten");
       return false;
     }
-    for (const auto& record : records_) {
+    for (const auto& record : keep) {
       const auto           payload  = RecordToJSON(record);
       const auto           checksum = ChecksumFor(payload);
       const nlohmann::json frame{{"record", payload}, {"checksum", checksum.ToString()}};
       output << frame.dump() << '\n';
     }
-    output.flush();
+    output.close();
     if (!output.good()) {
       SetError(error, "mini-Git journal file rewrite failed");
       return false;
     }
+    std::filesystem::rename(replacement, path_);
     return true;
   } catch (const std::exception& e) {
     SetError(error, e.what());
@@ -360,12 +378,12 @@ auto MiniGitJournal::TruncateThroughSequence(std::uint64_t last_sequence, std::s
     -> bool {
   std::scoped_lock lock(mutex_);
   try {
-    records_.erase(std::remove_if(records_.begin(), records_.end(),
-                                  [last_sequence](const MiniGitJournalRecord& record) {
-                                    return record.sequence <= last_sequence;
-                                  }),
-                   records_.end());
-    return RewriteFileUnlocked(error);
+    const auto first = std::find_if(
+        records_.begin(), records_.end(),
+        [last_sequence](const auto& record) { return record.sequence > last_sequence; });
+    if (!RewriteFileUnlocked({first, records_.end()}, error)) return false;
+    records_.erase(records_.begin(), first);
+    return true;
   } catch (const std::exception& e) {
     SetError(error, e.what());
   } catch (...) {
@@ -410,8 +428,9 @@ auto MiniGitJournal::RevokeLastRecord(std::string* error) -> bool {
       SetError(error, "mini-Git journal has no record to revoke");
       return false;
     }
+    if (!RewriteFileUnlocked(std::span(records_).first(records_.size() - 1), error)) return false;
     records_.pop_back();
-    return RewriteFileUnlocked(error);
+    return true;
   } catch (const std::exception& e) {
     SetError(error, e.what());
   } catch (...) {

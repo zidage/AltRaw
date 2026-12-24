@@ -187,13 +187,13 @@ class MaskCoverageTextureCache {
     Entry* resident = found == stored_.end() ? nullptr : &*found;
     if (!resident) {
       const auto  raster = reader.ReadBrush(source.state_key);
-      const auto& state  = raster.state;
+      const auto& state  = raster->state;
       // Releases with different stroke tips can have the same basis and sparse row root.
       const auto  key = "brush/" + state.root + "/" + std::to_string(state.reference.width) + "x" +
                        std::to_string(state.reference.height) + "/" + std::to_string(state.side);
       resident = FindStored(key);
       if (!resident) {
-        const auto pixels = BrushRasterPixels(raster);
+        const auto pixels = BrushRasterPixels(*raster);
         EvictStoredFor(pixels.size(), backend, submission);
         auto entry = Upload(AiMaskCandidateDescriptor(state.raster), pixels, backend, context);
         entry.image->brush_reference = state.reference;

@@ -134,6 +134,16 @@ auto BrushStore::ReadStroke(std::string_view tip) -> StoredBrushStroke {
 
 auto BrushStore::ReadRaster(std::string_view key) -> BrushRaster {
   BrushRaster result;
+  Checkout(key, result);
+  return result;
+}
+
+void BrushStore::CheckTip(std::string_view key) {
+  (void)PreviousBrushTip(ReadObject(DecodeBrushState(ReadObject(key)).tip));
+}
+
+auto BrushStore::Checkout(std::string_view key, BrushRaster& resident) -> std::size_t {
+  BrushRaster result;
   result.state    = DecodeBrushState(ReadObject(key));
   const auto rows = DecodeBrushIndex(BrushIndexKind::Rows, ReadObject(result.state.root));
   std::set<MaskAssetKey> unique;
@@ -142,10 +152,18 @@ auto BrushStore::ReadRaster(std::string_view key) -> BrushRaster {
     columns       = DecodeBrushIndex(BrushIndexKind::Columns, ReadObject(row));
     for (const auto& [x, tile] : columns) unique.emplace(tile);
   }
+  std::vector<MaskAsset*> reused;
+  if (resident.state.side == result.state.side) {
+    for (auto& asset : resident.tiles)
+      if (unique.erase(asset.key)) reused.push_back(&asset);
+  }
   const std::vector<MaskAssetKey> keys(unique.begin(), unique.end());
   result.tiles = assets_.ReadMany(keys);
   for (const auto& asset : result.tiles) CheckStoredTile(asset, result.state.side);
-  return result;
+  result.tiles.reserve(result.tiles.size() + reused.size());
+  for (auto* asset : reused) result.tiles.push_back(std::move(*asset));
+  resident = std::move(result);
+  return keys.size();
 }
 
 auto BrushStore::Trace(const std::set<std::string>& states, std::set<MaskAssetKey>& assets)

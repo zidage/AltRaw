@@ -40,6 +40,9 @@ struct EditorSessionOperationId {
 /// User mutations accepted by EditorSessionCommandQueue.
 enum class EditorSessionCommandKind : std::uint8_t {
   OpenImage = 0,
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  BrushInput,
+#endif
   SelectImage,
   CloseEditor,
   Shutdown,
@@ -143,7 +146,7 @@ enum class EditorSessionCompletionKind : std::uint8_t {
   SaveCheckpointFinished,
 };
 
-/// State of the session command admission gate.
+/// State of the session command admission policy.
 enum class EditorSessionQueueState : std::uint8_t {
   Accepting = 0,
   ShuttingDown,
