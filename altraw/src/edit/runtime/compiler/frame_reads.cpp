@@ -126,6 +126,7 @@ auto compiler::ResolveReads(const ExecutionPlan& plan, const PipelineDocument& d
       if (required && !reads_mask) {
         frame.aliases.emplace(pass.outputs.at(0).value, compiler::ImageInput(pass));
       }
+      if (observed && !reads_mask) frame.observation_only.push_back(i - 1);
       required   = observed || reads_mask;
     } else if (!required) {
       continue;

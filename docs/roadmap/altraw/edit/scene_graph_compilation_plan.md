@@ -6,7 +6,7 @@
 Planned on 2026-12-25. Source audit at [61b59ba48](https://github.com/zidage/AltRaw/commit/61b59ba48).
 [Plan 1 of 3, #1724](https://github.com/zidage/AltRaw/issues/1724) owns all six implementation commits.
 Use one branch and one pull request for this work. Keep each commit buildable.
-[PR #1738](https://github.com/zidage/AltRaw/pull/1738) has completed CG1–CG3. CG4–CG6 remain planned.
+[PR #1738](https://github.com/zidage/AltRaw/pull/1738) has completed CG1–CG4. CG5 and CG6 remain planned.
 Record evidence below. Keep the issue open until the implementation passes the acceptance checks.
 
 ## Decisions and scope
@@ -270,7 +270,7 @@ Recheck the source revision, build targets and any changed ownership rules.
 | [CG1](#cg1-document-and-history) | Preserve typed connections through edits, history and transfer | One reversible edit | Audited main | 1,150–1,600 | Complete |
 | [CG2](#cg2-pass-compilation) | Compile required outputs from actual ports and validate the resulting passes | Typed plan only | CG1 | 900–1,300 | Complete |
 | [CG3](#cg3-frame-dependencies) | Derive cache identity, invalidation and region requests from actual inputs | Per-frame inputs | CG2 | 750–1,150 | Complete |
-| [CG4](#cg4-scheduling-and-allocation) | Schedule ready passes and assign compatible slots by live interval | Device-independent planning | CG3 | 1,100–1,550 | Planned |
+| [CG4](#cg4-scheduling-and-allocation) | Schedule ready passes and assign compatible slots by live interval | Device-independent planning | CG3 | 1,100–1,550 | Complete |
 | [CG5](#cg5-vulkan-execution) | Bind the work pool and execute the schedule on one queue | One resource owner | CG4 | 1,200–1,700 | Planned |
 | [CG6](#cg6-optimization-and-evidence) | Evaluate candidate rewrites and verify real render clients | Client evidence | CG5 | 850–1,350 | Planned |
 
@@ -645,9 +645,68 @@ Verify nested joins, equal endpoints, mixed resource kinds, a retained result an
 
 **Build and run** with `Test-SceneGraphCommit 4` below.
 
-- [ ] The interval checker finds no conflicts. The worked example meets its bounds.
+- [x] The interval checker finds no conflicts. The worked example meets its bounds.
 
-**CG4 completion record** — Pending. Use the [record format](#completion-record).
+**CG4 completion record** — 2026-12-25, `docs/scene-graph-compilation`, after `7733c021f`.
+One commit for [#1724](https://github.com/zidage/AltRaw/issues/1724) in
+[PR #1738](https://github.com/zidage/AltRaw/pull/1738).
+
+**Frame path.** Bind geometry and required reads. After the caller confirms leases and
+aliases, call `ScheduleFrameWork` with the bound plan and reads. This explicit compiler step
+avoids scheduling once before cache lookup and again after it. The result contains pass
+indices, ordered input bindings, root owners, inclusive intervals and compatible slots.
+`DescribeFrameWork` formats the decisions on request. CG5 connects this step to recording.
+
+- The ready set counts each port. Equal costs share a bucket ordered by node, port and
+  ordinal. Only the final distinct reader changes its cost when the other readers finish.
+  Each comparison includes live inputs, additional writes and simultaneous scratch.
+  Unknown scratch has a separate rank. It leaves peak scratch and total demand unknown.
+- A chain takes the same path and needs one order. When there is a choice, also try a
+  Sethi–Ullman traversal. Stop subtree sums at shared definitions. Visit each producer
+  once and score both orders with the same last-use accounting. Keep the ready order on
+  ties. Neither search enumerates permutations or changes the order of semantic ports.
+- Resolve alias chains before counting readers. A Grade can run for HLS or a histogram
+  without consuming a mask or writing a result. Those reads end inside the Grade.
+  Other roots remain available after the last step. A lease stays read-only throughout.
+  Develop intermediates and the first DRT/Post write stay private to their encoders.
+- Scan in write order. Reuse the lowest compatible free index after the last read.
+  Only a declared, compatible, single-port last read can supply an in-place destination.
+  The allocator checks the current owner of every slot read. A blocked dependency,
+  missing observation, invalid binding, conflicting write or overflow throws before any
+  device allocation. The caller retains the original plan and leases.
+
+**Verification.** Windows MSVC Debug, Vulkan enabled, RTX 3080 Laptop GPU, driver 610.62.
+One link at a time with `/CGTHREADS:2`. Used the commands for `Test-SceneGraphCommit 4`
+with the geometry and cache callers added. All builds and discovery runs exited 0.
+
+```powershell
+cmd /c scripts\msvc_env.cmd --build --preset win_debug --parallel 4 --target GpuDagRawInputTest GraphImageCacheRetentionTest GpuDagGeometryTest
+$pattern = '^(GpuDagRawInputTest|GraphImageCacheRetentionTest|GpuDagGeometryTest)\.'
+ctest --test-dir build/debug -N -R $pattern
+ctest --test-dir build/debug -j 1 -R $pattern --no-tests=error --output-on-failure
+```
+
+All 13 focused cases passed with `^GpuDagRawInputTest\.FrameWorkPlan\.` (exit 0).
+The final combined run exited 0 in 69.45 s. Of 385 cases, 384 passed and none failed.
+`GpuDagRawInputTest` passed 335 of 336. `FilmGrainPlanLabTest.LabValuesAreConfigured`
+skipped because `ALCEDO_FILM_PRINT_EXPECTED_DIR` was unset. `GpuDagGeometryTest`
+passed 28 of 28 and `GraphImageCacheRetentionTest` passed 21 of 21.
+
+| Evidence in `FrameWorkPlan` | Result |
+| --- | --- |
+| `LinearScanMatchesPeakOverlap` | All 720 six-definition interval families match a direct overlap count at every step. A separate reader replays slot contents. |
+| `OrderedJoinRespectsLastUse` | All 12 three-input orders and all 15 binary orders need four distinct slots. The declared accumulator reaches the three-slot minimum across the same 15 binary orders. |
+| `AliasKeepsSharedInputAlive`, `DelayedAliasReaderPreventsAnOtherwiseLegalOverwrite` | A compiled disabled Grade, repeated ports, zero Mix, HLS, a held display and a delayed read preserve the source. Removing the last reader permits reuse. |
+| `PrivateDisplayAndDevelopStepsDoNotReserveExtraImages` | The sensor uses its source extent. The cropped image uses the bound grid. Private writes have no public slot. |
+| `SerialStepsAlternateTwoSlotsAndKeepEqualEndpointsDistinct`, `StoragePermutationPreservesNestedJoinPriorityAndAllocation` | 256 steps alternate two slots. Rotating storage and reversing required indices preserve the nested join report. |
+| `CostlySubtreeRunsFirstAndScratchPeaksStaySeparate`, `WideSplitCountsEachReaderAndSharedProducerOnce` | The one-pixel example reduces estimated simultaneous demand from 160 to 144 bytes. A 512-way split with two reads per branch schedules one shared producer. |
+| `HeldAndObservedResultsCannotBecomeDestinations`, `OnlyCompatibleFreeSlotsAreReusedInIndexOrder` | Leases and retained results stay protected. Storage, format, usage and alignment separate incompatible slots. |
+| `MalformedDependenciesAndOrdersFailBeforeAllocation`, `RejectsReadOnlyWritesInvalidLayoutAndByteOverflow` | Cycles, missing values, bad permutations, read-only writes, invalid layouts and overflowing byte counts fail. |
+
+**Limits.** The implementation, registration and tests add 1,297 lines. The three algorithms
+occupy 296, 264 and 164 lines. The new suite has 424 lines. No changed file exceeds 1,000 lines.
+The numbers above describe host planning. Actual GPU allocation, branch dispatch and frame
+timings belong to CG5 and CG6. No full suite, QML input, Linux or macOS run.
 
 ### CG5 Vulkan execution
 

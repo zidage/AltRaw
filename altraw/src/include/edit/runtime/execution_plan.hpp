@@ -319,6 +319,8 @@ struct FrameRead {
 struct FrameReads {
   std::vector<FrameRead>   roots;
   std::vector<std::size_t> required_passes;
+  /// Grades that run only to observe an intermediate stage. They skip the mask and final write.
+  std::vector<std::size_t> observation_only;
   /// Output to input for zero Mix and identity resampling. No work image belongs to an alias.
   std::map<GraphValueId, GraphValueId> aliases;
   /// Reads backed by a published lease for the duration of this request.
