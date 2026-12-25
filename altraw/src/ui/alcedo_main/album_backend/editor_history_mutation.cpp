@@ -24,6 +24,7 @@
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/history/commit_graph.hpp"
 #include "edit/history/mini_git_working_history.hpp"
+#include "edit/mask/ai_mask_asset_references.hpp"
 #include "edit/mask/mask_model.hpp"
 #include "edit/pipeline/pipeline_executor.hpp"
 #include "ui/alcedo_main/album_backend/editor_history_shared_helpers.hpp"
@@ -186,6 +187,43 @@ auto InverseApplyCommitToLiveDocument(HistoryWorkingState& state, const EditComm
   return ApplyCommitToLiveDocument(state, commit, !original_backward, error);
 }
 
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+/// Read only sources introduced in the requested direction, before changing the journal.
+auto CheckBrushChanges(EditorHistoryState& owner, const PipelineEditBatch& batch, bool backward,
+                       std::string* error) -> bool {
+  try {
+    MaskReferences references;
+    for (const auto& item : batch.changes) {
+      if (auto* change = std::get_if<ReplaceMaskSourceChange>(&item)) {
+        references.Collect(backward ? change->before_source : change->after_source);
+      } else if (auto* topology = std::get_if<NodeGraphTopologyChange>(&item)) {
+        if (backward) {
+          for (const auto& removed : topology->removed_nodes) references.Collect(removed.node);
+        } else {
+          for (const auto& inserted : topology->inserted_nodes) references.Collect(inserted.node);
+        }
+      } else if (backward) {
+        if (auto* mask = std::get_if<RemoveMaskChange>(&item)) references.Collect(mask->mask);
+        if (auto* grade = std::get_if<RemoveColorGradeChange>(&item))
+          references.Collect(grade->node);
+      } else {
+        if (auto* mask = std::get_if<AddMaskChange>(&item)) references.Collect(mask->mask);
+        if (auto* grade = std::get_if<AddColorGradeChange>(&item)) references.Collect(grade->node);
+      }
+    }
+    for (const auto& key : references.brush) {
+      const auto project = owner.PipelineMapper();
+      if (!project) throw std::runtime_error("Missing project for Brush history");
+      project->VerifyBrush(key);
+    }
+    return true;
+  } catch (const std::exception& ex) {
+    if (error) *error = ex.what();
+    return false;
+  }
+}
+#endif
+
 /// WAL-first same-session head move: publish the head move, apply the traversed commits to the
 /// working document, and restore both when a later step fails. The session refuses a head move
 /// while an input sequence is open; if one still reaches this point, its preview values are
@@ -197,6 +235,19 @@ auto ApplyPreparedHeadMoveOnLivePipeline(HistoryWorkingState&           state,
   if (!RestorePendingDocumentSequence(state, error)) {
     return false;
   }
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  try {
+    for (const auto& commit : prepared.traversed_commits) {
+      if (IsPipelineEditBatchJson(commit.GetPayloadJSON()) &&
+          !CheckBrushChanges(history_state, PipelineEditBatch::FromJSON(commit.GetPayloadJSON()),
+                             prepared.backward, error))
+        return false;
+    }
+  } catch (const std::exception& ex) {
+    if (error) *error = ex.what();
+    return false;
+  }
+#endif
   const auto prior_selection = state.history->WorkingSelection();
   const auto published       = state.history->PublishPreparedHeadMove(prepared);
   if (!published.moved) {
@@ -249,6 +300,9 @@ auto PublishAppliedTypedBatch(
     HistoryWorkingState& state, EditorHistoryState& history_state, const PipelineEditBatch& batch,
     bool document_already_at_after, std::string* error,
     std::optional<altraw::EditCommitAttribution> attribution = std::nullopt) -> bool {
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  if (!CheckBrushChanges(history_state, batch, false, error)) return false;
+#endif
   // The pre-apply snapshot is the exact failure rollback: inverse re-apply is
   // semantically equal but does not preserve node/edge container positions.
   std::optional<PipelineDocument> pre_apply_document;
@@ -953,6 +1007,9 @@ auto EditorHistoryMutation::CheckoutVersion(const altraw::EditorHistoryGuardHand
   // fallible step has succeeded, so a failure restores only the history.
   auto document = EditorHistoryState::BuildDocumentForHead(*state, target_head, error);
   if (!document) return false;
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  if (!state_.CheckBrushSources(*document, error)) return false;
+#endif
   altraw::NodeId                projection_node_id = state->panel_projection_node_id;
   altraw::EditorPanelProjection projection;
   try {

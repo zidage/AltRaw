@@ -26,6 +26,9 @@ class EditorSessionMaskAssetPort final : public altraw::IEditorMaskAssetPort {
   explicit EditorSessionMaskAssetPort(
       std::function<std::shared_ptr<altraw::PipelineMgmtService>()> pipeline_service);
 
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  auto OpenBrushProject() -> BrushProject override;
+#endif
   auto PutMaskAsset(const altraw::MaskAsset& asset, std::string* error) -> bool override;
   auto ReadMaskAsset(const altraw::MaskAssetKey& key, altraw::MaskAsset* asset, std::string* error)
       -> bool override;
@@ -56,7 +59,7 @@ class CurrentProjectMaskAssetReader final : public altraw::MaskAssetReader {
 
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
   /// Resolve the verified raster of a Brush state in this project.
-  auto ReadBrush(std::string_view key) const -> altraw::BrushRaster override;
+  auto ReadBrush(std::string_view key) const -> std::shared_ptr<const altraw::BrushRaster> override;
 #endif
 
  private:

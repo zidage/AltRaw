@@ -23,6 +23,17 @@ EditorSessionMaskAssetPort::EditorSessionMaskAssetPort(
     std::function<std::shared_ptr<altraw::PipelineMgmtService>()> pipeline_service)
     : pipeline_service_(std::move(pipeline_service)) {}
 
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+auto EditorSessionMaskAssetPort::OpenBrushProject() -> BrushProject {
+  auto project = pipeline_service_ ? pipeline_service_() : nullptr;
+  if (!project) throw std::runtime_error("Missing project for Brush editing");
+  return {project->MaskAssets(),
+          [project](auto parent, auto reference, const auto& stroke, auto tiles, auto side) {
+            return project->PutBrushStroke(parent, reference, stroke, tiles, side);
+          }};
+}
+#endif
+
 auto EditorSessionMaskAssetPort::PutMaskAsset(const altraw::MaskAsset& asset, std::string* error)
     -> bool {
   const auto service = pipeline_service_ ? pipeline_service_() : nullptr;
@@ -69,7 +80,8 @@ auto CurrentProjectMaskAssetReader::Read(const altraw::MaskAssetKey& key) const
 }
 
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
-auto CurrentProjectMaskAssetReader::ReadBrush(std::string_view key) const -> altraw::BrushRaster {
+auto CurrentProjectMaskAssetReader::ReadBrush(std::string_view key) const
+    -> std::shared_ptr<const altraw::BrushRaster> {
   const auto service = pipeline_service_ ? pipeline_service_() : nullptr;
   if (!service) throw std::runtime_error("No project is open to read Brush coverage");
   return service->MaskAssets()->ReadBrush(key);

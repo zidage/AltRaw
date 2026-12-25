@@ -177,6 +177,12 @@ class EditorMaskCreationController {
    * operation. Rebinding while an operation is open is rejected.
    */
   void Bind(PipelineDocument& document, MiniGitWorkingHistory& history);
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  /// Publish a verified release on the bound editor owner. Preserve selection on failure.
+  auto CommitBrushSource(const NodeId& grade, const std::optional<MaskId>& mask,
+                         const BrushMaskSource& source, EditorSessionIdentity session)
+      -> EditorMaskCreationResult;
+#endif
 
   /**
    * @brief Called after live Grade source fields become visible, before return.

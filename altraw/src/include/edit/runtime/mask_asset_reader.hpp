@@ -36,7 +36,8 @@ class MaskAssetReader {
   [[nodiscard]] virtual auto Read(const MaskAssetKey& key) const -> MaskAsset = 0;
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
   /// Read the selected raster without walking its stroke chain. Requires a project.
-  [[nodiscard]] virtual auto ReadBrush(std::string_view) const -> BrushRaster {
+  [[nodiscard]] virtual auto ReadBrush(std::string_view) const
+      -> std::shared_ptr<const BrushRaster> {
     throw std::runtime_error("No project Brush store is available");
   }
 #endif

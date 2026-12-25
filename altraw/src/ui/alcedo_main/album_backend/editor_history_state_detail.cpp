@@ -14,14 +14,40 @@
 
 #include "app/pipeline_root_state.hpp"
 #include "app/pipeline_service.hpp"
+#include "edit/graph/color_grade_node_model.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/graph/pipeline_graph_snapshot.hpp"
 #include "edit/history/commit_graph.hpp"
 #include "edit/history/mini_git_working_history.hpp"
+#include "edit/mask/ai_mask_asset_references.hpp"
+#include "edit/mask/mask_model.hpp"
 #include "ui/alcedo_main/album_backend/editor_session_pipeline_port.hpp"
 #include "utils/diagnostics/app_logging.hpp"
 
 namespace altraw::ui {
+
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+auto EditorHistoryState::CheckBrushSources(const PipelineDocument& document,
+                                           std::string*            error) const -> bool {
+  try {
+    for (const auto& node : document.Graph().Nodes()) {
+      const auto* grade = dynamic_cast<const ColorGradeNodeModel*>(node.get());
+      if (!grade) continue;
+      for (std::size_t n = 0; n < grade->MaskCount(); ++n) {
+        if (auto* source = std::get_if<BrushMaskSource>(&grade->MaskAt(n).source)) {
+          auto project = PipelineMapper();
+          if (!project) throw std::runtime_error("Missing project for Brush history");
+          project->VerifyBrush(source->state_key);
+        }
+      }
+    }
+    return true;
+  } catch (const std::exception& ex) {
+    if (error) *error = ex.what();
+    return false;
+  }
+}
+#endif
 
 void EditorHistoryState::SetServices(Services services) {
   std::scoped_lock lock(mutex_);
@@ -102,6 +128,22 @@ auto EditorHistoryState::AcquireWorkingState(sl_element_id_t element_id, std::st
 
   // Attach the WAL against the unique history instance: no shadow CommitGraph copy.
   const auto journal_records = journal->records();
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  if (!CheckBrushSources(state->document->Document(), error)) return nullptr;
+  try {
+    MaskReferences references;
+    for (const auto& record : journal_records)
+      if (record.edit_commit) references.Collect(record.edit_commit->GetPayloadJSON());
+    for (const auto& key : references.brush) {
+      auto project = PipelineMapper();
+      if (!project) throw std::runtime_error("Missing project for Brush recovery");
+      project->VerifyBrush(key);
+    }
+  } catch (const std::exception& ex) {
+    if (error) *error = ex.what();
+    return nullptr;
+  }
+#endif
   if (!journal_records.empty()) {
     const auto alignment =
         altraw::MiniGitWorkingHistory::AlignJournalWithStoredHead(*state->graph, journal_records);
@@ -143,6 +185,9 @@ auto EditorHistoryState::AcquireWorkingState(sl_element_id_t element_id, std::st
         return nullptr;
       }
 
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+      if (!CheckBrushSources(*recovered_document, error)) return nullptr;
+#endif
       // Swap: the recovered history and document become the working state.
       *state->graph = std::move(recovered_graph);
       state->document->Replace(recovered_document);

@@ -12,6 +12,9 @@
 #include <utility>
 #include <vector>
 
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+#include "app/brush_edit_session.hpp"
+#endif
 #include "app/adjustment_transfer_types.hpp"
 #include "app/editor_comparison_types.hpp"
 #include "app/editor_history_types.hpp"
@@ -605,6 +608,10 @@ class IEditorThumbnailPort {
  */
 class IEditorMaskAssetPort {
  public:
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  /// Resolve both Brush operations on one project for the life of the editor tool.
+  virtual auto OpenBrushProject() -> BrushProject { return {}; }
+#endif
   virtual ~IEditorMaskAssetPort()                                               = default;
 
   /**

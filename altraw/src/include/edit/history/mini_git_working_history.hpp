@@ -8,6 +8,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -79,7 +80,8 @@ class MiniGitJournal final : public IMiniGitJournalAppender {
   auto Append(const MiniGitJournalRecord& record, std::string* error) -> bool override;
 
   /// Read and checksum-validate a complete durable journal prefix. A missing
-  /// journal is an empty prefix; a malformed record is corruption.
+  /// journal is empty. Remove an interrupted final append without its newline.
+  /// A malformed complete record is corruption.
   auto Load(std::string* error) -> bool;
 
   /// Copy all in-memory records and their inclusive sequence range under the
@@ -120,7 +122,7 @@ class MiniGitJournal final : public IMiniGitJournalAppender {
   [[nodiscard]] auto next_sequence() const -> std::uint64_t;
 
  private:
-  auto RewriteFileUnlocked(std::string* error) -> bool;
+  auto RewriteFileUnlocked(std::span<const MiniGitJournalRecord> keep, std::string* error) -> bool;
   auto AppendUnlocked(const MiniGitJournalRecord& record, std::string* error) -> bool;
 
   mutable std::mutex                mutex_;

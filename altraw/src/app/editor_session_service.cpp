@@ -10,6 +10,7 @@
 #include <iterator>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -174,7 +175,24 @@ auto EditorSessionService::SubmitCommand(EditorSessionCommand command, CommandRe
         navigation_.SetOperationId(current_operation_id_);
         reducing_command_ = true;
         BeginPublication();
-        if (const auto action = EditorActionPolicy::ActionForCommand(queued.kind)) {
+        const auto action = EditorActionPolicy::ActionForCommand(queued.kind);
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+        using Kind             = EditorSessionCommandKind;
+        const bool close_brush = (action && *action != EditorAction::RequestViewChange) ||
+                                 queued.kind == Kind::OpenAiMaskEdit ||
+                                 queued.kind == Kind::SetSuspendedForGpuRelease;
+        if (brush_ &&
+            (close_brush || queued.kind == Kind::PersistCurrent ||
+             queued.kind == Kind::RenderPreviewImages) &&
+            !FinishBrushWork(close_brush)) {
+          *reduced_result = Reject("Resolve the failed Brush release first");
+          EndPublication();
+          reducing_command_     = previous_reducing;
+          current_operation_id_ = previous_operation;
+          return;
+        }
+#endif
+        if (action) {
           auto inputs = BuildActionInputs();
           // A queued Paste carries its package. The copied-package flag tells only whether the
           // Paste action of the GUI has a package to submit; an automation Paste has its own.
@@ -213,7 +231,8 @@ auto EditorSessionService::SubmitCommand(EditorSessionCommand command, CommandRe
     rejected.identity     = lifecycle_.identity();
     return rejected;
   }
-  if (reduced_result->has_value()) {
+  // An asynchronous reducer can already be writing the result on the owner.
+  if (submission.executed && reduced_result->has_value()) {
     return reduced_result->value();
   }
 
@@ -1945,6 +1964,10 @@ void EditorSessionService::TryConsumePendingInput() {
     std::scoped_lock lock(mask_command_mutex_);
     has_mask_commands = !pending_mask_commands_.empty();
   }
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  if (brush_ && (has_mask_commands || pending_input_.HasConsumableWork()) && !FinishBrushWork(true))
+    return;
+#endif
   if (has_mask_commands) {
     ConsumePendingMaskCommands();
     return;
@@ -3490,6 +3513,120 @@ auto EditorSessionService::OpenAiMaskEdit(const NodeId& grade_id, std::optional<
   coverage_preview_.HideRangeProbe(current_operation_id_);
   return finish(EditorSessionResultKind::Accepted, "AI Mask edit opened", std::move(opened));
 }
+
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+auto EditorSessionService::SubmitBrushInput(BrushInput input) -> EditorSessionResult {
+  EditorSessionCommand command;
+  command.kind = EditorSessionCommandKind::BrushInput;
+  return SubmitCommand(std::move(command), [this, input = std::move(input)](const auto& queued) {
+    const auto image = lifecycle_.identity();
+    if (!lifecycle_.has_history_guard() || input.image.element_id != image.element_id ||
+        input.image.image_id != image.image_id)
+      return Reject("Brush target image changed");
+    try {
+      if (input.kind == BrushInput::Kind::Open) {
+        OpenBrush(input);
+      } else {
+        if (!brush_) return Reject("No open Brush");
+        if (input.kind == BrushInput::Kind::Close) {
+          if (!FinishBrushWork(true)) return Reject("Resolve the failed Brush release first");
+        } else {
+          brush_->Apply(input, queued.operation.command_id);
+        }
+      }
+      EditorSessionResult result;
+      result.state        = lifecycle_.state();
+      result.identity     = image;
+      result.operation_id = queued.operation.command_id;
+      return result;
+    } catch (const std::exception& ex) {
+      return Reject(ex.what());
+    }
+  });
+}
+
+void EditorSessionService::OpenBrush(const BrushInput& input) {
+  if (brush_) throw std::runtime_error("A Brush is already open");
+  if (const auto decision = EvaluateDocumentWriteAdmission(false); !decision.allowed)
+    throw std::runtime_error(decision.reason);
+  if (!dependencies_.mask_assets || !dependencies_.pipeline || !dependencies_.history)
+    throw std::runtime_error("Brush requires project storage and editor history");
+  std::string error;
+  if (!SettlePendingInputForBoundary(&error)) throw std::runtime_error(error);
+  const auto working = dependencies_.pipeline->CurrentPreview(input.image.element_id);
+  if (!working) throw std::runtime_error("Missing Brush document");
+  const auto* grade =
+      dynamic_cast<const ColorGradeNodeModel*>(working->Document().Graph().FindNode(input.grade));
+  if (!grade) throw std::runtime_error("Missing Brush grade");
+  BrushMaskSource source;
+  if (input.mask) {
+    const auto* mask = grade->FindMask(*input.mask);
+    if (!mask || !std::holds_alternative<BrushMaskSource>(mask->source))
+      throw std::runtime_error("Missing Brush mask");
+    source = std::get<BrushMaskSource>(mask->source);
+  }
+  brush_ = std::make_unique<BrushEditSession>(
+      dependencies_.mask_assets->OpenBrushProject(), input.reference, input.mask, std::move(source),
+      [this, grade = input.grade](const auto& mask, const auto& after, auto operation) {
+        return PublishBrush(grade, mask, after, operation);
+      },
+      [this, post = command_queue_.CompletionPoster()] {
+        post([this] {
+          if (!brush_) return;
+          BeginPublication();
+          try {
+            brush_->Poll(false);
+          } catch (const std::exception& ex) {
+            (void)Reject(ex.what());
+          }
+          EndPublication();
+        });
+      });
+}
+
+auto EditorSessionService::PublishBrush(const NodeId& grade, const std::optional<MaskId>& mask,
+                                        const BrushMaskSource& source, std::uint64_t operation)
+    -> MaskId {
+  EditorMaskCreationResult result;
+  std::string              error;
+  if (!dependencies_.history->WithWorkingDocument(
+          lifecycle_.history_guard(),
+          [&](PipelineDocument& document, MiniGitWorkingHistory& history,
+              const IEditorHistoryPort::MaskSettle& settle, bool* open, std::string* error) {
+            mask_creation_.Bind(document, history);
+            mask_creation_.SetSettlePublisher(settle);
+            result = mask_creation_.CommitBrushSource(grade, mask, source, lifecycle_.identity());
+            mask_creation_.SetSettlePublisher({});
+            *open = mask_creation_.HasOpenOperation();
+            if (!result.committed && error) *error = result.error;
+            return result.committed;
+          },
+          &error))
+    throw std::runtime_error(error);
+  RefreshMaskCreationReadState();
+  const auto previous = std::exchange(current_operation_id_, operation);
+  (void)PublishTypedNodeHistorySuccess("Brush stroke committed");
+  current_operation_id_ = previous;
+  return result.mask_id;
+}
+
+auto EditorSessionService::FinishBrushWork(bool close) -> bool {
+  try {
+    brush_->Poll(true);
+    if (close) {
+      brush_.reset();
+      if (mask_creation_.source_kind() == MaskSourceKind::Brush) {
+        mask_creation_.DetachClosedDocument();
+        RefreshMaskCreationReadState();
+      }
+    }
+    return true;
+  } catch (const std::exception& ex) {
+    (void)Reject(ex.what());
+    return false;
+  }
+}
+#endif
 
 auto EditorSessionService::CommitAiMaskEdit(EditorAiMaskCommit commit) -> EditorSessionResult {
   if (!InOwnerReduction()) {

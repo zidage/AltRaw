@@ -251,6 +251,9 @@ auto EditorActionPolicy::ActionForCommand(EditorSessionCommandKind kind)
       return std::nullopt;
     // The AI Mask edit commands evaluate CommitAdjustment admission on the owner themselves, so
     // that a refused Open still reaches its completion and Commit ignores its own lease.
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+    case EditorSessionCommandKind::BrushInput:
+#endif
     case EditorSessionCommandKind::OpenAiMaskEdit:
     case EditorSessionCommandKind::CommitAiMaskEdit:
     case EditorSessionCommandKind::CancelAiMaskEdit:

@@ -11,6 +11,11 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
+
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+#include "edit/mask/brush_state.hpp"
+#endif
 #include <unordered_set>
 #include <vector>
 
@@ -399,6 +404,14 @@ class PipelineMgmtService final {
    *         the write fails; then no row changes.
    */
   void               PutMaskAsset(const MaskAsset& asset);
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  /// Store the changed raw tiles before the editor publishes the corresponding journal entry.
+  auto PutBrushStroke(std::string_view parent, Extent2D reference, const BrushStroke& stroke,
+                      std::span<const BrushTile> tiles, std::uint32_t side)
+      -> std::optional<std::string>;
+  /// Reject a missing or corrupt stroke tip or raster before selecting a saved document.
+  void VerifyBrush(std::string_view key) const;
+#endif
 
   /**
    * @brief Read and verify the R8 asset of @p key.
