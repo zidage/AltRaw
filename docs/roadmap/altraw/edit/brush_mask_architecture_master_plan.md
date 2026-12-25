@@ -1,11 +1,10 @@
 # Brush masks, stroke history and incremental rendering
 
-Updated 2026-12-24. In progress. [Tracking issue #1698](https://github.com/zidage/AltRaw/issues/1698).
+Updated 2026-12-24. [Tracking issue #1698](https://github.com/zidage/AltRaw/issues/1698).
 Source audit at [1dcd00955](https://github.com/zidage/AltRaw/tree/1dcd00955f8b62666eb12075222e2ac91bd67225).
 B1 through B3 are complete. B4 includes session history from [#1715](https://github.com/zidage/AltRaw/issues/1715).
-B4 passed automated checks and awaits physical input verification.
-B5 limits copied adjustments to the open project. Device and interaction checks remain.
-The product presets still disable Brush.
+B4 passed automated checks. B5 enables Brush by default and limits copied adjustments to the
+open project. The maintainer deferred Linux GPU and physical input checks.
 
 ## Goal
 
@@ -262,7 +261,7 @@ Recheck the branch and callers. All new APIs, files and tests below are proposal
 | [B3](https://github.com/zidage/AltRaw/issues/1701) | Keep each effective release reversible within the session | B1, B2 | History 1000–1550, input 1100–1650 | Complete |
 | [B4](https://github.com/zidage/AltRaw/issues/1702) | Draw, erase and move with the editor controls | B3 | Controls 1050–1650 | Implemented, desktop checks pending |
 | [B4 session history](https://github.com/zidage/AltRaw/issues/1715) | Share local Undo with AI Mask and save one correction | B4 | 750–1200 | Implemented |
-| [B5](https://github.com/zidage/AltRaw/issues/1703) | Transfer, verify and enable the complete tool | B4 including #1714 and #1715 | Project copy 300–500, tests and device checks 900–1300 | Partial |
+| [B5](https://github.com/zidage/AltRaw/issues/1703) | Transfer, verify and enable the complete tool | B4 including #1714 and #1715 | Project copy 300–500, tests and device checks 900–1300 | Enabled by default |
 
 Each range covers one reviewable change, including tests, registration and documentation.
 Keep separate reviews for the data format and database, GPU writes and reads, journal and input, transfer and packaging.
@@ -871,18 +870,19 @@ ctest --test-dir build/release -j 1 -R $filter --no-tests=error --output-on-fail
 7. Compare the same small stroke on the same RAW, viewport and device at each history depth.
    Record dispatches, upload bytes, readback bytes, physical project growth, GPU memory and first frame after reopening.
    Check that zoom, selection and panel resize read no stroke bodies. Check resource release on image change.
-8. Change product presets only after the format, integrity, interaction and performance evidence passes review.
+8. Enable Brush in the CMake option and all presets. Keep an explicit OFF setting for compatibility tests.
+   The maintainer approved enablement without waiting for Linux GPU or physical input checks.
 
 The pasted photo renders and exports after reopening its project. The clipboard starts empty.
 Reject missing references before changing the destination.
-Keep the product switch off if required evidence is missing.
 - [x] `PasteSharesCoverageAcrossPhotosAndSurvivesProjectReopen` renders after reopen. `MissingTileLeavesDestinationUnchanged` preserves the destination head.
 - [x] `ReopenUsesNoStrokeReplay` checks cold input counts. Confirm that ordinary update work does not grow with previous dab count.
 
 #### B5 verification record, 2026-12-24
 
-**Status.** Partial. Work on top of `7fc7c45bd` for [#1703](https://github.com/zidage/AltRaw/issues/1703).
-Keep Brush disabled in product presets until the remaining measurements and interaction checks pass.
+**Status.** Enabled by default. Work on top of `7fc7c45bd` for [#1703](https://github.com/zidage/AltRaw/issues/1703).
+All 12 configure presets enable the editor controls, shortcuts and Vulkan Brush kernel.
+Saving a project with Brush objects writes project version 0.18.0. Other projects keep 0.17.0.
 
 **Project lifetime.** Copied adjustment values belong to the open project. The controller listens
 to `ProjectModule::ProjectChanged`. On close or successful replacement it drops the copied values,
@@ -1059,7 +1059,7 @@ build them with the MSVC wrapper and `--parallel 4`, then run
 All 145 enabled and 143 disabled files in the installed Vulkan checksum lists matched their SHA-256
 digests. Only the enabled directory and its list contained `brush_stamp_r8.spv` and
 `brush_stamp.kernels`. Reconfiguration with `cmd /c scripts\msvc_env.cmd --preset win_debug`
-restored the default. Both Windows caches show Brush off.
+restored the previous default. Both Windows caches had Brush off at that time.
 
 **Earlier result codes and scope.** The earlier builds, discovery, Windows installs, the storage boundary check,
 the thread check and preset restoration returned 0. Both combined CTest runs on each of Windows
@@ -1090,11 +1090,50 @@ $targetsByPhase['DebugCopy'] = 'BrushTransferTest BrushSessionTest BrushStoreTes
 $targetsByPhase['ReleaseCopy'] = 'AdjustmentTransferControllerTest AutomationAdjustmentCommandsTest DocumentTransferTest AdjustmentTransferServiceTest'
 ```
 
-**Remaining evidence.** The two WSL hardware adapters expose Vulkan 1.2.354 through Dozen.
-The application requires Vulkan 1.3. No native Linux device run was available. Still required are
-physical mouse and pen checks, input to cursor, coverage and photo display, physical release to next input,
-first displayed frame after reopen, read counts during zoom, selection and panel resize, and resource
-release on image change. No preset changes.
+**Default builds after `eacc415c6`.** The Windows Debug and Release presets and the macOS
+Release preset set `ALCEDO_ENABLE_BRUSH_MASK:BOOL=ON` without a command line override.
+Windows Debug on the RTX 3080 Laptop discovered and passed all 139 selected tests in 503.46 s.
+The run included the six history depths, the Vulkan renderer, controls, overlay, storage,
+recovery, paste and project changes. No test failed or skipped. The full suite did not run.
+Use the function below with this selection.
+
+```powershell
+$targetsByPhase['DefaultBrush'] = 'BrushControlsTest BrushStoreTest BrushVulkanTest BrushSessionTest BrushHistoryTest BrushTransferTest BrushSourceFormatBoundaryTest BrushParameterizedSourceTest BrushCanonicalSamplerTest BrushSpatialIndexTest MaskOverlayControlTest AdjustmentTransferControllerTest AutomationAdjustmentCommandsTest'
+Test-BrushPhase DefaultBrush
+```
+
+Windows and macOS Release built the application, CLI, GPU check and update installer.
+The first Windows install included development headers. The install check rejected that directory.
+Installing the product component into a clean directory passed the check, including 55 film entries.
+The macOS install verified bundle dependencies. On the RTX 3080 Laptop and Apple M4, the installed
+GPU check used the packaged Vulkan directory, loaded 115 kernels and passed startup. All 145
+SHA-256 entries matched on each platform, including `brush_stamp_r8.spv` and `brush_stamp.kernels`.
+Both builds, the product checks and CTest returned 0. Temporary files were under
+`build/tmp/brush_mask/enable_default`.
+
+```powershell
+cmd /c scripts\msvc_env.cmd --preset win_release
+cmd /c scripts\msvc_env.cmd --build build\release --parallel 4 --target alcedo_main alcedo_cli alcedo_gpu_check alcedo_update_installer
+$prefix = "$PWD\build\tmp\brush_mask\enable_default\product"
+cmd /c scripts\msvc_env.cmd --install build\release --component Unspecified --prefix "$prefix"
+pwsh -NoProfile -File scripts/verify_windows_install_tree.ps1 -InstallDir "$prefix" -RequireFilmPrintResources
+```
+
+On the M4 use the local dependency paths from the macOS run above with the default Brush setting.
+
+```sh
+cmake --preset macos_release
+cmake --build --preset macos_release --parallel 4 --target alcedo_main alcedo_cli alcedo_gpu_check alcedo_update_installer
+prefix="$PWD/build/tmp/brush_mask/enable_default/install"
+cmake --install build/macos-release --prefix "$prefix"
+"$prefix/AlcedoStudio.app/Contents/MacOS/alcedo-gpu-check" --vulkan
+```
+
+**Coverage limits.** The maintainer deferred Linux GPU and physical input checks on 2026-12-24.
+The two WSL hardware adapters expose Vulkan 1.2.354 through Dozen. The application requires Vulkan 1.3.
+No physical mouse or pen run measured input to cursor, coverage or photo display, or release to
+next input. The tests did not measure the first displayed frame after reopen, read counts during
+zoom, selection and panel resize, or resource release on image change.
 
 ## Verification commands for implementation
 
@@ -1105,7 +1144,7 @@ Use the displayed test prefixes. Check discovery for every target before recordi
 
 ```powershell
 Set-Location D:\Projects\pu-erh_lab
-cmd /c scripts\msvc_env.cmd --preset win_debug -DALCEDO_BUILD_TESTS=ON -DALCEDO_ENABLE_BRUSH_MASK=ON
+cmd /c scripts\msvc_env.cmd --preset win_debug
 $env:PATH = "$PWD\build\debug\vcpkg_installed\x64-windows\debug\bin;$env:PATH"
 $targetsByPhase = @{
   B1 = 'BrushCanonicalSamplerTest BrushSpatialIndexTest BrushSourceFormatBoundaryTest BrushParameterizedSourceTest PipelineEditBatchTest BrushStoreTest MaskAssetStoreTest ProjectMaintenanceStorageTest'
@@ -1130,8 +1169,9 @@ Test-BrushPhase B1
 cmd /c scripts\msvc_env.cmd --build build\debug --parallel 4 --target alcedo_main
 ```
 
-For B5 run the five target groups in order with the function. Repeat the application build and applicable non-Brush tests with the switch OFF.
-Reconfigure with the unchanged preset after development. Use win_release for latency. Record the actual device, driver and build.
+For B5 run the five target groups in order with the function. For the disabled build, configure
+with `-DALCEDO_ENABLE_BRUSH_MASK=OFF` and repeat the application build and applicable non-Brush tests.
+Run the preset again without the override to restore Brush. Use win_release for latency. Record the actual device, driver and build.
 Use the platform commands in [build and test](../../../dev/build_and_test.md) for the other systems.
 Use targeted tests only. For Vulkan check sizes, finite values, range and invariants. Use no stored pixel fixtures or other backend.
 Verify input on a real viewport. Keep evidence under `build/tmp/brush_mask/` during each run.
@@ -1147,7 +1187,7 @@ Record discovered, passed, failed, skipped and unavailable checks separately. In
 | B2 | [Vulkan painting and shared Feather](#b2-completion-record-2026-12-24) | All 122 planned tests and 95 related checks passed. |
 | B3 | [Stroke history and recovery](#b3-completion-record-2026-12-24) | 19 new checks passed. 321 of 322 passed overall. See #555. |
 | B4 | | |
-| B5 | [Project clipboard and costs](#b5-verification-record-2026-12-24) | Partial. See the device results and remaining checks. |
+| B5 | [Project clipboard and costs](#b5-verification-record-2026-12-24) | Enabled by default. See the device results and coverage limits. |
 
 ## Reproduce the storage experiment
 

@@ -116,9 +116,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # Vulkan is the only product backend (#1408, docs/roadmap/altraw/edit/vulkan_only_backend_plan.md).
 # The OpenCL, CUDA, and Metal compute backends are archived outside the build (phases
 # VO7 to VO9, #1414 to #1416).
-option(ALCEDO_ENABLE_BRUSH_MASK
-       "Compile the detached Brush mask module (model, overlay geometry, sampling); not part of the shipped product."
-       OFF)
+option(ALCEDO_ENABLE_BRUSH_MASK "Enable Brush masks in the editor and Vulkan renderer." ON)
 option(ALCEDO_BUILD_TESTS "Build alcedo tests and demos." ON)
 # Sanitizer of the first-party code (#809): "address" (MSVC or Clang AddressSanitizer) or
 # "thread" (Clang ThreadSanitizer). Third-party code built in the tree is not instrumented.

@@ -20,7 +20,7 @@
         "ALCEDO_ENABLE_VULKAN": "ON",
         "ALCEDO_BUILD_TESTS": "ON",
         "ALCEDO_BUILD_TESTS_BY_DEFAULT": "ON",
-        "ALCEDO_ENABLE_BRUSH_MASK": "OFF"
+        "ALCEDO_ENABLE_BRUSH_MASK": "ON"
       }
     },
     {
@@ -38,7 +38,7 @@
         "ALCEDO_ENABLE_VULKAN": "ON",
         "ALCEDO_BUILD_TESTS": "ON",
         "ALCEDO_BUILD_TESTS_BY_DEFAULT": "OFF",
-        "ALCEDO_ENABLE_BRUSH_MASK": "OFF",
+        "ALCEDO_ENABLE_BRUSH_MASK": "ON",
         "ALCEDO_SANITIZER": "address"
       }
     },
@@ -58,7 +58,7 @@
         "ALCEDO_ENABLE_VULKAN": "ON",
         "ALCEDO_BUILD_TESTS": "OFF",
         "ALCEDO_REQUIRE_UPDATE_KEY": "ON",
-        "ALCEDO_ENABLE_BRUSH_MASK": "OFF"
+        "ALCEDO_ENABLE_BRUSH_MASK": "ON"
       }
     },
     {
@@ -77,7 +77,7 @@
         "ALCEDO_BUILD_TESTS": "ON",
         "ALCEDO_BUILD_TESTS_BY_DEFAULT": "ON",
         "ALCEDO_BUILD_DEMO_TARGETS": "ON",
-        "ALCEDO_ENABLE_BRUSH_MASK": "OFF"
+        "ALCEDO_ENABLE_BRUSH_MASK": "ON"
       }
     },
     {
@@ -89,7 +89,7 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
         "ALCEDO_ENABLE_VULKAN": "ON",
-        "ALCEDO_ENABLE_BRUSH_MASK": "OFF"
+        "ALCEDO_ENABLE_BRUSH_MASK": "ON"
       }
     },
     {
@@ -101,7 +101,7 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "ALCEDO_ENABLE_VULKAN": "ON",
-        "ALCEDO_ENABLE_BRUSH_MASK": "OFF"
+        "ALCEDO_ENABLE_BRUSH_MASK": "ON"
       }
     },
     {
@@ -116,7 +116,7 @@
         "ALCEDO_ENABLE_VULKAN": "ON",
         "ALCEDO_BUILD_TESTS": "OFF",
         "ALCEDO_BUILD_ARIA2C_FETCH": "OFF",
-        "ALCEDO_ENABLE_BRUSH_MASK": "OFF"
+        "ALCEDO_ENABLE_BRUSH_MASK": "ON"
       }
     },
     {
@@ -132,7 +132,7 @@
         "ALCEDO_BUILD_TESTS": "OFF",
         "ALCEDO_MACOS_BUNDLE": "OFF",
         "PUERHLAB_USE_SYSTEM_GRPC_PROTOBUF": "ON",
-        "ALCEDO_ENABLE_BRUSH_MASK": "OFF"
+        "ALCEDO_ENABLE_BRUSH_MASK": "ON"
       }
     },
     {
@@ -151,7 +151,7 @@
         "ALCEDO_MACOS_BUNDLE": "OFF",
         "ALCEDO_GENERATE_QMLTYPES": "ON",
         "PUERHLAB_USE_SYSTEM_GRPC_PROTOBUF": "ON",
-        "ALCEDO_ENABLE_BRUSH_MASK": "OFF"
+        "ALCEDO_ENABLE_BRUSH_MASK": "ON"
       }
     },
     {
@@ -167,7 +167,7 @@
         "ALCEDO_BUILD_TESTS_BY_DEFAULT": "OFF",
         "ALCEDO_MACOS_BUNDLE": "OFF",
         "PUERHLAB_USE_SYSTEM_GRPC_PROTOBUF": "ON",
-        "ALCEDO_ENABLE_BRUSH_MASK": "OFF",
+        "ALCEDO_ENABLE_BRUSH_MASK": "ON",
         "ALCEDO_SANITIZER": "thread"
       }
     },
@@ -189,7 +189,7 @@
         "PUERHLAB_USE_BUNDLED_LIBRAW": "ON",
         "PUERHLAB_USE_SYSTEM_GRPC_PROTOBUF": "ON",
         "CMAKE_OSX_DEPLOYMENT_TARGET": "13.3",
-        "ALCEDO_ENABLE_BRUSH_MASK": "OFF"
+        "ALCEDO_ENABLE_BRUSH_MASK": "ON"
       }
     },
     {
@@ -210,7 +210,7 @@
         "ALCEDO_QT_PREFIX": "/Users/zidage/Qt/6.9.3/macos",
         "ALCEDO_VULKAN_TOOLS_DIR": "/Users/zidage/Projects/vulkan_tools",
         "PUERHLAB_USE_SYSTEM_GRPC_PROTOBUF": "ON",
-        "ALCEDO_ENABLE_BRUSH_MASK": "OFF"
+        "ALCEDO_ENABLE_BRUSH_MASK": "ON"
       }
     }
   ],
