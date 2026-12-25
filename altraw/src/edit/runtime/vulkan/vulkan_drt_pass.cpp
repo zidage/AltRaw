@@ -179,7 +179,8 @@ auto VulkanDrtSceneEncoding(const PipelineDocument& document) -> SceneEncoding {
 
 auto ExecuteVulkanDrt(VulkanRenderDevice& device, const ExecutionPlan& plan,
                       const PipelineDocument& document, const FrameSceneBinding& scene,
-                      SceneEncoding encoding) -> VulkanDrtResult {
+                      SceneEncoding encoding, std::optional<SceneWorkMember> scratch)
+    -> VulkanDrtResult {
   if (!device.Workspace().IsRendering()) {
     Fail("BeginRender has not been called");
   }
@@ -188,7 +189,7 @@ auto ExecuteVulkanDrt(VulkanRenderDevice& device, const ExecutionPlan& plan,
     Fail("missing DRT endpoint");
   }
   const auto executed =
-      DrtPostExecutor<VulkanDrtOps>::Execute(device, plan, document, scene, encoding);
+      DrtPostExecutor<VulkanDrtOps>::Execute(device, plan, document, scene, encoding, scratch);
   return {executed.output, executed.display_post, executed.post_neighborhood_count, executed.trace};
 }
 

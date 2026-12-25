@@ -6,7 +6,7 @@
 Planned on 2026-12-25. Source audit at [61b59ba48](https://github.com/zidage/AltRaw/commit/61b59ba48).
 [Plan 1 of 3, #1724](https://github.com/zidage/AltRaw/issues/1724) owns all six implementation commits.
 Use one branch and one pull request for this work. Keep each commit buildable.
-[PR #1738](https://github.com/zidage/AltRaw/pull/1738) has completed CG1–CG4. CG5 and CG6 remain planned.
+[PR #1738](https://github.com/zidage/AltRaw/pull/1738) has completed CG1–CG5. CG6 remains planned.
 Record evidence below. Keep the issue open until the implementation passes the acceptance checks.
 
 ## Decisions and scope
@@ -271,7 +271,7 @@ Recheck the source revision, build targets and any changed ownership rules.
 | [CG2](#cg2-pass-compilation) | Compile required outputs from actual ports and validate the resulting passes | Typed plan only | CG1 | 900–1,300 | Complete |
 | [CG3](#cg3-frame-dependencies) | Derive cache identity, invalidation and region requests from actual inputs | Per-frame inputs | CG2 | 750–1,150 | Complete |
 | [CG4](#cg4-scheduling-and-allocation) | Schedule ready passes and assign compatible slots by live interval | Device-independent planning | CG3 | 1,100–1,550 | Complete |
-| [CG5](#cg5-vulkan-execution) | Bind the work pool and execute the schedule on one queue | One resource owner | CG4 | 1,200–1,700 | Planned |
+| [CG5](#cg5-vulkan-execution) | Bind the work pool and execute the schedule on one queue | One resource owner | CG4 | 1,200–1,700 | Complete |
 | [CG6](#cg6-optimization-and-evidence) | Evaluate candidate rewrites and verify real render clients | Client evidence | CG5 | 850–1,350 | Planned |
 
 Each commit uses the [verification commands](#verification-commands) with its listed targets.
@@ -743,9 +743,92 @@ Exercise a no-op alias, an extra probe, DRT without Grades and an export release
 
 **Build and run** with `Test-SceneGraphCommit 5` below.
 
-- [ ] The Vulkan branch fixture and existing serial callers pass without lifetime errors.
+- [x] The Vulkan branch fixture and existing serial callers pass without lifetime errors.
 
-**CG5 completion record** — Pending. Use the [record format](#completion-record).
+**CG5 completion record** — 2026-12-25, `docs/scene-graph-compilation`, after `230f18462`.
+One commit for [#1724](https://github.com/zidage/AltRaw/issues/1724) in
+[PR #1738](https://github.com/zidage/AltRaw/pull/1738).
+
+**Recording.** `PlanExecutor` opens the workspace and prepares revisions. `BoundScene` binds
+valid cache reads and the required Grade commands during the reverse walk. It calls
+`ScheduleFrameWork` once. The same commands and assigned destinations reach the encoders.
+
+- Develop retains its upload, geometry and color groups. The scene steps read the scheduled
+  owners in declared port order. Mask ranges, point samples and the display read those owners.
+  A display hit still permits an independent sample, histogram, relation or thumbnail.
+- A disabled Grade, zero Mix or an empty command list can forward an input. With diffusion
+  off, the first DRT kernel decodes ACEScc directly. The schedule extends the original scene
+  through that read. DRT scratch excludes every live slot. Neighbor and local tone keep
+  their own intermediate planes.
+- The workspace maps buffer slots to lazy RGBA32F allocations. Images keep their texture
+  leases. The workspace returns each nonpersistent scene image after its last scheduled read. The existing
+  `NoteWrite` and `BeginCommand` sequence orders dispatches and makes writes visible to
+  subsequent reads and writes. Exact release waits at the display boundary and on completion.
+  No new wait separates the branches. The device submits the commands before it publishes the results.
+- A missing join encoder fails before upload. An allocation or recording error goes through
+  `CancelRender`. A successful wait permits the workspace to release the work pool. The device
+  discards unpublished writes, keeps outstanding display leases and reports the original error. A subsequent request
+  can render again. The error policy and render quality are unchanged.
+
+**Verification.** Windows MSVC Debug, RTX 3080 Laptop GPU, driver 610.62, Vulkan validation
+enabled in the GPU fixtures. One link at a time and `/CGTHREADS:2`. Used the six targets of
+`Test-SceneGraphCommit 5` and eight additional callers. Build and discovery exited 0.
+
+```powershell
+$targets = 'GpuDagVulkanWorkspaceTest VulkanPrimaryGradeTest VulkanMaskTest VulkanPipelinePointSampleTest VulkanGradeDetailTest VulkanDrtTest VulkanLocalToneTest VulkanExportTest GpuDagRawInputTest GraphImageCacheRetentionTest GpuDagGeometryTest VulkanNeighborhoodTest VulkanFilmPrintTest VulkanFilmGrainTest'.Split(' ')
+cmd /c scripts\msvc_env.cmd --build --preset win_debug --parallel 4 --target @targets
+$pattern = '^(' + ($targets -join '|') + ')\.'
+ctest --test-dir build/debug -N -R $pattern
+ctest --test-dir build/debug -j 1 -R $pattern --no-tests=error --output-on-failure
+```
+
+The six planned targets passed 145/145. Workspace passed 38, Primary Grade 18, Mask 41,
+Pipeline Point Sample 12, Grade Detail 9 and DRT 27. The 15 focused tests are a subset.
+Their separate run took 5.11 s (exit 0). Use the same CTest command with this pattern.
+
+```text
+^(VulkanPrimaryGradeTest\.VulkanSceneSchedule\.|GpuDagVulkanWorkspaceTest\..*AbortedFrame|GpuDagRawInputTest\.(FrameSceneBinding|SceneWorkImagePool)\.|VulkanPipelinePointSampleTest\..*(CachedDisplayKeeps|SampleRequestLeaves))
+```
+
+The 14 targets discovered 616 cases. In 309.66 s, 612 passed, one failed, two skipped
+and one was disabled (exit 8). This count includes the six planned targets.
+The two grain comparisons need `grain__expected.bin` from `ALCEDO_FILM_PRINT_EXPECTED_DIR`,
+which the build does not set. `VulkanFilmPrintTest.CostRecordOfTheEditorFrames` was disabled.
+
+The failure was `FullResolutionExportStaysInTheSubmissionBudget` on the 5512 × 8272 Z8 file.
+The first 165-case run had two failures (exit 8), the sample assertion below and a 15.585 ms
+submission. In the final group the three maximum submission times were 6.222, 5.500 and
+9.949 ms against 8 ms. An isolated rerun passed with 5.427, 7.889 and 7.058 ms
+(1/1, 6.65 s, exit 0).
+[Issue #1308](https://github.com/zidage/AltRaw/issues/1308) tracks this Debug failure,
+also seen in CG2 and CG3. These results do not establish its cause. No change to the
+budget, splitting or quality.
+
+```powershell
+ctest --test-dir build/debug -j 1 -R '^VulkanExportTest\.VulkanExportTest\.FullResolutionExportStaysInTheSubmissionBudget$' --no-tests=error -V
+```
+
+| Test | Evidence |
+| --- | --- |
+| `SecondBranchKeepsFirstResult` | Two real Grades read one work buffer. Both declared port orders use three scene buffers at 65 × 48. The isolated Slang kernel selects R and B from the first input and G from the second. The test checks every pixel and the sign of the exposure difference. A display hit plus a sample runs only the shared Grade. |
+| `DelayedRangeReadsSharedInput` | The left Grade writes before the right range. Changing left exposure preserves the nonuniform coverage. Changing shared exposure changes it. |
+| `ZeroMixKeepsTheSharedInputAndItsHlsObservation`, `DirectDrtAndAnIdentityGradeReadTheSameDevelopImage` | Zero Mix preserves the observation. An empty Grade and direct DRT give equal display pixels. |
+| `ExactReleaseKeepsDevelopThroughBothBranchReads` | Both Grades read Develop directly. A missing encoder publishes nothing. An exact render releases Develop and the pool after use. |
+| `AbortedFrameReleasesOnlySafeSlots`, `FailedJoinPublishesNothingAndExactReleaseCanRenderAgain` | A memory limit interrupts the second allocation. An upload failure and a throw after dispatch leave no failed write. The earlier display remains readable. A new exact render succeeds. |
+| `CachedDisplayKeepsTheUnmixedLocalToneSample`, `SampleRequestLeavesPhotoPixelsAndResultKeysEqual` | A display hit preserves the HLS input within 1e-6 at Mix 0.25. Sampling adds one cache hit and no new miss. |
+
+**Corrections.** Three of 12 initial tests failed (exit 8). They destroyed their readback textures after the device.
+Giving the device the longer lifetime cleared the access violations (12/12, exit 0). The old sample test
+expected identical lookup counts. It now checks one display hit and exactly one extra input
+hit for a sample. A new comparison found a 0.03626 HLS difference on a warm frame
+(14/15 passed, exit 8). The last local tone write applied Mix even when sampling stopped
+before Mix. That write now uses full strength. All 15 focused checks passed on the final build.
+
+**Limits.** The 32 implementation and test files add 1,099 lines and remove 471. The pool has 112 lines,
+the binding owner 163, the executor 601 and the new Vulkan suite 312. No changed source
+exceeds 1,000 lines. The channel selector uses a separate test inventory and pipeline cache.
+It has no product registration. The measurements and client checks of CG6 remain pending.
+No full suite, QML input, Linux or macOS run.
 
 ### CG6 Optimization and evidence
 

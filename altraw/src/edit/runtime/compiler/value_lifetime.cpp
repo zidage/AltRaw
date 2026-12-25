@@ -111,7 +111,9 @@ class Definitions {
       selected[index] = true;
       const auto step = bound.work.steps.size();
       bound.work.steps.push_back({index});
-      if (observed[index]) continue;
+      if (observed[index] &&
+          std::ranges::find(reads.observation_writes, index) == reads.observation_writes.end())
+        continue;
       for (const auto& output : pass.outputs) {
         if (!reads.aliases.contains(output.value)) define(output.value, step);
       }
@@ -128,7 +130,7 @@ class Definitions {
     for (const auto& [id, source] : reads.aliases) Resolve(id);
     BindRoots(plan, reads);
     for (std::size_t i = 0; i < bound.work.steps.size(); ++i)
-      BindInputs(plan, i, observed[bound.work.steps[i].pass]);
+      BindInputs(plan, reads, i, observed[bound.work.steps[i].pass]);
   }
 
  private:
@@ -185,16 +187,24 @@ class Definitions {
   }
 
   /// Only a single declared port may overwrite its input. A second read can require old pixels.
-  void BindInputs(const ExecutionPlan& plan, std::size_t index, bool observation) {
+  void BindInputs(const ExecutionPlan& plan, const FrameReads& reads, std::size_t index,
+                  bool observation) {
     auto&       step = bound_.work.steps[index];
     const auto& pass = plan.passes[step.pass];
     step.reads.reserve(pass.inputs.size());
     for (std::size_t i = 0; i < pass.inputs.size(); ++i) {
       const auto& input = pass.inputs[i];
       if (observation && input.expected_kind == CompiledValueKind::Mask) continue;
-      const auto  owner = Resolve(input.source);
-      const auto& entry = Lookup(input.source);
-      if (entry.output->kind != input.expected_kind || input.source == plan.drt.scene_output)
+      if (pass.kind == GpuPassKind::MaskUnion &&
+          std::ranges::find(reads.disabled_masks, input.source) != reads.disabled_masks.end())
+        continue;
+      const bool decode = reads.decode_in_drt && pass.kind == GpuPassKind::Drt &&
+                          input.source == plan.drt.scene_linear;
+      const auto& source = decode ? plan.drt.scene_input : input.source;
+      const auto  owner  = Resolve(source);
+      const auto& entry  = Lookup(source);
+      if (entry.output->kind != (decode ? CompiledValueKind::SceneImage : input.expected_kind) ||
+          input.source == plan.drt.scene_output)
         throw std::runtime_error("Work input type mismatch " + Name(input.source));
       step.reads.push_back({i, owner});
       bound_.uses[owner].readers.push_back(index);

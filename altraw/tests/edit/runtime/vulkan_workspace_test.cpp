@@ -727,6 +727,59 @@ TEST_F(VulkanWorkspaceFixture, AllocationAboveTheBudgetReportsSizeAndBudget) {
   EXPECT_FALSE(small.Empty());
 }
 
+TEST_F(VulkanWorkspaceFixture, AbortedFrameReleasesOnlySafeSlots) {
+  VulkanRenderDevice device;
+  auto&              workspace = device.Workspace();
+  auto&              backend   = workspace.Device();
+  auto&              pool      = workspace.SceneWork();
+  const GraphValueId id{NodeId{"drt"}, PortId{"display"}};
+  const auto         pixels         = RampRgba32f(8, 8, 0.01f);
+  const auto         representation = MakeExtentRepresentation({8, 8}, TextureFormat::Rgba32f);
+  device.BeginRender();
+  auto& published = workspace.AcquireImageForWrite(id, {8, 8, TextureFormat::Rgba32f});
+  auto  held      = workspace.Textures().DuplicateLease(published.Handle());
+  backend.UploadTexture2D(published.Texture(), AsBytes(pixels), device.CommandContext());
+  workspace.Images().RecordUnpublished(id, 1, representation,
+                                       device.CommandContext().SubmissionId());
+  device.EndRender();
+  device.PublishResults();
+  // Cancel after a completed submit must not touch the submission or the display lease.
+  device.CancelRender();
+  EXPECT_TRUE(backend.HasInFlightSubmission());
+  for (const bool fail_allocation : {true, false}) {
+    device.BeginRender();
+    workspace.EnsureSceneWorkImages({32, 32});
+    auto& first = pool.Member(SceneWorkMember{0});
+    (void)workspace.AcquireImageForWrite(id, {8, 8, TextureFormat::Rgba32f});
+    workspace.Images().RecordUnpublished(id, 2, representation,
+                                         device.CommandContext().SubmissionId());
+    if (fail_allocation) {
+      backend.SetMemoryLimitBytes(1);
+      EXPECT_THROW((void)pool.Member(SceneWorkMember{1}), std::runtime_error);
+      backend.SetMemoryLimitBytes(0);
+      EXPECT_EQ(pool.MemberCount(), 1U);
+    } else {
+      backend.UploadBufferRange(first.Storage(), 0, AsBytes(pixels), device.CommandContext());
+      ASSERT_TRUE(device.CommandContext().IsRecording());
+      backend.FailNextUpload();
+      EXPECT_THROW(
+          backend.UploadBufferRange(first.Storage(), 0, AsBytes(pixels), device.CommandContext()),
+          std::runtime_error);
+    }
+    device.CancelRender();
+    EXPECT_FALSE(device.CommandContext().IsRecording());
+    EXPECT_EQ(pool.CurrentBytes(), 0U);
+    EXPECT_EQ(workspace.Images().UnpublishedCount(), 0U);
+    EXPECT_TRUE(
+        workspace.Images().FindValidResult(id, 1, representation, backend.CompletedSubmission()));
+    EXPECT_FALSE(
+        workspace.Images().FindValidResult(id, 2, representation, backend.CompletedSubmission()));
+    std::vector<float> actual(pixels.size());
+    backend.DownloadTexture2D(held.Texture(), AsWritableBytes(actual), device.CommandContext());
+    EXPECT_EQ(actual, pixels);
+  }
+}
+
 TEST_F(VulkanWorkspaceFixture, FailedEncodeDoesNotAdvanceTheCompletedSubmission) {
   VulkanRenderDevice        device;
   auto&                     workspace = device.Workspace();

@@ -665,7 +665,10 @@ TEST_F(VulkanLocalToneTest, LocalToneRecordsIntoTheOpenRecordingWithoutASubmissi
   backend.ResetCounters();
   const auto binding = PassEncoder<VulkanBackend, GpuPassKind::PrimaryColorGrade>::Encode(
       device, plan, input, document, *plan.FirstGrade(),
-      FrameSceneBinding::CachedImage(plan.develop_output));
+      FrameSceneBinding::CachedImage(plan.develop_output),
+      FrameSceneBinding::WorkImage(SceneWorkMember::Member0),
+      BindAndScheduleGrade(device.Workspace().Parameters(), *document.PrimaryGrade(),
+                           *plan.FirstGrade(), plan.geometry, "Grade test"));
   EXPECT_TRUE(binding.IsWorkImage());
   EXPECT_EQ(backend.SubmitCount(), 0U);
   EXPECT_EQ(backend.WaitCount(), 0U);

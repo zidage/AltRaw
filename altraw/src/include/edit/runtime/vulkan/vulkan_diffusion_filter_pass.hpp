@@ -16,7 +16,7 @@ namespace altraw {
  * @brief Decode the ACEScc AP1 @p scene to linear AP1 and apply the diffusion filter (phase
  *        VK12): the Vulkan form of `ExecuteOpenClDiffusionFilter`.
  *
- * Writes the scene-work member that @ref DestinationWorkMember selects for @p scene. With strength
+ * Writes the assigned destination. With strength
  * 0 the pass only decodes. With a positive strength a render that covers the full edit space
  * builds the scatter image on the canvas of @ref DiffusionCanvasExtent and publishes it as
  * @ref DiffusionScatterId; a region of interest samples the published image at the reference
@@ -33,8 +33,15 @@ namespace altraw {
 [[nodiscard]] auto ExecuteVulkanDiffusionFilter(VulkanRenderDevice&      device,
                                                 const ExecutionPlan&     plan,
                                                 const PipelineDocument&  document,
-                                                const FrameSceneBinding& scene)
-    -> FrameSceneBinding;
+                                                const FrameSceneBinding& scene,
+                                                SceneWorkMember destination) -> FrameSceneBinding;
+
+/// Isolated pass with one input and no other live work buffers.
+inline auto ExecuteVulkanDiffusionFilter(VulkanRenderDevice& device, const ExecutionPlan& plan,
+                                         const PipelineDocument&  document,
+                                         const FrameSceneBinding& scene) -> FrameSceneBinding {
+  return ExecuteVulkanDiffusionFilter(device, plan, document, scene, SingleInputScratch(scene));
+}
 
 }  // namespace altraw
 

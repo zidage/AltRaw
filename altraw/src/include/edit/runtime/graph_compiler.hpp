@@ -24,6 +24,10 @@ struct FrameObservations {
   const PipelinePointSampleRequest* sample     = nullptr;
   const MaskCoverageProbe*          probe      = nullptr;
   bool                              thumbnails = false;
+  /// Bind a required Grade, or only its observed stages when the output is not needed.
+  /// Return true when the selected stages require no destination.
+  std::function<bool(const NodeId&, bool needs_output)> bind_grade;
+  bool                                                  decode_in_drt = false;
 };
 
 /// A scene operation supplied for one compilation. No global registration or document codec.

@@ -321,10 +321,16 @@ struct FrameReads {
   std::vector<std::size_t> required_passes;
   /// Grades that run only to observe an intermediate stage. They skip the mask and final write.
   std::vector<std::size_t> observation_only;
+  /// An observed Detail or Local Laplacian stage writes a temporary image before sampling.
+  std::vector<std::size_t>             observation_writes;
   /// Output to input for zero Mix and identity resampling. No work image belongs to an alias.
   std::map<GraphValueId, GraphValueId> aliases;
   /// Reads backed by a published lease for the duration of this request.
   std::vector<GraphValueId>            held;
+  /// Disabled mask leaves are absent from the expression and have no physical binding.
+  std::vector<GraphValueId>            disabled_masks;
+  /// The first display dispatch decodes ACEScc directly from the connected scene.
+  bool                                 decode_in_drt = false;
   /// Largest accumulated support on a requested path, before rounding and border clipping.
   std::uint32_t                        margin    = 0;
   std::uint32_t                        alignment = 1;

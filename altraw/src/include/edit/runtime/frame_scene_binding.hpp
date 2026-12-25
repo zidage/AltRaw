@@ -29,7 +29,7 @@ enum class SceneEncoding : std::uint8_t { LinearAp1, AcesccAp1 };
  * revision or extent, and must not be written into the workspace or published.
  *
  * Lifetime: PlanExecutor stack for one BeginRender/EndRender. References stay
- * valid through GraphImageCache leases or SceneWorkImagePair ownership.
+ * valid through GraphImageCache leases or SceneWorkImagePool ownership.
  */
 struct FrameSceneBinding {
   enum class Kind : std::uint8_t { CachedImage, WorkImage, DisplayImage };
@@ -46,7 +46,7 @@ struct FrameSceneBinding {
     return binding;
   }
 
-  /** @brief One SceneWorkImagePair member. Content is frame-local and unpublished. */
+  /** @brief One SceneWorkImagePool member. Content is frame-local and unpublished. */
   [[nodiscard]] static auto WorkImage(SceneWorkMember work_member) -> FrameSceneBinding {
     FrameSceneBinding binding;
     binding.kind   = Kind::WorkImage;
@@ -72,14 +72,10 @@ struct FrameSceneBinding {
   [[nodiscard]] auto IsDisplayImage() const -> bool { return kind == Kind::DisplayImage; }
 };
 
-/**
- * @brief Work member that a Grade writes when @p scene is its complete input.
- *
- * The first Grade, whose input is a cached key-stage image, writes Member0.
- * Later Grades write the peer of their work-image input.
- */
-[[nodiscard]] inline auto DestinationWorkMember(const FrameSceneBinding& scene) -> SceneWorkMember {
-  return scene.IsWorkImage() ? PeerOf(scene.member) : SceneWorkMember::Member0;
+/// First unused slot for an isolated encoder with exactly one live input.
+[[nodiscard]] inline auto SingleInputScratch(const FrameSceneBinding& input) -> SceneWorkMember {
+  return input.IsWorkImage() && input.member == SceneWorkMember::Member0 ? SceneWorkMember::Member1
+                                                                         : SceneWorkMember::Member0;
 }
 
 [[nodiscard]] inline auto operator==(const FrameSceneBinding& lhs, const FrameSceneBinding& rhs)

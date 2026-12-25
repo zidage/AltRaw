@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "edit/graph/color_grade_node_model.hpp"
+#include "edit/runtime/bound_scene.hpp"
 #include "edit/runtime/content_key.hpp"
 #include "edit/runtime/grade_executor.hpp"
 #include "edit/runtime/grade_lut.hpp"
@@ -280,11 +281,13 @@ struct VulkanGradeOps : VulkanNeighborOps {
 auto ExecuteVulkanPrimaryGrade(VulkanRenderDevice& device, const ExecutionPlan& plan,
                                const PreparedRawInput& prepared, const PipelineDocument& document,
                                const CompiledGradeNode& compiled_grade,
-                               const FrameSceneBinding& scene, CurveInputHistogramRecord* histogram,
+                               const FrameSceneBinding& scene, const FrameSceneBinding& destination,
+                               const GradeSchedule& schedule, CurveInputHistogramRecord* histogram,
                                PipelinePointSampleRecord* point_sample)
     -> VulkanPrimaryGradeResult {
-  const auto executed = GradeExecutor<VulkanGradeOps>::Execute(
-      device, plan, prepared, document, compiled_grade, scene, histogram, point_sample);
+  const auto executed =
+      GradeExecutor<VulkanGradeOps>::Execute(device, plan, prepared, document, compiled_grade,
+                                             scene, destination, schedule, histogram, point_sample);
   VulkanPrimaryGradeResult result;
   result.output                                 = executed.output;
   result.output_binding                         = executed.output_binding;
@@ -314,18 +317,33 @@ auto ExecuteVulkanPrimaryGrade(VulkanRenderDevice& device, const ExecutionPlan& 
   device.Workspace().PrepareResultValidity(plan, document, prepared);
   const ImageExtent extent{plan.geometry.render_extent.width, plan.geometry.render_extent.height};
   device.Workspace().EnsureSceneWorkImages(extent);
-  FrameSceneBinding        scene = FrameSceneBinding::CachedImage(plan.develop_output);
+  const BoundScene bound(device.Workspace().Parameters(), plan, document, histogram, point_sample,
+                         nullptr, false, true, [&](const CompiledPassOutput& output) {
+                           return output.value == plan.develop_output ||
+                                  output.kind == CompiledValueKind::Mask;
+                         });
   VulkanPrimaryGradeResult last{};
-  for (const auto& compiled_grade : plan.grade_nodes) {
-    auto* grade_histogram =
-        histogram != nullptr && histogram->grade_id == compiled_grade.node_id ? histogram : nullptr;
-    auto* grade_point_sample =
-        point_sample != nullptr && point_sample->ReadsGrade(compiled_grade.node_id) ? point_sample
-                                                                                    : nullptr;
-    last  = ExecuteVulkanPrimaryGrade(device, plan, prepared, document, compiled_grade, scene,
-                                      grade_histogram, grade_point_sample);
-    scene = last.output_binding;
+  for (const auto& step : bound.Work().steps) {
+    const auto& pass = plan.passes[step.pass];
+    if (pass.kind == GpuPassKind::SceneJoin) throw std::runtime_error("Missing scene join encoder");
+    if (pass.kind == GpuPassKind::Drt) {
+      last.output_binding = bound.Input(pass, step);
+      last.output         = plan.drt.scene_input;
+    }
+    if (pass.kind != GpuPassKind::PrimaryColorGrade) continue;
+    const auto& compiled_grade = *plan.FindGrade(pass.owner);
+    const auto  scene          = bound.Input(pass, step);
+    last                       = ExecuteVulkanPrimaryGrade(
+        device, plan, prepared, document, compiled_grade, scene, bound.Destination(step, scene),
+        bound.Grade(pass.owner),
+        histogram && histogram->grade_id == pass.owner ? histogram : nullptr,
+        point_sample && point_sample->stage == PipelineSampleStage::GradeHlsInput &&
+                point_sample->ReadsGrade(pass.owner)
+                                  ? point_sample
+                                  : nullptr);
   }
+  if (bound.Sample())
+    RecordPipelinePointSample(device, bound.Scene(*bound.Sample()), {}, *point_sample);
   return last;
 }
 

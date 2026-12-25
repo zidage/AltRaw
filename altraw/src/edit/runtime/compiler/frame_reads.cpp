@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "edit/graph/color_grade_node_model.hpp"
+#include "edit/runtime/compiled_grade_mask.hpp"
 #include "region_requirements.hpp"
 #include "scene_lowering.hpp"
 
@@ -82,6 +83,7 @@ auto compiler::ResolveReads(const ExecutionPlan& plan, const PipelineDocument& d
                             const std::function<bool(const CompiledPassOutput&)>& bind,
                             const ResolvedRenderGeometry* region) -> FrameReads {
   FrameReads frame;
+  frame.decode_in_drt = observations.decode_in_drt;
   frame.roots.push_back({FrameReadKind::Display, plan.display_output, plan.drt.node_id});
   AddObservations(plan, observations, frame.roots);
   // Each root reads the same output rectangle on this request's grid. Symmetric expansion
@@ -122,7 +124,11 @@ auto compiler::ResolveReads(const ExecutionPlan& plan, const PipelineDocument& d
       const auto* grade =
           dynamic_cast<const ColorGradeNodeModel*>(document.Graph().FindNode(pass.owner));
       if (!grade) throw std::runtime_error("Missing Grade " + std::string{pass.owner.Value()});
-      reads_mask = required && grade->Mix() != 0.0f;
+      const bool alias = observations.bind_grade ? observations.bind_grade(pass.owner, required)
+                                                 : grade->Mix() == 0.0f;
+      reads_mask       = required && !alias;
+      if (!required && observed && observations.bind_grade && !alias)
+        frame.observation_writes.push_back(i - 1);
       if (required && !reads_mask) {
         frame.aliases.emplace(pass.outputs.at(0).value, compiler::ImageInput(pass));
       }
@@ -131,6 +137,7 @@ auto compiler::ResolveReads(const ExecutionPlan& plan, const PipelineDocument& d
     } else if (!required) {
       continue;
     }
+    if (pass.kind == GpuPassKind::DiffusionFilter && frame.decode_in_drt) required = false;
     if (required) frame.required_passes.push_back(i - 1);
     const auto output_margin = margin;
     if (region && required) {
@@ -140,6 +147,11 @@ auto compiler::ResolveReads(const ExecutionPlan& plan, const PipelineDocument& d
     for (const auto& input : pass.inputs) {
       const bool mask = input.expected_kind == CompiledValueKind::Mask;
       if (mask && !reads_mask) continue;
+      if (pass.kind == GpuPassKind::MaskUnion &&
+          !MaskSourceIsEnabled(document, pass.owner, MaskId{std::string{input.port.Value()}})) {
+        frame.disabled_masks.push_back(input.source);
+        continue;
+      }
       auto& support = needed[input.source];
       support       = std::max(support, mask ? output_margin : margin);
     }

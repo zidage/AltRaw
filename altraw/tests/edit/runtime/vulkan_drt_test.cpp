@@ -172,7 +172,7 @@ auto Render(VulkanRenderDevice& device, const ExecutionPlan& plan, const Prepare
     // The scene of the DRT pass: linear AP1 of the DiffusionFilter pass, or the ACEScc scene of
     // the Color Grades when that pass has strength 0.
     const auto drt_scene = PassEncoder<VulkanBackend, GpuPassKind::DiffusionFilter>::Encode(
-        device, plan, input, document, scene);
+        device, plan, input, document, scene, SingleInputScratch(scene));
     render.result =
         ExecuteVulkanDrt(device, plan, document, drt_scene, VulkanDrtSceneEncoding(document));
     render.drt_delta = vulkan::VulkanApiCounterDelta(before, vulkan::ReadVulkanApiCounters());
