@@ -62,9 +62,9 @@
       a Brush-disabled project-format/build cut in NM7, and whole-DAG performance qualification in
       NM8; see the
       [Node-aware Pipeline Editing and Mask Authoring master plan](altraw/edit/node_mask_editor_master_plan.md).
-- [ ] Reintroduce Brush in the following release through binary stroke objects, Mini-Git references,
-      verified tiled R8 materialization, and batched native raster execution; see the
-      [Brush Mask Architecture, History, and Raster Materialization master plan](altraw/edit/brush_mask_architecture_master_plan.md).
+- [ ] Restore [Brush masks](altraw/edit/brush_mask_architecture_master_plan.md) with per-stroke
+      Undo, incremental R8 updates on Vulkan and the Gaussian Feather that AI masks use.
+      Track progress in [#1698](https://github.com/zidage/AltRaw/issues/1698).
 - [ ] Add a scene-linear Black Pro-Mist diffusion filter simulation to the Develop pipeline on
       CUDA, OpenCL, and Metal; see the
       [Black Pro-Mist Diffusion Filter Simulation Plan](altraw/edit/black_pro_mist_diffusion_plan.md).
