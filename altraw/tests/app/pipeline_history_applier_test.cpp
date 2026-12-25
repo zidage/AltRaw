@@ -103,6 +103,66 @@ auto BatchFromCommit(const EditCommit& commit) -> PipelineEditBatch {
 
 }  // namespace
 
+TEST(PipelineHistoryApplierTest, UndoRestoresEndpointOrder) {
+  auto document = CreateDefaultPipelineDocument();
+  document.Graph().AddNode(CreateCleanColorGradeNode(NodeId{"detached"}));
+  auto json = document.ToJson();
+  std::swap(json["edges"][0], json["edges"][1]);
+  document           = PipelineDocument::FromJson(json);
+  const auto frozen  = document.Freeze();
+  const auto root    = ComputeRootId(52, document, std::nullopt);
+  auto       graph   = std::make_shared<CommitGraph>(CommitGraph::CreateEmptyWithRootId(52, root));
+  auto       journal = std::make_shared<MiniGitJournal>();
+  MiniGitWorkingHistory history(graph, journal);
+  const auto            batch = MakeGradeRemovalBatch(document, document.DefaultGradeId());
+  std::string           error;
+  constexpr auto        forward = PipelineEditApplyDirection::Forward;
+  ASSERT_TRUE(ApplyPipelineEditBatch(document, batch, forward, &error)) << error;
+  const auto result = PublishTypedPipelineEdit(history, batch);
+  ASSERT_TRUE(result.committed) << result.error;
+  const auto head = history.working_head();
+  ASSERT_TRUE(head);
+  EXPECT_TRUE(document.DefaultGradeId().Empty());
+  EXPECT_TRUE(document.Graph().IsDetachedColorGrade(NodeId{"detached"}));
+  EXPECT_EQ(frozen->ToJson(), json);
+  const auto chain      = FoldTransactionChainHash(ComputeRootChainHash(root), *head);
+  const auto checkpoint = EncodePipelineDocumentCheckpoint(root, head, chain, document);
+  auto       reopened   = DecodePipelineDocumentCheckpoint(checkpoint);
+  EXPECT_EQ(reopened.root_id, root);
+  EXPECT_EQ(reopened.head_commit_hash, head);
+  EXPECT_EQ(reopened.transaction_chain_hash, chain);
+  EXPECT_EQ(reopened.document.ToJson(), document.ToJson());
+  auto invalid                                = checkpoint;
+  invalid["pipeline_document_format_version"] = (1ULL << 32) + kPipelineDocumentFormatVersion;
+  EXPECT_THROW((void)DecodePipelineDocumentCheckpoint(invalid), std::runtime_error);
+  invalid                                           = checkpoint;
+  invalid["pipeline_document"]["edges"][0]["to"][1] = "missing";
+  EXPECT_THROW((void)DecodePipelineDocumentCheckpoint(invalid), std::runtime_error);
+  EXPECT_EQ(history.working_head(), head);
+
+  const auto undo = history.Undo();
+  ASSERT_TRUE(undo.selected_commit);
+  ASSERT_TRUE(ApplyPipelineEditBatch(reopened.document, BatchFromCommit(*undo.selected_commit),
+                                     PipelineEditApplyDirection::Inverse, &error))
+      << error;
+  EXPECT_EQ(reopened.document.ToJson(), json);
+  EXPECT_EQ(ComputeRootId(52, reopened.document, std::nullopt), root);
+  EXPECT_EQ(reopened.document.DefaultGradeId(), frozen->DefaultGradeId());
+  const auto redo = history.Redo();
+  ASSERT_TRUE(redo.selected_commit);
+  ASSERT_TRUE(ApplyPipelineEditBatch(reopened.document, BatchFromCommit(*redo.selected_commit),
+                                     forward, &error))
+      << error;
+  EXPECT_EQ(history.working_head(), head);
+  EXPECT_EQ(EncodePipelineDocumentCheckpoint(root, head, chain, reopened.document), checkpoint);
+  EXPECT_EQ(graph->CommitCount(), 1u);
+  const auto rows = journal->records().size();
+  EXPECT_FALSE(ApplyPipelineEditBatch(reopened.document, batch, forward, &error));
+  EXPECT_EQ(history.working_head(), head);
+  EXPECT_EQ(journal->records().size(), rows);
+  EXPECT_EQ(reopened.document.ToJson(), document.ToJson());
+}
+
 TEST(PipelineHistoryApplierTest, FirstChangeMismatchLeavesDocumentUnchanged) {
   auto        document = CreateDefaultPipelineDocument();
   const auto  start    = CanonicalPipelineDocumentJson(document);

@@ -1,14 +1,13 @@
 //  Copyright 2026 Yurun Zi
 //  SPDX-License-Identifier: Apache-2.0
 
-#include "edit/runtime/scene_work_image_pair.hpp"
-
 #include <gtest/gtest.h>
 
 #include <cstdint>
 #include <stdexcept>
 
 #include "edit/runtime/frame_scene_binding.hpp"
+#include "edit/runtime/scene_work_image_pool.hpp"
 #include "edit/runtime/texture_format.hpp"
 
 namespace altraw {
@@ -61,9 +60,9 @@ struct HostSceneWorkBackend {
   }
 };
 
-using Pair = SceneWorkImagePair<HostSceneWorkBackend>;
+using Pair = SceneWorkImagePool<HostSceneWorkBackend>;
 
-TEST(SceneWorkImagePair, TheFirstAccessCreatesAMember) {
+TEST(SceneWorkImagePool, TheFirstAccessCreatesAMember) {
   HostSceneWorkBackend backend;
   Pair                 pair;
   pair.Ensure(backend, ImageExtent{16, 9});
@@ -73,7 +72,7 @@ TEST(SceneWorkImagePair, TheFirstAccessCreatesAMember) {
   auto& first = pair.Member(SceneWorkMember::Member0);
   EXPECT_EQ(backend.create_count, 1U);
   EXPECT_EQ(pair.MemberCount(), 1U);
-  EXPECT_EQ(pair.CurrentBytes(), Pair::PairBytes(ImageExtent{16, 9}) / 2);
+  EXPECT_EQ(pair.CurrentBytes(), 16U * 9 * 16);
   EXPECT_EQ(first.Width(), 16U);
   EXPECT_EQ(first.Height(), 9U);
   EXPECT_EQ(first.Format(), TextureFormat::Rgba32f);
@@ -85,7 +84,7 @@ TEST(SceneWorkImagePair, TheFirstAccessCreatesAMember) {
   EXPECT_EQ(backend.create_count, 2U);
 }
 
-TEST(SceneWorkImagePair, AccessWithoutAnExtentThrows) {
+TEST(SceneWorkImagePool, AccessWithoutAnExtentThrows) {
   HostSceneWorkBackend backend;
   Pair                 pair;
   EXPECT_THROW((void)pair.Member(SceneWorkMember::Member0), std::runtime_error);
@@ -93,7 +92,7 @@ TEST(SceneWorkImagePair, AccessWithoutAnExtentThrows) {
 }
 
 // The frames of a drag and the settled frame after it take turns: the second turn creates nothing.
-TEST(SceneWorkImagePair, AlternatingExtentsKeepTheMemoryOfTheLargerOne) {
+TEST(SceneWorkImagePool, AlternatingExtentsKeepTheMemoryOfTheLargerOne) {
   HostSceneWorkBackend backend;
   Pair                 pair;
   const ImageExtent    drag{8, 8};
@@ -104,7 +103,7 @@ TEST(SceneWorkImagePair, AlternatingExtentsKeepTheMemoryOfTheLargerOne) {
   const auto large_id = pair.Member(SceneWorkMember::Member0).ResourceId();
   EXPECT_NE(large_id, small_id);
   EXPECT_EQ(backend.create_count, 2U);
-  EXPECT_EQ(pair.CurrentBytes(), Pair::PairBytes(settled) / 2);
+  EXPECT_EQ(pair.CurrentBytes(), 16U * 16 * 16);
 
   for (const auto extent : {drag, settled, drag, ImageExtent{4, 32}}) {
     pair.Ensure(backend, extent);
@@ -117,7 +116,7 @@ TEST(SceneWorkImagePair, AlternatingExtentsKeepTheMemoryOfTheLargerOne) {
   EXPECT_EQ(pair.AllocationCount(), 2U);
 }
 
-TEST(SceneWorkImagePair, ReleaseDropsTheBytesAndKeepsTheCounts) {
+TEST(SceneWorkImagePool, ReleaseDropsTheBytesAndKeepsTheCounts) {
   HostSceneWorkBackend backend;
   Pair                 pair;
   const ImageExtent    extent{32, 16};
@@ -134,7 +133,7 @@ TEST(SceneWorkImagePair, ReleaseDropsTheBytesAndKeepsTheCounts) {
 
 // #1615: a stage gives one member back for a time. No pass can use the member until the next
 // Ensure; the other member stays.
-TEST(SceneWorkImagePair, AMemberThatWasGivenBackComesAgainAfterEnsure) {
+TEST(SceneWorkImagePool, AMemberThatWasGivenBackComesAgainAfterEnsure) {
   HostSceneWorkBackend backend;
   Pair                 pair;
   const ImageExtent    extent{16, 8};
@@ -145,11 +144,11 @@ TEST(SceneWorkImagePair, AMemberThatWasGivenBackComesAgainAfterEnsure) {
   pair.ReleaseMember(SceneWorkMember::Member1);
   EXPECT_TRUE(pair.Allocated());
   EXPECT_EQ(pair.MemberCount(), 1U);
-  EXPECT_EQ(pair.CurrentBytes(), Pair::PairBytes(extent) / 2);
+  EXPECT_EQ(pair.CurrentBytes(), extent.width * extent.height * 16U);
   EXPECT_THROW((void)pair.Member(SceneWorkMember::Member1), std::runtime_error);
   // A second release of the member changes nothing.
   pair.ReleaseMember(SceneWorkMember::Member1);
-  EXPECT_EQ(pair.CurrentBytes(), Pair::PairBytes(extent) / 2);
+  EXPECT_EQ(pair.CurrentBytes(), extent.width * extent.height * 16U);
 
   pair.Ensure(backend, extent);
   EXPECT_NE(pair.Member(SceneWorkMember::Member1).ResourceId(), first_id);
@@ -157,14 +156,19 @@ TEST(SceneWorkImagePair, AMemberThatWasGivenBackComesAgainAfterEnsure) {
   EXPECT_EQ(backend.create_count, 3U);
 }
 
-TEST(FrameSceneBinding, DisabledAndZeroMixGradesAliasFrameInputWithoutCopy) {
-  const auto cached = FrameSceneBinding::CachedImage(GraphValueId{NodeId{"develop"}, PortId{"image"}});
-  const auto dest   = DestinationWorkMember(cached);
-  EXPECT_EQ(dest, SceneWorkMember::Member0);
-  const auto first = FrameSceneBinding::WorkImage(dest);
-  EXPECT_EQ(DestinationWorkMember(first), SceneWorkMember::Member1);
-  EXPECT_EQ(PeerOf(SceneWorkMember::Member1), SceneWorkMember::Member0);
-  EXPECT_EQ(cached, FrameSceneBinding::CachedImage(GraphValueId{NodeId{"develop"}, PortId{"image"}}));
+TEST(FrameSceneBinding, LaterSlotsKeepTheirIdentityAndEarlierAddresses) {
+  HostSceneWorkBackend backend;
+  Pair                 pool;
+  pool.Ensure(backend, {16, 8});
+  auto&      first = pool.Member(SceneWorkMember::Member0);
+  const auto third = FrameSceneBinding::WorkImage(SceneWorkMember{2});
+  EXPECT_NE(third, FrameSceneBinding::WorkImage(SceneWorkMember::Member1));
+  EXPECT_NE(pool.Member(third.member).ResourceId(), first.ResourceId());
+  EXPECT_EQ(&first, &pool.Member(SceneWorkMember::Member0));
+  EXPECT_EQ(pool.MemberCount(), 2U);
+  pool.Trim(1);
+  EXPECT_EQ(pool.MemberCount(), 1U);
+  EXPECT_EQ(pool.CurrentBytes(), 16U * 8 * 16);
 }
 
 }  // namespace

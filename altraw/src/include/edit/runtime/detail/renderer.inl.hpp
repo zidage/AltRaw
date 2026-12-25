@@ -378,7 +378,17 @@ auto Renderer<Backend>::RenderImageOnce(const PipelineGraphSnapshot&        snap
     plan = GraphCompiler::CompileStatic(document, batch_prepared->CompileSource(),
                                         Backend::kCapabilityVersion);
   }
-  GraphCompiler::BindFrameGeometry(plan, document, request.geometry);
+  const auto& frame = request.submission;
+  const auto  thumbnails =
+      interactive && request.sink && IsRenderReferenceFrame(frame.mode, frame.metadata.frame_role)
+           ? request.sink->CurrentGradeThumbnails()
+           : nullptr;
+  GraphCompiler::BindFrameGeometry(
+      plan, document, request.geometry,
+      {request.curve_input_histogram ? &*request.curve_input_histogram : nullptr,
+       request.pipeline_point_sample ? &*request.pipeline_point_sample : nullptr,
+       request.mask_coverage_probe ? &*request.mask_coverage_probe : nullptr,
+       thumbnails != nullptr});
   plan.output_color_override = request.output_color;
   if (diag::PreviewPerformanceEnabled()) {
     diag::PreviewPerformance::NoteRenderExtent(plan.geometry.render_extent.width,
@@ -487,11 +497,6 @@ auto Renderer<Backend>::RenderImageOnce(const PipelineGraphSnapshot&        snap
     // (a point sample) reads the results of the target that rendered last.
     render_device->Workspace().SetResultView(reinterpret_cast<std::uintptr_t>(request.sink));
   }
-  const auto& frame = request.submission;
-  const auto  thumbnails =
-      interactive && request.sink && IsRenderReferenceFrame(frame.mode, frame.metadata.frame_role)
-           ? request.sink->CurrentGradeThumbnails()
-           : nullptr;
   GradeThumbnailBatch<Backend> batch;
   GraphValueId output_id;
   try {
@@ -601,7 +606,7 @@ auto Renderer<Backend>::RenderImageOnce(const PipelineGraphSnapshot&        snap
   };
 
   try {
-    if (thumbnails) batch.Record(*render_device, plan, prepared, document, *thumbnails);
+    if (thumbnails) batch.Record(*render_device, plan, *thumbnails);
     // The copies of the histogram for the host go into the recording of the frame, so the wait of
     // the presentation or of the host download completes them (issue #1639).
     if (histogram.has_value() && histogram->recorded) {

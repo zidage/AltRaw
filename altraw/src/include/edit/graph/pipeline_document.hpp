@@ -115,7 +115,7 @@ class PipelineDocument {
    * @brief First Color Grade used for current-panel routing.
    *
    * Prefers the default `grade.primary` node. When that ID is absent, returns the
-   * first Color Grade on the image backbone. Null when the backbone has no Grade.
+   * first connected Grade in input declaration order, upstream first. Null if none.
    */
   [[nodiscard]] auto PrimaryGrade() -> ColorGradeNodeModel*;
   [[nodiscard]] auto PrimaryGrade() const -> const ColorGradeNodeModel*;
@@ -290,9 +290,9 @@ struct RawImportLook {
 [[nodiscard]] auto ClonePipelineDocument(const PipelineDocument& src) -> PipelineDocument;
 
 /**
- * @brief Color Grade nodes on the unique Develop-to-DRT scene-image path, in path order.
+ * @brief Color Grades connected between Develop and DRT.
  *
- * Empty when the backbone cannot be walked. Off-path Color Grades are omitted.
+ * Visits all branches in input declaration order, upstream first. Omits detached Grades.
  */
 [[nodiscard]] auto ColorGradesOnImageBackbone(const PipelineDocument& document)
     -> std::vector<const ColorGradeNodeModel*>;

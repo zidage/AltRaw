@@ -135,6 +135,16 @@ void AppendSetParameterChange(PipelineEditBatch& batch, const EditorParameterTar
 
 [[nodiscard]] auto MakeEditNodeGraphBatch(NodeGraphTopologyChange change) -> PipelineEditBatch;
 
+/// Capture the exact split edge and insertion indices from the same live document as @p add.
+/// Throws if the edge is missing. The returned batch restores storage order on undo.
+[[nodiscard]] auto MakeGradeInsertionBatch(const PipelineDocument& document,
+                                           AddColorGradeChange     add) -> PipelineEditBatch;
+
+/// Capture an indexed removal and bridge for a Grade with one input and one reader.
+/// Throws before mutation for absent or ambiguous connections.
+[[nodiscard]] auto MakeGradeRemovalBatch(const PipelineDocument& document, const NodeId& id)
+    -> PipelineEditBatch;
+
 /**
  * @brief Apply one stored topology delta in place on the live document graph.
  *

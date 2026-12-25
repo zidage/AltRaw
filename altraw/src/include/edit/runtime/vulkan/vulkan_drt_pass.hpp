@@ -6,6 +6,7 @@
 #ifdef HAVE_VULKAN
 
 #include <cstdint>
+#include <optional>
 
 #include "edit/graph/graph_ids.hpp"
 #include "edit/graph/pipeline_document.hpp"
@@ -46,8 +47,8 @@ struct VulkanDrtResult {
 [[nodiscard]] auto ExecuteVulkanDrt(VulkanRenderDevice& device, const ExecutionPlan& plan,
                                     const PipelineDocument&  document,
                                     const FrameSceneBinding& scene,
-                                    SceneEncoding encoding = SceneEncoding::LinearAp1)
-    -> VulkanDrtResult;
+                                    SceneEncoding            encoding = SceneEncoding::LinearAp1,
+                                    std::optional<SceneWorkMember> scratch = {}) -> VulkanDrtResult;
 
 /**
  * @brief The encoding of the scene that the DRT pass of @p document reads in a render of the

@@ -16,7 +16,7 @@
 namespace altraw {
 
 /**
- * @brief Content keys and extents for one product frame's GPU result cache lookups.
+ * @brief Parameter-value keys for comparisons across documents. Runtime GPU lookups use revisions.
  *
  * Viewport is in @ref geometry_scene_source only. CCT/tint is in @ref develop_image only.
  * Each compiled output also has an entry in @ref values keyed by @ref GraphValueId.
@@ -95,8 +95,8 @@ struct FrameResultContentKeys {
 /**
  * @brief Identity of the canonical LLF reference for @p grade_id. Viewport ROI is omitted.
  *
- * Includes prepared source, user crop/rotation, CameraColor params, every preceding
- * Color Grade, this Grade's mask, and this Grade's Basic Tone and local-tone
+ * Includes prepared source, user crop/rotation, CameraColor params, the connected upstream
+ * scene, and this Grade's Detail, Basic Tone and local-tone
  * adjustments. This Grade's Color adjustments (Curve through LMT) run after the LLF
  * stage and are not mixed. Viewport, render extent, and dynamic scale are not mixed.
  *
@@ -119,7 +119,7 @@ struct FrameResultContentKeys {
  *
  * Viewport ROI, this Grade's Shadows/Highlights slider values, and this Grade's Color
  * adjustments are omitted, so a slider edit or a Curve edit can reuse the source.
- * Preceding Grades are mixed in full, including their local-tone sliders.
+ * Connected upstream Grades are mixed in full, including their local-tone sliders.
  *
  * @param grade_id Compiled Color Grade that owns the LLF stage.
  * @throws std::runtime_error when @p grade_id is not a compiled Color Grade.

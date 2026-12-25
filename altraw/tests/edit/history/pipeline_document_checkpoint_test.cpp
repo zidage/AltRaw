@@ -89,11 +89,12 @@ void ApplyImportLookBeforeFilmLike(PipelineDocument& document) {
   curve->SetPoints(IdentityCurvePoints());
 }
 
-/// The stored roots hold the HLS of their version (the eight bands 45 degrees apart, and older
-/// defaults, #553); the default document has the named bands (#1460). Load the stored HLS params
-/// of the primary Color Grade of @p stored_document, so that a test compares the change that it
-/// names.
-void LoadStoredHlsParams(PipelineDocument& document, const nlohmann::json& stored_document) {
+/// Recreate the import saturation and HLS bands that were current when the roots were written.
+void LoadHistoricalGradeDefaults(PipelineDocument&     document,
+                                 const nlohmann::json& stored_document) {
+  document.PrimaryGrade()
+      ->FindAdjustmentByType(type_ids::Saturation())
+      ->LoadJson({{"saturation", 1.3f}});
   const auto& stored_grade = stored_document.at("nodes").at(1);
   ASSERT_EQ(stored_grade.at("id"), "grade.primary");
   for (const auto& adjustment : stored_grade.at("adjustments")) {
@@ -140,7 +141,7 @@ void RecordParameterEntry(PipelineDocument& document, std::string_view field,
 }
 
 /// The two documents of plan 'film_grain_format_and_stock_plan.md', section 2.4. `film_print`: the
-/// film print of Kodak 5207 on 2383, then Film Grain 0 to 0.6 and Halation 0.6 to 0.4. `open_drt`:
+/// film print of Kodak 5207 on 2383, then Film Grain 0 to 0.6 and Halation 1.0 to 0.4. `open_drt`:
 /// OpenDRT, then Film Grain 0 to 0.3.
 auto MakeFilmGrainHistoryCase(std::string_view name, const nlohmann::json& stored_document)
     -> FilmGrainHistoryCase {
@@ -148,30 +149,35 @@ auto MakeFilmGrainHistoryCase(std::string_view name, const nlohmann::json& store
   result.raw_json = nlohmann::json{{"CameraModel", "RootStateCamera"}};
   auto document   = CreateDefaultPipelineDocument();
   ApplyImportLookBeforeFilmLike(document);
-  LoadStoredHlsParams(document, stored_document);
+  LoadHistoricalGradeDefaults(document, stored_document);
   // The stored documents were written before ALDRT, with the default DRT of that version.
   document.Drt()->Params().LoadJson(test::DefaultOpenDrtParamsOfBeforeJson());
   gpu_dag_test::EnsureTestCameraProfile(document);
-  std::string error;
   if (name == "film_print") {
     result.element_id = 42;
-    const auto odt    = CompleteCurrentPanelParameterTarget(document, "odt", &error);
-    EXPECT_TRUE(odt.has_value()) << error;
-    EXPECT_TRUE(ApplyEditorParameterPatch(document, *odt,
-                                          {{"method", "film_print"},
-                                           {"film_print",
-                                            {{"negative", "kodak_5207"},
-                                             {"print_material", "kodak_2383"},
-                                             {"scene_light", "reference"}}}},
-                                          &error))
-        << error;
+    // This version retained OpenDRT values and had no automatic Film Print controls.
+    auto params          = test::DefaultOpenDrtParamsOfBeforeJson();
+    params["method"]     = "film_print";
+    params["film_print"] = {{"negative", "kodak_5207"},   {"print_material", "kodak_2383"},
+                            {"scene_light", "reference"}, {"enlarger_flare", 0.01f},
+                            {"halation", 1.0f},           {"light_spread", 1.0f}};
+    document.Drt()->Params().LoadJson(params);
   } else {
     result.element_id = 43;
   }
   result.root = ClonePipelineDocument(document);
   if (name == "film_print") {
     RecordParameterEntry(document, "film_grain", {{"strength", 0.6}}, result.batches);
-    RecordParameterEntry(document, "odt", {{"film_print", {{"halation", 0.4}}}}, result.batches);
+    // The old editor kept the inactive OpenDRT values when changing halation.
+    std::string error;
+    const auto  odt = CompleteCurrentPanelParameterTarget(document, "odt", &error);
+    EXPECT_TRUE(odt.has_value()) << error;
+    const auto before               = document.Drt()->Params().ToJson();
+    auto       after                = before;
+    after["film_print"]["halation"] = 0.4f;
+    document.Drt()->Params().LoadJson(after);
+    result.batches.push_back(MakeSetParameterBatch(
+        odt.value(), before, document.Drt()->Params().ToJson(), true, true, "DRT"));
   } else {
     RecordParameterEntry(document, "film_grain", {{"strength", 0.3}}, result.batches);
   }
@@ -312,7 +318,7 @@ TEST(PipelineDocumentCheckpointFormat,
   LoadVersionOneNeutralColorWheels(document);
   const auto raw_json   = nlohmann::json{{"CameraModel", "RootStateCamera"}};
   const auto root_bytes = LoadExpectedBytes("raw_root_before_raster_input.json");
-  LoadStoredHlsParams(document, nlohmann::json::parse(root_bytes).at("pipeline_document"));
+  LoadHistoricalGradeDefaults(document, nlohmann::json::parse(root_bytes).at("pipeline_document"));
   EXPECT_EQ(EncodePipelineRootState(42, document, raw_json).dump(), root_bytes);
   const auto root = DecodePipelineRootState(nlohmann::json::parse(root_bytes));
   EXPECT_EQ(EncodePipelineRootState(root.element_id, root.document, root.raw_color_context).dump(),
@@ -361,7 +367,7 @@ TEST(PipelineDocumentCheckpointFormat,
   curve->SetPoints(rgb);
   const auto raw_json   = nlohmann::json{{"CameraModel", "RootStateCamera"}};
   const auto root_bytes = LoadExpectedBytes("curve_root_before_channel_curves.json");
-  LoadStoredHlsParams(document, nlohmann::json::parse(root_bytes).at("pipeline_document"));
+  LoadHistoricalGradeDefaults(document, nlohmann::json::parse(root_bytes).at("pipeline_document"));
   EXPECT_EQ(EncodePipelineRootState(42, document, raw_json).dump(), root_bytes);
 
   const auto root = DecodePipelineRootState(nlohmann::json::parse(root_bytes));
@@ -400,7 +406,7 @@ TEST(PipelineDocumentCheckpointFormat,
   lmt->SetStrength(0.35f);
   const auto raw_json   = nlohmann::json{{"CameraModel", "RootStateCamera"}};
   const auto root_bytes = LoadExpectedBytes("lmt_root_before_lut_encoding.json");
-  LoadStoredHlsParams(document, nlohmann::json::parse(root_bytes).at("pipeline_document"));
+  LoadHistoricalGradeDefaults(document, nlohmann::json::parse(root_bytes).at("pipeline_document"));
   EXPECT_EQ(EncodePipelineRootState(42, document, raw_json).dump(), root_bytes);
   const auto root = DecodePipelineRootState(nlohmann::json::parse(root_bytes));
   EXPECT_EQ(EncodePipelineRootState(root.element_id, root.document, root.raw_color_context).dump(),

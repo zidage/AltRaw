@@ -20,6 +20,7 @@
 #include "edit/graph/graph_ids.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/graph/pipeline_graph.hpp"
+#include "edit/graph/scene_topology.hpp"
 #include "ui/alcedo_main/album_backend/editor_session_controller.hpp"
 #include "ui/alcedo_main/automation/automation_command_support.hpp"
 #include "ui/alcedo_main/automation/automation_editor_commands.hpp"
@@ -58,10 +59,10 @@ auto OpenEditor(ui::ApplicationModuleHost* host, AutomationReply& reply)
   return editor;
 }
 
-/// The Color Grades on the image backbone of @p graph, Develop side first.
+/// All connected Grades, producers before readers. The index describes list order only.
 auto BackboneColorGradeIds(const PipelineGraph& graph) -> std::vector<NodeId> {
   std::vector<NodeId> ids;
-  for (const NodeId& id : graph.ImageBackboneNodeIds()) {
+  for (const NodeId& id : ConnectedSceneNodeIds(graph)) {
     if (dynamic_cast<const ColorGradeNodeModel*>(graph.FindNode(id)) != nullptr) {
       ids.push_back(id);
     }

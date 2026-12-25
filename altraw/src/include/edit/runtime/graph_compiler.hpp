@@ -4,16 +4,40 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
+#include <span>
 
 #include "edit/geometry/render_request.hpp"
 #include "edit/graph/pipeline_document.hpp"
+#include "edit/operators/models/operator_type_id.hpp"
+#include "edit/runtime/curve_input_histogram.hpp"
 #include "edit/runtime/develop_compile_source.hpp"
 #include "edit/runtime/execution_plan.hpp"
+#include "edit/runtime/mask_coverage_probe.hpp"
+#include "edit/runtime/pipeline_point_sample.hpp"
 
 namespace altraw {
 
+/// Borrow the observations of one frame. Binding never retains pointers or presentation sinks.
+struct FrameObservations {
+  const CurveInputHistogramRequest* histogram  = nullptr;
+  const PipelinePointSampleRequest* sample     = nullptr;
+  const MaskCoverageProbe*          probe      = nullptr;
+  bool                              thumbnails = false;
+  /// Bind a required Grade, or only its observed stages when the output is not needed.
+  /// Return true when the selected stages require no destination.
+  std::function<bool(const NodeId&, bool needs_output)> bind_grade;
+  bool                                                  decode_in_drt = false;
+};
+
+/// A scene operation supplied for one compilation. No global registration or document codec.
+struct SceneOperation {
+  OperatorTypeId type;
+  GpuPassKind    kind;
+};
+
 /**
- * @brief Builds Develop -> every backbone Color Grade -> DRT. Does not allocate GPU memory.
+ * @brief Compile the connected scene feeding DRT without allocating GPU memory.
  *
  * Validates the document graph and image backbone. Zero Color Grades omits
  * PrimaryColorGrade and feeds DRT from Develop. Each Color Grade is a distinct pass
@@ -33,12 +57,25 @@ class GraphCompiler {
   /**
    * @brief Compile pass list and parameter bindings. Does not resolve viewport geometry.
    *
+   * @param operations Additional operations for this call only. Product callers supply none.
    * @param backend_capability_version Backend trait revision mixed into @ref StaticPlanKey.
    */
   [[nodiscard]] static auto CompileStatic(const PipelineDocument&     document,
                                           const DevelopCompileSource& source,
-                                          std::uint32_t backend_capability_version = 0)
+                                          std::uint32_t backend_capability_version   = 0,
+                                          std::span<const SceneOperation> operations = {})
       -> ExecutionPlan;
+
+  /**
+   * @brief Select the display and observed inputs from a validated static plan.
+   * Unavailable observations retain the renderer's empty-result behavior.
+   * A successful bind must keep the published lease valid until the frame finishes.
+   * Throws if a required producer or a compiled Grade is missing.
+   */
+  [[nodiscard]] static auto BindFrameReads(
+      const ExecutionPlan& plan, const PipelineDocument& document,
+      FrameObservations                                     observations = {},
+      const std::function<bool(const CompiledPassOutput&)>& bind         = {}) -> FrameReads;
 
   /**
    * @brief Fill @p plan.geometry from the document crop/rotation and the per-frame request.
@@ -52,15 +89,17 @@ class GraphCompiler {
    * enabled neighborhood operations of the plan (Grade Clarity and Grade Sharpen, and the DRT/Post
    * Clarity, Sharpen, and Halation), on the same render grid (PadRenderGeometry, #1492): @p
    * plan.geometry is the enlarged render, @p plan.output_geometry the requested one, and @p
-   * plan.output_region the requested pixels in the enlarged render. The margin is the sum of the
-   * supports, rounded up to a power of two, so a radius drag changes the render size rarely. The
-   * origin of the enlarged render falls on the pyramid grid of the largest Clarity band (#1493).
+   * plan.output_region the requested pixels in the enlarged render. The margin is the maximum of
+   * the path sums, rounded up to a power of two, so a radius drag changes the render size rarely.
+   * The origin of the enlarged render falls on the pyramid grid of the largest Clarity band
+   * (#1493).
    *
+   * Requires a compiled plan. Binds observation roots and aliases with the geometry.
    * Does not change @p plan.static_key or the pass list. Must run before execute.
    * @throws std::runtime_error when a compiled neighborhood adjustment is missing from @p document.
    */
   static void               BindFrameGeometry(ExecutionPlan& plan, const PipelineDocument& document,
-                                              const RenderRequest& request);
+                                              const RenderRequest& request, FrameObservations observations = {});
 
   /**
    * @brief CompileStatic plus BindFrameGeometry. Existing tests and one-shot callers use this.

@@ -64,12 +64,9 @@ concept RecordsCurveInputMap = requires { requires Ops::kRecordsCurveInputMap; }
 /**
  * @brief Common Color Grade Point, Neighborhood, mix, and Local Laplacian order.
  *
- * @tparam Ops Backend operations: fused-command upload, dispatch, and native error
- *         reporting. Shared code owns compiler-stage order, the two scene-work
- *         members, Neighbor scratch lifetime, and Mix fusion into the last write.
- *         Ops::DispatchCurveInputHistogram adds the bins of the curve input (issue #888)
- *         and, with RecordsCurveInputMap, writes the curve input map (#1388).
- *         Ops::RecordPointSample records the pipeline point sample (issue #1457).
+ * @tparam Ops Backend operations for command upload, dispatch and native error reporting.
+ * The encoder keeps scratch private and mixes only the final write. The histogram and
+ * point sample read the selected stage before that mix.
  *
  * @pre Ops::Device exposes Workspace() with IsRendering, Parameters, Values, and SceneWork.
  */
@@ -85,6 +82,8 @@ class GradeExecutor {
    * dispatch throws after Ops::CheckAfterEncode; unpublished canonical LLF writes
    * stay unpublished. Grade scene_output is never acquired or published.
    *
+   * @param dest_binding Assigned work slot, or the input for an aliased Grade.
+   * @param schedule Parameter bindings and stages used to assign the work slot.
    * @param histogram When not null, also record the curve input histogram of this Grade
    *        (RecordCurveInputHistogram), also for a zero-mix Grade. Null records nothing.
    *        When the Local Laplacian stage runs, the histogram reads its output before the
@@ -102,8 +101,8 @@ class GradeExecutor {
    */
   static auto Execute(Device& device, const ExecutionPlan& plan, const PreparedRawInput& prepared,
                       const PipelineDocument& document, const CompiledGradeNode& compiled_grade,
-                      const FrameSceneBinding&   scene,
-                      CurveInputHistogramRecord* histogram    = nullptr,
+                      const FrameSceneBinding& scene, const FrameSceneBinding& dest_binding,
+                      const GradeSchedule& schedule, CurveInputHistogramRecord* histogram = nullptr,
                       PipelinePointSampleRecord* point_sample = nullptr) -> GradeExecutionResult {
     (void)prepared;
     auto& workspace = device.Workspace();
@@ -120,19 +119,8 @@ class GradeExecutor {
     result.output          = compiled_grade.scene_output;
     result.output_binding  = scene;
     auto& arena            = workspace.Parameters();
-    std::size_t slot_bytes = 0;
-    for (const auto& compiled_node : plan.grade_nodes) {
-      for (const auto& compiled : compiled_node.adjustments) {
-        const auto behavior = TryResolveAdjustmentBehavior(compiled.type);
-        slot_bytes +=
-            (behavior.has_value() ? GradeRuntimeParamBytes(*behavior) : kGradeRuntimeParamBytes) +
-            ParameterArena<typename Ops::Backend>::kSlotAlignment;
-      }
-    }
-    arena.Reserve(slot_bytes);
-
-    auto schedule =
-        BindAndScheduleGrade(arena, *grade, compiled_grade, plan.geometry, Ops::kErrorPrefix);
+    if (!schedule.alias_to_input && (!dest_binding.IsWorkImage() || dest_binding == scene))
+      throw std::runtime_error(std::string{Ops::kErrorPrefix} + ": invalid Grade destination");
     result.trace = MakeGradeDecisionTrace(schedule);
     if (schedule.alias_to_input && histogram == nullptr && point_sample == nullptr) {
       diag::PreviewPerformance::SetPassState(diag::PreviewExecutionState::Aliased);
@@ -185,15 +173,13 @@ class GradeExecutor {
     }
     result.command_upload_bytes = Ops::UploadFusedCommands(device, grade->Id(), fused_offsets);
     auto lut                    = Ops::LoadLut(device, *grade);
-    result.lut_resource_id      = Ops::LutResourceId(lut);
+    result.lut_resource_id        = Ops::LutResourceId(lut);
 
-    const auto width  = Ops::BindingWidth(device, scene);
-    const auto height = Ops::BindingHeight(device, scene);
-    const auto dest   = DestinationWorkMember(scene);
-    const auto dest_binding = FrameSceneBinding::WorkImage(dest);
-    // Only visible Color Grades compile (GraphCompiler skips hidden ones).
-    const float mix = grade->Mix();
-    const bool  needs_mix = !schedule.skip_final_mix;
+    const auto          width     = Ops::BindingWidth(device, scene);
+    const auto          height    = Ops::BindingHeight(device, scene);
+    // An observation can stop at Detail or Local Laplacian before the Grade mix.
+    const bool          needs_mix = !schedule.skip_final_mix;
+    const float         mix       = needs_mix ? grade->Mix() : 1.0f;
     const GraphValueId* mask_id =
         compiled_grade.mask_stack.has_value() ? &compiled_grade.mask_output : nullptr;
 

@@ -89,33 +89,39 @@ struct PassEncoder<VulkanBackend, GpuPassKind::PrimaryColorGrade> {
   static auto Encode(VulkanRenderDevice& device, const ExecutionPlan& plan,
                      const PreparedRawInput& prepared, const PipelineDocument& document,
                      const CompiledGradeNode& compiled_grade, const FrameSceneBinding& scene,
+                     const FrameSceneBinding& destination, const GradeSchedule& schedule,
                      CurveInputHistogramRecord* histogram    = nullptr,
                      PipelinePointSampleRecord* point_sample = nullptr) -> FrameSceneBinding {
     return ExecuteVulkanPrimaryGrade(device, plan, prepared, document, compiled_grade, scene,
-                                     histogram, point_sample)
+                                     destination, schedule, histogram, point_sample)
         .output_binding;
   }
 };
 
 template <>
 struct PassEncoder<VulkanBackend, GpuPassKind::DiffusionFilter> {
+  static auto DecodeInDrt(const PipelineDocument& document) -> bool {
+    return VulkanDrtSceneEncoding(document) == SceneEncoding::AcesccAp1;
+  }
   static auto Encode(VulkanRenderDevice& device, const ExecutionPlan& plan, const PreparedRawInput&,
-                     const PipelineDocument& document, const FrameSceneBinding& scene)
-      -> FrameSceneBinding {
+                     const PipelineDocument& document, const FrameSceneBinding& scene,
+                     SceneWorkMember destination) -> FrameSceneBinding {
     // With strength 0 the pass is only the ACEScc decode, and the first kernel of the DRT pass
     // decodes as it reads (VulkanDrtSceneEncoding): no pass over the whole image here.
     if (VulkanDrtSceneEncoding(document) == SceneEncoding::AcesccAp1) {
       return scene;
     }
-    return ExecuteVulkanDiffusionFilter(device, plan, document, scene);
+    return ExecuteVulkanDiffusionFilter(device, plan, document, scene, destination);
   }
 };
 
 template <>
 struct PassEncoder<VulkanBackend, GpuPassKind::Drt> {
   static void Encode(VulkanRenderDevice& device, const ExecutionPlan& plan, const PreparedRawInput&,
-                     const PipelineDocument& document, const FrameSceneBinding& scene) {
-    (void)ExecuteVulkanDrt(device, plan, document, scene, VulkanDrtSceneEncoding(document));
+                     const PipelineDocument& document, const FrameSceneBinding& scene,
+                     SceneWorkMember scratch) {
+    (void)ExecuteVulkanDrt(device, plan, document, scene, VulkanDrtSceneEncoding(document),
+                           scratch);
   }
 };
 

@@ -603,7 +603,7 @@ TEST(DocumentTransferTest, TransferPackageCarriesOnlyOwnedDevelopKeysAndNoCaches
   auto document = test::DocumentWithLutPath("D:/cache/luts/example.cube");
   document.Geometry().SetRotationDegrees(33.0f);
   grade_mask_test::AddRadialMask(document, MaskId{"mask.full"});
-  const auto            json = ExportDocumentTransfer(CaptureDocumentTransfer(document));
+  auto                  json = ExportDocumentTransfer(CaptureDocumentTransfer(document));
 
   std::set<std::string> actual_top;
   for (const auto& [key, value] : json.items()) {
@@ -615,6 +615,19 @@ TEST(DocumentTransferTest, TransferPackageCarriesOnlyOwnedDevelopKeysAndNoCaches
                                    "document_format_version", "drt_post", "fingerprint",
                                    "schema"}));
 
+  // The wheel owns its parameter format version. No other key may carry a version.
+  int wheels = 0;
+  for (auto& grade : json.at("color_grades")) {
+    for (auto& adjustment : grade.at("adjustments")) {
+      if (adjustment.at("type").get<std::string>() == type_ids::ColorWheel().Text()) {
+        auto& params = adjustment.at("params");
+        EXPECT_EQ(params.at("version"), 2);
+        params.erase("version");
+        ++wheels;
+      }
+    }
+  }
+  EXPECT_EQ(wheels, 1);
   std::set<std::string> all_keys;
   JsonKeys(json, &all_keys);
   for (const char* banned : {"camera_profile", "as_shot_cct", "as_shot_tint", "cam_mul",

@@ -110,7 +110,7 @@ namespace altraw {
     -> const GraphEdge*;
 
 /**
- * @brief Exact scene-image edge from @p from to @p to on the image port, or null.
+ * @brief Unique scene-image edge from @p from to @p to, or null when absent or ambiguous.
  */
 [[nodiscard]] auto FindSceneImageEdge(const PipelineGraph& graph, const NodeId& from,
                                       const NodeId& to) -> const GraphEdge*;

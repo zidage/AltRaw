@@ -487,14 +487,31 @@ TEST_F(VulkanPipelinePointSampleTest, DevelopCameraRgbSampleIgnoresTemperatureAn
   EXPECT_GT(change, 1.0e-3F);
 }
 
+TEST_F(VulkanPipelinePointSampleTest, CachedDisplayKeepsTheUnmixedLocalToneSample) {
+  const auto input    = MakeSampleInput();
+  auto       document = multi_grade_test::MakeIdentityGradeDocument();
+  const auto grade    = document.PrimaryGrade()->Id();
+  document.PrimaryGrade()->SetMix(0.25F);
+  multi_grade_test::GradeAdjustment<ShadowsModel>(document, grade, type_ids::Shadows())
+      .SetValue(70.0F);
+  VulkanRenderDevice device;
+  auto               record = MakeRecord(PipelineSampleStage::GradeHlsInput, grade, 20, 20);
+  const auto         cold   = RenderPlan(device, document, input, &record);
+  const auto         warm   = RenderPlan(device, document, input, &record);
+  ASSERT_TRUE(cold.sample);
+  ASSERT_TRUE(warm.sample);
+  EXPECT_EQ(device.PassStats().drt_execute, 1U);
+  EXPECT_EQ(device.PassStats().drt_skip, 1U);
+  EXPECT_EQ(warm.display, cold.display);
+  ExpectRgbNear("unmixed HLS input on a display hit", warm.sample->rgb, cold.sample->rgb, 1.0e-6F);
+}
+
 TEST_F(VulkanPipelinePointSampleTest, SampleRequestLeavesPhotoPixelsAndResultKeysEqual) {
   const auto input    = MakeSampleInput();
   auto       document = multi_grade_test::MakeIdentityGradeDocument();
   SetExposure(document, document.PrimaryGrade()->Id(), 0.4F);
   VulkanRenderDevice device;
-  // The work of one render: the stages that run, the stages that reuse a valid result, and the
-  // result lookups. A render with a sample must do the same work as a render without one: a
-  // changed result key would miss the results of the render before it.
+  // A display hit prunes all unobserved producers. A sample adds just its own cached input.
   struct Work {
     std::uint64_t sensor_execute                        = 0;
     std::uint64_t sensor_skip                           = 0;
@@ -542,7 +559,11 @@ TEST_F(VulkanPipelinePointSampleTest, SampleRequestLeavesPhotoPixelsAndResultKey
     const auto work = work_of([&] { sampled = RenderPlan(device, document, input, &record); });
     ASSERT_TRUE(record.recorded) << label;
     EXPECT_EQ(sampled.display, plain.display) << label;
-    EXPECT_TRUE(work == repeated) << label << ": the sampled render did other cache work";
+    EXPECT_EQ(repeated.content_hits, 1U);
+    EXPECT_EQ(repeated.content_misses, 0U);
+    auto expected = repeated;
+    ++expected.content_hits;
+    EXPECT_TRUE(work == expected) << label << ": expected one additional input hit";
     EXPECT_EQ(device.PassStats().pipeline_point_sample_execute, samples_before + 1) << label;
   }
   const auto before_plain = device.PassStats().pipeline_point_sample_execute;
