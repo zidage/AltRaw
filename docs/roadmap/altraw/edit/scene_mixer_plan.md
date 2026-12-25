@@ -3,7 +3,7 @@
 
 # Combine independent Color Grades with Parallel and Layer Mixers
 
-2026-12-25 · [Plan 2 of 3, #1736](https://github.com/zidage/AltRaw/issues/1736) · 5/6 implementation steps complete.
+2026-12-25 · [Plan 2 of 3, #1736](https://github.com/zidage/AltRaw/issues/1736) · 6/6 implementation steps complete.
 
 Base: [#1738 at 64dd83d74](https://github.com/zidage/AltRaw/commit/64dd83d7414c5d3ebd4c95a52910f0d2a2b892ae).
 [Scene graph compilation](scene_graph_compilation_plan.md) records CG1–CG6.
@@ -253,7 +253,7 @@ Revise this plan if an owner changes or an assumption fails. Record the reason i
 | MX3 | Define contribution math and compile typed values before allocating them | MX2 | 950–1,400 | Complete |
 | MX4 | Verify frame reads, reuse and invalidation independently of device code | MX3 | 850–1,300 | Complete |
 | MX5 | Execute production Mixer operations on Vulkan | MX4 | 1,300–1,700 | Complete |
-| MX6 | Verify clients, numerical limits and resource use on actual renders | MX5 | 850–1,300 | Proposed |
+| MX6 | Verify clients, numerical limits and resource use on actual renders | MX5 | 850–1,300 | Complete |
 
 Each step uses the matching command in [Verification](#verification).
 Keep the draft open until all six records have evidence. Never expose incomplete operations as identity nodes.
@@ -927,7 +927,189 @@ Keep committed history readable. Report the failure through the owning service.
 Run `Test-SceneMixer 6` and the Release command below. Exit when every client has evidence,
 resource counts reconcile and the serial path still uses its original work slots.
 
-**Completion record** — Pending.
+##### MX6 completion record (2026-12-25)
+
+**Complete** on macOS arm64, `feature/scene-mixers` above `93250e171`. All four clients
+used the production renderer. No change to the product, the saved format or the quality settings.
+
+- The test imports a 512 × 320 scene-linear OpenEXR chart. The two patches vary along both
+  axes. The primary Grade uses the default Cl. Digit curve. The branches share its output.
+  `PipelineTask::MakeApplyRequest` → `PipelineExecutor::ApplyImage` → Vulkan → the headless
+  RGBA16F frame image and an RGBA32F readback. The test checks each publication and its size.
+- An indexed graph edit → `PersistHistory` → close and open the project → `AcquireCommittedSnapshot`.
+  The scheduler presents the saved state. `ThumbnailService` returns a 256 × 160 image.
+  `ExportService` replaces a 512 × 320 16-bit TIFF. Reversing the saved ports changes all
+  three RGB channels in the same direction on all clients.
+- Five +16 EV Grades per side → Multiply overflows in linear light → the Mixer status check
+  rejects the frame before publication. The scheduler, thumbnail callback and export result
+  report `Nonfinite arithmetic in LayerMix on mix`. Neither the settled frame nor the detail
+  request advances the sink count. The editor holds no work buffers or unpublished images.
+  The earlier thumbnail pixels and TIFF bytes survive. The original state presents again.
+  The saved head and Multiply mode remain readable after project reopen.
+
+| Case | Evidence |
+| --- | --- |
+| `CoolLookLeavesSiblingSkinRangeStable` | Change the look from 4000 K to 3000 K. The full R8 selection remains identical. Normal restores the warm patch. A 30% foreground matches a 70% look. Undo and reversed priority recover Parallel's pixels. Repeat after a document round trip. |
+| `InspectionMatchesItsFullFrameRegion` | All pixels in nine 256 × 160 regions match the full frame, including the split, corners and outer edges. The render-to-reference transform has unit scale and the requested origin. |
+| `SwitchingBranchPreviewsKeepsBothMasksAndTheFinalFrame` | Select A, B and A on a cached display. The two Grade thumbnails and the selected coverage retain 25% and 75% support. The display stays unchanged. |
+| `ReopenedMixerReachesThumbnailAndExport` | The saved Normal layer preserves ports z, a in that order. The editor, thumbnail and export respond to a committed reversal. |
+| `MixerFailureLeavesCommittedOutputsIntact` | A real shader overflow reaches all clients. No new frame, thumbnail or replacement file appears. Recovery and history checks pass. |
+| `MixerBranchCountsReportPeakStorage` | 52 workloads, each with one cold frame, five warm-ups and 30 measured exposure edits. Every measured edit has a positive GPU duration. Dispatches and pooled buffers match the schedule. |
+
+Maximum absolute difference was zero for the equivalent display renders, coverage comparisons
+between edits and full-frame crops. The display bound was 1e-4. The preview test allows 1e-5
+absolute plus 1e-5 relative for the display and one R8 code for coverage. The chart tests
+control the colors and mask boundary. They do not measure skin recognition or judge a portrait.
+
+**Release measurements.** Apple M4, macOS 27.0.1, Vulkan 1.3.357 with validation,
+MoltenVK 1.4.2 (driver 0.2.2210). Use the CG6 Direct RGB inputs, default curve and display.
+Change primary exposure from +0.10 to +0.45 EV in 0.01 EV steps. Serial adds two Grades
+at +0.25 and −0.25 EV. The other cases alternate these corrections at 50% Mix.
+Nested puts a Parallel group on the first branch of Normal. Its direct input keeps the
+same number of adjusted leaves. The central quarter uses the same pixel grid as the full frame.
+
+Queue timestamps give the median and nearest-rank p95 in ms. Cold time is wall time through
+the fence, in ms. Frame readback follows timing. The base rows use the unmodified CG6 test at
+`64dd83d74`. The final measurement ran separately from compilation and all other tests.
+
+Each cell gives cold wall time · GPU median / p95. Dispatches show cold region / cold full / warm.
+
+| Workload | 3000 × 2000 | 6000 × 4000 | 4128 × 2752 | 8256 × 5504 | Dispatches |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Base serial | 446.9 · 16.88 / 16.93 | 297.1 · 67.17 / 67.51 | 201.7 · 31.95 / 32.34 | 683.6 · 129.48 / 130.26 | 8/7/4 |
+| Serial | 221.1 · 16.90 / 17.16 | 180.4 · 67.10 / 67.19 | 184.1 · 31.94 / 32.19 | 349.8 · 131.40 / 135.52 | 8/7/4 |
+| Parallel 2 | 140.1 · 33.60 / 33.64 | 307.9 · 138.45 / 140.78 | 293.7 · 65.11 / 65.61 | 1014.9 · 280.20 / 284.12 | 13/12/9 |
+| Parallel 4 | 156.9 · 53.19 / 53.61 | 385.4 · 219.37 / 224.34 | 446.0 · 105.42 / 113.91 | 790.5 · 451.02 / 468.71 | 19/18/15 |
+| Parallel 8 | 214.5 · 92.77 / 93.63 | 555.3 · 383.68 / 389.71 | 619.9 · 183.29 / 188.50 | 1152.5 · 794.05 / 824.38 | 31/30/27 |
+| Normal 2 | 145.8 · 33.59 / 33.65 | 306.7 · 135.91 / 136.01 | 447.5 · 70.41 / 72.14 | 656.3 · 296.40 / 332.93 | 13/12/9 |
+| Normal 4 | 172.8 · 53.22 / 53.27 | 387.7 · 217.01 / 224.62 | 317.3 · 107.36 / 109.40 | 761.5 · 454.42 / 459.99 | 19/18/15 |
+| Normal 8 | 206.8 · 92.88 / 94.12 | 551.0 · 382.52 / 384.20 | 405.1 · 184.78 / 193.61 | 1100.7 · 781.32 / 812.52 | 31/30/27 |
+| Color 2 | 146.8 · 34.60 / 34.63 | 307.6 · 139.81 / 142.42 | 268.3 · 74.53 / 77.29 | 605.4 · 300.89 / 347.91 | 13/12/9 |
+| Color 4 | 167.8 · 56.11 / 57.13 | 397.8 · 228.60 / 230.50 | 405.2 · 120.47 / 126.03 | 823.1 · 497.45 / 535.31 | 19/18/15 |
+| Color 8 | 217.9 · 100.17 / 101.11 | 594.3 · 416.20 / 423.36 | 595.6 · 213.19 / 219.45 | 1178.5 · 892.89 / 919.03 | 31/30/27 |
+| Nested 2 | 139.9 · 37.67 / 39.33 | 312.5 · 153.50 / 155.60 | 345.8 · 81.42 / 83.79 | 672.5 · 333.63 / 338.36 | 15/14/11 |
+| Nested 4 | 168.0 · 57.44 / 58.42 | 411.7 · 239.92 / 242.72 | 347.3 · 118.04 / 120.50 | 795.9 · 496.24 / 529.60 | 21/20/17 |
+| Nested 8 | 215.0 · 97.07 / 97.26 | 569.2 · 395.69 / 398.10 | 525.6 · 194.36 / 197.66 | 1213.7 · 821.91 / 825.95 | 33/32/29 |
+
+**Resource accounting.** The table uses bytes. The warm schedule includes the display
+image in its reservation. The peak live value counts the Develop lease during its lifetime.
+The pool columns count actual scene buffers and exclude textures. Backend peak counts
+live allocations of the rendering backend. Texture leases include cached sources at their
+own resolution. They overlap the backend peak and must not be added to it.
+
+The rows for 2, 4 and 8 apply to all modes with that number of leaves. Separate rows show
+the nested exception. Warm reservation and peak live bytes were equal on each grid.
+
+| Grid | Leaves | Pool slots | Pool bytes | Warm reserved / peak live | Backend peak | Cumulative device allocation | Texture leases |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 3000 × 2000 | Serial | 2 | 192,000,000 | 288,000,000 | 965,150,864 | 1,877,500,160 | 672,000,000 |
+| 3000 × 2000 | 2 | 6 | 576,000,000 | 672,000,000 | 1,349,150,868 | 2,347,262,208 | 672,000,000 |
+| 3000 × 2000 | 4 | 6 | 576,000,000 | 672,000,000 | 1,349,158,364 | 2,347,262,208 | 672,000,000 |
+| 3000 × 2000 | 8 | 6 | 576,000,000 | 672,000,000 | 1,349,173,356 | 2,347,262,208 | 672,000,000 |
+| 6000 × 4000 | Serial | 2 | 768,000,000 | 1,152,000,000 | 2,308,118,672 | 3,076,923,648 | 1,152,000,000 |
+| 6000 × 4000 | 2 | 6 | 2,304,000,000 | 2,688,000,000 | 3,844,118,676 | 4,612,923,648 | 1,152,000,000 |
+| 6000 × 4000 | 4 | 6 | 2,304,000,000 | 2,688,000,000 | 3,844,126,172 | 4,612,923,648 | 1,152,000,000 |
+| 6000 × 4000 | 8 | 6 | 2,304,000,000 | 2,688,000,000 | 3,844,141,164 | 4,612,923,648 | 1,152,000,000 |
+| 6000 × 4000 | Nested 2 | 7 | 2,688,000,000 | 2,688,000,000 | 4,228,118,676 | 4,996,923,648 | 1,152,000,000 |
+| 4128 × 2752 | Serial | 2 | 363,528,192 | 545,292,288 | 1,817,663,632 | 3,272,409,344 | 1,272,348,672 |
+| 4128 × 2752 | 2 | 6 | 1,090,584,576 | 1,272,348,672 | 2,544,720,020 | 3,999,465,728 | 1,272,348,672 |
+| 4128 × 2752 | 4 | 6 | 1,090,584,576 | 1,272,348,672 | 2,544,727,516 | 3,999,465,728 | 1,272,348,672 |
+| 4128 × 2752 | 8 | 6 | 1,090,584,576 | 1,272,348,672 | 2,544,742,508 | 3,999,465,728 | 1,272,348,672 |
+| 8256 × 5504 | Serial | 2 | 1,454,112,768 | 2,181,169,152 | 4,362,360,976 | 5,817,106,688 | 2,181,169,152 |
+| 8256 × 5504 | 2 | 6 | 4,362,338,304 | 5,089,394,688 | 7,270,586,516 | 8,725,332,224 | 2,181,169,152 |
+| 8256 × 5504 | 4 | 6 | 4,362,338,304 | 5,089,394,688 | 7,270,594,012 | 8,725,332,224 | 2,181,169,152 |
+| 8256 × 5504 | 8 | 6 | 4,362,338,304 | 5,089,394,688 | 7,270,609,004 | 8,725,332,224 | 2,181,169,152 |
+| 8256 × 5504 | Nested 2 | 7 | 5,089,394,688 | 5,089,394,688 | 7,997,642,900 | 9,452,388,608 | 2,181,169,152 |
+
+- The serial case still records four warm dispatches and uses two scene buffers. On the same
+  four grids, the base and the branch have identical dispatch counts, work bytes, backend
+  peaks, cumulative allocation bytes and leased texture bytes. Full-frame serial medians
+  changed from 67.17 to 67.10 ms and from 129.48 to 131.40 ms. These single runs do not
+  establish a speed change. At 45 MP, eight leaves take 781–893 ms per full frame at the
+  median. Buffer reuse limits storage. Each added adjustment still processes the full grid.
+- At N leaves the flat groups record 3N + 3 warm dispatches. Each new leaf adds an adjustment,
+  a Grade mix and a reduction. The nested group adds a direct contribution and one reduction.
+  One cold full frame adds three dispatches. A cold region adds four. Each warm frame has
+  one Develop cache hit. The test compares actual dispatches with the bound steps.
+- The common input, the adjustment, the scene and contribution writes, and the reduction
+  use six warm buffers. At most two leaf contributions are live at once in a flat group.
+  The nested case has at most one live leaf contribution. A group can consume its first
+  input before all the other branches finish. Increasing from four to eight keeps the same pool.
+- The two-input nested full frame binds seven cold buffers and six warm ones. This workload adds a direct input
+  and an inner reduction. The pool retains the seventh allocation. The test
+  checks cold members, final members, allocation count and bytes against both schedules.
+  The two-input nested region and the wider groups bind six in both recordings.
+- Across 1,560 measured edits the Vulkan counters show zero new buffers, images or device
+  memory allocations. Peak transient slab capacity is zero. The counters cover GPU resources.
+  They exclude host memory. Branch previews run in a separate small test. They add two R8 tiles
+  and a selected coverage target. The timing cases request only the final display.
+
+**Commands and results.** Run from the Mac checkout. Use one build and one GPU test at a time.
+
+```bash
+source ~/Projects/vulkan_tools/env.sh
+# Before editing the clean branch, measure its base in the same build tree.
+git switch --detach 64dd83d74
+cmake --preset macos_release -DALCEDO_BUILD_TESTS=ON -DALCEDO_ENABLE_VULKAN=ON
+cmake --build --preset macos_release --parallel 4 --target VulkanPrimaryGradeTest
+build/macos-release/altraw/tests/edit/VulkanPrimaryGradeTest --gtest_also_run_disabled_tests --gtest_filter='SerialSceneCost.*'
+git switch feature/scene-mixers
+
+targets='ExecutorSnapshotRenderTest VulkanPrimaryGradeTest VulkanGradeDetailTest VulkanExportTest ThumbnailCommittedRenderTest ExportServiceTest'
+for target in $targets; do
+  cmake --build --preset macos_debug --parallel 4 --target "$target" || exit 1
+done
+focus='^(ExecutorSnapshotRenderTest\.(MixerClients|CommittedMixer)\.|VulkanPrimaryGradeTest\.VulkanMixer\.SwitchingBranchPreviews)'
+for pattern in "$focus" "^(${targets// /|})\."; do
+  ctest --test-dir build/macos-debug -N -R "$pattern" || exit 1
+  ctest --test-dir build/macos-debug -j 1 -R "$pattern" --no-tests=error --output-on-failure || exit 1
+done
+
+# In a fresh shell
+source ~/Projects/vulkan_tools/env.sh
+cmake --build --preset macos_release --parallel 4 --target VulkanPrimaryGradeTest
+pattern='^VulkanPrimaryGradeTest\..*MixerBranchCountsReportPeakStorage$'
+ctest --test-dir build/macos-release -N -R "$pattern"
+ctest --test-dir build/macos-release -j 1 -R "$pattern" --no-tests=error -V
+ctest --test-dir build/macos-debug -j 1 -R '^VulkanPrimaryGradeTest\.' --no-tests=error --output-on-failure
+python3 scripts/check_std_jthread.py && python3 scripts/check_storage_boundary.py
+python3 scripts/relicense_headers.py --check
+```
+
+All final commands returned 0. The base passed 1/1 in 12.49 s. Release passed 1/1 in
+453.52 s. The five new Debug cases passed in 2.27 s. They are part of the six suites
+below. Debug discovered 94 cases and passed 88 in 61.08 s. Zero failed. The Release
+measurement skipped in Debug. Five cases were disabled.
+
+| Debug target | Passed | Skipped | Disabled |
+| --- | ---: | ---: | ---: |
+| VulkanPrimaryGradeTest | 32 | 1 | 2 |
+| VulkanGradeDetailTest | 9 | 0 | 0 |
+| VulkanExportTest | 10 | 0 | 0 |
+| ExecutorSnapshotRenderTest | 13 | 0 | 0 |
+| ThumbnailCommittedRenderTest | 13 | 0 | 0 |
+| ExportServiceTest | 11 | 0 | 3 |
+
+After adding the cold member check, Debug Primary Grade again passed 32 of 35 in 5.35 s
+with one skip and two disabled cases. The disabled cases measure the two CG6 workloads
+or export HDR JPEG, a batch and files for manual inspection. The Mac used DNG, NEF, ARW
+and RAF samples for the existing suites. The new cases generate their own inputs.
+
+**Corrections during verification.** The original editor target could not find
+`vma/vk_mem_alloc.h`. Linking the Vulkan pass target supplies its include path.
+The new test project must save its metadata before the first Mixer commit. The chart uses the
+minimum accepted chroma of 0.015. A settled render releases the mask after presentation.
+The selection test reads the Interactive frame, which retains the mask. The scheduler
+tests still require settled and detail frames. The first resource check counted only the
+warm schedule and rejected the extra cold buffer. The revised check accounts for both.
+The first complete run took 489.49 s and overlapped a Debug build. The tables use the
+isolated repeat. Some Homebrew libraries target systems newer than the 13.3 deployment target.
+
+The new client and cost tests have 488 and 123 lines. The Vulkan Mixer tests have 580
+lines and the cost helper has 151. The edit and app CMake lists have 884 and 1,290 lines.
+They register sources and dependencies only. The roadmap keeps one record per step.
+No Windows, Linux, QML input, full suite or manual portrait review ran. The editor controls
+and accessibility checks belong to #1737.
 
 ## Planning checks
 

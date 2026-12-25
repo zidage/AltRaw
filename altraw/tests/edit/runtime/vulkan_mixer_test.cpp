@@ -25,8 +25,11 @@
 #include "edit/operators/models/scalar_operator_model.hpp"
 #include "edit/operators/models/sharpen_model.hpp"
 #include "edit/runtime/curve_input_histogram.hpp"
+#include "edit/runtime/grade_thumbnails.hpp"
 #include "edit/runtime/graph_compiler.hpp"
+#include "edit/runtime/mask_coverage_probe_record.hpp"
 #include "edit/runtime/pipeline_point_sample.hpp"
+#include "edit/runtime/vulkan/vulkan_mask_pass.hpp"
 #include "edit/runtime/vulkan/vulkan_pass_encoder.hpp"
 #include "edit/runtime/vulkan/vulkan_primary_grade_pass.hpp"
 #include "mixer_test_support.hpp"
@@ -447,6 +450,56 @@ TEST_F(VulkanMixer, ADirectForegroundRestoresTheSplitAndAHiddenPathLeavesTheLook
       for (std::size_t i = 0; i < r.size(); ++i)
         if (i % 4 != 3) expected[i] += 1.f / 17.52f;
     Check(Render(b.doc, r), expected);
+  }
+}
+
+TEST_F(VulkanMixer, SwitchingBranchPreviewsKeepsBothMasksAndTheFinalFrame) {
+  auto doc = Pair(LayerMode::Normal);
+  gpu_dag_test::EnsureTestCameraProfile(doc);
+  for (const auto* id : {"a", "b"}) {
+    LinearGradientMaskSource gradient;
+    gradient.start_value = gradient.end_value = id[0] == 'a' ? 0.25f : 0.75f;
+    grade_mask_test::AddMask(*GradeNode(doc, id),
+                             grade_mask_test::MakeLinearGradientMask(MaskId{id}, gradient));
+    Expose(doc, id, id[0] == 'a' ? 1.f : -1.f);
+  }
+  doc.MarkTopologyChanged();
+  const auto         input = Input();
+  auto               plan  = GraphCompiler::Compile(doc, input.CompileSource(), {});
+  VulkanRenderDevice device;
+  auto               display = device.Execute(plan, input, doc);
+  device.WaitIdle();
+  const auto frame = DownloadImage(device, display);
+  ExpectFiniteImage("Layer frame", frame, kWidth, kHeight);
+  ExpectInRange("Layer frame", frame, -0.1f, 1.1f);
+  for (const auto* id : {"a", "b", "a"}) {
+    MaskCoverageProbeRecord<VulkanBackend> probe{{NodeId{id}, MaskId{id}, {}}};
+    GraphCompiler::BindFrameGeometry(plan, doc, {}, {.probe = &probe.probe, .thumbnails = true});
+    const auto result =
+        device.Execute(plan, input, doc, true, TransientAllocationPolicy::SessionPacked,
+                       ResultPersistenceScope::AllCurrentResults, &probe);
+    device.WaitIdle();
+    ASSERT_NE(probe.target, nullptr);
+    Pixels preview(kWidth * kHeight * 4);
+    device.Workspace().Device().DownloadTexture2D(
+        probe.target->texture, std::as_writable_bytes(std::span(preview)), device.CommandContext());
+    ExpectFiniteImage("selected branch", preview, kWidth, kHeight);
+    ExpectInRange("selected branch", preview, 0.f, 1.f);
+    for (std::size_t i = 0; i < preview.size(); i += 4)
+      ASSERT_NEAR(preview[i], id[0] == 'a' ? 0.25f : 0.75f, 1.f / 255);
+    GradeThumbnailBatch<VulkanBackend> batch;
+    batch.Record(device, plan, {});
+    const auto tiles = batch.Download(device);
+    ASSERT_TRUE(tiles);
+    ASSERT_EQ(tiles->size(), 2U);
+    constexpr auto side = GradeThumbnail::size;
+    for (const auto& tile : *tiles) {
+      ASSERT_TRUE(tile.pixels);
+      ASSERT_EQ(tile.pixels->size(), side * side);
+      EXPECT_NEAR(tile.pixels->at(side / 2 * side + side / 2),
+                  tile.grade_id == NodeId{"a"} ? 64 : 191, 1);
+    }
+    Check(DownloadImage(device, result), frame);
   }
 }
 
