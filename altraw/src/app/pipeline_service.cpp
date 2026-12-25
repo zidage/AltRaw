@@ -497,6 +497,10 @@ auto PipelineMgmtService::PutBrushStroke(std::string_view parent, Extent2D refer
   return storage_->OpenSession().Brushes().PutStroke(parent, reference, stroke, tiles, side);
 }
 
+auto PipelineMgmtService::BrushCoverageRoot(std::string_view key) const -> std::string {
+  return storage_->OpenSession().Brushes().CoverageRoot(key);
+}
+
 void PipelineMgmtService::VerifyBrush(std::string_view key) const {
   storage_->OpenSession().Brushes().CheckTip(key);
   (void)mask_assets_->ReadBrush(key);

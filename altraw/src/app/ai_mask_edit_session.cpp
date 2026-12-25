@@ -66,7 +66,6 @@ auto ToggleBox(const SegmentationBox& box) -> AiMaskBox {
 
 AiMaskEditSession::AiMaskEditSession(IAiMaskSegmentationRunner& runner, AiMaskSessionImage image)
     : image_(SessionImage(std::move(image))), outputs_(runner, image_.extent, image_.guide) {
-  states_.push_back(SessionState{});
   coverage_ = std::make_shared<const std::vector<std::uint8_t>>(
       static_cast<std::size_t>(image_.extent.width) * image_.extent.height, std::uint8_t{0});
 }
@@ -94,12 +93,13 @@ AiMaskEditSession::AiMaskEditSession(IAiMaskSegmentationRunner& runner, AiMaskSe
     throw std::runtime_error(std::string{"AI Mask edit session: the stored asset is invalid: "} +
                              error.what());
   }
-  auto& first  = states_.front();
+  SessionState first;
   first.recipe = stored.recipe;
   first.edge   = stored.edge;
   first.open_prompt_group =
       std::holds_alternative<AiMaskPromptGroup>(stored.recipe.components.back().content);
   first.input_mode = first.open_prompt_group ? AiMaskInputMode::Prompt : AiMaskInputMode::Task;
+  history_         = MaskEditHistory<SessionState>(std::move(first));
   coverage_        = mask.coverage;
   stored_          = std::move(mask);
 }
@@ -218,27 +218,15 @@ auto AiMaskEditSession::SetInputMode(AiMaskInputMode mode) -> AiMaskStepResult {
   return Apply(std::move(next));
 }
 
-auto AiMaskEditSession::Undo() -> bool {
-  if (!CanUndo()) {
-    return false;
-  }
-  // An edge or input-mode step keeps the recipe, so it keeps the shared coverage too.
-  if (states_[current_ - 1].recipe != Recipe()) {
-    Compose(states_[current_ - 1].recipe);
-  }
-  --current_;
-  return true;
-}
+auto AiMaskEditSession::Undo() -> bool { return Step(true); }
 
-auto AiMaskEditSession::Redo() -> bool {
-  if (!CanRedo()) {
-    return false;
-  }
-  if (states_[current_ + 1].recipe != Recipe()) {
-    Compose(states_[current_ + 1].recipe);
-  }
-  ++current_;
-  return true;
+auto AiMaskEditSession::Redo() -> bool { return Step(false); }
+
+auto AiMaskEditSession::Step(bool undo) -> bool {
+  return history_.Step(undo, [this](const SessionState& from, const SessionState& to) {
+    // Edge and input mode changes keep the current coverage.
+    if (from.recipe != to.recipe) Compose(to.recipe);
+  });
 }
 
 auto AiMaskEditSession::PersonIncluded(std::uint32_t person_index) const -> bool {
@@ -306,9 +294,7 @@ void AiMaskEditSession::Push(SessionState state) {
   if (state.recipe != Current().recipe) {
     Compose(state.recipe);
   }
-  states_.resize(current_ + 1);
-  states_.push_back(std::move(state));
-  current_ = states_.size() - 1;
+  history_.Push(std::move(state));
 }
 
 void AiMaskEditSession::Compose(const AiMaskRecipe& recipe) {

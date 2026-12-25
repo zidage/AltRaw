@@ -7825,6 +7825,8 @@ The verified backup was restored and reopened.</translation>
     <message><source>Zoom</source><translation>Zoom</translation></message>
     <message><source>Wheel</source><translation>Wheel</translation></message>
     <message><source>Undo</source><translation>Undo</translation></message>
+    <message><source>Redo</source><translation>Redo</translation></message>
+    <message><source>Cancel Brush edits</source><translation>Cancel Brush edits</translation></message>
     <message><source>Cancel or exit</source><translation>Cancel or exit</translation></message>
     <message><source>Confirm</source><translation>Confirm</translation></message>
     <message><source>Retry</source><translation>Retry</translation></message>

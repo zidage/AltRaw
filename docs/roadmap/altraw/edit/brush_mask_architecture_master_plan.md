@@ -2,7 +2,8 @@
 
 Updated 2026-12-24. In progress. [Tracking issue #1698](https://github.com/zidage/AltRaw/issues/1698).
 Source audit at [1dcd00955](https://github.com/zidage/AltRaw/tree/1dcd00955f8b62666eb12075222e2ac91bd67225).
-B1 through B3 are complete. B4 passed automated checks and awaits physical input verification.
+B1 through B3 are complete. B4 includes session history from [#1715](https://github.com/zidage/AltRaw/issues/1715).
+B4 passed automated checks and awaits physical input verification.
 The product presets still disable Brush.
 
 ## Goal
@@ -12,7 +13,8 @@ For example, start with an AI People mask. Paint missing hair on an Add row.
 Paint unwanted background on a Subtract row. Erase part of that correction without changing the AI recipe.
 
 Keep the tool ready for the next stroke while the previous one saves.
-Each release that changes coverage adds one undoable edit. Reopening the photo must not replay previous strokes.
+Each effective release adds one local step. Finish saves the entire correction as one photo edit.
+Reopening the photo must not replay previous strokes.
 After 1000 strokes, a small correction must still process only new dabs and affected source regions.
 
 This plan continues the [Node Editor work](node_mask_editor_master_plan.md).
@@ -52,7 +54,7 @@ Paths below start at `altraw/src/`. Resolve public headers under `include/` and 
 | Build | All presets turn Brush off. `edit/CMakeLists.txt` builds six optional sources. `edit/runtime/graph_compiler.cpp` rejects Brush. | Keep the switch off during development. Add Vulkan support before removing the rejection. |
 | Input | `edit/mask/brush_canonical_sampler.cpp` emits the press, carries unused distance and emits the final point once. `edit/mask/brush_spatial_index.cpp` rebuilds from all strokes. | Reuse sampling. Add an append operation for only the new samples. Keep 64-texel work bins independent of storage tiles. |
 | Source | `edit/mask/mask_model.hpp` holds a vector of strokes. `edit/runtime/result_content_key.cpp` hashes every sample. | Replace the vector in the document with a compact reference. Keep sample bodies out of the render key. |
-| History | `app/editor_session_service.cpp` stores the AI asset before `CommitAiMaskSource`. `app/editor_mask_creation_controller.cpp` publishes AddMask or ReplaceMaskSource. | Reuse these operation types and the failure path. Give each Brush release its own edit. |
+| History | `app/editor_session_service.cpp` stores the AI asset before `CommitAiMaskSource`. `app/editor_mask_creation_controller.cpp` publishes AddMask or ReplaceMaskSource. | Reuse these operation types and the failure path. Give each Brush session one photo edit. |
 | Journal | `edit/history/mini_git_working_history.cpp` appends the journal before inserting a commit. The file writer calls stream flush. | DuckDB and the editor journal have separate writes. Test process interruption. A stream flush alone gives no power-loss guarantee. |
 | Assets | `storage/store/mask_asset/mask_asset_store.cpp` checks keys and uses zlib per row. The key includes dimensions, bounds and pixels. | Store a tile as an asset with its own valid descriptor. Batch database work. Avoid a project session per tile. |
 | Cleanup | `app/pipeline_service.cpp` prefilters on AI kind. `edit/mask/ai_mask_asset_references.cpp` collects AI keys only. `storage/store/sleeve/project_maintenance_store.cpp` also collects them. | Teach all three paths to follow Brush roots before any writer can publish them. |
@@ -89,7 +91,7 @@ See the reproduction procedure at the end.
 
 ## Design
 
-### One effective stroke, one history change
+### One local step per effective stroke and one photo edit per session
 
 1. Map input through the displayed photograph into full reference pixels. Subtract placement. Preserve off-image motion without clamping it to the border.
 2. The session owner calls `BrushCanonicalSampler`. Keep the press and the final point even within one display interval.
@@ -97,11 +99,16 @@ See the reproduction procedure at the end.
 4. On release, finish the sampler. Seal the affected device tiles for that stroke. Allow the next input sequence immediately.
 5. Read back only touched raw tiles after their submission completes. Compare final bytes with the preceding root. Omit unchanged tiles.
 6. If all bytes match, discard the draft. Create no empty row, commit or redo branch. Cancel has the same publication rule.
-7. Write new objects in one short storage transaction. Close the session. Then publish one typed batch through the existing history owner.
+7. Write new objects in one short storage transaction. Apply the verified key to the working photo and local history.
 8. Use AddMask for the first effective stroke. Use ReplaceMaskSource with small before and after references for later strokes.
 9. Preserve each release boundary when two releases arrive before the first write completes. A second stroke may draw against the sealed first result.
-10. Publish in order. On failure, restore the last committed root. Remove dependent drafts from the display. Report the failed stroke. Retain the input for explicit retry while the tool stays open.
+10. Apply releases in order. On failure, restore the last verified local root. Remove dependent drafts from the display. Report the failed stroke. Retain the input for explicit retry while the tool stays open.
 11. Queue Undo, checkout, save, export and navigation behind released work. Cancel an unfinished stroke on mapping loss. Never retarget it to a new image.
+12. Start local history on creation or selection. Keep the initial state as the Undo limit.
+    Record completed moves and property changes locally. Keep Redo until an effective edit replaces it.
+13. On Confirm or navigation, combine the applied steps into one reversible batch.
+    Compare sparse row index keys to recognize equal coverage. Discard an empty new mask.
+    Cancel restores the opening values. A failed journal write leaves the tool open for retry.
 
 The UI can show a pending result. Confirm history only after journal success. Keep the previous photo visible until the matching replacement arrives.
 A crash after the object transaction can leave unreferenced rows. A crash after journal append must find every referenced object.
@@ -145,7 +152,7 @@ Use the existing project database and `Storage::OpenSession`. Proposed records f
 | Proposed `app/brush_edit_session.cpp` | Begin with the selected grade, optional mask and tip. Append ordered points. Finish or cancel the open stroke. | The editor owner holds the sampler and pending releases for one target. Reject overlapping moves and invalid points. |
 | Render workspace | Take new sample spans and a scoped source read. Produce dirty raw tiles and filtered coverage. | Keep sealed tiles for each pending release until readback completes. Later strokes must not overwrite those bytes. |
 | Proposed `storage/store/brush/brush_store.cpp` | Store verified objects through a short storage session. Return the state key. | A failed batch leaves the old root usable. Never wait for a GPU submission with the database lock held. |
-| Editor history owner | Apply a verified source and publish the typed edit. Select the prior root for Undo. | Restore the prior document and selection if publication fails. Leave unreachable objects for cleanup. |
+| Editor history owner | Apply a verified source and publish the typed edit. Select the prior root for Undo. | Keep local changes and selection if the journal write fails. Leave unreachable objects for cleanup. |
 
 For example, stroke B can touch the same tile while stroke A still awaits storage.
 Keep A's sealed bytes available so the first Undo returns exactly to A. Test this sequence through the production queue.
@@ -217,7 +224,7 @@ Invert                                  [ ]
   Each dab stores its own radius and hardness. Resizing leaves previous dabs and their tiles intact.
 - Feather and Opacity apply to the whole mask. Feather keeps its Gaussian sigma of 0 to 50 source texels.
   A new mask starts at zero unless the user saved another setting. A saved mask retains its own sigma.
-  Use one history entry per completed field adjustment or move.
+  Use one local step per completed field adjustment or move.
   Loading a selection writes nothing. Editing the tip alone writes nothing. Disable Erase and Move until a Brush exists.
 - Draw the tip circle at R. Below 100% Hardness, draw the inner dashed circle at R(1 + h) / 2.
   This marks half strength before mask Feather, including at 0% Hardness. Alt-drag scales both circles around the press.
@@ -230,7 +237,8 @@ Invert                                  [ ]
   Keep the action of the press until release. Use the readout above the filmstrip for the common keys.
   The keyboard button in the Brush heading and Ctrl+/ open the full list.
   Keep wheel zoom. Use Space with drag to pan between strokes. Preserve current keys outside the tool.
-  Escape cancels the open stroke. A second Escape exits. Enter exits after pending releases. Ctrl or Cmd with Z uses main history.
+  Escape cancels the open stroke. A second Escape exits. Enter exits after pending releases. The close icon cancels all local edits.
+  The History buttons, Brush buttons and editor shortcuts use local Undo and Redo until exit.
 - A Brush can subtract from an AI subject through the existing group operation. Paint the region to exclude on that row.
   Erase removes that correction. Never rewrite the AI recipe or its R8. Show the selected operand and the grade result through existing selection rules.
 - Check the shortcut and dual-circle conventions in [Capture One](https://support.captureone.com/hc/en-us/articles/360002625858-Changing-Size-and-Hardness-parameters-of-the-brush).
@@ -247,9 +255,10 @@ Recheck the branch and callers. All new APIs, files and tests below are proposal
 | --- | --- | --- | --- | --- |
 | [B1](https://github.com/zidage/AltRaw/issues/1699) | Save changed tiles and reopen the selected result | Source audit | Encoding 1100–1650, storage 1100–1650 | Complete |
 | [B2](https://github.com/zidage/AltRaw/issues/1700) | Paint on Vulkan and render with the shared Gaussian Feather | B1 | Stamps 1000–1600, shared coverage and display 1250–1750 | Complete |
-| [B3](https://github.com/zidage/AltRaw/issues/1701) | Publish one reversible edit per effective release | B1, B2 | History 1000–1550, input 1100–1650 | Complete |
+| [B3](https://github.com/zidage/AltRaw/issues/1701) | Keep each effective release reversible within the session | B1, B2 | History 1000–1550, input 1100–1650 | Complete |
 | [B4](https://github.com/zidage/AltRaw/issues/1702) | Draw, erase and move with the editor controls | B3 | Controls 1050–1650 | Implemented, desktop checks pending |
-| [B5](https://github.com/zidage/AltRaw/issues/1703) | Transfer, verify and enable the complete tool | B4 and [#1714](https://github.com/zidage/AltRaw/issues/1714) | Transfer 900–1500, package and device checks 500–1100 | Proposed |
+| [B4 session history](https://github.com/zidage/AltRaw/issues/1715) | Share local Undo with AI Mask and save one correction | B4 | 750–1200 | Implemented |
+| [B5](https://github.com/zidage/AltRaw/issues/1703) | Transfer, verify and enable the complete tool | B4 including #1714 and #1715 | Transfer 900–1500, package and device checks 500–1100 | Proposed |
 
 Each range covers one reviewable change, including tests, registration and documentation.
 Keep separate reviews for the data format and database, GPU writes and reads, journal and input, transfer and packaging.
@@ -562,7 +571,9 @@ The final configuration restored the default Brush switch to OFF.
 5. Return results to `EditorSessionService` in release order. Queue Undo during a pending write. Measure journal and checkpoint bytes.
 6. Interrupt publication after object commit, during journal append, after append and during checkpoint replacement. Reopen each project.
 
-Each effective release publishes one verified root through the journal. Restore the prior document and selection on failure.
+[Issue #1715](https://github.com/zidage/AltRaw/issues/1715) supersedes the original publication rule.
+Each effective release selects a verified local root. Only Finish publishes the photo edit.
+The B3 completion record below describes the earlier implementation.
 Report dependent strokes that could not commit.
 - [x] `ClickCreatesExactlyOneDab` and `EmptyEraseCreatesNoHistory` check input boundaries.
 - [x] `TwoReleasesBeforeFirstWriteKeepTwoUndos` preserves order. `FailedParentCannotPublishChild` keeps the last valid head.
@@ -671,9 +682,9 @@ build ran. The product presets remain unchanged. B4 owns the viewport and contro
 3. Exercise crop, rotation, zoom, DPR changes, off-image reentry, locked grades, selection, tab order and narrow windows.
 4. Paint a correction on an AI subject. Erase part of that correction. Check the selected mask and the final grade separately.
 
-Selection activates the tool and the mapped outline. On focus loss cancel only unfinished input. Keep committed strokes.
+Selection activates the tool and the mapped outline. On focus loss cancel only unfinished input. Keep completed local strokes.
 - [x] `TipChangesDoNotEditHistory` and `TemporaryEraseRestoresPaint` pass through the control owner.
-- [x] Verify that three quick releases create three edits and that switching to Erase preserves the AI recipe.
+- [x] Verify that three quick releases create three local steps. Keep the AI recipe intact when erasing.
 - [ ] Verify mouse and pen delivery, focus, keyboard traversal and narrow windows on a desktop.
 
 **Implementation and evidence for [#1702](https://github.com/zidage/AltRaw/issues/1702).**
@@ -690,17 +701,17 @@ keeps pinned samples and shows the available keys. The keyboard button and Ctrl+
 ```text
 Arm or select -> map press into full reference pixels -> BeginSelected -> sampler
   -> new spans -> display worker -> Vulkan draft -> photo and selected coverage
-  -> release worker -> seal -> store -> journal -> selected row -> settled photo
-Move or Feather -> BeginMove -> Append -> Finish -> one source edit, same raster
+  -> release worker -> seal -> store -> local step -> selected row -> settled photo
+Move or Feather -> BeginMove -> Append -> Finish -> one local step, same raster
 Leave photo -> stop adding points -> reenter -> restart spacing within this stroke
-Escape, focus loss or mapping change -> cancel unfinished input -> restore committed photo
+Escape, focus loss or mapping change -> cancel unfinished input -> restore local photo
 Write failure -> remove the draft -> retain released strokes for Retry or Discard
 ```
 
 Both workers read the same immutable spans. A display request can replace an earlier request.
 The display worker follows the spans back to its last draw and appends the missing ones in order.
 The frame holds the document that existed at submission. This prevents a queued first stroke from
-adding a second row if the journal publishes the new row before the display worker starts.
+adding a second row if the owner inserts the new row before the display worker starts.
 Only the display device can resolve its temporary key. No draft key enters project storage.
 
 The first press requests coverage of the draft relation. Publication moves this request to the
@@ -797,6 +808,48 @@ foreach ($target in ($names + 'VulkanExportTest' + 'alcedo_main')) {
   if ($LASTEXITCODE) { throw "Build failed for $target" }
 }
 $filter = '^(' + ($names -join '|') + ')\.|^VulkanExportTest\.VulkanExportTest\.UnreleasedBrush'
+ctest --test-dir build/release -j 1 -R $filter --no-tests=error --output-on-failure
+```
+
+#### Session history for [#1715](https://github.com/zidage/AltRaw/issues/1715) (2026-12-24)
+
+**Implemented.** Brush and AI Mask share `MaskEditHistory`. Each session starts at its undo limit.
+The cursor moves only after the tool restores the target state. A successful new step removes the redo branch.
+AI Mask keeps its recipes and reuses coverage for edge changes. Brush keeps reversible edits with immutable raster keys.
+This preserves the B3 incremental writes and lets the reader reopen the final raster directly.
+
+```text
+Create or select -> open local history -> preview dabs -> store changed tiles -> record verified root
+Move or change a field -> finish input -> record one local edit -> refresh row and coverage
+Undo or Redo -> drain released strokes -> apply local edit -> select restored mask or arm Brush
+Finish or change target -> compare coverage roots and fields -> publish one batch or restore starting state
+Cancel -> stop the painter -> apply inverse edit -> clear local history and coverage
+Stroke write fails -> retain releases for Retry or Discard
+Journal append fails -> keep working mask and local steps -> retry Finish
+```
+
+- [x] `LocalStepsBranchAndFinishAsOneReversiblePhotoEdit` checks coverage, branching and one photo edit.
+- [x] `SavedMaskProtectsEarlierHistoryAndCombinesFieldsWithStrokes` checks the undo limit on a saved mask.
+- [x] `MoveAndFeatherKeepTheRasterAndUndoIndependently` checks cancelled input, local steps and global Redo.
+- [x] `EqualCoverageAtFinishLeavesNoEmptyRowOrNewTip` compares coverage after painting and erasing.
+- [x] `JournalFailureKeepsLocalUndoAndRetryCommitsOnlyOnce` checks recovery after a failed save.
+- [x] `NodeChangeFinishesOnceAndAbandonsLocalRedo` checks the selected result at a node change.
+- [x] `SwitchingPhotosFinishesPendingPaintAndLeavesTheNextPhotoClean` checks publication on the original photo.
+- [x] `ErasingASubtractionKeepsTheSubjectItsRasterAndTheEarlierPaint` checks the AI subject and restored expression.
+- [x] `ResizingPreservesTheFirstSoftEdgeThroughReopenAndFullExport` checks the saved raster and full RAW export.
+
+Windows Release built the application and 11 test targets with Brush enabled.
+CTest passed all 203 selected tests in 49.39 seconds. The QML tests checked panel state.
+Physical mouse, pen and keyboard input, other platforms, the disabled build and the full suite were not run.
+The change adds 612 lines to the application and its UI files and 312 lines to tests.
+It removes 88 lines from the application and 20 lines from tests.
+
+```powershell
+cmd /c scripts\msvc_env.cmd --preset win_release -DALCEDO_ENABLE_BRUSH_MASK=ON -DALCEDO_BUILD_TESTS=ON
+$env:PATH = "$PWD\build\release\vcpkg_installed\x64-windows\bin;$env:PATH"
+$names = 'BrushSessionTest BrushControlsTest EditorHistoryMoveDuringInputTest AnalyticMaskCreationTest AiMaskEditSessionTest PipelineEditBatchTest BrushHistoryTest BrushStoreTest PipelineHistoryApplierTest EditorMaskRangeAdapterTest ShortcutRegistryTest'.Split(' ')
+cmd /c scripts\msvc_env.cmd --build build\release --parallel 4 --target $names alcedo_main
+$filter = '^(' + ($names -join '|') + ')\.'
 ctest --test-dir build/release -j 1 -R $filter --no-tests=error --output-on-failure
 ```
 

@@ -338,6 +338,9 @@ auto EditorActionPolicy::Evaluate(EditorAction action, const EditorCommandContex
       if (!inputs.can_undo) {
         return Deny("Nothing to undo");
       }
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+      if (inputs.brush_history) return Allow();
+#endif
       if (HasOpenEditorInput(inputs)) {
         return Deny("Finish the current edit before Undo");
       }
@@ -350,6 +353,9 @@ auto EditorActionPolicy::Evaluate(EditorAction action, const EditorCommandContex
       if (!inputs.can_redo) {
         return Deny("Nothing to redo");
       }
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+      if (inputs.brush_history) return Allow();
+#endif
       if (HasOpenEditorInput(inputs)) {
         return Deny("Finish the current edit before Redo");
       }

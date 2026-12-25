@@ -1541,6 +1541,9 @@ keeps its own editing keys. Hold Alt and drag horizontally to resize about the p
 Hold Ctrl to erase temporarily. Select the action on press and keep it until release.
 Space and drag pan between strokes. Escape cancels unfinished input before it exits
 the page. Losing focus cancels unfinished input and clears the held keys.
+The Brush heading uses the AI Mask Undo and Redo icons. They share the History buttons
+and shortcuts. Undo stops at the opening state. The close icon cancels the whole edit.
+Confirm and navigation save all changes together. Keep the controls open on a failed save.
 
 Selected Radial shows the base ellipse plus inner and outer feather boundary
 lines from the evaluator inverse. Coincident rhos are drawn once. A collapsed

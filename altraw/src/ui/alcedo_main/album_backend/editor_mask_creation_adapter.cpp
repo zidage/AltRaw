@@ -630,6 +630,13 @@ void EditorMaskCreationAdapter::cancel() {
   command.kind    = EditorMaskCreationCommandKind::CancelMode;
   command.node_id = edit_node_id_;
   command.mask_id = MaskIdFromQString(selected_mask_id_);
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  if (BrushActive()) {
+    brush_->cancelInput();
+    (void)Enqueue(command);
+    return;
+  }
+#endif
   (void)Enqueue(command);
   ResetLocal();
 }
@@ -676,7 +683,11 @@ void EditorMaskCreationAdapter::finishBody() {
   finish.node_id  = edit_node_id_;
   finish.mask_id  = MaskIdFromQString(selected_mask_id_);
   finish.identity = pointer_;
-  (void)Enqueue(finish);
+  if (!Enqueue(finish)) return;
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  // Keep the controls until the owner confirms the journal write or reports its error.
+  if (BrushActive()) return;
+#endif
   ResetLocal();
 }
 
@@ -807,7 +818,17 @@ void EditorMaskCreationAdapter::SyncFromSession() {
   if (session_->mask_creation_commands_pending()) {
     return;
   }
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  const bool brush_edit = BrushActive();
+#endif
   SyncOwnerSelection();
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  // Local edits and cancellation update the working photo without a HistoryChanged signal.
+  if (brush_edit && session_->session_state() == EditorSessionState::Interactive) {
+    if (auto* nodes = session_->node_selection_source(); nodes && !nodes->has_draft())
+      nodes->refreshFromSession();
+  }
+#endif
   // An open edit keeps its GUI-predicted values until it settles.
   if (!open_ && UpdateMaskFieldView()) {
     emit maskCreationChanged();
@@ -864,6 +885,19 @@ void EditorMaskCreationAdapter::SyncOwnerSelection() {
     }
     return;
   }
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  if (BrushActive() && owner_state == EditorMaskCreationState::Creating && owner_id.Empty() &&
+      !selected_mask_id_.isEmpty()) {
+    // Undo of the first stroke leaves the tool armed for Redo or a new first stroke.
+    selected_mask_id_.clear();
+    edit_mode_ = EditMode::Creating;
+    overlay_source_.reset();
+    brush_->Activate({session_->element_id(), session_->image_id()}, owner_node, {}, 0);
+    HideOverlay();
+    emit maskCreationChanged();
+    return;
+  }
+#endif
   if (owner_state == EditorMaskCreationState::Inactive) {
     // The owner rejected or dropped the armed tool after this adapter queued
     // its arm; local state must not advertise a tool the owner will reject.

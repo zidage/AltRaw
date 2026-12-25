@@ -1608,8 +1608,14 @@ class EditorSessionService final : public IEditorSessionBackend {
   EditorMaskCreationController                   mask_creation_;
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
   std::unique_ptr<BrushEditSession> brush_;
+  std::optional<BrushEditHistory>   brush_history_;
+  auto                              StepBrush(bool undo) -> EditorSessionResult;
+  auto PrepareBrushCommand(const EditorMaskCreationCommand& command, PipelineDocument& document,
+                           const IEditorHistoryPort::MaskSettle& settle,
+                           MaskCommandBatchOutcome& outcome, std::string* error) -> bool;
+  auto BrushInputOpen() const -> bool;
   /// Finish released work before the next history operation reads or changes the document.
-  auto                              FinishBrushWork(bool close) -> bool;
+  auto FinishBrushWork() -> bool;
   void                              OpenBrush(BrushInput input);
   void                              RouteBrushPreview();
   /// Report failed input and distinguish recoverable stroke writes from admission errors.

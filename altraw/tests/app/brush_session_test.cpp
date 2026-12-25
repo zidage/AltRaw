@@ -15,6 +15,7 @@
 #include <thread>
 #include <utility>
 
+#include "app/editor_mini_git_materializer.hpp"
 #include "app/editor_session_bootstrap.hpp"
 #include "app/project_service.hpp"
 #include "edit/graph/color_grade_node_model.hpp"
@@ -59,7 +60,8 @@ class ControlledWrites final : public IEditorMaskAssetPort {
                 if (fail) throw std::runtime_error("First write refused");
               }
               return put(parent, reference, stroke, tiles, side);
-            }};
+            },
+            std::move(project.coverage_root)};
   }
   auto PutMaskAsset(const MaskAsset& asset, std::string* error) -> bool override {
     return port.PutMaskAsset(asset, error);
@@ -86,8 +88,7 @@ class BrushSessionTest : public vulkan_workspace_test::VulkanWorkspaceFixture {
     BindHistory();
     scheduler      = std::make_shared<EditorSessionBootstrapSchedulerPort>();
     runtime_       = EditorSessionRuntime::CreateWithPorts(
-        pipeline_, history_, std::make_shared<test::FakeEditorTaskPort>(), scheduler,
-        std::make_shared<test::FakeEditorCheckpointStore>(),
+        pipeline_, history_, std::make_shared<test::FakeEditorTaskPort>(), scheduler, checkpoints_,
         std::make_shared<test::FakeEditorThumbnailPort>(), nullptr, nullptr, nullptr, writes_);
     auto& editor = *runtime_->service;
     editor.SetPresentationSinkId(1);
@@ -103,7 +104,8 @@ class BrushSessionTest : public vulkan_workspace_test::VulkanWorkspaceFixture {
     pipeline_ = std::make_shared<EditorSessionPipelinePort>();
     pipeline_->SetServices({[this] { return service_; }, {}});
     history_ = std::make_shared<EditorSessionHistoryPort>();
-    history_->SetServices({[this](sl_element_id_t) { return path_; }});
+    history_->SetServices(
+        {[this](sl_element_id_t id) { return id == 52 ? path_ : dir_ / "other.wal"; }});
     history_->SetPipelinePort(pipeline_);
   }
 
@@ -168,6 +170,17 @@ class BrushSessionTest : public vulkan_workspace_test::VulkanWorkspaceFixture {
     writes_->resume.set_value();
     writes_->hold = false;
   }
+  void MaskCommand(EditorMaskCreationCommandKind kind, MaskId mask = {}) {
+    EditorMaskCreationCommand command;
+    command.kind    = kind;
+    command.node_id = NodeId{"grade.primary"};
+    command.mask_id = std::move(mask);
+    ASSERT_EQ(runtime_->service->EnqueueMaskCreation(command).kind,
+              EditorSessionResultKind::Accepted);
+    CompleteFrames();
+  }
+
+  auto Count() { return test::EditorHistoryGraph(*history_, 52)->CommitCount(); }
   auto Head() { return test::EditorWorkingHead(*history_, 52); }
   auto Key() {
     const auto  preview = test::EditorWorkingPreview(*pipeline_, 52);
@@ -181,6 +194,8 @@ class BrushSessionTest : public vulkan_workspace_test::VulkanWorkspaceFixture {
   float       y_         = 16;
   std::size_t completed_ = 0;
   std::shared_ptr<EditorSessionBootstrapSchedulerPort> scheduler;
+  std::shared_ptr<test::FakeEditorCheckpointStore>     checkpoints_ =
+      std::make_shared<test::FakeEditorCheckpointStore>();
   test::TestTempDirectory                    dir_;
   std::filesystem::path                      path_ = dir_ / "editor.wal";
   std::unique_ptr<ProjectService>            project_;
@@ -239,6 +254,9 @@ TEST_F(BrushSessionTest, MoveAndFeatherKeepTheRasterAndUndoIndependently) {
       }
       input.kind = kind;
       ASSERT_EQ(editor.EnqueueMaskCreation(input).kind, EditorSessionResultKind::Accepted);
+      if (kind == Command::Append && cancel) {
+        EXPECT_EQ(editor.Undo().kind, EditorSessionResultKind::Rejected);
+      }
     }
     CompleteFrames();
   };
@@ -250,6 +268,7 @@ TEST_F(BrushSessionTest, MoveAndFeatherKeepTheRasterAndUndoIndependently) {
   EXPECT_EQ(moved.placement_translation, (Vector2{12, -10}));
   EXPECT_EQ(moved.state_key, key);
   drag(AnalyticMaskHandle::BrushFeather, false);
+  EXPECT_EQ(Count(), 0u);
   EXPECT_EQ(stored().feather_radius, 4.5f);
   EXPECT_EQ(stored().placement_translation, moved.placement_translation);
   EXPECT_EQ(stored().state_key, key);
@@ -257,6 +276,18 @@ TEST_F(BrushSessionTest, MoveAndFeatherKeepTheRasterAndUndoIndependently) {
   EXPECT_EQ(stored(), moved);
   ASSERT_EQ(editor.Undo().kind, EditorSessionResultKind::Accepted);
   EXPECT_EQ(Head(), first);
+  ASSERT_EQ(editor.Redo().kind, EditorSessionResultKind::Accepted);
+  ASSERT_EQ(editor.Redo().kind, EditorSessionResultKind::Accepted);
+  EXPECT_EQ(stored().feather_radius, 4.5f);
+  EXPECT_EQ(stored().placement_translation, moved.placement_translation);
+  EXPECT_EQ(Count(), 0u);
+  MaskCommand(Command::FinishMode);
+  EXPECT_EQ(Count(), 1u);
+  ASSERT_EQ(editor.Undo().kind, EditorSessionResultKind::Accepted);
+  EXPECT_TRUE(Key().empty());
+  ASSERT_EQ(editor.Redo().kind, EditorSessionResultKind::Accepted);
+  EXPECT_EQ(stored().feather_radius, 4.5f);
+  EXPECT_EQ(stored().placement_translation, moved.placement_translation);
   EXPECT_EQ(writes_->calls, 1);
 }
 
@@ -403,6 +434,9 @@ TEST_F(RawBrushTest, ResizingPreservesTheFirstSoftEdgeThroughReopenAndFullExport
     ASSERT_TRUE(std::equal(first.begin() + offset, first.begin() + offset + width / 2,
                            both.begin() + offset));
   }
+  EXPECT_EQ(Count(), 0u);
+  Send(Kind::Close);
+  EXPECT_EQ(Count(), 1u);
   const auto painted = Export();
   ASSERT_EQ(painted.size(), original.size());
   // The original grade affects the entire frame. The mask retains it in the core only.
@@ -487,13 +521,29 @@ TEST_F(SubjectBrushTest, ErasingASubtractionKeepsTheSubjectItsRasterAndTheEarlie
   EXPECT_EQ(grade->Expression(), command.expression_edit.replacement);
   EXPECT_EQ(MaskModelToJson(grade->MaskAt(0)), MaskModelToJson(subject));
   const auto second  = std::get<BrushMaskSource>(grade->MaskAt(1).source).state_key;
-  auto       session = project_->GetStorage()->OpenSession();
-  const auto painted = session.Brushes().ReadRaster(first);
-  const auto erased  = session.Brushes().ReadRaster(second);
-  EXPECT_EQ(session.Brushes().ReadStroke(erased.state.tip).previous, painted.state.tip);
-  EXPECT_GT(BrushRasterPixels(painted).at(240 * 640 + 320), 0);
-  EXPECT_EQ(BrushRasterPixels(erased).at(240 * 640 + 320), 0);
-  EXPECT_GT(BrushRasterPixels(erased).at(240 * 640 + 300), 0);
+  {
+    auto       session = project_->GetStorage()->OpenSession();
+    const auto painted = session.Brushes().ReadRaster(first);
+    const auto erased  = session.Brushes().ReadRaster(second);
+    EXPECT_EQ(session.Brushes().ReadStroke(erased.state.tip).previous, painted.state.tip);
+    EXPECT_GT(BrushRasterPixels(painted).at(240 * 640 + 320), 0);
+    EXPECT_EQ(BrushRasterPixels(erased).at(240 * 640 + 320), 0);
+    EXPECT_GT(BrushRasterPixels(erased).at(240 * 640 + 300), 0);
+  }
+  EXPECT_EQ(Count(), 0u);
+  Send(Kind::Close);
+  ASSERT_EQ(Count(), 1u);
+  ASSERT_EQ(editor.Undo().kind, EditorSessionResultKind::Accepted);
+  const auto undone = test::EditorWorkingPreview(*pipeline_, 52);
+  ASSERT_EQ(undone->Document().PrimaryGrade()->MaskCount(), 1u);
+  EXPECT_EQ(MaskModelToJson(undone->Document().PrimaryGrade()->MaskAt(0)),
+            MaskModelToJson(subject));
+  ASSERT_EQ(editor.Redo().kind, EditorSessionResultKind::Accepted);
+  const auto redone = test::EditorWorkingPreview(*pipeline_, 52);
+  grade             = redone->Document().PrimaryGrade();
+  ASSERT_EQ(grade->MaskCount(), 2u);
+  EXPECT_EQ(grade->Expression(), command.expression_edit.replacement);
+  EXPECT_EQ(std::get<BrushMaskSource>(grade->MaskAt(1).source).state_key, second);
   MaskAsset   read;
   std::string error;
   ASSERT_TRUE(writes_->ReadMaskAsset(asset.key, &read, &error)) << error;
@@ -503,6 +553,8 @@ TEST_F(SubjectBrushTest, ErasingASubtractionKeepsTheSubjectItsRasterAndTheEarlie
 TEST_F(BrushSessionTest, ClickCreatesExactlyOneDab) {
   Click();
   Send(Kind::Flush);
+  EXPECT_FALSE(Head());
+  Send(Kind::Close);
   ASSERT_TRUE(Head());
   const auto raster = Read();
   const auto stored = project_->GetStorage()->OpenSession().Brushes().ReadStroke(raster.state.tip);
@@ -518,11 +570,14 @@ TEST_F(BrushSessionTest, EmptyEraseCreatesNoHistory) {
   EXPECT_TRUE(Key().empty());
   Click();
   Send(Kind::Flush);
-  const auto head = Head();
-  ASSERT_TRUE(head);
+  EXPECT_FALSE(Head());
   Click();
   Send(Kind::Flush);
-  EXPECT_EQ(Head(), head);
+  EXPECT_FALSE(Head());
+  ASSERT_EQ(runtime_->service->Undo().kind, EditorSessionResultKind::Accepted);
+  EXPECT_TRUE(Key().empty());
+  Send(Kind::Close);
+  EXPECT_EQ(Count(), 0u);
 }
 
 TEST_F(BrushSessionTest, CancelRemovesUnfinishedDabsAndKeepsThePreviousRelease) {
@@ -579,11 +634,11 @@ TEST_F(BrushSessionTest, FailedParentCannotPublishChild) {
   Send(Kind::Retry);
   Send(Kind::Flush);
   EXPECT_EQ(writes_->calls, 4);
-  EXPECT_TRUE(Head());
+  EXPECT_FALSE(Head());
   EXPECT_TRUE(Read().tiles.empty());
 }
 
-TEST_F(BrushSessionTest, OwnerCompletionPublishesWithoutAnotherInput) {
+TEST_F(BrushSessionTest, OwnerCompletionShowsCoverageWithoutChangingThePhotoHistory) {
   auto&      editor   = *runtime_->service;
   const auto revision = editor.history_revision();
   auto       executor =
@@ -591,11 +646,11 @@ TEST_F(BrushSessionTest, OwnerCompletionPublishesWithoutAnotherInput) {
   ASSERT_TRUE(executor);
   Click();
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
-  while (editor.history_revision() == revision && std::chrono::steady_clock::now() < deadline) {
+  while (Key().empty() && std::chrono::steady_clock::now() < deadline) {
     if (!executor->DrainOne()) std::this_thread::yield();
   }
-  EXPECT_EQ(editor.history_revision(), revision + 1);
-  EXPECT_TRUE(Head());
+  EXPECT_EQ(editor.history_revision(), revision);
+  EXPECT_FALSE(Head());
   EXPECT_FALSE(Key().empty());
 }
 
@@ -605,7 +660,6 @@ TEST_F(BrushSessionTest, UnchangedEraseAfterUndoPreservesRedo) {
   auto&      editor = *runtime_->service;
   const auto key    = Key();
   ASSERT_EQ(editor.Undo().kind, EditorSessionResultKind::Accepted);
-  Send(Kind::Open);
   Click(1, erase);
   ASSERT_EQ(editor.Redo().kind, EditorSessionResultKind::Accepted);
   EXPECT_EQ(Key(), key);
@@ -618,9 +672,218 @@ TEST_F(BrushSessionTest, DiscardFailedReleasesAllowsANewIndependentStroke) {
   Click();
   Send(Kind::Flush);
   EXPECT_EQ(writes_->calls, 2);
+  EXPECT_FALSE(Head());
+  Send(Kind::Close);
   EXPECT_TRUE(Head());
   ASSERT_EQ(runtime_->service->Undo().kind, EditorSessionResultKind::Accepted);
   EXPECT_FALSE(Head());
+}
+
+TEST_F(BrushSessionTest, LocalStepsBranchAndFinishAsOneReversiblePhotoEdit) {
+  Arm();
+  auto& editor = *runtime_->service;
+  CompleteFrames();
+  const auto revision = editor.history_revision();
+  auto       stroke   = [&](float x, BrushStrokeMode mode = paint) {
+    Send(Kind::BeginSelected, x, mode);
+    Send(Kind::Finish, x, mode);
+    Send(Kind::Flush);
+    CompleteFrames();
+    EXPECT_EQ(Count(), 0u);
+    EXPECT_EQ(editor.history_revision(), revision);
+  };
+  stroke(16);
+  const auto first = Key();
+  stroke(48);
+  const auto both = Key();
+  stroke(16, erase);
+  const auto erased = Key();
+  EXPECT_EQ(BrushRasterPixels(Read()).at(16 * 640 + 16), 0);
+  EXPECT_TRUE(editor.action_availability().For(EditorAction::Undo).allowed);
+  for (const auto& expected : {both, first, std::string{}}) {
+    ASSERT_EQ(editor.Undo().kind, EditorSessionResultKind::Accepted);
+    CompleteFrames();
+    EXPECT_EQ(Key(), expected);
+    EXPECT_EQ(Count(), 0u);
+    EXPECT_EQ(bool(scheduler->scheduled().back().intent.mask_coverage_probe), !expected.empty());
+  }
+  EXPECT_FALSE(editor.action_availability().For(EditorAction::Undo).allowed);
+  EXPECT_TRUE(editor.action_availability().For(EditorAction::Redo).allowed);
+  EXPECT_EQ(editor.mask_creation_state(), EditorMaskCreationState::Creating);
+  for (const auto& expected : {first, both, erased}) {
+    ASSERT_EQ(editor.Redo().kind, EditorSessionResultKind::Accepted);
+    CompleteFrames();
+    EXPECT_EQ(Key(), expected);
+    EXPECT_EQ(Count(), 0u);
+    ASSERT_TRUE(scheduler->scheduled().back().intent.mask_coverage_probe);
+    EXPECT_EQ(scheduler->scheduled().back().intent.mask_coverage_probe->mask_id,
+              editor.mask_creation_mask_id());
+  }
+  ASSERT_EQ(editor.Undo().kind, EditorSessionResultKind::Accepted);
+  stroke(80);
+  const auto final_key = Key();
+  EXPECT_FALSE(editor.action_availability().For(EditorAction::Redo).allowed);
+  EXPECT_EQ(editor.Redo().kind, EditorSessionResultKind::Rejected);
+  const auto pixels = BrushRasterPixels(Read());
+  for (auto x : {16, 48, 80}) EXPECT_GT(pixels.at(16 * 640 + x), 0);
+  MaskCommand(EditorMaskCreationCommandKind::FinishMode);
+  EXPECT_EQ(Count(), 1u);
+  EXPECT_EQ(editor.history_revision(), revision + 1);
+  EXPECT_FALSE(editor.mask_coverage_preview_state().range_probe);
+  ASSERT_EQ(editor.Undo().kind, EditorSessionResultKind::Accepted);
+  EXPECT_TRUE(Key().empty());
+  ASSERT_EQ(editor.Redo().kind, EditorSessionResultKind::Accepted);
+  EXPECT_EQ(Key(), final_key);
+  EXPECT_EQ(writes_->calls, 4);
+}
+
+TEST_F(BrushSessionTest, SavedMaskProtectsEarlierHistoryAndCombinesFieldsWithStrokes) {
+  Click();
+  Send(Kind::Close);
+  auto&      editor = *runtime_->service;
+  const auto before = Head();
+  const auto key    = Key();
+  const auto id =
+      test::EditorWorkingPreview(*pipeline_, 52)->Document().PrimaryGrade()->MaskAt(0).id;
+  const auto inverted = [&] {
+    return test::EditorWorkingPreview(*pipeline_, 52)->Document().PrimaryGrade()->MaskAt(0).invert;
+  };
+  using Command = EditorMaskCreationCommandKind;
+  MaskCommand(Command::SelectMask, id);
+  EXPECT_FALSE(editor.action_availability().For(EditorAction::Undo).allowed);
+  EXPECT_EQ(editor.Undo().kind, EditorSessionResultKind::Rejected);
+  EXPECT_EQ(Head(), before);
+  MaskCommand(Command::ToggleMaskInvert, id);
+  EXPECT_TRUE(inverted());
+  EXPECT_EQ(Head(), before);
+  ASSERT_EQ(editor.Undo().kind, EditorSessionResultKind::Accepted);
+  EXPECT_FALSE(inverted());
+  ASSERT_EQ(editor.Redo().kind, EditorSessionResultKind::Accepted);
+  EXPECT_TRUE(inverted());
+  Send(Kind::BeginSelected, 64);
+  Send(Kind::Finish, 64);
+  Send(Kind::Flush);
+  const auto after = Key();
+  EXPECT_NE(key, after);
+  EXPECT_EQ(Count(), 1u);
+  MaskCommand(Command::FinishMode, id);
+  ASSERT_EQ(Count(), 2u);
+  ASSERT_EQ(editor.Undo().kind, EditorSessionResultKind::Accepted);
+  EXPECT_EQ(Head(), before);
+  EXPECT_EQ(Key(), key);
+  EXPECT_FALSE(inverted());
+  ASSERT_EQ(editor.Redo().kind, EditorSessionResultKind::Accepted);
+  EXPECT_EQ(Key(), after);
+  EXPECT_TRUE(inverted());
+  MaskCommand(Command::SelectMask, id);
+  MaskCommand(Command::ToggleMaskInvert, id);
+  Send(Kind::BeginSelected, 100);
+  Send(Kind::Finish, 100);
+  Send(Kind::Flush);
+  MaskCommand(Command::CancelMode, id);
+  EXPECT_EQ(Key(), after);
+  EXPECT_TRUE(inverted());
+  EXPECT_EQ(Count(), 2u);
+}
+
+TEST_F(BrushSessionTest, EqualCoverageAtFinishLeavesNoEmptyRowOrNewTip) {
+  Click();
+  Click(1, erase);
+  Send(Kind::Close);
+  EXPECT_TRUE(Key().empty());
+  EXPECT_EQ(Count(), 0u);
+  Send(Kind::Open);
+  Click();
+  Send(Kind::Close);
+  const auto key = Key();
+  const auto id =
+      test::EditorWorkingPreview(*pipeline_, 52)->Document().PrimaryGrade()->MaskAt(0).id;
+  MaskCommand(EditorMaskCreationCommandKind::SelectMask, id);
+  Send(Kind::BeginSelected, 80);
+  Send(Kind::Finish, 80);
+  Send(Kind::BeginSelected, 80, erase);
+  Send(Kind::Finish, 80);
+  Send(Kind::Close);
+  EXPECT_EQ(Key(), key);
+  EXPECT_EQ(Count(), 1u);
+}
+
+TEST_F(BrushSessionTest, JournalFailureKeepsLocalUndoAndRetryCommitsOnlyOnce) {
+  Arm();
+  Send(Kind::BeginSelected);
+  Send(Kind::Finish);
+  Send(Kind::Flush);
+  const auto key = Key();
+  ASSERT_TRUE(std::filesystem::create_directory(path_));
+  MaskCommand(EditorMaskCreationCommandKind::FinishMode);
+  EXPECT_EQ(Count(), 0u);
+  EXPECT_EQ(Key(), key);
+  auto& editor = *runtime_->service;
+  EXPECT_EQ(editor.mask_creation_state(), EditorMaskCreationState::Selected);
+  ASSERT_EQ(editor.Undo().kind, EditorSessionResultKind::Accepted);
+  EXPECT_TRUE(Key().empty());
+  ASSERT_EQ(editor.Redo().kind, EditorSessionResultKind::Accepted);
+  EXPECT_EQ(Key(), key);
+  ASSERT_TRUE(std::filesystem::remove(path_));
+  MaskCommand(EditorMaskCreationCommandKind::FinishMode);
+  EXPECT_EQ(Count(), 1u);
+  EXPECT_EQ(Key(), key);
+}
+
+TEST_F(BrushSessionTest, NodeChangeFinishesOnceAndAbandonsLocalRedo) {
+  Arm();
+  auto& editor = *runtime_->service;
+  Send(Kind::BeginSelected);
+  Send(Kind::Finish);
+  Send(Kind::Flush);
+  const auto key = Key();
+  Send(Kind::BeginSelected, 48);
+  Send(Kind::Finish, 48);
+  ASSERT_EQ(editor.Undo().kind, EditorSessionResultKind::Accepted);
+  EXPECT_EQ(Key(), key);
+  ASSERT_EQ(editor.SetAdjustmentProjectionNode(NodeId{"develop"}).kind,
+            EditorSessionResultKind::Accepted);
+  CompleteFrames();
+  EXPECT_EQ(Key(), key);
+  EXPECT_EQ(Count(), 1u);
+  EXPECT_EQ(editor.mask_creation_state(), EditorMaskCreationState::Inactive);
+  EXPECT_FALSE(editor.action_availability().For(EditorAction::Redo).allowed);
+  EXPECT_FALSE(editor.mask_coverage_preview_state().range_probe);
+  ASSERT_EQ(editor.Undo().kind, EditorSessionResultKind::Accepted);
+  EXPECT_TRUE(Key().empty());
+}
+
+TEST_F(BrushSessionTest, CancellingNewMaskRestoresTheOpeningPhotoAfterQueuedWrites) {
+  Arm();
+  Send(Kind::BeginSelected);
+  Send(Kind::Finish);
+  Send(Kind::Flush);
+  Send(Kind::BeginSelected, 90);
+  Send(Kind::Finish, 90);
+  MaskCommand(EditorMaskCreationCommandKind::CancelMode);
+  EXPECT_TRUE(Key().empty());
+  EXPECT_EQ(Count(), 0u);
+  EXPECT_FALSE(runtime_->service->mask_coverage_preview_state().range_probe);
+  EXPECT_FALSE(runtime_->service->action_availability().For(EditorAction::Redo).allowed);
+}
+
+TEST_F(BrushSessionTest, SwitchingPhotosFinishesPendingPaintAndLeavesTheNextPhotoClean) {
+  service_->InitializeImageRoot(53, CreateDefaultPipelineDocument(), nullptr);
+  auto& editor = *runtime_->service;
+  Click();
+  Click(.5f, erase);
+  const auto result = editor.Switch(53, 530);
+  ASSERT_NE(result.kind, EditorSessionResultKind::Rejected) << result.message;
+  CompleteFrames();
+  ASSERT_TRUE(checkpoints_->last_capture);
+  EXPECT_EQ(checkpoints_->last_capture->element_id, 52);
+  EXPECT_EQ(checkpoints_->last_capture->materialization.commits.size(), 1u);
+  EXPECT_EQ(checkpoints_->last_capture->journal_records.size(), 1u);
+  EXPECT_EQ(editor.identity().element_id, 53);
+  EXPECT_EQ(editor.mask_creation_state(), EditorMaskCreationState::Inactive);
+  EXPECT_FALSE(editor.action_availability().For(EditorAction::Undo).allowed);
+  EXPECT_EQ(test::EditorWorkingPreview(*pipeline_, 53)->Document().PrimaryGrade()->MaskCount(), 0u);
+  EXPECT_EQ(test::EditorHistoryGraph(*history_, 53)->CommitCount(), 0u);
 }
 
 TEST_F(BrushSessionTest, EraseUndoRestoresOverlappingPaint) {

@@ -12238,6 +12238,8 @@ The verified backup was restored and reopened.</source>
     <message><source>Zoom</source><translation>缩放</translation></message>
     <message><source>Wheel</source><translation>滚轮</translation></message>
     <message><source>Undo</source><translation>撤销</translation></message>
+    <message><source>Redo</source><translation>重做</translation></message>
+    <message><source>Cancel Brush edits</source><translation>取消本次画笔编辑</translation></message>
     <message><source>Cancel or exit</source><translation>取消或退出</translation></message>
     <message><source>Confirm</source><translation>确认</translation></message>
     <message><source>Retry</source><translation>重试</translation></message>
