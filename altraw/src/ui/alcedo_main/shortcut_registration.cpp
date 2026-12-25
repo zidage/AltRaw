@@ -180,9 +180,10 @@ void RegisterMaskShortcuts(ShortcutRegistry* registry) {
   }
   add("brush.smaller", "Decrease brush diameter", {Chord(Qt::Key_BracketLeft)});
   add("brush.larger", "Increase brush diameter", {Chord(Qt::Key_BracketRight)});
-  add("brush.lessFeather", "Decrease brush feather",
+  // Keep the preference IDs so custom Shift+bracket bindings still adjust the tip edge.
+  add("brush.lessFeather", "Decrease brush hardness",
       {Chord(Qt::Key_BracketLeft, Qt::ShiftModifier)});
-  add("brush.moreFeather", "Increase brush feather",
+  add("brush.moreFeather", "Increase brush hardness",
       {Chord(Qt::Key_BracketRight, Qt::ShiftModifier)});
   add("brush.help", "Show brush shortcuts", {Chord(Qt::Key_Slash, Qt::ControlModifier)});
 #endif

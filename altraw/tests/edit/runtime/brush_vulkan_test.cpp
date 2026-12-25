@@ -11,6 +11,7 @@
 #include <memory>
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -153,6 +154,77 @@ TEST_F(BrushVulkanTest, ZeroFeatherPreservesPartialCoverage) {
   ASSERT_EQ(tiles.size(), 1u);
   EXPECT_EQ(tiles.front().asset.pixels[16 * 256 + 50], pixels.back());
   EXPECT_EQ(tiles.front().asset.pixels.back(), 0);
+}
+
+TEST_F(BrushVulkanTest, SoftTipsKeepTheSameRadialProfileAcrossSizesAndTileBoundaries) {
+  // Align the center with a texel and cross both 64-texel bins and 256-texel storage tiles.
+  constexpr int side = 2048, center = 1024;
+  for (int diameter : {100, 500, 1000, 1500}) {
+    SCOPED_TRACE(diameter);
+    const int                  radius = diameter / 2;
+    auto&                      draft  = Start({side, side});
+    const BrushCanonicalSample soft{center + .5f, center + .5f, float(radius), 1, .4f};
+    Add(draft, paint, {soft});
+    auto first = Coverage(draft);
+    Wait();
+    const auto pixels = Download(first);
+    ASSERT_EQ(pixels.size(), side * side);
+    first.reset();
+    device_->BeginCoverageWork();
+    Add(draft, paint, {{soft.local_x, soft.local_y, soft.radius, 1, 1}});
+    auto hard = Coverage(draft);
+    Add(draft, erase, {soft});
+    auto erased = Coverage(draft);
+    Wait();
+    const auto disk = Download(hard);
+    const auto gap  = Download(erased);
+    ASSERT_EQ(disk.size(), pixels.size());
+    ASSERT_EQ(gap.size(), pixels.size());
+    for (int d = 0; d <= radius + 1; ++d) {
+      const int   i      = center * side + center + d;
+      const float linear = std::clamp((radius - d) / (.6f * radius), 0.f, 1.f);
+      EXPECT_NEAR(pixels[i] / 255.f, linear, .002f) << d;
+      EXPECT_EQ(pixels[i], pixels[center + (center - d) * side]);
+      EXPECT_EQ(disk[i], d <= radius ? 255 : 0);
+      EXPECT_EQ(gap[i] + pixels[i], disk[i]);
+    }
+    EXPECT_EQ(draft.Counts().feather_dispatches, 0u);
+    device_->Workspace().DiscardBrushDraft();
+  }
+}
+
+TEST_F(BrushVulkanTest, LargeSoftTipsUseTheSameBinsAndUploadsAsHardTips) {
+  using Clock = std::chrono::steady_clock;
+  auto& draft = Start({4096, 2731});
+  Wait();
+  for (int diameter : {1000, 1500}) {
+    const auto measure = [&](float hardness) {
+      std::vector<int> times;
+      const auto       before = draft.Counts();
+      for (int i = 0; i < 35; ++i) {
+        const auto start = Clock::now();
+        device_->BeginCoverageWork();
+        Add(draft, i % 2 ? erase : paint, {{2048, 1365, diameter / 2.f, 1, hardness}});
+        auto read = Coverage(draft);
+        Wait();
+        if (i >= 4)
+          times.push_back(static_cast<int>(
+              std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start).count()));
+      }
+      std::ranges::sort(times);
+      const auto prefix = std::to_string(diameter) + (hardness == 0 ? "_soft" : "_hard");
+      RecordProperty("diameter_" + prefix + "_p50_us", times[15]);
+      RecordProperty("diameter_" + prefix + "_p95_us", times[29]);
+      const auto& after = draft.Counts();
+      EXPECT_EQ(after.stamp_dispatches - before.stamp_dispatches, 35u);
+      EXPECT_EQ(after.feather_dispatches, 0u);
+      EXPECT_EQ(after.readback_bytes, 0u);
+      return std::pair{after.bins - before.bins, after.upload_bytes - before.upload_bytes};
+    };
+    const auto hard = measure(1);
+    EXPECT_GT(hard.first, 0u);
+    EXPECT_EQ(hard, measure(0));
+  }
 }
 
 TEST_F(BrushVulkanTest, FeatherCrossesFourTileCorners) {

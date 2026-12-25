@@ -1519,13 +1519,18 @@ ReferenceSpace mapping. Do not add a coverage-area color to the QSG overlay. Do
 not use Material controls, badges, pills, or status dots on this overlay.
 
 The Brush page keeps Range above the scrolling controls. Paint, Erase and Move share a
-single segmented selector. Diameter in photograph pixels and Strength affect future dabs.
-Remember Diameter and Feather across sessions. A new mask uses these values on its first
-press. A saved mask retains its own Feather. Show coverage while the first stroke is down.
+single segmented selector. Diameter, Hardness and Strength affect future dabs.
+Remember Diameter in photo pixels, Hardness in percent and mask Feather across sessions.
+A new mask uses these values on its first press. A saved mask retains its own Feather.
+Show coverage while the first stroke is down. Brackets change Diameter. Shift with brackets
+changes Hardness by five percentage points. Alt-drag preserves Hardness.
 Disable Erase, Move, Opacity and Invert until the first effective release creates a row.
 Move hides the tip and changes only placement. Draw antialiased rings with a solid Paint tip
-and a dashed Erase tip with a minus sign. The dashed outer ring estimates the transition at
-two Gaussian standard deviations beyond the tip. Leaving the node ends the preview. Clicking
+and a dashed Erase tip with a minus sign. The full-strength core occupies Hardness percent
+of the radius. Coverage decreases linearly from the core to the tip edge. At less than
+100% Hardness, draw a dashed circle at half strength, midway between the core and the edge.
+For positive mask Feather, keep the dashed outer guide two Gaussian standard deviations
+beyond the tip. Leaving the node ends the preview. Clicking
 the active Brush group header again toggles combined coverage.
 
 While the Brush owns input, keep pinned samples in the readout above the filmstrip.

@@ -12105,8 +12105,8 @@ The verified backup was restored and reopened.</source>
     <message><source>Drag horizontally to resize the brush</source><translation>左右拖动调整画笔直径</translation></message>
     <message><source>Decrease brush diameter</source><translation>减小画笔直径</translation></message>
     <message><source>Increase brush diameter</source><translation>增大画笔直径</translation></message>
-    <message><source>Decrease brush feather</source><translation>减小画笔蒙版羽化</translation></message>
-    <message><source>Increase brush feather</source><translation>增大画笔蒙版羽化</translation></message>
+    <message><source>Decrease brush hardness</source><translation>降低画笔硬度</translation></message>
+    <message><source>Increase brush hardness</source><translation>提高画笔硬度</translation></message>
     <message><source>Show brush shortcuts</source><translation>显示画笔快捷键</translation></message>
 </context>
 <context>
@@ -12224,6 +12224,8 @@ The verified backup was restored and reopened.</source>
 </context>
 <context>
     <name>EditorBrushPanel</name>
+    <message><source>Hardness</source><translation>硬度</translation></message>
+    <message><source>Lower hardness softens the edge of new strokes. The inner dashed circle marks half strength.</source><translation>降低硬度可柔化新笔画的边缘。内侧虚线圈标出强度降至一半的位置。</translation></message>
     <message><source>Brush</source><translation>画笔</translation></message>
     <message><source>Brush shortcuts</source><translation>画笔快捷键</translation></message>
     <message><source>Close</source><translation>关闭</translation></message>

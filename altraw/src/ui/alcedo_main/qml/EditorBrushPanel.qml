@@ -63,7 +63,7 @@ ColumnLayout {
                             [qsTr("Drag horizontally to resize"), "brush.resize"],
                             [qsTr("Hold to erase"), "brush.erase"],
                             [qsTr("Diameter"), "brush.smaller", "brush.larger"],
-                            [qsTr("Feather"), "brush.lessFeather", "brush.moreFeather"],
+                            [qsTr("Hardness"), "brush.lessFeather", "brush.moreFeather"],
                             [qsTr("Drag to pan"), "", "", qsTr("Space")],
                             [qsTr("Zoom"), "", "", qsTr("Wheel")],
                             [qsTr("Undo"), "editor.undo"],
@@ -144,6 +144,23 @@ ColumnLayout {
         value: root.tool.diameter
         flickable: root.scroll
         updateEdit: function(v) { root.tool.diameter = v }
+    }
+    EditorDragSlider {
+        partName: "editorBrushHardness"
+        enabled: root.tool.mode !== "move"
+        label: qsTr("Hardness")
+        from: 0
+        to: 100
+        precision: 0
+        stepSize: 1
+        suffix: "%"
+        defaultValue: 100
+        value: root.tool.hardness
+        flickable: root.scroll
+        updateEdit: function(v) { root.tool.hardness = v }
+        HoverHandler { id: hardnessHover }
+        ToolTip.visible: hardnessHover.hovered && !dragging
+        ToolTip.text: qsTr("Lower hardness softens the edge of new strokes. The inner dashed circle marks half strength.")
     }
     EditorDragSlider {
         partName: "editorBrushStrength"
