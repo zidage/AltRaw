@@ -159,6 +159,7 @@ set(EDIT_RUNTIME_SRCS
     ${ALCEDO_SRC_ROOT}/edit/runtime/compiler/grade_lowering.cpp
     ${ALCEDO_SRC_ROOT}/edit/runtime/compiler/scene_lowering.cpp
     ${ALCEDO_SRC_ROOT}/edit/runtime/compiler/frame_reads.cpp
+    ${ALCEDO_SRC_ROOT}/edit/runtime/compiler/region_requirements.cpp
     ${ALCEDO_SRC_ROOT}/edit/runtime/raster_develop_params.cpp
     ${ALCEDO_SRC_ROOT}/edit/runtime/result_content_key.cpp
     ${ALCEDO_SRC_ROOT}/edit/runtime/runtime_invalidation.cpp

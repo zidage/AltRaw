@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <span>
 
 #include "edit/geometry/render_request.hpp"
@@ -64,11 +65,13 @@ class GraphCompiler {
   /**
    * @brief Select the display and observed inputs from a validated static plan.
    * Unavailable observations retain the renderer's empty-result behavior.
+   * A successful bind must keep the published lease valid until the frame finishes.
    * Throws if a required producer or a compiled Grade is missing.
    */
-  [[nodiscard]] static auto BindFrameReads(const ExecutionPlan&    plan,
-                                           const PipelineDocument& document,
-                                           FrameObservations       observations = {}) -> FrameReads;
+  [[nodiscard]] static auto BindFrameReads(
+      const ExecutionPlan& plan, const PipelineDocument& document,
+      FrameObservations                                     observations = {},
+      const std::function<bool(const CompiledPassOutput&)>& bind         = {}) -> FrameReads;
 
   /**
    * @brief Fill @p plan.geometry from the document crop/rotation and the per-frame request.
@@ -82,15 +85,17 @@ class GraphCompiler {
    * enabled neighborhood operations of the plan (Grade Clarity and Grade Sharpen, and the DRT/Post
    * Clarity, Sharpen, and Halation), on the same render grid (PadRenderGeometry, #1492): @p
    * plan.geometry is the enlarged render, @p plan.output_geometry the requested one, and @p
-   * plan.output_region the requested pixels in the enlarged render. The margin is the sum of the
-   * supports, rounded up to a power of two, so a radius drag changes the render size rarely. The
-   * origin of the enlarged render falls on the pyramid grid of the largest Clarity band (#1493).
+   * plan.output_region the requested pixels in the enlarged render. The margin is the maximum of
+   * the path sums, rounded up to a power of two, so a radius drag changes the render size rarely.
+   * The origin of the enlarged render falls on the pyramid grid of the largest Clarity band
+   * (#1493).
    *
+   * Requires a compiled plan. Binds observation roots and aliases with the geometry.
    * Does not change @p plan.static_key or the pass list. Must run before execute.
    * @throws std::runtime_error when a compiled neighborhood adjustment is missing from @p document.
    */
   static void               BindFrameGeometry(ExecutionPlan& plan, const PipelineDocument& document,
-                                              const RenderRequest& request);
+                                              const RenderRequest& request, FrameObservations observations = {});
 
   /**
    * @brief CompileStatic plus BindFrameGeometry. Existing tests and one-shot callers use this.

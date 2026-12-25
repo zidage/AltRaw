@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
@@ -312,6 +313,45 @@ void PublishWithFrameIdentity(HostRetentionHarness& harness, const GraphValueId&
   harness.cache.RecordUnpublished(id, required, needed, 1);
   harness.cache.PublishSuccessfulSubmission(1, ResultPersistenceScope::AllCurrentResults,
                                             harness.Sensor());
+}
+
+TEST(GraphImageCacheRetention, DisplayHitKeepsObservedGradeInputAndEvictionRestoresWork) {
+  HostRetentionHarness h;
+  const auto&          plan    = h.plan;
+  const auto&          display = plan.display_output;
+  PublishWithFrameIdentity(h, display, {16, 12, TextureFormat::Rgba32f});
+  const auto handle = h.cache.Find(display)->Handle();
+  const auto bind   = [&](const CompiledPassOutput& output) {
+    const auto& id = output.value;
+    return h.cache.BindValidResult(
+               id, h.invalidation.RequiredRevision(id),
+               h.invalidation.MakeImageRepresentation(id, {16, 12}, TextureFormat::Rgba32f),
+               1) != nullptr;
+  };
+  const auto hit = GraphCompiler::BindFrameReads(plan, h.document, {}, bind);
+  ASSERT_EQ(hit.held.size(), 1U);
+  EXPECT_EQ(hit.held.front(), display);
+  EXPECT_TRUE(hit.required_passes.empty());
+  EXPECT_TRUE(hit.aliases.empty());
+  const PipelinePointSampleRequest sample{PipelineSampleStage::GradeHlsInput,
+                                          plan.FirstGrade()->node_id};
+  const auto observed = GraphCompiler::BindFrameReads(plan, h.document, {.sample = &sample}, bind);
+  EXPECT_EQ(observed.held, hit.held);
+  ASSERT_FALSE(observed.required_passes.empty());
+  EXPECT_EQ(plan.passes.at(observed.required_passes.back()).kind, GpuPassKind::PrimaryColorGrade);
+  EXPECT_EQ(h.cache.Find(display)->Handle(), handle);
+  h.plan.output_color_override.emplace();
+  h.plan.output_color_override->peak_luminance = 400.0f;
+  h.invalidation.CollectAndPropagate(plan, h.document, h.prepared);
+  EXPECT_TRUE(GraphCompiler::BindFrameReads(plan, h.document, {}, bind).held.empty());
+  EXPECT_EQ(h.cache.Find(display)->Handle(), handle);
+  h.plan.output_color_override.reset();
+  h.invalidation.CollectAndPropagate(plan, h.document, h.prepared);
+  EXPECT_EQ(GraphCompiler::BindFrameReads(plan, h.document, {}, bind).held, hit.held);
+  h.cache.DropPublished(display);
+  const auto miss = GraphCompiler::BindFrameReads(plan, h.document, {}, bind);
+  EXPECT_TRUE(miss.held.empty());
+  EXPECT_EQ(miss.required_passes, plan.frame_reads.required_passes);
 }
 
 TEST(GraphImageCacheRetention, LastGoodGradeSurvivesExposureRevisionWhenFrameIdentityMatches) {

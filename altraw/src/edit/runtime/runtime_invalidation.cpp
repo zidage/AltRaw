@@ -5,14 +5,16 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <set>
 
+#include "compiler/scene_lowering.hpp"
 #include "edit/graph/adjustment_ownership.hpp"
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/graph/develop_node_model.hpp"
 #include "edit/graph/drt_node_model.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/operators/models/dirty_field_mask.hpp"
+#include "edit/runtime/compiled_mask_stack.hpp"
+#include "edit/runtime/content_key.hpp"
 #include "edit/runtime/diffusion_filter_plan.hpp"
 #include "edit/runtime/film_print_plan.hpp"
 #include "edit/runtime/grade_lut.hpp"
@@ -75,70 +77,41 @@ void RuntimeInvalidationState::AddEdge(const GraphValueId& from, const GraphValu
 auto RuntimeInvalidationState::Ensure(const GraphValueId& id) -> Record& { return records_[id]; }
 
 void RuntimeInvalidationState::BindCompiledPlan(const ExecutionPlan& plan) {
-  if (bound_plan_ == plan.static_key && !outgoing_.empty()) {
-    sensor_output_   = plan.sensor_linear_output;
-    geometry_output_ = plan.geometry_output;
-    develop_output_  = plan.develop_output;
-    display_output_  = plan.display_output;
-    return;
-  }
+  if (bound_plan_ == plan.static_key && !outgoing_.empty()) return;
   outgoing_.clear();
-  bound_plan_      = plan.static_key;
-  sensor_output_   = plan.sensor_linear_output;
-  geometry_output_ = plan.geometry_output;
-  develop_output_  = plan.develop_output;
-  display_output_  = plan.display_output;
+  bound_plan_       = plan.static_key;
+  bindings_changed_ = true;
+  sensor_output_    = plan.sensor_linear_output;
+  display_output_   = plan.display_output;
 
   for (const auto& pass : plan.passes) {
     for (const auto& input : pass.inputs) {
-      for (const auto& output : pass.outputs) {
-        AddEdge(input.source, output.value);
+      for (const auto& output : pass.outputs) AddEdge(input.source, output.value);
+    }
+    // The encoder owns these intermediate results. Each reads the same input as its pass.
+    if (pass.kind == GpuPassKind::PrimaryColorGrade) {
+      const auto source = LocalToneSourceId(pass.owner);
+      const auto result = LocalToneResultId(pass.owner);
+      AddEdge(compiler::ImageInput(pass), source);
+      AddEdge(source, result);
+      AddEdge(result, pass.outputs.at(0).value);
+    } else if (pass.kind == GpuPassKind::DiffusionFilter) {
+      const auto scatter = DiffusionScatterId(pass.owner);
+      AddEdge(compiler::ImageInput(pass), scatter);
+      AddEdge(scatter, pass.outputs.at(0).value);
+    } else if (pass.kind == GpuPassKind::Drt) {
+      for (const auto& result :
+           {FilmHalationResultId(pass.owner), FilmFlareResultId(pass.owner),
+            FilmLoupeFlareResultId(pass.owner), FilmScanPrescanResultId(pass.owner)}) {
+        AddEdge(compiler::ImageInput(pass), result);
+        AddEdge(result, plan.display_output);
       }
     }
   }
-
-  for (const auto& grade : plan.grade_nodes) {
-    const auto llf_source = LocalToneSourceId(grade.node_id);
-    const auto llf_result = LocalToneResultId(grade.node_id);
-    AddEdge(grade.scene_input, llf_source);
-    AddEdge(llf_source, llf_result);
-    AddEdge(llf_result, grade.scene_output);
-    Ensure(llf_source);
-    Ensure(llf_result);
-    Ensure(grade.scene_output);
-    if (!grade.mask_stack.has_value()) {
-      continue;
-    }
-    for (const auto& source : grade.mask_stack->sources) {
-      AddEdge(plan.geometry_output, source.effective_output);
-      AddEdge(grade.scene_input, source.effective_output);
-      AddEdge(source.effective_output, grade.mask_output);
-      Ensure(source.effective_output);
-    }
-    AddEdge(grade.mask_output, grade.scene_output);
-    Ensure(grade.mask_output);
-  }
-  // The canonical scatter image reads the DRT scene input and feeds the display result.
-  const auto scatter = DiffusionScatterId(plan.drt.node_id);
-  AddEdge(plan.SceneInputForDrt(), scatter);
-  AddEdge(scatter, plan.display_output);
-  Ensure(scatter);
-  // The canonical film print results read the scene after the diffusion filter.
-  for (const auto& result :
-       {FilmHalationResultId(plan.drt.node_id), FilmFlareResultId(plan.drt.node_id),
-        FilmLoupeFlareResultId(plan.drt.node_id), FilmScanPrescanResultId(plan.drt.node_id)}) {
-    AddEdge(plan.SceneInputForDrt(), result);
-    AddEdge(scatter, result);
-    AddEdge(result, plan.display_output);
-    Ensure(result);
-  }
-  Ensure(plan.sensor_linear_output);
-  Ensure(plan.geometry_output);
-  Ensure(plan.develop_output);
-  Ensure(plan.display_output);
 }
 
 void RuntimeInvalidationState::InvalidateFrom(const GraphValueId& id) {
+  if (RequiredRevision(id) == change_version_) return;
   std::vector<GraphValueId> stack{id};
   while (!stack.empty()) {
     const auto current = stack.back();
@@ -178,34 +151,28 @@ void RuntimeInvalidationState::CollectDevelopChanges(const ExecutionPlan& plan,
   }
 }
 
-void RuntimeInvalidationState::CollectGradeChanges(
-    const ExecutionPlan& plan, const PipelineDocument& document,
-    const LutResourceResolver&                  lut_resources,
-    std::map<AdjustmentKey, ParameterRevision>& seen_adjustments,
-    std::vector<GraphValueId>&                  origins) {
-  std::map<NodeId, ParameterRevision> seen_mix;
-  std::map<NodeId, std::uint64_t>     seen_lut;
+void RuntimeInvalidationState::CollectGradeChanges(const ExecutionPlan&       plan,
+                                                   const PipelineDocument&    document,
+                                                   const LutResourceResolver& lut_resources,
+                                                   std::vector<GraphValueId>& origins) {
   for (const auto& compiled : plan.grade_nodes) {
     const auto* grade =
         dynamic_cast<const ColorGradeNodeModel*>(document.Graph().FindNode(compiled.node_id));
     if (grade == nullptr) {
       continue;
     }
-    if (ObserveRevision(last_mix_revision_, seen_mix, compiled.node_id, grade->MixRevision())) {
+    if (ObserveRevision(last_mix_revision_, compiled.node_id, grade->MixRevision())) {
       origins.push_back(compiled.scene_output);
     }
     // The LMT is a Color adjustment after the Local Laplacian stage, so a changed LUT
     // resource invalidates the Grade output and keeps the LLF maps.
-    const auto lut_identity    = GradeLutResourceIdentity(*grade, lut_resources);
-    seen_lut[compiled.node_id] = lut_identity;
-    if (const auto it = last_lut_identity_.find(compiled.node_id);
-        it != last_lut_identity_.end() && it->second != lut_identity) {
+    const auto lut_identity = GradeLutResourceIdentity(*grade, lut_resources);
+    if (ObserveRevision(last_lut_identity_, compiled.node_id, lut_identity)) {
       origins.push_back(compiled.scene_output);
     }
     for (std::size_t index = 0; index < grade->AdjustmentCount(); ++index) {
       const AdjustmentKey key{compiled.node_id, grade->AdjustmentIdAt(index)};
-      if (!ObserveRevision(last_adjustment_revision_, seen_adjustments, key,
-                           grade->AdjustmentAt(index).Revision())) {
+      if (!ObserveRevision(last_adjustment_revision_, key, grade->AdjustmentAt(index).Revision())) {
         continue;
       }
       origins.push_back(AdjustmentChangeOrigin(compiled, key.instance));
@@ -228,14 +195,11 @@ void RuntimeInvalidationState::CollectGradeChanges(
       }
     }
   }
-  last_mix_revision_ = std::move(seen_mix);
-  last_lut_identity_ = std::move(seen_lut);
 }
 
-void RuntimeInvalidationState::CollectDrtChanges(
-    const ExecutionPlan& plan, const PipelineDocument& document,
-    std::map<AdjustmentKey, ParameterRevision>& seen_adjustments,
-    std::vector<GraphValueId>&                  origins) {
+void RuntimeInvalidationState::CollectDrtChanges(const ExecutionPlan&       plan,
+                                                 const PipelineDocument&    document,
+                                                 std::vector<GraphValueId>& origins) {
   const auto* drt = document.Drt();
   if (drt == nullptr) {
     return;
@@ -283,9 +247,9 @@ void RuntimeInvalidationState::CollectDrtChanges(
   }
   for (std::size_t index = 0; index < drt->AdjustmentCount(); ++index) {
     const AdjustmentKey key{drt->Id(), drt->AdjustmentIdAt(index)};
-    changed = ObserveRevision(last_adjustment_revision_, seen_adjustments, key,
-                              drt->AdjustmentAt(index).Revision()) ||
-              changed;
+    changed =
+        ObserveRevision(last_adjustment_revision_, key, drt->AdjustmentAt(index).Revision()) ||
+        changed;
   }
   if (changed) {
     origins.push_back(plan.display_output);
@@ -294,77 +258,58 @@ void RuntimeInvalidationState::CollectDrtChanges(
 
 void RuntimeInvalidationState::CollectStructureChanges(const ExecutionPlan& plan,
                                                        std::vector<GraphValueId>& origins) {
-  // New workspaces have required==0. Assign a revision so the first bind can
-  // miss and publish even when no parameter revision changed since the last frame.
-  auto collect_if_unassigned = [&](const GraphValueId& id) {
-    if (Ensure(id).required == 0) {
+  if (!bindings_changed_) return;
+  std::map<GraphValueId, std::uint64_t> current;
+  for (const auto& pass : plan.passes) {
+    ContentHash binding;
+    binding.MixU32(static_cast<std::uint32_t>(pass.kind));
+    for (const auto& input : pass.inputs) {
+      // Include the declared order even if the producers and the set of ports stayed the same.
+      binding.MixText(input.port.Value())
+          .MixText(input.source.producer.Value())
+          .MixText(input.source.output_port.Value());
+    }
+    for (const auto& parameter : pass.parameters) binding.MixText(parameter.Value());
+    const auto changed = [&](const GraphValueId& id, std::uint64_t key) {
+      current.emplace(id, key);
+      const auto old = last_bindings_.find(id);
+      if (old != last_bindings_.end() && old->second == key) return false;
       origins.push_back(id);
-    }
-  };
-  collect_if_unassigned(plan.sensor_linear_output);
-  collect_if_unassigned(plan.geometry_output);
-  collect_if_unassigned(plan.develop_output);
-  collect_if_unassigned(plan.display_output);
-  collect_if_unassigned(DiffusionScatterId(plan.drt.node_id));
-  collect_if_unassigned(FilmHalationResultId(plan.drt.node_id));
-  collect_if_unassigned(FilmFlareResultId(plan.drt.node_id));
-  collect_if_unassigned(FilmLoupeFlareResultId(plan.drt.node_id));
-  collect_if_unassigned(FilmScanPrescanResultId(plan.drt.node_id));
-
-  std::set<NodeId> current_grades;
-  for (const auto& grade : plan.grade_nodes) {
-    current_grades.insert(grade.node_id);
-    collect_if_unassigned(LocalToneSourceId(grade.node_id));
-    collect_if_unassigned(LocalToneResultId(grade.node_id));
-    collect_if_unassigned(grade.scene_output);
-    GradeBindState current;
-    current.scene_input = grade.scene_input;
-    if (grade.mask_stack.has_value()) {
-      current.mask_ids.reserve(grade.mask_stack->sources.size());
-      for (const auto& source : grade.mask_stack->sources) {
-        current.mask_ids.push_back(source.mask_id);
-        collect_if_unassigned(source.effective_output);
+      return true;
+    };
+    for (const auto& output : pass.outputs) {
+      if (changed(output.value, binding.Key().hash) && pass.kind == GpuPassKind::DiffusionFilter) {
+        origins.push_back(DiffusionScatterId(pass.owner));
       }
-      collect_if_unassigned(grade.mask_output);
     }
-    const auto it = last_grade_bind_.find(grade.node_id);
-    if (it == last_grade_bind_.end()) {
-      last_grade_bind_.emplace(grade.node_id, std::move(current));
-      continue;
-    }
-    const bool input_changed = it->second.scene_input != current.scene_input;
-    const bool masks_changed = it->second.mask_ids != current.mask_ids;
-    it->second               = std::move(current);
-    if (input_changed) {
-      origins.push_back(LocalToneSourceId(grade.node_id));
-    }
-    if (masks_changed) {
-      if (grade.mask_stack.has_value()) {
-        for (const auto& source : grade.mask_stack->sources) {
-          origins.push_back(source.effective_output);
-        }
-        origins.push_back(grade.mask_output);
-      }
-      origins.push_back(grade.scene_output);
+    if (pass.kind == GpuPassKind::PrimaryColorGrade) {
+      // A mask enters only the final Mix. Its membership cannot change the LLF input.
+      const auto& scene = compiler::ImageInput(pass);
+      changed(LocalToneSourceId(pass.owner), ContentHash{}
+                                                 .MixText(scene.producer.Value())
+                                                 .MixText(scene.output_port.Value())
+                                                 .Key()
+                                                 .hash);
     }
   }
-  for (auto it = last_grade_bind_.begin(); it != last_grade_bind_.end();) {
-    if (current_grades.contains(it->first)) {
-      ++it;
-    } else {
-      it = last_grade_bind_.erase(it);
-    }
-  }
-  const auto drt_input = plan.SceneInputForDrt();
-  if (last_drt_input_ != drt_input) {
-    origins.push_back(DiffusionScatterId(plan.drt.node_id));
-    origins.push_back(FilmHalationResultId(plan.drt.node_id));
-    origins.push_back(FilmFlareResultId(plan.drt.node_id));
-    origins.push_back(FilmLoupeFlareResultId(plan.drt.node_id));
-    origins.push_back(FilmScanPrescanResultId(plan.drt.node_id));
-    origins.push_back(plan.display_output);
-    last_drt_input_ = drt_input;
-  }
+  // Only a changed topology can remove a parameter slot. Ordinary frames update stamps in place.
+  const auto absent = [&](const auto& entry) { return !plan.FindGrade(entry.first); };
+  std::erase_if(last_mix_revision_, absent);
+  std::erase_if(last_lut_identity_, absent);
+  std::erase_if(last_expression_revision_, absent);
+  std::erase_if(last_mask_revision_, [&](const auto& entry) {
+    return !current.contains(MaskSourceValue(entry.first.grade, entry.first.mask));
+  });
+  std::erase_if(last_adjustment_revision_, [&](const auto& entry) {
+    const auto& key   = entry.first;
+    const auto* grade = plan.FindGrade(key.owner);
+    if (!grade && key.owner != plan.drt.node_id) return true;
+    const auto& list = grade ? grade->adjustments : plan.drt.post_adjustments;
+    return std::ranges::none_of(list,
+                                [&](const auto& item) { return item.instance_id == key.instance; });
+  });
+  last_bindings_    = std::move(current);
+  bindings_changed_ = false;
 }
 
 void RuntimeInvalidationState::CollectAndPropagate(const ExecutionPlan&       plan,
@@ -374,21 +319,19 @@ void RuntimeInvalidationState::CollectAndPropagate(const ExecutionPlan&       pl
   BindCompiledPlan(plan);
   CaptureFrameRepresentations(plan, input);
 
-  std::vector<GraphValueId>                  origins;
-  std::map<AdjustmentKey, ParameterRevision> seen_adjustments;
+  std::vector<GraphValueId> origins;
   CollectStructureChanges(plan, origins);
   CollectDevelopChanges(plan, document, origins);
-  CollectGradeChanges(plan, document, lut_resources, seen_adjustments, origins);
-  CollectDrtChanges(plan, document, seen_adjustments, origins);
-  // Keep only instances present this frame, so a removed and re-added ID counts as changed.
-  last_adjustment_revision_ = std::move(seen_adjustments);
+  CollectGradeChanges(plan, document, lut_resources, origins);
+  CollectDrtChanges(plan, document, origins);
 
   if (origins.empty()) {
     return;
   }
-  ++change_version_;
-  std::set<GraphValueId> unique(origins.begin(), origins.end());
-  for (const auto& origin : unique) {
+  // A thumbnail can outlive its workspace. Use the existing process-wide allocator so a
+  // different workspace cannot issue the same revision for a different mask.
+  change_version_ = NextParameterRevision();
+  for (const auto& origin : origins) {
     InvalidateFrom(origin);
   }
 }
@@ -398,11 +341,21 @@ void RuntimeInvalidationState::CaptureFrameRepresentations(const ExecutionPlan& 
   sensor_identity_    = HashSensorSourceIdentity(input).hash;
   canonical_identity_ = HashCanonicalReferenceIdentity(plan, input).hash;
   frame_identity_     = HashFrameImageIdentity(plan, input, document_epoch_).hash;
+  display_identity_   = frame_identity_;
+  if (const auto& profile = plan.output_color_override) {
+    display_identity_ = ContentHash{}
+                            .MixU64(frame_identity_)
+                            .MixU32(static_cast<std::uint32_t>(profile->encoding_space))
+                            .MixU32(static_cast<std::uint32_t>(profile->encoding_eotf))
+                            .MixF32(profile->peak_luminance)
+                            .Key()
+                            .hash;
+  }
 }
 
 void RuntimeInvalidationState::AdvanceDocumentEpoch() {
   ++document_epoch_;
-  ++change_version_;
+  change_version_ = NextParameterRevision();
   for (auto& [id, record] : records_) {
     (void)id;
     record.required = change_version_;
@@ -422,14 +375,16 @@ void RuntimeInvalidationState::ClearLastSeenRevisions() {
   last_diffusion_revision_     = kNoParameterRevision;
   last_film_exposure_revision_ = kNoParameterRevision;
   last_film_halation_revision_ = kNoParameterRevision;
+  last_film_scanner_revision_  = kNoParameterRevision;
 }
 
 void RuntimeInvalidationState::Clear() {
   outgoing_.clear();
   records_.clear();
   ClearLastSeenRevisions();
-  last_grade_bind_.clear();
-  last_drt_input_     = {};
+  last_bindings_.clear();
+  bindings_changed_   = false;
+  display_identity_   = 0;
   bound_plan_         = {};
   document_epoch_     = 1;
   change_version_     = 0;
@@ -482,6 +437,8 @@ auto RuntimeInvalidationState::MakeImageRepresentation(const GraphValueId& id, I
   repr.source_detail  = source_detail;
   if (id == sensor_output_) {
     repr.identity = sensor_identity_;
+  } else if (id == display_output_) {
+    repr.identity = display_identity_;
   } else if (IsLocalTonePort(id) || IsDiffusionScatterPort(id) || IsFilmPrintResultPort(id)) {
     repr.identity = canonical_identity_;
   } else {

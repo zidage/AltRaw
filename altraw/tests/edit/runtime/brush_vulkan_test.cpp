@@ -594,7 +594,7 @@ TEST_F(BrushVulkanTest, BrushMinusAiUsesSelectedOperand) {
   EXPECT_NEAR(original[4 * center], photo[4 * center], 1e-5f);
   EXPECT_GT(std::abs(photo[4 * rim] - original[4 * rim]), 1e-4f);
   GradeThumbnailBatch<VulkanBackend> batch;
-  batch.Record(*device_, plan, input, doc, {});
+  batch.Record(*device_, plan, {});
   auto thumbs = batch.Download(*device_);
   ASSERT_TRUE(thumbs);
   ASSERT_EQ(thumbs->size(), 1u);

@@ -3,6 +3,7 @@
 
 #include "edit/runtime/static_execution_plan_cache.hpp"
 
+#include "compiler/scene_lowering.hpp"
 #include "utils/diagnostics/preview_performance.hpp"
 
 namespace altraw {
@@ -27,7 +28,7 @@ auto StaticExecutionPlanCache::GetOrCompile(const PipelineDocument&     document
   ExecutionPlan plan;
   {
     diag::PreviewCpuInterval compile(diag::PreviewCpuStage::PlanCompile);
-    plan = GraphCompiler::CompileStatic(document, source, backend_capability_version_);
+    plan = compiler::CompilePlan(document, key, {});
   }
   plans_.emplace(key, plan);
   return plan;

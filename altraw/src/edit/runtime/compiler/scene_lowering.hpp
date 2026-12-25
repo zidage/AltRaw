@@ -13,6 +13,13 @@
 
 namespace altraw::compiler {
 
+/// Compile and validate the document with the key already computed for this lookup.
+auto CompilePlan(const PipelineDocument& document, const StaticPlanKey& key,
+                 std::span<const SceneOperation> operations) -> ExecutionPlan;
+
+/// Return the image port of a Grade or display operation. Throw if its binding is absent.
+auto ImageInput(const GpuPassDesc& pass) -> const GraphValueId&;
+
 /// Append one pass with a unique ordinal within its operation family.
 void PushPass(ExecutionPlan& plan, GpuPassKind kind, NodeId owner,
               std::vector<CompiledPassInput> inputs, std::vector<CompiledPassOutput> outputs,

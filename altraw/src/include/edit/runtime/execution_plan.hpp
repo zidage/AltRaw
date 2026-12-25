@@ -319,6 +319,13 @@ struct FrameRead {
 struct FrameReads {
   std::vector<FrameRead>   roots;
   std::vector<std::size_t> required_passes;
+  /// Output to input for zero Mix and identity resampling. No work image belongs to an alias.
+  std::map<GraphValueId, GraphValueId> aliases;
+  /// Reads backed by a published lease for the duration of this request.
+  std::vector<GraphValueId>            held;
+  /// Largest accumulated support on a requested path, before rounding and border clipping.
+  std::uint32_t                        margin    = 0;
+  std::uint32_t                        alignment = 1;
 };
 
 /**
@@ -352,6 +359,9 @@ struct ExecutionPlan {
   /// the frame presents and returns. The whole render when @ref geometry is not enlarged.
   RectI                          output_region{};
   bool                           encode_geometry_resample = false;
+  /// Bytes per work image on the padded grid. One mask byte and four float channels per scene.
+  std::size_t                    mask_bytes               = 0;
+  std::size_t                    scene_bytes              = 0;
   std::size_t                    peak_transient_bytes     = 0;
   std::vector<CompiledGradeNode> grade_nodes;
   CompiledDrtNode                drt;

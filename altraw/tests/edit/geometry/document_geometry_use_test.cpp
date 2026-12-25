@@ -12,16 +12,10 @@
 namespace altraw {
 namespace {
 
-auto MakePlanWithSource() -> ExecutionPlan {
-  ExecutionPlan plan;
-  plan.source.develop_output_extent = {600, 400};
-  plan.source.full_reference_extent = {600, 400};
-  return plan;
-}
-
 auto BindGeometry(const PipelineDocument& document, DocumentGeometryUse use)
     -> ResolvedRenderGeometry {
-  auto          plan = MakePlanWithSource();
+  auto plan = GraphCompiler::CompileStatic(
+      document, {DevelopInputKind::DirectRgb, {600, 400}, {600, 400}, {600, 400}});
   RenderRequest request;
   request.view.viewport_extent = {300, 200};
   request.resolution.max_edge  = 512;
@@ -76,9 +70,8 @@ TEST(GpuDagGeometry, ReferenceSourceRequestIgnoresCropAndRotation) {
   const auto    json_before = document.ToJson();
 
   // The AI Mask analysis request: the whole frame at a long edge of at most 4096.
-  ExecutionPlan plan;
-  plan.source.develop_output_extent = {6000, 4000};
-  plan.source.full_reference_extent = {6000, 4000};
+  auto          plan        = GraphCompiler::CompileStatic(
+      document, {DevelopInputKind::DirectRgb, {6000, 4000}, {6000, 4000}, {6000, 4000}});
   RenderRequest request;
   request.resolution.max_edge = 4096;
   request.document_geometry   = DocumentGeometryUse::ReferenceSource;

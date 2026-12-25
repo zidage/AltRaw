@@ -15,6 +15,13 @@
 #include "edit/operators/models/builtin_type_ids.hpp"
 
 namespace altraw::compiler {
+auto ImageInput(const GpuPassDesc& pass) -> const GraphValueId& {
+  for (const auto& input : pass.inputs) {
+    if (input.port.Value() == "image") return input.source;
+  }
+  throw std::runtime_error("Missing image input on " + std::string{pass.owner.Value()});
+}
+
 static auto NextOrdinal(const ExecutionPlan& plan, GpuPassKind kind) -> std::uint32_t {
   std::uint32_t ordinal = 0;
   for (const auto& pass : plan.passes) {

@@ -6,7 +6,7 @@
 Planned on 2026-12-25. Source audit at [61b59ba48](https://github.com/zidage/AltRaw/commit/61b59ba48).
 [Plan 1 of 3, #1724](https://github.com/zidage/AltRaw/issues/1724) owns all six implementation commits.
 Use one branch and one pull request for this work. Keep each commit buildable.
-[PR #1738](https://github.com/zidage/AltRaw/pull/1738) has completed CG1 and CG2. CG3–CG6 remain planned.
+[PR #1738](https://github.com/zidage/AltRaw/pull/1738) has completed CG1–CG3. CG4–CG6 remain planned.
 Record evidence below. Keep the issue open until the implementation passes the acceptance checks.
 
 ## Decisions and scope
@@ -269,7 +269,7 @@ Recheck the source revision, build targets and any changed ownership rules.
 | --- | --- | --- | --- | ---: | --- |
 | [CG1](#cg1-document-and-history) | Preserve typed connections through edits, history and transfer | One reversible edit | Audited main | 1,150–1,600 | Complete |
 | [CG2](#cg2-pass-compilation) | Compile required outputs from actual ports and validate the resulting passes | Typed plan only | CG1 | 900–1,300 | Complete |
-| [CG3](#cg3-frame-dependencies) | Derive cache identity, invalidation and region requests from actual inputs | Per-frame inputs | CG2 | 750–1,150 | Planned |
+| [CG3](#cg3-frame-dependencies) | Derive cache identity, invalidation and region requests from actual inputs | Per-frame inputs | CG2 | 750–1,150 | Complete |
 | [CG4](#cg4-scheduling-and-allocation) | Schedule ready passes and assign compatible slots by live interval | Device-independent planning | CG3 | 1,100–1,550 | Planned |
 | [CG5](#cg5-vulkan-execution) | Bind the work pool and execute the schedule on one queue | One resource owner | CG4 | 1,200–1,700 | Planned |
 | [CG6](#cg6-optimization-and-evidence) | Evaluate candidate rewrites and verify real render clients | Client evidence | CG5 | 850–1,350 | Planned |
@@ -540,9 +540,84 @@ Check grid alignment, source borders, a crop, a radius drag and a cache hit with
 
 **Build and run** with `Test-SceneGraphCommit 3` below.
 
-- [ ] Changing one branch preserves sibling keys and correct region boundaries.
+- [x] Changing one branch preserves sibling keys and correct region boundaries.
 
-**CG3 completion record** — Pending. Use the [record format](#completion-record).
+**CG3 completion record** — 2026-12-25, `docs/scene-graph-compilation`, on 3bc871557.
+One implementation commit for [#1724](https://github.com/zidage/AltRaw/issues/1724)
+in [#1738](https://github.com/zidage/AltRaw/pull/1738).
+
+**Frame path.** The static key includes declared port priority and normalizes edge storage
+order. A slider change reuses the compiled plan. The renderer supplies the frame observations
+when it binds geometry. One reverse pass collects required reads, zero Mix aliases and
+neighborhood support. All roots use the same requested rectangle and grid. Symmetric
+expansion adds radii in series. The maximum incoming margin gives the exact union at a
+shared input. Pad and align once, clip to the source and retain the output offset.
+
+- Runtime invalidation follows the compiled connections. It updates parameter revisions
+  in place and rebuilds the reader lists and binding hashes only on a static plan change.
+  Local tone reads the Grade image before the mask and Mix. Diffusion and Film Print read
+  their connected inputs. An output color override changes the display representation.
+- A prepared source identity separates photos. The render loop uses that identity, geometry
+  and revisions without scanning pixels. Grade thumbnails reuse the mask revision and frame
+  representation. A process-wide revision keeps two workspaces distinct. The separate value
+  comparison helpers serialize adjustment parameters once per visit and stay off this path.
+- After key resolution, a caller of `BindFrameReads` can confirm a hit by retaining the
+  published result. A hit cuts only that dependency. Other observations keep their reads.
+  Eviction restores the producer on the next request. A missing input or invalid extent
+  throws before the new geometry replaces the previous binding. Existing Vulkan execution
+  still binds its own cache reads. CG4 and CG5 own scheduling and dispatch.
+
+**Verification.** Windows MSVC Debug, Vulkan 1.4.341, RTX 3080 Laptop GPU, driver 610.62,
+Brush enabled. Used the wrapper, four build jobs, one link at a time and `/CGTHREADS:2`.
+Used the commands in `Test-SceneGraphCommit 3` with the final build targets combined.
+Discovery used `ctest --test-dir build/debug -N -R $pattern`. Each run used
+`ctest --test-dir build/debug -j 1 -R $pattern --no-tests=error --output-on-failure`.
+All builds and discovery commands exited 0.
+
+- The first eight focused cases passed. The first planned run exited 8 in 84.00 s.
+  Of 371 cases, 368 passed, two failed and one skipped. Two document geometry tests
+  supplied empty plans with no producer for display. Both now compile the RGB document
+  and keep their rotation and crop assertions.
+- Reversing the Grade image and mask inputs exposed a positional lookup in local tone
+  and zero Mix. The focused run exited 8 with 10 passes and one failure in 11 cases.
+  Select the named image port in the key, alias and invalidation paths.
+- After correction the focused subset passed 11/11 in 1.33 s (exit 0). The three
+  CG3 targets discovered 372 cases. In 67.37 s, 371 passed, none failed and
+  `FilmGrainPlanLabTest.LabValuesAreConfigured` skipped (exit 0). The build lacks
+  `ALCEDO_FILM_PRINT_EXPECTED_DIR`. The subset is included in those totals.
+- The additional group used the same commands and the following target list.
+  Of 235 discovered cases, 233 passed, one failed and none skipped in 181.96 s (exit 8).
+  `VulkanFilmPrintTest.CostRecordOfTheEditorFrames` was disabled.
+  [#1308](https://github.com/zidage/AltRaw/issues/1308) tracks the same Debug failure
+  seen in CG2. `FullResolutionExportStaysInTheSubmissionBudget` measured maximum GPU
+  submissions of 5.796, 5.230 and 9.675 ms for three 5512 × 8272 exports against 8 ms.
+  The isolated rerun measured 5.725, 5.256 and 9.222 ms (one failed, 7.13 s, exit 8)
+  with `ctest --test-dir build/debug -j 1 -R '^VulkanExportTest\.VulkanExportTest\.FullResolutionExportStaysInTheSubmissionBudget$' --no-tests=error -V`.
+  This does not establish a cause. No change to submission splitting, quality or limits.
+
+```text
+DcpCameraProfileRenderTest VulkanGeometryTest VulkanPrimaryGradeTest VulkanMaskTest
+VulkanGradeDetailTest VulkanPipelinePointSampleTest VulkanLocalToneTest VulkanDrtTest
+VulkanFilmPrintTest BrushVulkanTest MaskThumbnailCoordinatorTest GpuDagVulkanWorkspaceTest
+VulkanExportTest
+```
+
+| Evidence | Result |
+| --- | --- |
+| `PreparedIdentityAndParametersNeedNoPixelAccess` | Clearing the pixel buffer preserves the keys. Changing the prepared source identity separates the results. |
+| `SiblingKeySurvivesGradeEdit`, `JoinRebindAndGradeEditReachOnlyTheirReaders` | The sibling and its local tone remain valid. The join, canonical reads and display follow the edited branch. |
+| `PortPriorityChangesCompositionKey`, `ZeroMixForwardsSceneAndKeepsLocalToneIndependentOfTheMask` | Declared join priority matters. Edge storage order does not. Zero Mix forwards the image even with the mask first. |
+| `SharedRegionTakesTheUnion` | For 256 × 256, supports 8 and 32 give 32 in parallel and 40 in series. Rounded margins give 320 × 320 and 384 × 384. The scene sizes are 1,638,400 and 2,359,296 bytes by calculation. A drag to 29 keeps the grid. Zero Mix leaves 8. |
+| `CroppedRegionKeepsPyramidGridAndClipsAtBorders`, `InvalidExtentOrMissingInputKeepsPreviousFrameBinding` | A crop preserves pyramid alignment and clips two edges. Export binds the whole crop. Both invalid requests preserve the prior dimensions. |
+| `DisplayHitKeepsObservedGradeInputAndEvictionRestoresWork` | The host cache keeps the published handle during a point sample and a color override miss. Eviction restores the original pass list. |
+
+**Scope.** Code and tests change 24 files (+1,011, −684). Replacing the serial key walk,
+extracting region calculation and covering the thumbnail caller exceed the estimate.
+The invalidation suite reaches 1,007 lines. Keep its shared fixture here and separate
+topology cases from parameter cases before extending it further. Branch tests cover
+compilation, cache validity and frame reads. Vulkan tests use serial documents.
+No branch dispatch, Release timing comparison, full suite, QML input simulation,
+Linux or macOS run. CG6 owns the performance comparison.
 
 ### CG4 Scheduling and allocation
 
