@@ -114,24 +114,17 @@ auto AiDenoiseInputCurveFor(const std::array<double, 3>& input_means) -> AiDenoi
   return AiDenoiseInputCurveOfGain(std::clamp(gain, 1.0, kAiDenoiseMaxInputGain));
 }
 
-auto PackBayerForAiDenoise(const PreparedRawInput& cfa) -> AiDenoisePackedMosaic {
+auto DenoiseMosaicLayout(const PreparedRawInput& cfa) -> AiDenoisePackedMosaic {
   if (cfa.input_kind != RawInputKind::BayerRaw || cfa.cfa_pattern.kind != RawCfaKind::Bayer2x2 ||
       !IsClassic2x2Bayer(cfa.cfa_pattern.bayer_pattern)) {
     throw Fail("a Bayer CFA input is required");
   }
-  if (cfa.downsample_passes != 0 || cfa.pixels.format != HostPixelFormat::U16Cfa ||
-      !cfa.pixels.bytes) {
+  if (cfa.downsample_passes != 0 || cfa.pixels.format != HostPixelFormat::U16Cfa) {
     throw Fail("a full-size U16 CFA input is required");
   }
-  const auto& linearization = cfa.linearization;
-  for (int c = 0; c < 4; ++c) {
-    if (!(linearization.libraw_maximum > linearization.black_level[c])) {
-      throw Fail("the LibRaw maximum " + std::to_string(linearization.libraw_maximum) +
-                 " is not above the black level " + std::to_string(linearization.black_level[c]) +
-                 " of color " + std::to_string(c));
-    }
-  }
   const RectI area = input_detail::FullSizeDecodeArea(cfa.sensor, cfa.host_extent);
+  if (area.width > INT32_MAX - 2 || area.height > INT32_MAX - 2)
+    throw Fail("the extended decode area exceeds 32-bit dimensions");
   if (area.width < 2 || area.height < 2) {
     throw Fail("the decode area is smaller than 2 x 2 px");
   }
@@ -161,6 +154,22 @@ auto PackBayerForAiDenoise(const PreparedRawInput& cfa) -> AiDenoisePackedMosaic
   const int extended_width  = area.width + red_x + (area.width + red_x) % 2;
   mosaic.height             = extended_height / 2;
   mosaic.width              = extended_width / 2;
+  return mosaic;
+}
+
+auto PackBayerForAiDenoise(const PreparedRawInput& cfa) -> AiDenoisePackedMosaic {
+  if (!cfa.pixels.bytes) throw Fail("a full-size U16 CFA input is required");
+  auto        mosaic        = DenoiseMosaicLayout(cfa);
+  const auto& pattern       = cfa.cfa_pattern.bayer_pattern;
+  const RectI area          = input_detail::FullSizeDecodeArea(cfa.sensor, cfa.host_extent);
+  const auto& linearization = cfa.linearization;
+  for (int c = 0; c < 4; ++c) {
+    if (!(linearization.libraw_maximum > linearization.black_level[c])) {
+      throw Fail("the LibRaw maximum " + std::to_string(linearization.libraw_maximum) +
+                 " is not above the black level " + std::to_string(linearization.black_level[c]) +
+                 " of color " + std::to_string(c));
+    }
+  }
   const auto plane          = static_cast<std::size_t>(mosaic.width) * mosaic.height;
   mosaic.planes.resize(4 * plane);
 

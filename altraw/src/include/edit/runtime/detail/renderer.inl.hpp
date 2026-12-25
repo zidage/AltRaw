@@ -12,6 +12,7 @@
 #include <string_view>
 #include <utility>
 
+#include "decoders/processor/nn/vulkan_demosaicnet.hpp"
 #include "edit/graph/develop_color_transform.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/graph/pipeline_graph_snapshot.hpp"
@@ -83,11 +84,30 @@ void TraceGpuDagGeometry(const ExecutionPlan& plan, const RenderRequest& request
 }  // namespace detail
 
 template <class Backend>
+auto Renderer<Backend>::InspectInputMemory(const PipelineDocument&      document,
+                                           const PreparedRawInput&      input,
+                                           const PipelineApplyRequest&  request,
+                                           std::string_view             version,
+                                           const InputRequirementQuery& query) const
+    -> InputMemoryResult {
+  const auto* backend = device_ ? &device_->Workspace().Device() : nullptr;
+  const auto* models = backend ? static_cast<const VulkanDemosaicNetModels*>(backend->GetAttachment(
+                                     Backend::AttachmentSlot::NeuralDemosaicModels))
+                               : nullptr;
+  const auto  variant = input.cfa_pattern.kind == RawCfaKind::XTrans6x6
+                            ? VulkanDemosaicNetVariant::XTrans
+                            : VulkanDemosaicNetVariant::Bayer;
+  return DescribeInputMemory(document, input, request, query, ai_denoise_.get(), version,
+                             backend ? backend->KeptMemoryBytes() : 0,
+                             models && models->IsLoaded(variant));
+}
+
+template <class Backend>
 auto Renderer<Backend>::Render(const PipelineGraphSnapshot&        snapshot,
                                const std::shared_ptr<ImageBuffer>& input, DecodeRes decode_res,
                                const RenderRequest& request, IFrameSink* sink,
-                               const FrameCompletionSubmission& submission,
-                               bool require_host_output,
+                               const FrameCompletionSubmission&               submission,
+                               bool                                           require_host_output,
                                const std::optional<ExportColorProfileConfig>& output_color)
     -> std::shared_ptr<ImageBuffer> {
   PipelineApplyRequest apply;

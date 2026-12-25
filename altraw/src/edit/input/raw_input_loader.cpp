@@ -661,6 +661,29 @@ auto RawInputLoader::FromDirectRgb(HostImagePlane plane, RawSensorGeometry senso
   return FinishPrepared(std::move(input), DecodeRes::FULL, encoded_hash, encoded_bytes);
 }
 
+auto RawInputLoader::DenoisedLayout(const PreparedRawInput& cfa) -> PreparedRawInput {
+  const auto area = BuildDecodeCropRect(cfa.sensor, cfa.host_extent, 1);
+  if (area.width <= 0 || area.height <= 0 ||
+      static_cast<std::uint64_t>(area.width) * 16 > UINT32_MAX)
+    throw std::runtime_error("Invalid denoised plane extent");
+  PreparedRawInput input;
+  input.pixels.extent        = {static_cast<std::uint32_t>(area.width),
+                                static_cast<std::uint32_t>(area.height)};
+  input.pixels.stride_bytes  = input.pixels.extent.width * 16;
+  input.pixels.format        = HostPixelFormat::F32Rgba;
+  input.host_extent          = input.pixels.extent;
+  input.input_kind           = RawInputKind::DenoisedRgb;
+  input.cfa_pattern          = cfa.cfa_pattern;
+  input.linearization        = cfa.linearization;
+  input.rgb_linearization    = raw_norm::BuildDenoisedRgbLinearization(cfa.linearization);
+  input.sensor               = cfa.sensor;
+  input.color_context        = cfa.color_context;
+  input.dng_warp_rectilinear = cfa.dng_warp_rectilinear;
+  CollapseSensorToHost(input.sensor, input.host_extent);
+  FillOutputGeometry(input, DecodeRes::FULL);
+  return input;
+}
+
 auto RawInputLoader::FromDenoisedBayer(const PreparedRawInput& cfa, HostImagePlane denoised,
                                        std::string_view             model_version,
                                        const std::array<double, 9>& xyz_to_camera)
@@ -687,22 +710,11 @@ auto RawInputLoader::FromDenoisedBayer(const PreparedRawInput& cfa, HostImagePla
         std::to_string(decode_area.width) + "x" + std::to_string(decode_area.height));
   }
 
-  PreparedRawInput input;
-  input.pixels               = std::move(denoised);
-  input.host_extent          = input.pixels.extent;
-  input.input_kind           = RawInputKind::DenoisedRgb;
-  input.cfa_pattern          = cfa.cfa_pattern;
-  input.linearization        = cfa.linearization;
-  input.rgb_linearization    = raw_norm::BuildDenoisedRgbLinearization(cfa.linearization);
-  input.sensor               = cfa.sensor;
-  input.color_context        = cfa.color_context;
-  input.dng_warp_rectilinear = cfa.dng_warp_rectilinear;
-  CollapseSensorToHost(input.sensor, input.host_extent);
-  auto result =
-      FinishPrepared(std::move(input), DecodeRes::FULL, cfa.source_key.encoded_content_hash,
-                     cfa.source_key.encoded_byte_count);
-  result.source_key.denoise_hash = HashAiDenoiseRun(model_version, xyz_to_camera);
-  return result;
+  auto input   = DenoisedLayout(cfa);
+  input.pixels = std::move(denoised);
+  FillSourceKey(input, cfa.source_key.encoded_content_hash, cfa.source_key.encoded_byte_count);
+  input.source_key.denoise_hash = HashAiDenoiseRun(model_version, xyz_to_camera);
+  return input;
 }
 
 auto RawInputLoader::LoadEncoded(std::span<const std::byte> encoded, DecodeRes decode_res,

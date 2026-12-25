@@ -143,10 +143,10 @@ class PlanExecutor {
       const auto publishes_before = workspace.Images().PersistentPublishCount();
 
       const bool        raster           = plan.Contains(GpuPassKind::DisplayToAp1);
-      const bool        geometry_with_color =
-          !raster && plan.encode_geometry_resample &&
-          (exact_release || !workspace.PersistsResult(plan.geometry_output)) &&
-          !(point_sample && point_sample->stage == PipelineSampleStage::DevelopCameraRgb);
+      const bool        geometry_with_color = CombineGeometryAndCamera(
+          raster, plan.encode_geometry_resample, exact_release,
+          workspace.PersistsResult(plan.geometry_output),
+          point_sample && point_sample->stage == PipelineSampleStage::DevelopCameraRgb);
       const bool retain_masks =
           (!exact_release && persistence == ResultPersistenceScope::AllCurrentResults) ||
           std::ranges::any_of(plan.frame_reads.roots, [](const FrameRead& r) {

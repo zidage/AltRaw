@@ -33,6 +33,7 @@
 #include "edit/runtime/raster_develop_params.hpp"
 #include "edit/runtime/texture_format.hpp"
 #include "edit/runtime/vulkan/vulkan_buffer_view.hpp"
+#include "edit/runtime/vulkan/vulkan_develop_layout.hpp"
 #include "edit/runtime/vulkan/vulkan_display_to_ap1_pass.hpp"
 #include "edit/runtime/vulkan/vulkan_dng_warp.hpp"
 #include "utils/diagnostics/preview_performance.hpp"
@@ -45,24 +46,16 @@ constexpr const char* kOperation = "ExecuteVulkanDevelop";
 /// SetVulkanDevelopNeuralModelDirForTesting.
 std::filesystem::path g_neural_model_dir_for_test;
 
-/// The parameter records of one Develop share one buffer; each record starts at a multiple of this.
-constexpr std::size_t kParameterRecordAlignment = 256;
+using namespace develop_layout;
 
 auto                  Fail(const std::string& message) -> std::runtime_error {
   return std::runtime_error(std::string(kOperation) + ": " + message);
-}
-
-auto AlignUp(std::size_t value, std::size_t alignment) -> std::size_t {
-  return (value + alignment - 1) / alignment * alignment;
 }
 
 auto AcquireRgba(VulkanRenderWorkspace& workspace, const GraphValueId& id, std::uint32_t width,
                  std::uint32_t height) -> ResourceLease<VulkanBackend>& {
   return workspace.AcquireImageForWrite(id, {width, height, TextureFormat::Rgba32f});
 }
-
-/// The scratch size from which a stage completes the recorded work before the next stage.
-constexpr std::size_t kStageScratchBytes = std::size_t{256} << 20;
 
 /// Completes the work recorded so far when a stage gave back @p scratch_bytes of at least
 /// @ref kStageScratchBytes. The backend destroys a buffer that was given back only when every
@@ -100,49 +93,10 @@ class StageOutput {
   ResourceLease<VulkanBackend>* lease_  = nullptr;
 };
 
-auto CropOrFull(const PreparedRawInput& input, std::uint32_t width, std::uint32_t height) -> RectI {
-  if (input.demosaic_output_crop.width > 0 && input.demosaic_output_crop.height > 0) {
-    return input.demosaic_output_crop;
-  }
-  return RectI{0, 0, static_cast<std::int32_t>(width), static_cast<std::int32_t>(height)};
-}
-
-auto PlaneBytes(std::uint32_t width, std::uint32_t height) -> std::size_t {
-  return static_cast<std::size_t>(width) * height * sizeof(float);
-}
-
 /// The scratch of a highlight reconstruction of @p crop (vulkan_highlight_reconstruct.hpp).
 auto CreateHighlightScratch(VulkanBackend& backend, RectI crop) -> VulkanBackend::Buffer {
   return backend.CreateBuffer(vulkan::raw::HighlightScratchBytes(
       static_cast<std::uint32_t>(crop.width), static_cast<std::uint32_t>(crop.height)));
-}
-
-/// The Neural Engine demosaic of a CFA input: the aligned lattice and the model variant.
-struct NeuralRequest {
-  NeuralAlignedGeometry    geometry;
-  VulkanDemosaicNetVariant variant = VulkanDemosaicNetVariant::Bayer;
-};
-
-/// The checks of the Neural Engine method (the OpenCL `EncodeNeural` checks, before a command).
-auto RequireNeuralRequest(const PreparedRawInput& input) -> NeuralRequest {
-  const bool xtrans = input.cfa_pattern.kind == RawCfaKind::XTrans6x6;
-  const int  min_spatial =
-      xtrans ? DemosaicNetXTransSpec::kMinSpatial : DemosaicNetBayerSpec::kMinSpatial;
-  std::string error;
-  const auto  geometry =
-      ComputeNeuralAlignedGeometry(input.cfa_pattern, static_cast<int>(input.host_extent.width),
-                                   static_cast<int>(input.host_extent.height), min_spatial, &error);
-  if (!geometry.has_value()) {
-    throw Fail("Neural Engine preprocess failed: " + error);
-  }
-  const RectI crop = input.neural_output_crop;
-  if (crop.width <= 0 || crop.height <= 0 || crop.x < 0 || crop.y < 0 ||
-      crop.x + crop.width > geometry->aligned_width ||
-      crop.y + crop.height > geometry->aligned_height) {
-    throw Fail("Neural Engine output crop is outside the aligned CFA");
-  }
-  return {.geometry = *geometry,
-          .variant  = xtrans ? VulkanDemosaicNetVariant::XTrans : VulkanDemosaicNetVariant::Bayer};
 }
 
 /// The checks of the request that come before a command or an allocation. Returns the Neural
@@ -387,14 +341,10 @@ void EncodeCfaInput(VulkanRenderDevice& device, const PreparedRawInput& input, b
   const auto width       = input.host_extent.width;
   const auto height      = input.host_extent.height;
   const auto plane_bytes = PlaneBytes(width, height);
-  const auto xtrans_parameter_offset =
-      AlignUp(vulkan::raw::kToLinearRefParameterBytes, kParameterRecordAlignment);
 
   auto cfa    = backend.CreateBuffer(input.pixels.ByteCount());
   auto linear = backend.CreateBuffer(plane_bytes);
-  auto parameters =
-      backend.CreateBuffer(xtrans_parameter_offset +
-                           AlignUp(vulkan::raw::kXTransParameterBytes, kParameterRecordAlignment));
+  auto       parameters  = backend.CreateBuffer(kCfaParameters);
   {
     diag::PreviewSubStageInterval upload(diag::PreviewSubStageKind::Upload);
     backend.UploadBufferRange(cfa, 0, input.pixels.Span(), context);
@@ -423,7 +373,7 @@ void EncodeCfaInput(VulkanRenderDevice& device, const PreparedRawInput& input, b
   auto                          green = backend.CreateBuffer(plane_bytes);
   auto                          rgba  = backend.CreateBuffer(plane_bytes * 4);
   vulkan::raw::EncodeXTrans(backend, context, {&linear, 0}, {&green, 0}, {&rgba, 0},
-                            {&parameters, static_cast<std::uint32_t>(xtrans_parameter_offset)},
+                            {&parameters, static_cast<std::uint32_t>(kXTransOffset)},
                             input.cfa_pattern.xtrans_pattern, width, height,
                             input.downsample_passes == 0 ? 3 : 1);
   linear.Reset();

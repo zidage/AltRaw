@@ -16,6 +16,11 @@ class DirectMlAiDenoisePlatform final : public AiDenoisePlatform {
  public:
   [[nodiscard]] auto DeviceKey() -> std::string override { return nn::DirectMlAdapterKey(); }
 
+  auto ColdMemory() -> nn::DeviceMemoryState override { return nn::DirectMlColdMemory(); }
+  auto TileMemory() const -> std::span<const nn::UtNet2TileMemory> override {
+    return nn::UtNet2Spec::kDirectMlTileMemory;
+  }
+
   void               CheckRuntime() override { nn::LoadDirectMlRuntime(); }
 
   [[nodiscard]] auto CreateSession(const std::filesystem::path& graph_path,

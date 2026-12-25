@@ -3,7 +3,7 @@
 
 # Plan GPU memory and bounded RAM swap for rendering
 
-2026-12-25 · [#1741](https://github.com/zidage/AltRaw/issues/1741) · In progress · 1 of 9 steps complete.
+2026-12-25 · [#1741](https://github.com/zidage/AltRaw/issues/1741) · In progress · 2 of 9 steps complete.
 
 Schedule this work after [#1736](https://github.com/zidage/AltRaw/issues/1736) and before [#1737](https://github.com/zidage/AltRaw/issues/1737).
 The [Mixer plan](scene_mixer_plan.md) records MX1–MX6. Audit revision `7442c4e6c` on `feature/scene-mixers`.
@@ -250,7 +250,7 @@ Check cumulative additions against the 10,000-line PR limit after each step. Reu
 | Step | Deliverable and reason for separation | Requires | Changed lines | Status |
 | --- | --- | --- | ---: | --- |
 | RM1 | Shared accounting and simulated heaps, independent of rendering | MX6 | 900–1,350 | Complete |
-| RM2 | Input and Develop requirements, including RAW workspaces | RM1 | 900–1,450 | Planned |
+| RM2 | Input and Develop requirements, including RAW workspaces | RM1 | 900–1,450 | Complete |
 | RM3 | Scene lifetimes and early export release before DRT | RM2 | 950–1,500 | Planned |
 | RM4 | Film Print, DRT, Post and output substeps with private storage | RM3 | 1,150–1,700 | Planned |
 | RM5 | Offline placement and refusal proofs before device transfers | RM4 | 1,050–1,600 | Planned |
@@ -343,12 +343,17 @@ RM6 and RM7 cover enforcement and client integration. No manual UI, full suite, 
 
 1. Extend the request planning path in `include/edit/runtime/detail/renderer.inl.hpp`.
    Use the resolved sensor, crop, geometry and output extents. Distinguish raster input and RAW input.
-2. Share allocation descriptions with `decoders/processor/raw_processor.cpp`, the selected operators,
+2. Share allocation descriptions with `edit/input/raw_input_loader.cpp`, the selected RAW operators,
    `edit/runtime/vulkan/vulkan_develop_pass.cpp` and `edit/input/ai_denoise_model_session.cpp`.
    Include upload staging, mosaic planes, demosaic scratch, neural tiles, model workspace, resampling and AP1 destinations.
    Preserve the current algorithm and tile decisions. Count the actual neural session lifetime.
 3. Emit release events at existing completion points. Carry only required outputs and retained capacity into the next stage.
    Check model bounds against the active provider. Mark missing data explicitly.
+
+Source correction at `f5649fe2b`. The tree has no `raw_processor.cpp`. RawInputLoader prepares the host plane.
+ExecuteVulkanDevelop selects the GPU operators. The denoise provider supplies measured tile estimates.
+Report unavailable provider data explicitly. Use the existing command boundaries and keep driver allocation
+requirements separate from later placement and process budget checks.
 
 Success goes from resolved geometry through the selected input operators to the Develop output.
 A missing bound returns the owner and stage before GPU allocation. Keep the existing image.
@@ -359,9 +364,87 @@ Run `Test-RenderMemory 2`.
 - `NeuralTileOverlapsItsSessionOnce` checks cold, held and released sessions.
 - `GeometryReleaseWaitsForTheLastReader` delays completion across the camera conversion.
 
-- [ ] Each input path explains its peak and the exact bytes carried into the scene.
+- [x] Each input path explains its peak and the exact bytes carried into the scene.
 
-**RM2 record** — Pending.
+##### RM2 completion record (2026-12-25)
+
+**Complete** on `feature/render-memory-planning` above `f5649fe2b`. The renderer inspects a cold
+frame from the prepared pixel layout. This step describes requirements. It leaves render settings,
+resource creation, submission, placement and admission with their existing owners.
+
+- Success follows `Renderer::InspectInputMemory` → `DescribeInputMemory` → optional UtNet2 run
+  description → static graph and frame geometry → selected sensor, lens and geometry work →
+  camera or display conversion → AP1 and the storage still held at scene entry.
+  Each event identifies the stage, action, range and live byte totals. A range refers to its backing
+  index across reuse. Last use alone cannot make a pending range available.
+- Failure follows the same query → missing provider or tile bound, unsupported layout, overflow
+  or missing Vulkan maintenance4 data → stage, owner and reason with no partial plan. The query
+  leaves the current image untouched. Missing model data stops the query before Vulkan inspection.
+- Share pixel layouts, packed weight sizes, tile selection, Develop work sizes, command boundaries
+  and Vulkan create information with execution. Query driver sizes, alignment, type bits and dedicated
+  requirements without creating resources. Track the larger of resident and selected session bytes
+  once. Keep provider bytes separate until adapter placement. Staging is part of host memory.
+- Timed export uploads depend on future completion times. Mark their conservative bound explicitly
+  with `banded_upload_bound`. Charge one 4 MiB minimum chunk per started 1 MiB unit. Actual chunk
+  reuse can reduce that total. Ordinary uploads trace chunk use and reuse at completion.
+- The first raster check found 11,532 extra bytes. Replacement now retires the old parameter arena
+  immediately when no recorded command can read it. The X-Trans test now uses the training pattern
+  for success and checks rejection of an incompatible pattern separately.
+
+**Windows Debug verification.** Run `Test-RenderMemory 2` from [Verification](#verification).
+Set `$env:LINK='/CGTHREADS:2'` and prepend `$PWD/vcpkg/installed/x64-windows/debug/bin` to PATH.
+The six builds, discovery and serial CTest exited 0. The first run took 192.76 s. Of 434 cases,
+432 passed, two skipped, none failed and none were disabled. One skipped case passed on rerun.
+
+| Target | Passed / discovered after rerun | Evidence |
+| --- | ---: | --- |
+| `RenderMemoryPlanTest` | 20/20 | All four named cases above, release order, reuse, unsupported inputs, overflow and RM1 |
+| `GpuDagRawInputTest` | 354/355 | Source selection, scratch, cache and binding. Film Grain lab data was unconfigured. |
+| `GpuDagGeometryTest` | 28/28 | Crop, region, render scale and reference mappings |
+| `VulkanDevelopTest` | 18/18 | Selected kernels, transient use and driver allocation checks |
+| `VulkanNeuralDevelopTest` | 8/8 | Tile geometry, model loading, failures and output |
+| `AiDenoiseRenderTest` | 5/5 | Model output, errors and progress, including the FP16 rerun |
+
+Set `$env:ALCEDO_AI_DENOISE_TEST_ASSETS="$PWD/build/tmp/dn6/assets"` for the real model.
+Run `ctest --test-dir build/debug -j 1 -R '^AiDenoiseRenderTest\..*RawPhotoRendersWithTheFp16GraphOfThePlatform$' -V --no-tests=error`.
+It passed in 22.79 s (exit 0). DirectML processed 7,952 × 5,304 pixels in six tiles of size 1,536.
+The first session took 0.369 s to prepare. This verifies inference and reuse. Provider residency remains unmeasured.
+`FilmGrainPlanLabTest.LabValuesAreConfigured` requires `ALCEDO_FILM_PRINT_EXPECTED_DIR` at configure time.
+
+**Direct callers.** Keep the same assets and repeat the build, discovery and CTest commands in
+`Test-RenderMemory` with `$targets = 'UtNet2TileLoopTest AiDenoiseLoaderTest VulkanGeometryColorTest'.Split(' ')`
+and `$targets += 'VulkanContextTest GpuDagVulkanWorkspaceTest UtNet2DirectMlTest'.Split(' ')`.
+All six builds, discovery and CTest exited 0. Of 109 cases in 55.50 s, 108 passed and the macOS
+display test skipped on Windows. None failed or were disabled.
+
+**Simulation.** Set both `VK_DRIVER_FILES` and `VK_ICD_FILENAMES` to an absent manifest and run
+`build/debug/altraw/tests/edit/RenderMemoryPlanTest_runtime/RenderMemoryPlanTest.exe`.
+All 20 passed in 930 ms (exit 0). A synthetic 12,000 × 8,000 layout passed the 256 MiB LMMSE
+threshold without allocating pixels. The wait retires codes and differences while RGB planes remain.
+A simulated 1,536 tile held 2,704 MiB including its session. Tests cover cold, reused and released storage.
+
+**Live Vulkan measurements.** Set `ALCEDO_VULKAN_DEVICE` to `RTX` and then `Iris`. Run
+`ctest --test-dir build/debug -j 1 -R '^VulkanDevelopTest\..*InputInspection' -V --no-tests=error`.
+Both passed with validation on (1.20 s and 1.49 s, exit 0). For 1,024 × 768 Bayer LMMSE the isolated sensor pass
+excludes the scene parameter arena. Compare its recorded allocation bytes before the first wait.
+The query created no GPU buffers or images, allocated no device memory and issued no commands or waits.
+
+| Adapter and Windows driver | Highlights | Sensor predicted / recorded (bytes) | Estimated input peak | Estimated scene entry |
+| --- | --- | ---: | ---: | ---: |
+| RTX 3080 Laptop 32.0.16.1062 | Off | 14,844,272 / 14,844,272 | 24,973,328 | 24,973,328 |
+| RTX 3080 Laptop 32.0.16.1062 | On | 30,465,968 / 30,465,968 | 30,469,952 | 24,973,328 |
+| Iris Xe 32.0.101.7092 | Off | 14,942,592 / 14,942,592 | 25,169,984 | 25,169,984 |
+| Iris Xe 32.0.101.7092 | On | 30,564,288 / 30,564,288 | 30,568,320 | 25,169,984 |
+
+All four differences were zero. Highlights add RGB planes and reconstruction scratch. Without
+highlights the retained sensor and AP1 drive the peak. Upload staging adds 4,194,304 host bytes.
+The last two columns describe device ranges. They exclude allocator block growth and process residency.
+
+**Scope.** The inspection implementation has 612 lines and its host tests have 314. The existing
+backend (1,440 lines) shares allocation descriptions. The context (1,069 lines) enables maintenance4
+when available. The additional live test and shared layouts take this step above its original estimate
+and below 2,000 changed lines. RM5–RM7 cover placement and enforcement. No full suite, manual UI,
+Linux, macOS or Core ML run.
 
 ### RM3 — Release completed scene work
 

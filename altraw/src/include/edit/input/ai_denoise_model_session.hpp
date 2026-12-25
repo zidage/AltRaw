@@ -48,6 +48,14 @@ struct DenoiseRunMemory {
   bool          keep_held_tile_size = false;
 };
 
+/// Device cost of one tile run. The provider estimate already includes the session arena.
+struct DenoiseMemoryEstimate {
+  std::string          device;
+  nn::UtNet2TileMemory tile;
+  std::uint64_t        held_bytes = 0;
+  bool                 reuse      = false;
+};
+
 /**
  * @brief The process-wide owner of the AI Denoise platform session (integration plan, 2.3, DN6).
  *
@@ -110,6 +118,11 @@ class DenoiseModelSession {
                              const std::array<double, 9>& xyz_to_camera,
                              const TileProgress& on_tile = {}, const DenoiseRunMemory& memory = {})
       -> PreparedRawInput;
+
+  /// Inspect the selected provider under the run lock. No graph load or session creation.
+  /// Pass the installed version. A missing device sample or tile size throws.
+  [[nodiscard]] auto InspectRun(std::string_view        model_version,
+                                const DenoiseRunMemory& memory) const -> DenoiseMemoryEstimate;
 
   /// Ends the platform session and frees its device memory. Waits for a run in progress. The
   /// slow-device results stay.

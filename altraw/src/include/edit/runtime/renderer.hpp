@@ -25,6 +25,7 @@
 #include "edit/input/raw_input_loader.hpp"
 #include "edit/runtime/executor_role.hpp"
 #include "edit/runtime/gpu_node_pass_stats.hpp"
+#include "edit/runtime/input_memory.hpp"
 #include "edit/runtime/lut_resource_resolver.hpp"
 #include "edit/runtime/mask_asset_reader.hpp"
 #include "edit/runtime/pipeline_apply_request.hpp"
@@ -220,6 +221,13 @@ class Renderer {
       -> const std::optional<ResolvedRenderGeometry>& {
     return presented_frame_geometry_;
   }
+
+  /// Estimate the cold input path on the render thread without creating a device or changing the
+  /// binding. Supply the installed model version when inference is required.
+  [[nodiscard]] auto InspectInputMemory(
+      const PipelineDocument& document, const PreparedRawInput& input,
+      const PipelineApplyRequest& request, std::string_view version = {},
+      const InputRequirementQuery& query = VulkanInputRequirements) const -> InputMemoryResult;
 
   /// Live allocations of this renderer's device and source cache.
   [[nodiscard]] auto Resources() const -> RenderSessionResources;

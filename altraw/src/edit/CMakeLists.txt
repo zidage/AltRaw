@@ -299,6 +299,8 @@ if(ALCEDO_VULKAN_ENABLED)
     # phase VK14; the neural Develop branch from phase VK16; the host download from phase VK17.
     def_library(EditRuntimeVulkanPasses
         SOURCES ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_develop_pass.cpp
+                ${ALCEDO_SRC_ROOT}/edit/runtime/compiler/input_memory.cpp
+                ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_input_requirements.cpp
                 ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_diffusion_filter_pass.cpp
                 ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_display_to_ap1_pass.cpp
                 ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_drt_params.cpp

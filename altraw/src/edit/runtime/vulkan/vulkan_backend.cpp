@@ -14,6 +14,7 @@
 #include <system_error>
 #include <utility>
 
+#include "edit/runtime/vulkan/vulkan_allocation_layout.hpp"
 #include "utils/diagnostics/preview_performance.hpp"
 #include "utils/logging/log.hpp"
 #include "vulkan/render_memory_manager.hpp"
@@ -375,12 +376,7 @@ auto VulkanBackend::CreateBufferWithPriority(std::size_t bytes, float priority) 
     ThrowAllocationFailure(kOperation, bytes, message.str());
   }
 
-  VkBufferCreateInfo buffer_info{};
-  buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-  buffer_info.size  = bytes;
-  buffer_info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                      VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
-                      VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+  const auto    buffer_info = RenderBufferInfo(bytes);
   VkBuffer      buffer     = VK_NULL_HANDLE;
   VmaAllocation allocation = VK_NULL_HANDLE;
   if (keep_freed_memory_) {
@@ -464,19 +460,7 @@ auto VulkanBackend::CreateTexture2DWithPriority(std::uint32_t width, std::uint32
                              TextureFormatName(format) + ")");
   }
 
-  VkImageCreateInfo image_info{};
-  image_info.sType       = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-  image_info.imageType   = VK_IMAGE_TYPE_2D;
-  image_info.format      = vk_format;
-  image_info.extent      = {width, height, 1};
-  image_info.mipLevels   = 1;
-  image_info.arrayLayers = 1;
-  image_info.samples     = VK_SAMPLE_COUNT_1_BIT;
-  image_info.tiling      = VK_IMAGE_TILING_OPTIMAL;
-  image_info.usage       = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-                     VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-  image_info.sharingMode   = VK_SHARING_MODE_EXCLUSIVE;
-  image_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+  const auto    image_info = RenderImageInfo(width, height, vk_format);
   VkImage       image      = VK_NULL_HANDLE;
   VmaAllocation allocation = VK_NULL_HANDLE;
   const bool    keepable   = keep_freed_memory_;
@@ -652,11 +636,7 @@ auto VulkanBackend::AcquireKeepableMemory(const VkMemoryRequirements& requiremen
   // A large allocation has room for a resource of about its size: the image of a photo of the
   // other orientation has other padding, and it fits the memory of this one later.
   VkMemoryRequirements allocated = requirements;
-  if (allocated.size >= kKeptMemoryHeadroomMinBytes) {
-    constexpr VkDeviceSize kMiB = VkDeviceSize{1} << 20;
-    allocated.size =
-        (allocated.size + allocated.size / kKeptMemoryHeadroomDivisor + kMiB - 1) / kMiB * kMiB;
-  }
+  allocated.size                 = KeptAllocationSize(allocated.size);
   const auto bytes = static_cast<std::size_t>(allocated.size);
   MakeRoomForAllocation(bytes);
   CheckMemoryLimit(operation, bytes);

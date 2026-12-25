@@ -14,6 +14,9 @@
 
 namespace altraw::nn {
 
+/// Read the product adapter's memory without loading the graph or creating a session.
+[[nodiscard]] auto DirectMlColdMemory() -> DeviceMemoryState;
+
 /// The adapter that the session selects (DXGI GPU preference; software adapters are skipped).
 /// The product uses `HighPerformance`; `MinimumPower` selects the integrated GPU of a laptop
 /// for the timing tool.

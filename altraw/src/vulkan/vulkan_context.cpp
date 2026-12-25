@@ -532,6 +532,7 @@ void VulkanContext::CreatePipelineDevice(const VulkanInitializationOptions& opti
   VkPhysicalDeviceVulkan13Features features13{};
   features13.sType            = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
   features13.synchronization2 = VK_TRUE;
+  features13.maintenance4     = capabilities_.features.maintenance4;
   if (enable_memory_priority) {
     features13.pNext = &memory_priority;
   }

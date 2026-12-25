@@ -110,6 +110,16 @@ auto SelectUtNet2TileSize(std::span<const UtNet2TileMemory> tile_memory,
   return selected->tile_size;
 }
 
+auto SelectRunTileSize(const DeviceMemoryState& memory, std::span<const UtNet2TileMemory> table,
+                       const UtNet2TileLoopOptions& options) -> int {
+  if (options.tile_size != 0) return options.tile_size;
+  auto available = AvailableTileMemory(memory);
+  if (options.keep_held_tile_size && memory.held_bytes != 0) {
+    available = std::min(available, memory.held_bytes);
+  }
+  return SelectUtNet2TileSize(table, available, options.reserve_bytes);
+}
+
 auto DenoiseBayerMosaic(UtNet2TileSession& session, const PackedMosaicView& mosaic,
                         const RgbPlanesView& output, const UtNet2TileCallback& on_tile,
                         const UtNet2CancelCheck& cancel_requested, const UtNet2SteadyClock& clock,
@@ -140,11 +150,7 @@ auto DenoiseBayerMosaic(UtNet2TileSession& session, const PackedMosaicView& mosa
   } else {
     const auto table = options.tile_memory.empty() ? session.TileMemory() : options.tile_memory;
     const auto memory    = session.DeviceMemory();
-    auto       available = AvailableTileMemory(memory);
-    if (options.keep_held_tile_size && memory.held_bytes != 0) {
-      available = std::min(available, memory.held_bytes);
-    }
-    record.tile_size = SelectUtNet2TileSize(table, available, options.reserve_bytes);
+    record.tile_size     = SelectRunTileSize(memory, table, options);
   }
   const auto tiles =
       PlanOverlapTiles(mosaic.width, mosaic.height, record.tile_size, options.overlap, kAlignment);

@@ -192,9 +192,14 @@ alcedo_register_test_target(PipelineAcceleratorTest edit)
 
 # Simulated heaps and host memory. No loader initialization or physical device required.
 if(ALCEDO_VULKAN_ENABLED)
-  add_executable(RenderMemoryPlanTest ${ALCEDO_TEST_ROOT}/edit/runtime/render_memory_plan_test.cpp)
+  add_executable(RenderMemoryPlanTest
+    ${ALCEDO_TEST_ROOT}/edit/runtime/render_memory_plan_test.cpp
+    ${ALCEDO_TEST_ROOT}/edit/runtime/input_memory_test.cpp)
+  target_compile_definitions(RenderMemoryPlanTest PRIVATE
+    ALCEDO_RASTER_FIXTURE_DIR="${ALCEDO_TEST_ROOT}/resources/raster"
+    ALCEDO_AI_DENOISE_TEST_TEMP_ROOT="${CMAKE_SOURCE_DIR}/build/tmp/render_memory/inputs")
   target_include_directories(RenderMemoryPlanTest PRIVATE ${ALCEDO_INCLUDE_DIR})
-  target_link_libraries(RenderMemoryPlanTest PRIVATE GTest::gtest_main VulkanContext)
+  target_link_libraries(RenderMemoryPlanTest PRIVATE GTest::gtest_main EditRuntimeVulkanPasses VulkanDemosaicNet RawProcessorOpVulkan Image)
   gtest_discover_tests(RenderMemoryPlanTest TEST_PREFIX "RenderMemoryPlanTest."
     PROPERTIES LABELS "ci_core_flow;edit;runtime")
   alcedo_register_test_target(RenderMemoryPlanTest edit)

@@ -38,6 +38,7 @@ struct VulkanDeviceFeatures {
   bool shader_float16        = false;  ///< Vulkan 1.2 `shaderFloat16` (optional)
   /// `memoryPriority` of `VK_EXT_memory_priority` (optional; false without the extension)
   bool memory_priority       = false;
+  bool maintenance4 = false;  ///< Vulkan 1.3 resource requirements without object creation.
 };
 
 /**
