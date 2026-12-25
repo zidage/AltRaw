@@ -1,0 +1,516 @@
+<!-- Copyright 2026 Yurun Zi -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# Combine independent Color Grades with Parallel and Layer Mixers
+
+2026-12-25 · [Plan 2 of 3, #1736](https://github.com/zidage/AltRaw/issues/1736) · Design proposal, 0/6 implementation steps complete.
+
+Base: [#1738 at 64dd83d74](https://github.com/zidage/AltRaw/commit/64dd83d7414c5d3ebd4c95a52910f0d2a2b892ae).
+[Scene graph compilation](scene_graph_compilation_plan.md) records CG1–CG6.
+Keep one branch and one draft PR above #1738. Commit each step there.
+Keep #1736 open through acceptance. Update the issue and PR bodies after each step.
+
+## Product decision
+
+Give the photographer two ways to combine corrections from the same image.
+Keep independent skin and eye selections stable when the photographer changes a look.
+
+```text
+                    +-- Cool look -------------------+
+Balance (R) --------+                                +-- Mixer --> DRT
+                    +-- Skin Grade with a mask ------+
+```
+
+Both branches start at Balance. A range inside a branch still reads its own Grade input.
+
+- **Parallel Mixer** gives corrections equal priority. Both corrections affect the face.
+  Moving an input leaves the photo unchanged. There is no Composite Mode control.
+- **Layer Mixer** gives the last input foreground priority. Normal lets the skin branch
+  replace the cool look inside the mask. A visible, unchanged skin Grade can restore the
+  balanced face. Hiding that Grade reveals the cool look.
+- Each Mixer has at least two required scene inputs and one scene output.
+  Add, remove, reconnect and reorder inputs. Convert either type in place.
+  The source Grades own Mix and masks. Neither Mixer accepts a mask or Grade adjustments.
+
+[Blackmagic's overlapping windows](https://documents.blackmagicdesign.com/UserManuals/DaVinci_Resolve_10_Reference_Manual.pdf#page=575)
+and [skin correction exercise](https://documents.blackmagicdesign.com/UserManuals/DaVinci-Resolve-18-Colorist-Guide.pdf#page=191)
+give behavioral examples. Use them to check priority, conversion and strength.
+The equations below are an AltRaw proposal. The examples do not establish pixel equivalence with Resolve.
+
+### Recommended scope
+
+Use one mode for the whole Layer Mixer. Start with Normal. Nest Mixers for different modes.
+These eight modes cover the six families in #1736. Each has a distinct use and a test below.
+
+| Family | Mode | Reason to include it |
+| --- | --- | --- |
+| Basic | Normal | Restore natural skin over a global look. |
+| Components | Color | Apply skin color while retaining the lower layer's lightness. |
+| Components | Luminosity | Change facial lightness while retaining the lower layer's color coordinates. |
+| Arithmetic | Multiply | Darken a region with a second image. |
+| Arithmetic | Add | Combine linear light contributions. |
+| Light | Screen | Lighten highlights with a bounded overlap term. |
+| Contrast | Soft Light | Shape local contrast with a softer transition than a hard threshold. |
+| Comparison | Difference | Show which parts of a face changed after retouching. |
+
+A Key Mixer would combine masks. [Mask expressions](../../../../altraw/src/include/edit/mask/mask_expression.hpp)
+already support Add, Intersect, Subtract, Xor and Complement within a Grade.
+A separate node would require a reason to route a mask between owners.
+A two-look fade follows from Normal above a full background and the upper Grade's Mix.
+Keep ordinary Grade behavior unchanged. Linear Light needs a defined neutral value for
+frequency reconstruction. No operator in this plan supplies that signal.
+
+[Plan 3, #1737](https://github.com/zidage/AltRaw/issues/1737) owns Nodes, Layers, keyboard input
+and the selection-dependent Mixer card. Expose the two types, ordered ports and mode choices
+through the model. Show the last Layer input at the top of Layers. Canvas coordinates have no effect.
+Keep the card hidden without a Mixer selection. Never offer mask creation on a Mixer.
+This plan adds no QML controls or portrait operators.
+
+## Source audit
+
+Paths start at `altraw/src/`. Tests start at `altraw/tests/`.
+These observations apply to the base commit.
+
+| Owner | Current behavior | Change |
+| --- | --- | --- |
+| [Scene topology](../../../../altraw/src/edit/graph/scene_topology.cpp) | Visits inputs in declaration order. Checks reachability between Develop and DRT. | Resolve a shared split for each group before visibility changes. |
+| [Document](../../../../altraw/src/edit/graph/pipeline_document.cpp) | The validator, reader and writer accept Develop, Color Grade and DRT. | Register both Mixer types at all three sites. |
+| [Graph](../../../../altraw/src/edit/graph/pipeline_graph.cpp) and [history validator](../../../../altraw/src/edit/history/pipeline_edit_change_validate.cpp) | The graph can replace a removed ID. The history validator rejects reuse. | Permit a checked Mixer replacement in one graph edit. Preserve Grade checks. |
+| [History replay](../../../../altraw/src/app/pipeline_document_history.cpp) | Both directions of InsertedFromStored call ColorGradeNodeModel::FromJson. | Decode the actual node type on replay. |
+| [Transfer](../../../../altraw/src/app/transfer_scene_path.hpp) and [projection](../../../../altraw/src/app/editor_node_graph_projection.cpp) | Transfer accepts one serial Grade list. KindOf rejects unknown nodes. | Preserve explicit transfer errors. Expose Mixer kinds to C++ callers. |
+| [Scene lowering](../../../../altraw/src/edit/runtime/compiler/scene_lowering.cpp) | Resolves disabled Grades to the input. Only supplied operations can produce SceneJoin. | Keep participation separate from scene aliases. Register product operations. |
+| [Pass checks](../../../../altraw/src/edit/runtime/execution_plan.cpp) and [executor](../../../../altraw/src/include/edit/runtime/plan_executor.hpp) | SceneJoin accepts scene values only. The executor requires a caller's encoder. | Add typed contribution reads and production dispatch. Preserve test isolation. |
+| [Grade executor](../../../../altraw/src/include/edit/runtime/grade_executor.hpp) and [last write](../../../../altraw/src/edit/runtime/vulkan/shader/primary_grade.slang) | The final write applies Mix and the mask in ACEScc AP1. It preserves the fourth channel. | Supply the adjustment before this mix when a contribution needs it. |
+| [Result keys](../../../../altraw/src/edit/runtime/result_content_key.cpp) | SceneJoin hashes bound inputs and port names. | Include the operation, active mode, reference and coverage dependencies. |
+| [Branch tests](../../../../altraw/tests/edit/runtime/branch_join_plan_test.cpp) and [Vulkan tests](../../../../altraw/tests/edit/runtime/vulkan_scene_schedule_test.cpp) | A test operation exercises scheduling and storage. | Exercise real documents and shaders through the default compiler and executor. |
+
+Extend the [Grade runtime](node_mask_editor/phase_nm2_multi_grade_runtime_plan.md) and
+[mask runtime](node_mask_editor/phase_nm3_multi_mask_runtime_plan.md) through the current Vulkan owners.
+CG6 measured four work slots for four and eight branches with a test selector.
+A product Mixer also needs a reference and contribution data. Measure its own peak.
+
+## Document and editing rules
+
+The proposed `MixerNodeModel` implements `INodeModel` for two distinct type IDs.
+Keep one ordered list of input descriptors on the model. Use the existing edge array for connections.
+The following node payload is a proposal for review before any persistent write.
+
+```json
+{
+  "id": "mixer.face",
+  "type": "alcedo.node.layer_mixer",
+  "inputs": ["in.look", "in.skin"],
+  "mode": "normal"
+}
+```
+
+- Use `alcedo.node.parallel_mixer` for Parallel. Omit `mode` for Parallel.
+  Layer accepts exactly `normal`, `color`, `luminosity`, `multiply`, `add`, `screen`, `soft_light` and `difference`.
+  Use the fixed output `image`. Derive the display name from the type.
+- Give a new input an opaque, unique PortId. Keep the ID through move, reconnect and conversion.
+  Validate a complete permutation on reorder. Require one producer per input.
+  Reject empty or duplicate IDs, repeated branch tips, cycles, islands and missing connections.
+  Report the Mixer, port and reason. Keep the primary Grade and name counter intact.
+- Convert Parallel to Layer in saved order with Normal. Conversion to Parallel removes the mode.
+  Undo restores the exact previous mode. A fresh conversion is a new edit.
+  Remove an input and its edge together. Reject fewer than two inputs.
+  Remove the whole group only with explicit replacement edges and a valid final graph.
+- Propose an additive extension of [document 7 and batch 4](../../../../altraw/src/include/edit/history/pipeline_history_format.hpp).
+  Keep existing serial JSON, hashes, checkpoints and journal bytes unchanged.
+  Prove that the base reader rejects both unknown node types and history changes before publication.
+  Test project reopen and recovery for data loss with that reader. A decoder exception alone is insufficient.
+  Obtain approval for the payload and compatibility policy before MX1 writes it.
+  If an old reader silently drops work, stop and revise the format proposal.
+- Preserve the explicit rejection of unsupported transfer and preset operations on either side.
+  Test this before ID allocation, asset writes or destination edits. Never flatten branches.
+  Persist complete documents and version history. Changing the serial transfer format needs a separate decision.
+
+### Reference and participation
+
+Determine the reference on the connected graph before dropping any disabled Grade.
+Walk each incoming path upstream. Treat a previously resolved inner Mixer as one step
+from its own split to its output. Find the nearest common output on these paths.
+Use that output as R. Stop at the split. Count each operation after it once per branch.
+For two paths R → A and R → B, use R. For R → A and R → A → B, use A.
+In the second case the first input is a direct reference.
+Reject a missing or ambiguous split. Reject branches that share only part of their work
+after R within one Mixer. Group the shared work explicitly with an inner Mixer.
+A producer may still feed a preview, another group or a downstream observer.
+Never infer the split from image equality or schedule order.
+
+A direct connection from R supplies the unchanged image with full coverage.
+A hidden Grade contributes nothing of its own. Pass through prior contributions on its branch.
+Zero Mix has the same pixel effect. Retain any requested observation.
+An enabled identity Grade retains its coverage. This distinction matters even when the
+runtime forwards the same scene storage for all three cases.
+
+## Pixel rules
+
+Use FP32. All equations use ACEScc AP1 code values unless a mode says otherwise.
+Keep the original scene's fourth channel. Use a separate internal RGBA32F value for
+the weighted change D and coverage a. Its RGB stores D. Its fourth component stores a.
+Never bind this value to a scene port. The displayed branch color is R + D.
+
+### Serial Grades and nested groups
+
+Start a branch at (0, 0). Let U be a Grade's adjusted color before its final mix.
+Use the same mask sample and Mix as the Grade. With no active mask use the Grade's own
+unmasked rule. Let t be the resulting weight in [0, 1].
+
+```text
+D' = (1 - t) D + t (U - R)
+a' = a + (1 - a) t
+```
+
+The next Grade reads the normal mixed scene. By substitution, R + D' equals
+(1 - t)(R + D) + t U. Do not multiply the mixed scene change by t again.
+Compute D directly from the contributions. Subtracting two rounded scene values
+and dividing by a small t loses the foreground color.
+For a direct reference input use (0, 1). For a fully hidden path use (0, 0).
+
+If an inner group starts at S = R + D and returns (d, c) relative to S,
+continue the outer branch with (D + d, a + (1 - a)c). Bind the inner output once.
+Keep separate contributions for consumers with different references.
+
+### Parallel Mixer
+
+Accumulate changes in ascending stable PortId order. Keep the saved order for conversion.
+Start with (0, 0). For each input (d, c) set D to D + d and a to a + (1 - a)c.
+Return R + D. Coverage describes the group's support for an enclosing Layer Mixer.
+It never scales D again.
+
+This rule adds exposure changes in the log region. Opposite changes cancel.
+Two equal corrections can reinforce each other. An unchanged input adds zero,
+so it cannot dilute an existing correction. An average of complete images fails this test.
+Do not assume that the result stays between the two branch colors.
+An unchanged, visible input can still extend coverage when this group feeds a Layer Mixer.
+Test that case separately from a hidden input.
+
+### Layer Mixer
+
+Process the saved inputs from background to foreground. Start with (0, 0).
+For current (D, a) and foreground (d, c), skip c = 0. If a = 0, take (d, c).
+Otherwise use the two colors conditional on coverage, B = R + D/a and F = R + d/c.
+Let M be the selected mode. Apply it only where the two inputs overlap.
+
+```text
+D' = (1 - c) D + (1 - a) d + a c (M(B, F) - R)
+a' = a + (1 - a) c
+Normal simplifies to D' = (1 - c) D + d
+```
+
+The three terms cover background alone, foreground alone and overlap.
+Use the simplified form for Normal. Never divide by zero. Preserve small positive weights.
+With a full background and a half-covered foreground, Normal gives half of each color.
+A visible unchanged foreground at full strength gives R. A hidden foreground leaves the background.
+An isolated branch gives its ordinary result in every mode. Do not regroup the ordered steps.
+
+### Mode definitions
+
+Use [the shared transfer functions](../../../../altraw/src/include/color/color_encoding_math.h)
+and [OkLab conversions](../../../../altraw/src/edit/runtime/vulkan/shader/oklab.slangh).
+For linear operations decode B and F to linear AP1 b and f. Encode the result once
+before applying the overlap equation. Use componentwise arithmetic. Preserve signed
+values and highlights above one through the project's extended ACEScc functions.
+
+| Mode | M on the overlap | Required check at full coverage |
+| --- | --- | --- |
+| Normal | F in ACEScc AP1 | Top wins. Swapping distinct inputs changes the result. |
+| Color | Convert b and f to OkLab. Use L from b and both chromatic coordinates from f. Convert back to linear AP1. | Preserve background L even for a neutral foreground. |
+| Luminosity | Use L from f and both chromatic coordinates from b in OkLab. Convert back to linear AP1. | Preserve background chromatic coordinates. L means perceptual lightness here. |
+| Multiply | b times f | Unit white preserves b. Half intensity halves linear light. |
+| Add | b + f | Black preserves b. Adding two unit whites gives two. |
+| Screen | b + f - sat(b) sat(f), where sat limits only its argument to [0, 1] | Black preserves b. Two values of 0.5 give 0.75. An HDR input of 2 with white stays 2. |
+| Soft Light | Use the code-space function below. | A foreground code of 0.5 preserves B. Lighter and darker codes move midtones in opposite directions. |
+| Difference | Absolute value of b - f | Identical inputs give linear black. Reversing a pair preserves the result. |
+
+For Soft Light set x = sat(B) and y = sat(F) per ACEScc channel.
+Keep the unbounded B in the first term. This leaves codes outside [0, 1] unchanged.
+
+```text
+g(x) = ((16x - 12)x + 4)x   for x <= 0.25, otherwise sqrt(x)
+M    = B - (1 - 2y)x(1 - x) for y <= 0.5
+M    = B + (2y - 1)(g(x) - x) otherwise
+```
+
+Do not clamp the output to display white. Check the transfer toe, negative linear components,
+neutral colors, saturated colors and bright HDR patches. Reject nonfinite parameters before dispatch.
+Report arithmetic overflow before publishing a result. Do not silently replace a mode.
+
+## Implementation sequence
+
+Before implementation, read AGENTS.md, the applicable skills and current development rules again.
+Use [edit targets](../../../../altraw/src/edit/CMakeLists.txt), [shader registration](../../../../altraw/src/vulkan/CMakeLists.txt),
+[edit tests](../../../../altraw/tests/edit/CMakeLists.txt) and [application tests](../../../../altraw/tests/app/CMakeLists.txt).
+Names introduced below are proposals. Each estimate includes tests, build changes and documentation.
+Split a step before it risks 2,000 changed lines. Keep the PR below 10,000 additions.
+Revise this plan if an owner changes or an assumption fails. Record the reason in the affected step.
+
+| Step | Result and reason for separation | Depends on | Changed lines | Status |
+| --- | --- | --- | ---: | --- |
+| MX1 | Validate models and persisted data before commands | CG6 and payload approval | 800–1,150 | Proposed |
+| MX2 | Prove atomic editing and replay apart from rendering | MX1 | 1,050–1,500 | Proposed |
+| MX3 | Define contribution math and compile typed values before allocating them | MX2 | 950–1,400 | Proposed |
+| MX4 | Verify frame reads, reuse and invalidation independently of device code | MX3 | 850–1,300 | Proposed |
+| MX5 | Execute production Mixer operations on Vulkan | MX4 | 1,300–1,700 | Proposed |
+| MX6 | Verify clients, numerical limits and resource use on actual renders | MX5 | 850–1,300 | Proposed |
+
+Each step uses the matching command in [Verification](#verification).
+Keep the draft open until all six records have evidence. Never expose incomplete operations as identity nodes.
+
+### MX1 · Models and codecs
+
+From CG6, add both type IDs in `include/edit/operators/models/builtin_type_ids.hpp`.
+Add the proposed `edit/graph/mixer_node_model.cpp` and defining header under `include/edit/graph/`.
+Register the source with EditGraph.
+
+1. Implement clone, type, display name and stable port spans. Keep old frozen nodes immutable.
+2. Add a strict node reader shared by the document and graph edits. Accept only the fields above.
+   Keep the existing Grade-only readers for Grade-specific operations.
+3. Extend `edit/graph/scene_topology.cpp`. Proposed `ResolveMixerSplit(const PipelineGraph&, NodeId)`
+   returns one output endpoint or a graph diagnostic. Read the graph without mutation.
+   Resolve inner groups first. Use local traversal indices. Discard them after validation.
+4. Update `edit/graph/pipeline_document.cpp` and test checkpoints, default Grade lookup and legacy rejection.
+   Check the node type before reading any type-specific fields.
+
+Success runs from JSON through node construction and full graph validation to a frozen document.
+Failure returns the offending field or endpoint. Keep the live document and checkpoint unchanged.
+
+- `ReopenPreservesPortIdentityAndOrder` checks shuffled edge storage and nested groups.
+- `InvalidMixerCannotReplaceDocument` covers missing edges, ID collisions, masks, unknown modes and invalid splits.
+- `SerialDocumentsKeepCanonicalBytes` checks existing roots and checkpoint hashes.
+  Record the base reader's actual error and verify the project remains unchanged after a failed open.
+
+Run `Test-SceneMixer 1`. Exit when valid inputs round-trip and all invalid reads leave the owner intact.
+
+**Completion record** — Pending.
+
+### MX2 · Commands, history and consumers
+
+Use MX1 and the graph owner's existing rollback. Extend `app/pipeline_document_history.cpp`,
+`edit/history/pipeline_edit_change_json.cpp` and `edit/history/pipeline_edit_change_validate.cpp`.
+
+1. Add a proposed `MakeMixerEdit(const PipelineDocument&, const MixerEdit&)` to the application history owner.
+   Return one validated `PipelineEditBatch` or a diagnostic. The request carries only the changed IDs,
+   order, edges or mode. Support group creation, removal, port edits, conversion and mode selection.
+2. Use `NodeGraphTopologyChange` for the net edit. Permit same-ID removal and insertion only for a
+   validated Mixer replacement. Preserve its node index. Store the two Mixer payloads for inverse replay.
+   Reject a mismatched live value, Grade replacement, unchanged edit or invalid final binding.
+3. Apply through `ApplyNodeGraphTopologyChange` and `PipelineGraph::ApplyTopologyDelta`.
+   Route accepted requests through the editor command service. Publish one history entry and one notification.
+4. Extend `app/editor_node_graph_projection.cpp` with both kinds and ordered ports.
+   Keep Grade parameter and mask commands unavailable. Check transfer rejection on both source and target.
+
+Success goes from command to batch, graph validation, history and the next render request.
+On failure restore removed nodes and indexed edges. Keep selection, counters, undo position and prior render unchanged.
+
+- `ConversionAndUndoRetainConnectionsAndMode` checks redo, journal replay, version switch and reopen.
+- `FailedMixerEditRestoresEveryIndex` throws at disconnect, removal, insertion, connection and validation.
+- `MixerTransferFailsBeforeAssetWrites` checks copy, paste and presets in both directions.
+- `MixerProjectionKeepsPortOrderWithoutGradeControls` checks both kinds after conversion.
+
+Run `Test-SceneMixer 2`. Exit when each edit survives replay and each injected failure leaves identical state.
+
+**Completion record** — Pending.
+
+### MX3 · Typed contributions and reduction order
+
+Use MX2 documents. Extend `edit/runtime/graph_compiler.cpp`, `compiler/scene_lowering.cpp`,
+`compiler/grade_lowering.cpp` under `edit/runtime/` and `edit/runtime/execution_plan.cpp`.
+Keep the equations in focused tests. Do not add a CPU render path.
+
+1. Prove the serial recurrence, the Normal simplification and the nested reference change by substitution.
+   Check the examples below before enabling ordered accumulation.
+   Record a portrait comparison with disjoint masks and overlapping skin corrections.
+   Include two +1 stop corrections in the log region. The proposed rule gives +2 stops.
+   Compare that outcome with the intent of the corrections before accepting the rule.
+2. Add proposed `edit/runtime/compiler/mixer_lowering.cpp` to EditRuntime.
+   `LowerMixer(const PipelineDocument&, NodeId, ExecutionPlan&)` appends passes to the unpublished plan.
+   Resolve the split and original branch owners before aliasing. Bind each actual producer and port.
+3. Add distinct internal kinds for U and (D, a) in `include/edit/runtime/execution_plan.hpp`.
+   Give each intermediate a unique owner and runtime output port. Keep one public scene output.
+   A participating Grade supplies U after its final adjustment. One mix operation produces its ordinary
+   scene and the required contribution from U, the previous scene, R, prior contribution, Mix and mask.
+   Share U for multiple references. Produce the ordinary scene only once.
+4. Lower each Mixer to ordered binary steps and one final scene write. Keep the inner contribution
+   available to outer readers. Feed the actual result to the next Grade or DRT.
+   Use dedicated pass kinds. Keep the test SceneJoin validator strict.
+5. Validate types, required reads, keys and single definitions. Reject a missing reference or mismatched
+   encoding before publication. Keep parameters on the frozen owner. Preserve the existing serial path.
+
+Success goes from Freeze through CompileStatic and typed validation to the static plan cache.
+A failure identifies the node, port and operation. Retain the previous cache entry without serving it for this request.
+
+- `TwoHalfStrengthCorrectionsDoNotSquareCoverage` uses R = 0.40 and U values 0.60 and 0.30.
+  With both weights at 0.5, the changes are +0.10 and -0.05. Parallel gives 0.45.
+  Normal with the darker input on top gives 0.40. Reversing Normal gives 0.475.
+- `NestedGroupCountsSharedPrefixOnce` checks an outer serial prefix and two inner branches.
+- `HiddenAndUnchangedInputsKeepDistinctParticipation` checks zero Mix, a hidden tip and a direct input.
+- `InvalidContributionCannotReplaceCompiledPlan` swaps a scene and a contribution of identical byte size.
+
+Run `Test-SceneMixer 3`. Exit when all examples hold and the default compiler needs no test registration.
+
+**Completion record** — Pending.
+
+### MX4 · Frame reads, regions and storage
+
+Use the MX3 passes. Work under `edit/runtime/` and `include/edit/runtime/`.
+
+1. Extend `compiler/frame_reads.cpp` and `compiler/region_requirements.cpp`.
+   Retain R, masks, requested branch results and observations through their final reads.
+   Apply each neighborhood radius on its branch. Take the union at a shared input.
+2. Extend `result_content_key.cpp` and `runtime_invalidation.cpp`.
+   Include ordered producer keys, the reference, participation, Mix, mask, type and active mode.
+   Use stable port order for Parallel result keys. A change to mode invalidates the group and its consumers.
+   Read the mode from the frozen model per frame. Keep upstream keys unchanged.
+3. Teach `compiler/value_lifetime.cpp` and `bound_scene.hpp` to bind typed intermediates.
+   Use the existing scheduler and slot allocator. Include every output in live bytes and last-use counts.
+   Forbid overlapping reads and writes. Never count a retained or leased image as free storage.
+4. Exercise observations with and without cached masks. An input alias cannot remove a required
+   contribution. Keep the schedule local to the frame. Never store bindings in the document.
+
+Success goes from BindFrameReads through ScheduleFrameWork to checked bindings.
+Reject invalid storage, missing reads and byte overflow before any device allocation. Release acquired leases.
+
+- `ModeChangeKeepsSiblingKeys` checks a warm edit, a reorder and type conversion.
+- `ProbeExtendsOnlyItsBranchLifetime` checks preview, histogram, HLS sample and partial cache hits.
+- `UnequalBranchesRequestTheUnionAtTheSplit` checks dissimilar margins at all four crop edges.
+- `MixerScratchNeverOverwritesALiveRead` checks widths 2, 4, 8 and 32 with a delayed consumer.
+
+Run `Test-SceneMixer 4`. Exit when each read has a valid owner and planned bytes include all intermediates.
+
+**Completion record** — Pending.
+
+### MX5 · Vulkan execution
+
+Use MX4 bindings. Add proposed `edit/runtime/vulkan/vulkan_mixer_pass.cpp` to EditRuntimeVulkanPasses.
+Add proposed `edit/runtime/vulkan/shader/mixer.slang` to the Vulkan kernel build.
+
+1. Implement typed `PassEncoder` operations in `include/edit/runtime/plan_executor.hpp` and the Vulkan owner.
+   Each encoder reads the immutable pass, model and bound step. Record to the existing Vulkan command context.
+   Validate every input kind, extent, stride and destination. Use the step's assigned storage.
+2. Extend `grade_executor.hpp` and `vulkan_primary_grade_pass.cpp` for the pre-mix output.
+   Cover pointwise, neighborhood and Local Laplacian endings. Keep histogram and HLS reads at their original stages.
+   Include the direct Grade execution entry point. Leave serial last writes intact.
+3. Implement contribution, ordered combination and finalization kernels. Use shared AP1 and OkLab helpers.
+   Preserve scene alpha. Track nonfinite arithmetic with a per-submission error flag.
+   Read it at existing completion before cache or client publication. Report the offending operation.
+4. Insert the required buffer and image dependencies. Keep destinations distinct.
+   Do not enable in-place accumulation, fusion or recomputation from selector measurements.
+   A rewrite requires a proof for these equations, an observation test and measured savings.
+
+Success goes from BoundScene through device recording and completion to the requested scene output.
+On error discard incomplete results and release work after device use. Report the original error.
+Only the existing device-memory retry in #1301 may repeat the same request.
+
+- `HalfCoverageRestoresHalfTheBalancedFace` checks a visible unchanged foreground over a changed background.
+- `AllLayerModesRespectTheirOverlapRules` checks all eight rows, partial overlap, HDR, negative values and tiny weights.
+- `NestedMixersKeepBranchSamplesAndSceneAlpha` checks multiple readers, mask edges and a non-unit fourth channel.
+- `FailedMixerPublishesNoFrameOrCacheEntry` injects invalid bindings, recording failure and overflow.
+  A subsequent independent valid request must succeed.
+
+Run `Test-SceneMixer 5`. Exit when production dispatch passes with Vulkan validation and no test callback.
+
+**Completion record** — Pending.
+
+### MX6 · Client and resource evidence
+
+Use MX5 through the editor render service, detail requests, committed thumbnails and export.
+Extend the existing test suites in `altraw/tests/edit/runtime/` and `altraw/tests/app/`.
+
+1. Render the cool look and skin example. Change only the look. Verify the same skin selection.
+   Convert to Normal. Check the unchanged face at full coverage and the blend at 30%.
+   Reverse order. Reopen the document and repeat on the same inputs.
+2. Check full-frame and 1:1 regions on the same grid. Use the same display transform and sampling coordinates.
+   Verify branch previews alongside the final frame. Check the default tone curve.
+3. Measure Release with the CG6 24 MP and 45 MP workloads. Use serial and 2, 4 and 8 branches.
+   Include Parallel, Normal, Color and a nested group. Run one cold frame, five warm-ups and 30 edits.
+   Record median and p95 GPU time, dispatch count, slot count, reserved bytes, peak live bytes,
+   temporary allocations and leases. Separate estimates from measurements. Include device and driver.
+4. Compare serial behavior at the base revision. Investigate extra serial writes or allocations.
+   Check that the schedule consumes completed branches in legal order without retaining every leaf.
+   Document any increase caused by a reference, preview or extra output.
+
+Success goes from saved edits through the normal client request and Vulkan completion to the requested sink.
+Inject a failed join. Check that no client accepts an incomplete frame, thumbnail or export.
+Keep committed history readable. Report the failure through the owning service.
+
+- `CoolLookLeavesSiblingSkinRangeStable` checks the selection, both priorities and undo after conversion.
+- `InspectionMatchesItsFullFrameRegion` checks common pixels, boundaries and dimensions.
+- `ReopenedMixerReachesThumbnailAndExport` checks saved type, mode, port order and client results.
+- `MixerFailureLeavesCommittedOutputsIntact` checks error propagation and resource release.
+- Add a proposed Release measurement case `MixerBranchCountsReportPeakStorage` to VulkanPrimaryGradeTest.
+  Require nonzero sample counts and agreement between recorded work and the schedule.
+
+Run `Test-SceneMixer 6` and the Release command below. Exit when every client has evidence,
+resource counts reconcile and the serial path still uses its original work slots.
+
+**Completion record** — Pending.
+
+## Planning checks
+
+At 64dd83d74, a separate NumPy calculation checked 100,000 FP32 scalar cases.
+It used random values in [0, 1] and included zero, full, half and 1e-8 weights.
+The serial recurrence, Normal simplification, nested reference change and reversal of two
+Parallel inputs each had a maximum absolute difference of 1.20e-7 or less.
+The calculation also checked the three MX3 example results. It did not execute a shader,
+measure a portrait or establish the behavior of another editor.
+
+## Verification
+
+Run from the repository root in PowerShell. Use `win_debug` and `win_release` with
+`ALCEDO_BUILD_TESTS=ON` and `ALCEDO_ENABLE_VULKAN=ON`. Configure through
+`cmd /c scripts\msvc_env.cmd --preset win_debug -DALCEDO_BUILD_TESTS=ON -DALCEDO_ENABLE_VULKAN=ON`
+when necessary. Substitute `win_release` for measurements. Build one target at a time.
+
+```powershell
+function Test-SceneMixer([ValidateRange(1,6)][int]$Step) {
+    $groups = @{
+        1 = 'GpuDagModelGraphTest PipelineDocumentCheckpointTest PipelineEditBatchTest'
+        2 = 'PipelineEditBatchTest PipelineGraphTopologyDeltaTest PipelineHistoryApplierTest EditorMiniGitJournalRecoveryTest EditorPipelineCommandServiceTest EditorNodeGraphProjectionTest DocumentTransferTest PresetFileTest'
+        3 = 'GpuDagModelGraphTest GpuDagRawInputTest'
+        4 = 'GpuDagRawInputTest GpuDagGeometryTest GraphImageCacheRetentionTest GpuDagVulkanWorkspaceTest'
+        5 = 'VulkanPrimaryGradeTest VulkanMaskTest VulkanPipelinePointSampleTest VulkanGradeDetailTest VulkanLocalToneTest VulkanDrtTest'
+        6 = 'VulkanPrimaryGradeTest VulkanGradeDetailTest VulkanExportTest ExecutorSnapshotRenderTest ThumbnailCommittedRenderTest ExportServiceTest'
+    }
+    $targets = $groups[$Step].Split(' ')
+    foreach ($target in $targets) {
+        cmd /c scripts\msvc_env.cmd --build --preset win_debug --parallel 4 --target $target
+        if ($LASTEXITCODE) { throw "Build failed for $target" }
+    }
+    $env:PATH = "$PWD/build/debug/vcpkg_installed/x64-windows/debug/bin;$env:PATH"
+    $pattern = '^(' + ($targets -join '|') + ')\.'
+    ctest --test-dir build/debug -N -R $pattern
+    if ($LASTEXITCODE) { throw 'Discovery failed' }
+    ctest --test-dir build/debug -j 1 -R $pattern --no-tests=error --output-on-failure
+    if ($LASTEXITCODE) { throw 'Mixer tests failed' }
+}
+```
+
+Check the discovery list for every expected case. Run MX6 measurements in a fresh shell.
+
+```powershell
+cmd /c scripts\msvc_env.cmd --build --preset win_release --parallel 4 --target VulkanPrimaryGradeTest
+if ($LASTEXITCODE) { throw 'Release build failed' }
+$env:PATH = "$PWD/build/release/vcpkg_installed/x64-windows/bin;$env:PATH"
+$pattern = '^VulkanPrimaryGradeTest\..*MixerBranchCountsReportPeakStorage$'
+ctest --test-dir build/release -N -R $pattern
+if ($LASTEXITCODE) { throw 'Release discovery failed' }
+ctest --test-dir build/release -j 1 -R $pattern --no-tests=error --output-on-failure -V
+if ($LASTEXITCODE) { throw 'Release measurement failed' }
+```
+
+Use analytic examples for host tests. Vulkan tests check size, finite values, ranges and invariants.
+Compare live Vulkan renders of equivalent operations. Never compare against stored pixels or another backend.
+Use absolute plus relative tolerances of 1e-5 each in code space for simple arithmetic.
+Use 1e-4 each after color conversion. Report maximum errors and explain deviations.
+Test zero, fractional and full coverage. Check permutations of three overlapping masks,
+an unchanged branch, equal and opposite corrections, a nested group and a second reader.
+Check Vulkan on Windows. Record Linux Vulkan and macOS MoltenVK separately when available.
+Leave QML input and accessibility verification to #1737. Do not run the full suite.
+
+For each completion record, enter date, revision, branch, changed owners, decisions and omissions.
+Include successful and failed call paths, commands, exit codes and discovered, passed, failed,
+skipped and disabled counts. Keep manual checks separate. Record timings, bytes, defects and
+unavailable platforms. Summarize evidence here before removing temporary files from
+`build/tmp/scene_mixers/`. Keep failures visible with their resolution.
