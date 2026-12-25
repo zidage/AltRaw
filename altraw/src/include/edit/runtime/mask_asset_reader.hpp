@@ -3,6 +3,11 @@
 
 #pragma once
 
+#include <stdexcept>
+#include <string_view>
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+#include "edit/mask/brush_state.hpp"
+#endif
 #include <memory>
 
 #include "edit/mask/mask_asset.hpp"
@@ -29,6 +34,12 @@ class MaskAssetReader {
    *         available. A reader never returns a substitute asset.
    */
   [[nodiscard]] virtual auto Read(const MaskAssetKey& key) const -> MaskAsset = 0;
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  /// Read the selected raster without walking its stroke chain. Requires a project.
+  [[nodiscard]] virtual auto ReadBrush(std::string_view) const -> BrushRaster {
+    throw std::runtime_error("No project Brush store is available");
+  }
+#endif
 };
 
 /**

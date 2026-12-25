@@ -7,6 +7,7 @@
 
 #ifdef HAVE_VULKAN
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -110,8 +111,6 @@ void VulkanBackend::RecordAiMaskEdge(const AiMaskEdgeDispatch&            dispat
     const std::array<VulkanImageBinding, 2> row_images = {
         VulkanImageBinding{kernels::kInputBinding, current},
         VulkanImageBinding{kernels::kRowsBinding, textures.feather_rows}};
-    RecordKernelDispatch(*this, command_context, kRows, row_images, PushConstantBytes(rows),
-                         groups);
 
     static const auto kColumns = kernels::FeatherColumnsDescriptor();
     auto              columns  = MakeGrid(extent, *textures.feather_rows, 0, 0);
@@ -120,8 +119,26 @@ void VulkanBackend::RecordAiMaskEdge(const AiMaskEdgeDispatch&            dispat
     const std::array<VulkanImageBinding, 2> column_images = {
         VulkanImageBinding{kernels::kOutputBinding, textures.output},
         VulkanImageBinding{kernels::kRowsBinding, textures.feather_rows}};
-    RecordKernelDispatch(*this, command_context, kColumns, column_images,
-                         PushConstantBytes(columns), groups);
+    // Horizontal input is the complete placed image. Only the rows needed by this
+    // vertical pass must be current in the shared R32F work texture.
+    const auto record = [&](RectI rect) {
+      rows.left = columns.left = rect.x;
+      rows.right = columns.right = rect.X1();
+      columns.top                = rect.y;
+      columns.bottom             = rect.Y1();
+      rows.top                   = std::max(0, rect.y - radius);
+      rows.bottom                = std::min(grid.height, rect.Y1() + radius);
+      RecordKernelDispatch(*this, command_context, kRows, row_images, PushConstantBytes(rows),
+                           WorkgroupsCovering(rect.width, rows.bottom - rows.top,
+                                              kernels::kGroupSize, kernels::kGroupSize));
+      RecordKernelDispatch(
+          *this, command_context, kColumns, column_images, PushConstantBytes(columns),
+          WorkgroupsCovering(rect.width, rect.height, kernels::kGroupSize, kernels::kGroupSize));
+    };
+    if (dispatch.feather_regions.empty())
+      record({0, 0, grid.width, grid.height});
+    else
+      for (const auto& region : dispatch.feather_regions) record(region);
     weights.Reset();
   }
 }

@@ -5,8 +5,10 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <map>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 #include "edit/mask/ai_mask_coverage_texture.hpp"
 
@@ -107,6 +109,53 @@ auto MakeAiMaskEdgeDispatch(const AiMaskCoverageWork& work) -> AiMaskEdgeDispatc
     }
   }
   return dispatch;
+}
+
+void AiMaskEdgeDispatch::RestrictFeather(std::span<const RectI> changed) {
+  if (changed.empty() || !HasFeather() || expand_steps || source_extent != output_extent ||
+      source_x || source_y)
+    Fail("invalid regional Feather input");
+  const int radius = static_cast<int>(feather_weights.size()) - 1;
+  const int width  = static_cast<int>(output_extent.width),
+            height = static_cast<int>(output_extent.height);
+  std::vector<RectI> areas;
+  std::vector<int>   edges;
+  for (const auto& r : changed) {
+    if (r.x < 0 || r.y < 0 || r.width <= 0 || r.height <= 0 || r.x > width - r.width ||
+        r.y > height - r.height)
+      Fail("dirty rectangle outside source");
+    int x = std::max(0, r.x - radius), y = std::max(0, r.y - radius);
+    areas.push_back(
+        {x, y, std::min(width, r.X1() + radius) - x, std::min(height, r.Y1() + radius) - y});
+    edges.push_back(y);
+    edges.push_back(areas.back().Y1());
+  }
+  // Sweep horizontal strips. Preserve holes inside winding strokes.
+  std::sort(edges.begin(), edges.end());
+  edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
+  feather_regions.clear();
+  using Interval = std::pair<int, int>;
+  std::map<Interval, std::size_t> last;
+  for (std::size_t i = 1; i < edges.size(); ++i) {
+    const auto            y = edges[i - 1], h = edges[i] - y;
+    std::vector<Interval> spans;
+    for (const auto& r : areas)
+      if (r.y <= y && r.Y1() > y) spans.emplace_back(r.x, r.X1());
+    std::sort(spans.begin(), spans.end());
+    for (std::size_t j = 0; j < spans.size();) {
+      auto [x, end] = spans[j++];
+      while (j < spans.size() && spans[j].first <= end) {
+        end = std::max(end, spans[j++].second);
+      }
+      auto [it, added] = last.try_emplace({x, end}, feather_regions.size());
+      if (!added && feather_regions[it->second].Y1() == y)
+        feather_regions[it->second].height += h;
+      else {
+        it->second = feather_regions.size();
+        feather_regions.push_back({x, y, end - x, h});
+      }
+    }
+  }
 }
 
 }  // namespace altraw

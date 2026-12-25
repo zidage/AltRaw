@@ -3,6 +3,9 @@
 
 #include "vulkan/vulkan_kernel_catalog.hpp"
 
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+#include "vulkan/vulkan_brush_kernels.hpp"
+#endif
 #include "vulkan/vulkan_ai_mask_coverage_kernels.hpp"
 #include "vulkan/vulkan_clarity_kernels.hpp"
 #include "vulkan/vulkan_color_math_check_kernels.hpp"
@@ -74,6 +77,9 @@ auto VulkanKernelCatalog() -> std::vector<VulkanKernelDescriptor> {
   for (auto& kernel : mask_kernels::AllDescriptors()) {
     catalog.push_back(std::move(kernel));
   }
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  catalog.push_back(brush_kernels::StampDescriptor());
+#endif
   for (auto& kernel : ai_mask_coverage_kernels::AllDescriptors()) {
     catalog.push_back(std::move(kernel));
   }

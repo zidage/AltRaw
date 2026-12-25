@@ -112,6 +112,8 @@ class VulkanBackend {
   /// The default byte budget of the LUT cache (the OpenCL value).
   static constexpr std::size_t   kDefaultLutByteBudget = std::size_t{64} << 20;
 
+  using QueuedDownload                                      = VulkanQueuedDownload;
+
   class Buffer {
    public:
     Buffer() = default;
@@ -353,6 +355,14 @@ class VulkanBackend {
    */
   void CopyTexture2DRegion(const Texture2D& src, RectI rectangle, Texture2D& dst,
                            CommandContext& command_context);
+  /// Copy disjoint R8 rectangles between equal grids at unchanged coordinates.
+  void CopyR8Regions(const Texture2D& src, Texture2D& dst, std::span<const RectI> regions,
+                     CommandContext& context);
+  /// Record a packed R8 read. The queue retains the destination until the batch completes.
+  auto QueueR8Download(const Texture2D& src, RectI area,
+                       std::shared_ptr<std::vector<std::uint8_t>> out, CommandContext& context)
+      -> std::shared_ptr<VulkanQueuedDownload>;
+
   /// Records a copy of packed pixels from @p src at @p src_offset to all of @p dst.
   void CopyBufferToImage(const Buffer& src, std::uint32_t src_offset, Texture2D& dst,
                          CommandContext& command_context);

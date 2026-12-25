@@ -2,7 +2,7 @@
 
 Updated 2026-12-24. In progress. [Tracking issue #1698](https://github.com/zidage/AltRaw/issues/1698).
 Source audit at [1dcd00955](https://github.com/zidage/AltRaw/tree/1dcd00955f8b62666eb12075222e2ac91bd67225).
-B1 storage is complete. The product presets still disable Brush.
+B1 storage and B2 rendering are complete. The product presets still disable Brush.
 
 ## Goal
 
@@ -232,7 +232,7 @@ Recheck the branch and callers. All new APIs, files and tests below are proposal
 | Step | Result | Requires | Estimated lines per review | Status |
 | --- | --- | --- | --- | --- |
 | [B1](https://github.com/zidage/AltRaw/issues/1699) | Save changed tiles and reopen the selected result | Source audit | Encoding 1100–1650, storage 1100–1650 | Complete |
-| [B2](https://github.com/zidage/AltRaw/issues/1700) | Paint on Vulkan and render with the shared Gaussian Feather | B1 | Stamps 1000–1600, shared coverage and display 1250–1750 | Proposed |
+| [B2](https://github.com/zidage/AltRaw/issues/1700) | Paint on Vulkan and render with the shared Gaussian Feather | B1 | Stamps 1000–1600, shared coverage and display 1250–1750 | Complete |
 | [B3](https://github.com/zidage/AltRaw/issues/1701) | Publish one reversible edit per effective release | B1, B2 | History 1000–1550, input 1100–1650 | Proposed |
 | [B4](https://github.com/zidage/AltRaw/issues/1702) | Draw, erase and move with the editor controls | B3 | Controls 1050–1650 | Proposed |
 | [B5](https://github.com/zidage/AltRaw/issues/1703) | Transfer, verify and enable the complete tool | B4 | Transfer 900–1500, package and device checks 500–1100 | Proposed |
@@ -414,11 +414,119 @@ The later steps own Vulkan painting, editor publication, controls and transfer.
 
 New dabs update raw R8. The shared passes feed the photo and overlay. Discard failed drafts. Keep prior readers valid.
 Report a missing tile or GPU error before replacing the displayed result.
-- [ ] `SplitBatchesKeepPaintEraseOrder` checks overlap. `WindingPathSkipsInterior` checks untouched bins.
-- [ ] `FeatherCrossesFourTileCorners` detects seams. `ZeroFeatherPreservesPartialCoverage` retains weak dabs.
-- [ ] `BothSourcesShareGaussianFeather` checks equal input. `FeatherEditWritesNoRawTiles` checks storage counts.
-- [ ] `BrushMinusAiUsesSelectedOperand` checks selection and grade output. `UnrelatedGradeDoesNotRehashSamples` counts zero sample reads.
-- [ ] Verify that image exit releases all Brush resources after readers finish.
+- [x] `SplitBatchesKeepPaintEraseOrder` checks overlap. `WindingPathSkipsInterior` checks untouched bins.
+- [x] `FeatherCrossesFourTileCorners` detects seams. `ZeroFeatherPreservesPartialCoverage` retains weak dabs.
+- [x] `BothSourcesShareGaussianFeather` checks equal input. `FeatherEditWritesNoRawTiles` checks storage counts.
+- [x] `BrushMinusAiUsesSelectedOperand` checks selection and grade output. `UnrelatedGradeDoesNotRehashSamples` counts zero sample reads.
+- [x] Verify that image exit releases all Brush resources after readers finish.
+
+#### B2 completion record (2026-12-24)
+
+**Complete.** Implemented [#1700](https://github.com/zidage/AltRaw/issues/1700) on the storage changes at
+478f77c86. Brush stays off in product presets. The workspace owns the active draft for one
+image. The caller supplies only new samples. A render-only source uses a key derived from the
+previous key, mode and new samples. Only a verified storage key belongs in history.
+
+```text
+BeginBrushDraft -> empty grid or ProjectMaskAssetReader -> BrushStore::ReadRaster
+Append -> BrushSpatialIndex::Append -> ordered 64 x 64 bins -> brush_stamp_r8
+Seal -> queued R8 downloads of touched slots -> queue wait -> BrushRelease::Tiles -> PutStroke
+AcquireBrushCoverage -> scoped draft or resident raster -> raw read at zero sigma
+  -> otherwise RecordEdgeInto -> shared Gaussian rows and columns
+MaskEvaluate -> range, invert and opacity -> selected output and expression -> grade
+  -> photo, grade thumbnail and export
+Missing tile -> acquisition throws before installation
+Failed stamp -> CancelCoverageWork -> discard draft -> prior reads remain valid
+```
+
+**Rendering.** Two private raw grids let a new stroke proceed while a previous reader holds
+one grid. Only the changed bins need synchronization. Two filtered grids are allocated on
+first use of Feather. If both grids are busy, Append returns false before consuming input.
+The render owner can resubmit that span after a read ends. The stored cache identifies the
+raw texture by row root, tile size and reference basis. The filtered key adds sigma.
+Movement changes the sampling transform. The existing grade probe shows the selected
+operand or combined result. The photo path needs no probe.
+
+The edge planner expands each dirty bin by the half-kernel length minus one and merges
+overlaps in horizontal strips. The horizontal pass reads the full input at the requested x
+coordinates and computes the extra rows for the vertical pass. Only the real image edge
+clamps samples. AI keeps its Expand pass before Feather. A change to sigma uses the full grid.
+
+**Default Feather.** Keep sigma 0 in source texels. Replay the first mouse drag from the B1
+Balabit session, relative to (650, 130), with radius 1 and strength 0.125. The 783 dabs
+gave a peak of 32/255 at zero and 13/255 at sigma 2. The latter also softens a narrow
+erased gap. The DNG export check used a saved Brush at sigma 1.5 and the default import
+look. The unpainted side matches zero grade mix because the mask applies to the entire
+grade, including the import curve. The painted side matches the full grade.
+
+**Verification.** Windows x64 MSVC Debug, NVIDIA GeForce RTX 3080 Laptop GPU,
+driver 32.0.16.1062, Vulkan 1.4.341. The Brush Vulkan fixture enabled validation.
+
+| Check | Result |
+| --- | --- |
+| SplitBatchesKeepPaintEraseOrder | Three overlapping releases retained distinct bytes and matched a split first stroke. |
+| WindingPathSkipsInterior | One dispatch touched 22 bins, leaving the empty center unchanged. |
+| FeatherCrossesFourTileCorners | Regional output matched a full GPU pass at sigma 2.25, including a real corner and unchanged neighbors. |
+| ZeroFeatherPreservesPartialCoverage | The subpixel tip survived. The edge slot downloaded 867 bytes before padding. |
+| BothSourcesShareGaussianFeather | Identical R8 input gave identical output. AI Expand filled the narrow gap. |
+| FeatherEditWritesNoRawTiles | No new raw dispatch, tile or readback byte. |
+| ColdLoadAndWarmFeatherKeepTheStoredPixelsOnFailure | A warm erase on a 1024 by 512 raster uploaded 40 bytes and downloaded one 128 by 128 tile (16384 bytes). |
+| DefaultFeatherKeepsAWeakMouseStrokeVisible | A real drag retained both endpoints and the measured peak at zero sigma. |
+| BrushMinusAiUsesSelectedOperand | The probe showed Brush while the grade and thumbnail used the subtraction. |
+| NewDabsChangeThePhotoWithoutASelectionProbe | The second dab changed the photo with no display dispatch. |
+| UnrelatedGradeDoesNotRehashSamples | Exposure, translation and detail view read no new samples. |
+| ImageExitReleasesDraftAfterLastRead, ReaderPressureLeavesTheNextSpanUnconsumed, FailedStampDiscardsOnlyTheDraft | Prior readers survived replacement and failure. Both grids expired after image exit and the final release. |
+
+These 14 checks run in `BrushVulkanTest`. The grouped subtraction also verified
+inversion and luminance range. `LibraryHistoryAndExportTest.ExportReadsOnlyTheSavedBrushCoverageForTheGrade`
+used mfzoty.dng. On inspection, the stripe followed the left side of the image.
+One 128 by 128 second-dab run took 634 microseconds for the raw update and 1194
+microseconds for photo execution. Both wall times include submission and the device
+wait. Photo timing excludes download. These Debug observations do not measure viewport latency.
+
+```powershell
+cmd /c scripts\msvc_env.cmd --preset win_debug -DALCEDO_BUILD_TESTS=ON -DALCEDO_ENABLE_BRUSH_MASK=ON
+$env:PATH = "$PWD\build\debug\vcpkg_installed\x64-windows\debug\bin;$env:PATH"
+$names = @(
+  "BrushVulkanTest"
+  "BrushSpatialIndexTest"
+  "BrushCanonicalSamplerTest"
+  "VulkanMaskTest"
+  "AiMaskCoverageTextureTest"
+  "MaskCoverageTextureCacheTest"
+  "MaskCoveragePresentationTest"
+  "MaskThumbnailServiceTest"
+  "LibraryHistoryAndExportTest"
+  "BrushParameterizedSourceTest"
+  "BrushStoreTest"
+  "VulkanComputePipelineCacheTest"
+  "GpuDagRawInputTest"
+)
+$adapter = 'altraw/src/ui/alcedo_main/CMakeFiles/AlbumBackendLib.dir/album_backend/editor_session_mask_asset_port.cpp.obj'
+cmd /c scripts\msvc_env.cmd --build build\debug --parallel 4 --target $names $adapter
+cmd /c scripts\msvc_env.cmd --build build\debug --parallel 4 --target BrushVulkanTest
+$filter = '^(' + (($names | Where-Object { $_ -ne 'GpuDagRawInputTest' }) -join '|') +
+  '|GpuDagRawInputTest\.(GpuDagGraphCompiler|GpuDagResultContentKey))\.'
+ctest --test-dir build/debug -N -R $filter
+ctest --test-dir build/debug -j 1 -R $filter --no-tests=error --output-on-failure
+python scripts/check_storage_boundary.py
+python scripts/check_std_jthread.py
+cmd /c scripts\msvc_env.cmd --preset win_debug
+```
+
+All final commands returned 0. CTest discovered 217 tests. All 122 in the nine B2 targets
+and 95 additional checks passed in 92.21 seconds total. None failed or skipped.
+The first range test used a width below the validated minimum after float rounding.
+The first export check assumed an unmasked import was equivalent to zero grade mix.
+The corrected checks use a valid interval and an explicit zero mix control.
+Temporary evidence in `build/tmp/brush_vulkan/` included brush.xml and verified.log.
+This record retains the observations after cleanup.
+
+All B2 criteria passed. The new Vulkan draft and its tests have separate files.
+Only the existing Vulkan backend exceeds 1000 lines (1480). It owns regional image
+copies and queued transfers. B3 owns publication and undo. B4 owns pointer controls.
+No full suite, live viewport, pen, Release timing, disabled build or other platform ran.
+The final configuration restored the default Brush switch to OFF.
 
 ### B3. Commit and undo each stroke
 
@@ -513,7 +621,7 @@ Record discovered, passed, failed, skipped and unavailable checks separately. In
 | Phase | Implementation record | Verification record |
 | --- | --- | --- |
 | B1 | [Immutable strokes and shared tiles](#b1-completion-record-2026-12-24) | 79 of 79 planned tests passed. See the record for caller results. |
-| B2 | | |
+| B2 | [Vulkan painting and shared Feather](#b2-completion-record-2026-12-24) | All 122 planned tests and 95 related checks passed. |
 | B3 | | |
 | B4 | | |
 | B5 | | |

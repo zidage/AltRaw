@@ -15,7 +15,7 @@
 [[vk::binding(1, 0)]] [vk::image_format("r8")] RWTexture2D<float> output_r8;
 [[vk::binding(2, 0)]] [vk::image_format("r32f")] RWTexture2D<float> feather_rows;
 
-// EdgePushConstants: 48 bytes. The input is placed at (source_x, source_y) with source_width x
+// EdgePushConstants: 64 bytes. The input is placed at (source_x, source_y) with source_width x
 // source_height texels in the width x height output; texels outside read 0 (AiMaskEdgeGrid).
 struct EdgePushConstants {
   uint64_t weights;  // float[radius + 1]; 0 for the morphology
@@ -29,6 +29,10 @@ struct EdgePushConstants {
   int      square;  // 1: the square 3 x 3 kernel, 0: the cross
   int      radius;
   int      pad;
+  int left;
+  int top;
+  int right;
+  int bottom;
 };
 
 static float* FloatAt(uint64_t address) { return (float*)address; }
@@ -87,9 +91,9 @@ void ai_mask_morphology_r8(uint3 id: SV_DispatchThreadID, uniform EdgePushConsta
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void ai_mask_feather_rows_r32f(uint3 id: SV_DispatchThreadID, uniform EdgePushConstants push) {
-  const int x = int(id.x);
-  const int y = int(id.y);
-  if (x >= push.width || y >= push.height) {
+  const int x = int(id.x) + push.left;
+  const int y = int(id.y) + push.top;
+  if (x >= push.right || y >= push.bottom) {
     return;
   }
   // The host converts with `u * float(1 / 255.0)`; 1.0f / 255.0f is the same float.
@@ -108,9 +112,9 @@ void ai_mask_feather_rows_r32f(uint3 id: SV_DispatchThreadID, uniform EdgePushCo
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void ai_mask_feather_columns_r8(uint3 id: SV_DispatchThreadID, uniform EdgePushConstants push) {
-  const int x = int(id.x);
-  const int y = int(id.y);
-  if (x >= push.width || y >= push.height) {
+  const int x = int(id.x) + push.left;
+  const int y = int(id.y) + push.top;
+  if (x >= push.right || y >= push.bottom) {
     return;
   }
   const int    last    = push.height - 1;

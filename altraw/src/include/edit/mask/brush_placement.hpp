@@ -30,18 +30,8 @@ namespace altraw {
   return 0.01f * static_cast<float>(shorter);
 }
 
-/**
- * @brief Default source feather for a newly created Brush: 0.5% of the shorter
- * full-reference edge, in reference pixels. Existing Brushes keep their stored
- * feather; this value is applied only at first-stroke creation.
- */
-[[nodiscard]] inline auto DefaultBrushFeatherReferencePixels(Extent2D full_reference) -> float {
-  const auto shorter = (std::min)(full_reference.width, full_reference.height);
-  if (shorter == 0) {
-    return 0.0f;
-  }
-  return 0.005f * static_cast<float>(shorter);
-}
+/// Keep the full strength of a new tip, including one-texel lines.
+[[nodiscard]] inline auto DefaultBrushFeatherReferencePixels(Extent2D) -> float { return 0.0f; }
 
 /**
  * @brief Convert a world ReferenceSpace pixel to Brush-local coordinates.

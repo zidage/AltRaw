@@ -54,6 +54,11 @@ class CurrentProjectMaskAssetReader final : public altraw::MaskAssetReader {
    */
   [[nodiscard]] auto Read(const altraw::MaskAssetKey& key) const -> altraw::MaskAsset override;
 
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  /// Resolve the verified raster of a Brush state in this project.
+  auto ReadBrush(std::string_view key) const -> altraw::BrushRaster override;
+#endif
+
  private:
   std::function<std::shared_ptr<altraw::PipelineMgmtService>()> pipeline_service_;
 };

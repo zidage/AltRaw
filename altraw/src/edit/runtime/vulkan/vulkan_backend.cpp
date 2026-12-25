@@ -1225,6 +1225,62 @@ void VulkanBackend::CopyTexture2DRegion(const Texture2D& src, RectI rectangle, T
   command_context.NoteWrite();
 }
 
+namespace {
+void RequireR8Region(const VulkanBackend::Texture2D& texture, RectI r) {
+  if (texture.Empty() || texture.Format() != TextureFormat::R8 || r.x < 0 || r.y < 0 ||
+      r.width <= 0 || r.height <= 0 || static_cast<std::int64_t>(r.x) + r.width > texture.Width() ||
+      static_cast<std::int64_t>(r.y) + r.height > texture.Height())
+    throw std::invalid_argument("Invalid R8 transfer region");
+}
+}  // namespace
+
+void VulkanBackend::CopyR8Regions(const Texture2D& src, Texture2D& dst,
+                                  std::span<const RectI> regions, CommandContext& context) {
+  if (regions.empty()) return;
+  if (src.Native() == dst.Native() || src.Width() != dst.Width() || src.Height() != dst.Height() ||
+      dst.Empty() || dst.Format() != TextureFormat::R8)
+    throw std::invalid_argument("Invalid R8 destination");
+  std::vector<VkImageCopy> copies;
+  for (auto r : regions) {
+    RequireR8Region(src, r);
+    VkImageCopy copy{};
+    copy.srcSubresource = copy.dstSubresource = ColorLayers();
+    copy.srcOffset = copy.dstOffset = {r.x, r.y, 0};
+    copy.extent = {static_cast<uint32_t>(r.width), static_cast<uint32_t>(r.height), 1};
+    copies.push_back(copy);
+  }
+  const auto cmd = BeginCommand(context);
+  PrepareImage(src, context);
+  PrepareImage(dst, context);
+  functions_->vkCmdCopyImage(cmd, src.Native(), VK_IMAGE_LAYOUT_GENERAL, dst.Native(),
+                             VK_IMAGE_LAYOUT_GENERAL, static_cast<uint32_t>(copies.size()),
+                             copies.data());
+  context.NoteWrite();
+}
+
+auto VulkanBackend::QueueR8Download(const Texture2D& src, RectI area,
+                                    std::shared_ptr<std::vector<std::uint8_t>> out,
+                                    CommandContext&                            context)
+    -> std::shared_ptr<VulkanQueuedDownload> {
+  RequireR8Region(src, area);
+  if (!out || out->size() != static_cast<std::size_t>(area.width) * area.height)
+    throw std::invalid_argument("Invalid R8 download size");
+  auto download   = std::make_shared<VulkanQueuedDownload>();
+  download->out   = std::as_writable_bytes(std::span(*out));
+  download->owner = std::move(out);
+  const auto cmd  = BeginCommand(context);
+  PrepareImage(src, context);
+  const auto staging = context.download_staging_.Allocate(download->out.size());
+  const auto region  = PackedImageRegion(staging.offset, area.x, area.y, area.width, area.height);
+  functions_->vkCmdCopyImageToBuffer(cmd, src.Native(), VK_IMAGE_LAYOUT_GENERAL, staging.buffer, 1,
+                                     &region);
+  ++d2h_copy_count_;
+  context.RecordHostReadBarrier();
+  context.NoteWrite();
+  context.QueueDownload(staging, download);
+  return download;
+}
+
 void VulkanBackend::CopyBufferToImage(const Buffer& src, std::uint32_t src_offset, Texture2D& dst,
                                       CommandContext& command_context) {
   if (src.Empty() || dst.Empty()) {

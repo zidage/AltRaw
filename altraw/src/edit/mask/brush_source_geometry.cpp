@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 
 #include "edit/mask/radial_mask_geometry.hpp"
@@ -53,15 +54,18 @@ auto DabSupport(const BrushCanonicalSample& sample, Vector2 translation, Extent2
       static_cast<float>(raster.height) / static_cast<float>(full_reference.height);
   const float world_x = sample.local_x + translation.x;
   const float world_y = sample.local_y + translation.y;
-  const auto  x0 =
-      static_cast<std::int32_t>(std::floor((world_x - sample.radius) * scale_x - 0.5f));
-  const auto y0 =
-      static_cast<std::int32_t>(std::floor((world_y - sample.radius) * scale_y - 0.5f));
-  const auto x1 =
-      static_cast<std::int32_t>(std::floor((world_x + sample.radius) * scale_x - 0.5f)) + 1;
-  const auto y1 =
-      static_cast<std::int32_t>(std::floor((world_y + sample.radius) * scale_y - 0.5f)) + 1;
-  return ClipRasterDirtyRectangle({x0, y0, x1 - x0, y1 - y0}, raster);
+  // Clip before conversion. Off-image pointer coordinates can exceed the integer range.
+  const auto  interval = [](float center, float radius, float scale, std::uint32_t size) {
+    const auto clip = [&](float value) {
+      return static_cast<int>(std::clamp(value, 0.0f, static_cast<float>(size)));
+    };
+    return std::pair{clip(std::floor((center - radius) * scale - 0.5f)),
+                     clip(std::floor((center + radius) * scale - 0.5f) + 1.0f)};
+  };
+  const auto [x0, x1] = interval(world_x, sample.radius, scale_x, raster.width);
+  const auto [y0, y1] = interval(world_y, sample.radius, scale_y, raster.height);
+  if (x1 <= x0 || y1 <= y0) return {};
+  return {x0, y0, x1 - x0, y1 - y0};
 }
 
 }  // namespace

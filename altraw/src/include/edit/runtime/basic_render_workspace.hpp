@@ -14,6 +14,12 @@
 #include "edit/mask/ai_mask_recipe.hpp"
 #include "edit/mask/mask_model.hpp"
 #include "edit/runtime/ai_mask_coverage_work.hpp"
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+#include <optional>
+#include <string>
+
+#include "edit/runtime/brush_draft.hpp"
+#endif
 #include "edit/runtime/graph_image_cache.hpp"
 #include "edit/runtime/lut_resource_resolver.hpp"
 #include "edit/runtime/mask_asset_reader.hpp"
@@ -129,6 +135,30 @@ class BasicRenderWorkspace {
     }
     return mask_coverage_.AcquireStored(source, *mask_assets_, backend_, command_context);
   }
+
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  /// Open on the render thread. A parent key loads its raw tiles only on a cache miss.
+  auto BeginBrushDraft(Extent2D reference, const std::string& parent, CommandContext& context)
+      -> BrushDraft<Backend>& {
+    if (!coverage_work_ || brush_) throw std::runtime_error("Cannot open Brush draft");
+    MaskCoverageRead<Backend> raw;
+    if (!parent.empty())
+      raw = mask_coverage_.AcquireBrush({parent}, *mask_assets_, backend_, context);
+    return brush_.emplace(backend_, mask_coverage_, context, reference, parent, raw);
+  }
+  /// The current image owns the draft. Discarding it leaves outstanding reads valid.
+  void DiscardBrushDraft() { brush_.reset(); }
+  auto CurrentBrushDraft() -> BrushDraft<Backend>* { return brush_ ? &*brush_ : nullptr; }
+
+  /// Resolve a draft key only in its workspace. Other keys must exist in the project.
+  auto AcquireBrushCoverage(const BrushMaskSource& source, CommandContext& context)
+      -> MaskCoverageRead<Backend> {
+    if (!rendering_ && !coverage_work_) throw std::runtime_error("No open Brush submission");
+    if (brush_ && source.state_key == brush_->Key())
+      return brush_->Acquire(context, source.feather_radius);
+    return mask_coverage_.AcquireBrush(source, *mask_assets_, backend_, context);
+  }
+#endif
 
   /**
    * @brief Coverage of the AI Mask candidate @p pixels after @p edge. See
@@ -411,6 +441,9 @@ class BasicRenderWorkspace {
    */
   void CancelRender() {
     images_.DiscardUnpublished();
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+    if (brush_ && brush_->LastWrite() == open_submission_) DiscardBrushDraft();
+#endif
     mask_coverage_.DiscardWritesOf(open_submission_);
     rendering_ = false;
   }
@@ -455,6 +488,9 @@ class BasicRenderWorkspace {
     if (!coverage_work_) {
       return;
     }
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+    if (brush_ && brush_->LastWrite() == open_submission_) DiscardBrushDraft();
+#endif
     mask_coverage_.DiscardWritesOf(open_submission_);
     coverage_work_ = false;
   }
@@ -471,6 +507,9 @@ class BasicRenderWorkspace {
     }
     images_.Clear();
     values_.Clear();
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+    DiscardBrushDraft();
+#endif
     mask_coverage_.Clear();
     coverage_display_.Clear();
     invalidation_.Clear();
@@ -549,6 +588,9 @@ class BasicRenderWorkspace {
   std::shared_ptr<const LutResourceResolver> lut_resources_ = DefaultLutResourceResolver();
   std::shared_ptr<const MaskAssetReader>     mask_assets_   = DefaultMaskAssetReader();
   MaskCoverageTextureCache<Backend>          mask_coverage_{};
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  std::optional<BrushDraft<Backend>> brush_;
+#endif
   MaskCoverageDisplayTargets<Backend>        coverage_display_{};
   GraphValueId                   persist_sensor_{};
   std::uint64_t                  parameter_layout_hash_ = 0;

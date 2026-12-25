@@ -155,6 +155,13 @@ alcedo_add_slang_kernels(AlcedoVulkanKernels
             mask_union_max_r8 mask_compose_r8 mask_value_display_rgba32f mask_thumbnail_r8
     INCLUDE_DIRS "${ALCEDO_INCLUDE_ROOT}" "${ALCEDO_SRC_ROOT}"
 )
+if(ALCEDO_ENABLE_BRUSH_MASK)
+    alcedo_add_slang_kernels(AlcedoVulkanKernels
+        GROUP brush_stamp
+        SOURCE "${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/shader/brush_stamp.slang"
+        KERNELS brush_stamp_r8
+    )
+endif()
 alcedo_add_slang_kernels(AlcedoVulkanKernels
     GROUP ai_mask_coverage
     SOURCE "${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/shader/ai_mask_coverage.slang"

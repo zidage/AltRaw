@@ -53,6 +53,10 @@ template <class Backend>
 struct MaskCoverageImage {
   typename Backend::Texture2D texture{};
   MaskAssetDescriptor         descriptor{};
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  Extent2D      brush_reference{};
+  std::uint32_t brush_side = 0;
+#endif
 };
 
 /**
@@ -169,6 +173,49 @@ class MaskCoverageTextureCache {
     return InstallStored(RecordEdge(work, *original, backend, command_context), result_key,
                          submission);
   }
+
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  /// Load a verified project raster once. Placement belongs to the raster sampling transform.
+  auto AcquireBrush(const BrushMaskSource& source, const MaskAssetReader& reader, Backend& backend,
+                    CommandContext& context) -> Read {
+    const auto submission = context.SubmissionId();
+    if (source.state_key.empty()) throw std::invalid_argument("Missing Brush state key");
+    const AiMaskEdgeAdjustment edge{source.feather_radius, 0};
+    ValidateAiMaskEdgeAdjustment(edge);
+    ++lru_clock_;
+    auto   found    = std::ranges::find(stored_, source.state_key, &Entry::brush_state);
+    Entry* resident = found == stored_.end() ? nullptr : &*found;
+    if (!resident) {
+      const auto  raster = reader.ReadBrush(source.state_key);
+      const auto& state  = raster.state;
+      // Releases with different stroke tips can have the same basis and sparse row root.
+      const auto  key = "brush/" + state.root + "/" + std::to_string(state.reference.width) + "x" +
+                       std::to_string(state.reference.height) + "/" + std::to_string(state.side);
+      resident = FindStored(key);
+      if (!resident) {
+        const auto pixels = BrushRasterPixels(raster);
+        EvictStoredFor(pixels.size(), backend, submission);
+        auto entry = Upload(AiMaskCandidateDescriptor(state.raster), pixels, backend, context);
+        entry.image->brush_reference = state.reference;
+        entry.image->brush_side      = state.side;
+        InstallStored(std::move(entry), key, submission);
+        resident = &stored_.back();
+      }
+      resident->brush_state = source.state_key;
+    }
+    Touch(*resident, submission);
+    Read raw = resident->image;
+    if (!edge.feather_px) return raw;
+    const auto result_key = MakeStoredResultKey(resident->key, edge);
+    if (auto* hit = FindStored(result_key)) {
+      Touch(*hit, submission);
+      return hit->image;
+    }
+    const auto work = MakeAiMaskCoverageWork(raw->descriptor, raw->descriptor.extent, edge);
+    EvictStoredFor(OutputBytes(work), backend, submission);
+    return InstallStored(RecordEdge(work, *raw, backend, context), result_key, submission);
+  }
+#endif
 
   /**
    * @brief Coverage of the Mask candidate @p pixels after @p edge, for the current submission of
@@ -309,9 +356,39 @@ class MaskCoverageTextureCache {
            (candidate_result_.has_value() && candidate_result_->upload_owner);
   }
 
+  /// Record shared morphology and Gaussian passes into an exclusively owned result.
+  void RecordEdgeInto(const AiMaskEdgeDispatch& dispatch, const Image& original, Image& output,
+                      Backend& backend, CommandContext& command_context) {
+    AiMaskEdgeTextures<Texture2D> textures;
+    textures.source       = &original.texture;
+    textures.output       = &output.texture;
+    const auto submission = command_context.SubmissionId();
+    const auto work_textures =
+        AcquireWorkTextures(dispatch.output_extent, dispatch.MorphologyWorkTextureCount(),
+                            dispatch.HasFeather(), backend, submission);
+    for (std::uint32_t i = 0; i < dispatch.MorphologyWorkTextureCount(); ++i) {
+      textures.morphology[i] = &work_textures_[work_textures[i]].texture;
+    }
+    if (dispatch.HasFeather()) {
+      textures.feather_rows = &work_textures_[work_textures.back()].texture;
+    }
+    try {
+      backend.RecordAiMaskEdge(dispatch, textures, command_context);
+    } catch (const std::exception& error) {
+      throw std::runtime_error(
+          std::string{"AI Mask coverage: recording the Feather and Expand work failed: "} +
+          error.what());
+    }
+    ++edge_work_count_;
+  }
+
  private:
   struct Entry {
     std::string            key;
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+    /// Last verified release of this raw raster. Never retain an unbounded list of tips.
+    std::string brush_state;
+#endif
     std::shared_ptr<Image> image;
     std::size_t            bytes                = 0;
     /// Submission that wrote the texture: its upload or its edge work.
@@ -467,34 +544,19 @@ class MaskCoverageTextureCache {
     const auto dispatch = MakeAiMaskEdgeDispatch(work);
     auto       image    = std::make_shared<Image>();
     image->descriptor   = work.OutputDescriptor();
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+    image->brush_reference = original.brush_reference;
+    image->brush_side      = original.brush_side;
+#endif
     image->texture      = Allocate(dispatch.output_extent, TextureFormat::R8, backend, true);
 
-    AiMaskEdgeTextures<Texture2D> textures;
-    textures.source       = &original.texture;
-    textures.output       = &image->texture;
     const auto submission = command_context.SubmissionId();
-    const auto work_textures =
-        AcquireWorkTextures(dispatch.output_extent, dispatch.MorphologyWorkTextureCount(),
-                            dispatch.HasFeather(), backend, submission);
-    for (std::uint32_t i = 0; i < dispatch.MorphologyWorkTextureCount(); ++i) {
-      textures.morphology[i] = &work_textures_[work_textures[i]].texture;
-    }
-    if (dispatch.HasFeather()) {
-      textures.feather_rows = &work_textures_[work_textures.back()].texture;
-    }
-    try {
-      backend.RecordAiMaskEdge(dispatch, textures, command_context);
-    } catch (const std::exception& error) {
-      throw std::runtime_error(
-          std::string{"AI Mask coverage: recording the Feather and Expand work failed: "} +
-          error.what());
-    }
+    RecordEdgeInto(dispatch, original, *image, backend, command_context);
     Entry entry;
     entry.image            = std::move(image);
     entry.bytes            = OutputBytes(work);
     entry.write_submission = submission;
     used_bytes_ += entry.bytes;
-    ++edge_work_count_;
     return entry;
   }
 

@@ -161,9 +161,11 @@ void EncodeRasterSampling(VulkanRenderDevice&                     device,
                           const MaskCoverageImage<VulkanBackend>& coverage,
                           const ResolvedRenderGeometry& geometry, bool invert, float opacity,
                           VulkanBackend::Texture2D& output, const RangeBinding& range,
-                          const char* error_prefix) {
-  const auto sampling = MakeRasterMaskSamplingPlan(geometry, coverage.descriptor.reference_bounds,
-                                                   coverage.descriptor.extent);
+                          const char* error_prefix, Vector2 offset = {}) {
+  auto sampling = MakeRasterMaskSamplingPlan(geometry, coverage.descriptor.reference_bounds,
+                                             coverage.descriptor.extent);
+  sampling.render_to_texture_uv.m[2] -= offset.x;
+  sampling.render_to_texture_uv.m[5] -= offset.y;
   const bool display  = output.Format() == TextureFormat::Rgba32f;
   static const auto            kRaster        = kernels::RasterDescriptor();
   static const auto            kRasterDisplay = kernels::RasterDisplayDescriptor();
@@ -373,17 +375,22 @@ auto ExecuteVulkanMask(VulkanRenderDevice& device, const ExecutionPlan& plan,
   }
   const auto& mask_model =
       RequireMaskModel(document, compiled_grade.node_id, compiled_source.mask_id);
-  const auto* ai = std::get_if<AiSegmentationMaskSource>(&mask_model.source);
-  if (ai == nullptr && !std::holds_alternative<RadialMaskSource>(mask_model.source) &&
-      !std::holds_alternative<LinearGradientMaskSource>(mask_model.source)) {
-    throw std::runtime_error("ExecuteVulkanMask: compiled mask does not match document");
-  }
+  const auto* ai        = std::get_if<AiSegmentationMaskSource>(&mask_model.source);
   const auto scene = RangeSceneView(device, mask_model, range_scene, extent, "ExecuteVulkanMask");
   const auto range = MakeRangeBinding(device, mask_model, scene);
 
   auto&      workspace = device.Workspace();
   auto&      output    = EnsureOutput(workspace, compiled_source.effective_output, extent);
-  if (ai == nullptr) {
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  if (const auto* brush = std::get_if<BrushMaskSource>(&mask_model.source)) {
+    const auto coverage = workspace.AcquireBrushCoverage(*brush, device.CommandContext());
+    Vector2    offset{brush->placement_translation.x / coverage->brush_reference.width,
+                   brush->placement_translation.y / coverage->brush_reference.height};
+    EncodeRasterSampling(device, *coverage, plan.geometry, mask_model.invert, mask_model.opacity,
+                         output.Texture(), range, "ExecuteVulkanMask", offset);
+  } else
+#endif
+      if (ai == nullptr) {
     EncodeAnalytic(device, output.Texture(), mask_model, plan, range);
   } else {
     const auto coverage = workspace.AcquireAiMaskCoverage(*ai, device.CommandContext());

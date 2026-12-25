@@ -68,4 +68,12 @@ auto CurrentProjectMaskAssetReader::Read(const altraw::MaskAssetKey& key) const
   return service->ReadMaskAsset(key);
 }
 
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+auto CurrentProjectMaskAssetReader::ReadBrush(std::string_view key) const -> altraw::BrushRaster {
+  const auto service = pipeline_service_ ? pipeline_service_() : nullptr;
+  if (!service) throw std::runtime_error("No project is open to read Brush coverage");
+  return service->MaskAssets()->ReadBrush(key);
+}
+#endif
+
 }  // namespace altraw::ui

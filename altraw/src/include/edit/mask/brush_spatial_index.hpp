@@ -56,6 +56,14 @@ class BrushSpatialIndex {
    */
   void Rebuild(std::span<const BrushStroke> strokes, Extent2D raster, Extent2D full_reference);
 
+  /// Index only the next samples. The returned bin lists refer to this append, in input order.
+  struct Bin {
+    RectI                      bounds;
+    std::vector<std::uint32_t> samples;
+  };
+  [[nodiscard]] auto Append(const StrokeId& id, std::size_t stroke_index, std::size_t first,
+                            std::span<const BrushCanonicalSample> samples) -> std::vector<Bin>;
+
   /**
    * @brief Drop all spans and geometry. Tile size is kept.
    */

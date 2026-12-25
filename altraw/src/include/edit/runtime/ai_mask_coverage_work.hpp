@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
 #include "edit/geometry/types.hpp"
@@ -95,6 +96,11 @@ struct AiMaskEdgeDispatch {
   bool               dilate       = true;
   /// Half kernel of @ref AiMaskFeatherWeights; empty without Feather.
   std::vector<float> feather_weights;
+  /// Empty for the full output. Each region reads horizontal context from the full source.
+  std::vector<RectI> feather_regions;
+  /// Expand dirty areas by the actual kernel radius, clip and combine their union.
+  /// Requires full-size raw input and no morphology.
+  void               RestrictFeather(std::span<const RectI> changed);
 
   [[nodiscard]] auto HasFeather() const -> bool { return !feather_weights.empty(); }
   /// Number of R8 output-size textures that the morphology steps need besides the output.

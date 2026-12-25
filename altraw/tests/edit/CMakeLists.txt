@@ -340,6 +340,16 @@ if(ALCEDO_VULKAN_ENABLED)
     DISCOVERY_TIMEOUT 60
     PROPERTIES LABELS "gpu;edit;runtime;vulkan;mask")
   alcedo_register_test_target(VulkanMaskTest gpu)
+  if(ALCEDO_ENABLE_BRUSH_MASK)
+    add_executable(BrushVulkanTest ${ALCEDO_TEST_ROOT}/edit/runtime/brush_vulkan_test.cpp)
+    target_include_directories(BrushVulkanTest PUBLIC ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR})
+    target_link_libraries(BrushVulkanTest PRIVATE GTest::gtest_main EditRuntimeVulkanPasses EditInput EditGraph)
+    add_dependencies(BrushVulkanTest AlcedoVulkanKernels)
+    gtest_discover_tests(BrushVulkanTest TEST_PREFIX "BrushVulkanTest." DISCOVERY_TIMEOUT 60
+                         PROPERTIES LABELS "gpu;edit;runtime;vulkan;mask")
+    alcedo_register_test_target(BrushVulkanTest gpu)
+  endif()
+
 
   # The DiffusionFilter and the DRT on Vulkan against the CPU reference of the scatter and the
   # host ALDRT (#1036, phase VK12).

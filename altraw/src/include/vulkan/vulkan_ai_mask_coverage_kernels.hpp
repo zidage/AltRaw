@@ -50,8 +50,12 @@ struct EdgePushConstants {
   int32_t         square        = 0;
   int32_t         radius        = 0;
   int32_t         pad           = 0;
+  int32_t         left          = 0;
+  int32_t         top           = 0;
+  int32_t         right         = 0;
+  int32_t         bottom        = 0;
 };
-static_assert(sizeof(EdgePushConstants) == 48);
+static_assert(sizeof(EdgePushConstants) == 64);
 
 template <class PushConstants>
 [[nodiscard]] inline auto Descriptor(std::string_view                 kernel,

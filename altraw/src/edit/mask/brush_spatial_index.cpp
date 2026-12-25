@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -49,29 +50,51 @@ void BrushSpatialIndex::Rebuild(std::span<const BrushStroke> strokes, Extent2D r
   tile_span_indices_.assign(static_cast<std::size_t>(tiles_x_) * tiles_y_, {});
   for (std::size_t stroke_index = 0; stroke_index < strokes.size(); ++stroke_index) {
     const auto& stroke  = strokes[stroke_index];
-    const auto  samples = BrushStrokeSamples(stroke);
-    for (std::size_t sample_index = 0; sample_index < samples.size(); ++sample_index) {
-      const auto local_bounds =
-          BrushDabLocalTexelSupport(samples[sample_index], raster, full_reference);
-      if (RectIEmpty(local_bounds)) {
-        continue;
-      }
-      const auto span_index = spans_.size();
-      spans_.push_back(BrushIndexedSpan{stroke.id, stroke_index, sample_index, sample_index + 1,
-                                        local_bounds});
-      const auto tile_x0 = static_cast<std::uint32_t>(local_bounds.x) / tile_texels_;
-      const auto tile_y0 = static_cast<std::uint32_t>(local_bounds.y) / tile_texels_;
-      const auto tile_x1 =
-          (static_cast<std::uint32_t>(local_bounds.X1() - 1) / tile_texels_) + 1;
-      const auto tile_y1 =
-          (static_cast<std::uint32_t>(local_bounds.Y1() - 1) / tile_texels_) + 1;
-      for (auto ty = tile_y0; ty < tile_y1 && ty < tiles_y_; ++ty) {
-        for (auto tx = tile_x0; tx < tile_x1 && tx < tiles_x_; ++tx) {
-          tile_span_indices_[TileIndex(tx, ty)].push_back(span_index);
-        }
+    (void)Append(stroke.id, stroke_index, 0, BrushStrokeSamples(stroke));
+  }
+}
+
+auto BrushSpatialIndex::Append(const StrokeId& id, std::size_t stroke_index, std::size_t first,
+                               std::span<const BrushCanonicalSample> samples) -> std::vector<Bin> {
+  if (raster_.Empty() || id.Empty()) FailIndex("Brush append requires a grid and stroke id");
+  for (const auto& sample : samples) ValidateBrushCanonicalSample(sample);
+  std::vector<Bin>                   bins;
+  std::map<std::size_t, std::size_t> positions;
+  for (std::size_t sample_index = 0; sample_index < samples.size(); ++sample_index) {
+    const auto local_bounds =
+        BrushDabLocalTexelSupport(samples[sample_index], raster_, full_reference_);
+    if (RectIEmpty(local_bounds)) {
+      continue;
+    }
+    const auto span_index = spans_.size();
+    spans_.push_back(BrushIndexedSpan{id, stroke_index, first + sample_index,
+                                      first + sample_index + 1, local_bounds});
+    const auto tile_x0 = static_cast<std::uint32_t>(local_bounds.x) / tile_texels_;
+    const auto tile_y0 = static_cast<std::uint32_t>(local_bounds.y) / tile_texels_;
+    const auto tile_x1 = (static_cast<std::uint32_t>(local_bounds.X1() - 1) / tile_texels_) + 1;
+    const auto tile_y1 = (static_cast<std::uint32_t>(local_bounds.Y1() - 1) / tile_texels_) + 1;
+    for (auto ty = tile_y0; ty < tile_y1 && ty < tiles_y_; ++ty) {
+      for (auto tx = tile_x0; tx < tile_x1 && tx < tiles_x_; ++tx) {
+        const auto  slot   = TileIndex(tx, ty);
+        const auto  x      = static_cast<int>(tx * tile_texels_);
+        const auto  y      = static_cast<int>(ty * tile_texels_);
+        const auto  side   = static_cast<int>(tile_texels_);
+        const auto  bounds = ClipTexelRect({x, y, side, side}, raster_);
+        const auto& dab    = samples[sample_index];
+        const float sx     = static_cast<float>(full_reference_.width) / raster_.width;
+        const float sy     = static_cast<float>(full_reference_.height) / raster_.height;
+        const float dx     = std::clamp(dab.local_x, x * sx, bounds.X1() * sx) - dab.local_x;
+        const float dy     = std::clamp(dab.local_y, y * sy, bounds.Y1() * sy) - dab.local_y;
+        if (dx * dx + dy * dy > dab.radius * dab.radius) continue;
+        tile_span_indices_[slot].push_back(span_index);
+        auto [it, added] = positions.try_emplace(slot, bins.size());
+        if (added) bins.push_back({bounds, {}});
+        bins[it->second].samples.push_back(static_cast<std::uint32_t>(sample_index));
       }
     }
   }
+
+  return bins;
 }
 
 auto BrushSpatialIndex::TileIndex(std::uint32_t tile_x, std::uint32_t tile_y) const -> std::size_t {

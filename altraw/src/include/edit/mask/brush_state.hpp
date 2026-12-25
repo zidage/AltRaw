@@ -12,6 +12,7 @@
 
 #include "edit/geometry/types.hpp"
 #include "edit/mask/brush_stroke.hpp"
+#include "edit/mask/mask_asset.hpp"
 
 namespace altraw {
 using BrushBytes = std::vector<std::uint8_t>;
@@ -27,6 +28,23 @@ struct BrushState {
   std::string   tip;
   std::string   root;
 };
+
+/// Signed tile slot and final full-size, unit-bounds pixels. All zero clears a slot.
+struct BrushTile {
+  std::int32_t x;
+  std::int32_t y;
+  MaskAsset    asset;
+};
+
+/// Selected sparse coverage. Equal tiles share one decoded asset.
+struct BrushRaster {
+  BrushState                         state;
+  std::map<std::int32_t, BrushIndex> rows;
+  std::vector<MaskAsset>             tiles;
+};
+
+/// Assemble the selected tiles on the canonical grid. Missing references are errors.
+auto BrushRasterPixels(const BrushRaster& raster) -> BrushBytes;
 
 /// Previous is empty only for the first stroke.
 struct StoredBrushStroke {
