@@ -4,6 +4,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -53,6 +54,8 @@ class BoundScene {
       const auto* grade = plan.FindGrade(id);
       const auto* model = dynamic_cast<const ColorGradeNodeModel*>(document.Graph().FindNode(id));
       if (!model || !grade) throw std::runtime_error("Missing compiled Grade");
+      if (grade->adjusted_output && !std::isfinite(model->Mix()))
+        throw std::runtime_error("Invalid Grade Mix on " + std::string{id.Value()});
       auto& schedule =
           grades_
               .emplace(id, BindAndScheduleGrade(arena, *model, *grade, plan.geometry, "BoundScene"))
@@ -165,7 +168,11 @@ class BoundScene {
   auto Destination(const WorkStep& step, const FrameSceneBinding& input) const
       -> FrameSceneBinding {
     if (step.writes.empty()) return input;
-    const auto dest = Scene(step.writes.at(0));
+    const auto index = step.writes.at(0);
+    const auto dest =
+        work_.values.at(index).kind == CompiledValueKind::AdjustedGrade
+            ? FrameSceneBinding::WorkImage(Intermediate(index, CompiledValueKind::AdjustedGrade))
+            : Scene(index);
     if (!dest.IsWorkImage() || dest == input) throw std::runtime_error("Invalid scene destination");
     return dest;
   }

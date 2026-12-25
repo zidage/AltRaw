@@ -310,6 +310,7 @@ if(ALCEDO_VULKAN_ENABLED)
                 ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_local_tone_pass.cpp
                 ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_mask_pass.cpp
                 ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_neighbor_dispatch.cpp
+                ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_mixer_pass.cpp
                 ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_primary_grade_pass.cpp
         PUBLIC_DEPS EditRuntimeVulkan EditInput
         PRIVATE_DEPS RawProcessorOpVulkan EditRuntimeLensVulkan EditRuntimeLens PreviewPerformance

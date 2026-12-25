@@ -3,7 +3,7 @@
 
 # Combine independent Color Grades with Parallel and Layer Mixers
 
-2026-12-25 · [Plan 2 of 3, #1736](https://github.com/zidage/AltRaw/issues/1736) · 4/6 implementation steps complete.
+2026-12-25 · [Plan 2 of 3, #1736](https://github.com/zidage/AltRaw/issues/1736) · 5/6 implementation steps complete.
 
 Base: [#1738 at 64dd83d74](https://github.com/zidage/AltRaw/commit/64dd83d7414c5d3ebd4c95a52910f0d2a2b892ae).
 [Scene graph compilation](scene_graph_compilation_plan.md) records CG1–CG6.
@@ -252,7 +252,7 @@ Revise this plan if an owner changes or an assumption fails. Record the reason i
 | MX2 | Prove atomic editing and replay apart from rendering | MX1 | 1,050–1,500 | Complete |
 | MX3 | Define contribution math and compile typed values before allocating them | MX2 | 950–1,400 | Complete |
 | MX4 | Verify frame reads, reuse and invalidation independently of device code | MX3 | 850–1,300 | Complete |
-| MX5 | Execute production Mixer operations on Vulkan | MX4 | 1,300–1,700 | Proposed |
+| MX5 | Execute production Mixer operations on Vulkan | MX4 | 1,300–1,700 | Complete |
 | MX6 | Verify clients, numerical limits and resource use on actual renders | MX5 | 850–1,300 | Proposed |
 
 Each step uses the matching command in [Verification](#verification).
@@ -836,7 +836,64 @@ Only the existing device-memory retry in #1301 may repeat the same request.
 
 Run `Test-SceneMixer 5`. Exit when production dispatch passes with Vulkan validation and no test callback.
 
-**Completion record** — Pending.
+##### MX5 completion record (2026-12-25)
+
+**Complete** on `feature/scene-mixers` above `21198fc81`. Both entries ran on Vulkan without a test callback.
+
+- `BoundScene` → `GradeExecutor` writes U to its assigned buffer. An inactive adjustment reads
+  the Grade input. The serial last write stays intact. Both entries keep curve and HLS reads
+  before Mix. `MixerDispatch` → `VulkanMixerSubmission` → four Slang kernels initialize, mix,
+  combine and finalize. The ordinary scene carries the reference alpha. Each change carries coverage.
+- `RecordKernelDispatch` orders buffer and image access through the command context. Each step
+  checks types, storage, extent, packed row size and distinct writes. No in-place accumulation.
+- Invalid parameters fail before upload. The first nonfinite operation records its pass index
+  in a four-byte word. The final transfer waits for the recording before publication. Exact
+  release uses its existing wait before DRT. A full cache hit has no status transfer.
+  Failure → `CancelRender` → wait for device use → drop work and unpublished images → report
+  the operation and owner. The next request can use the same device.
+
+| VulkanMixer test | Verified behavior |
+| --- | --- |
+| `HalfCoverageRestoresHalfTheBalancedFace` | Half Mix restores half the original color. Hiding or reversing the foreground reveals the look. |
+| `AllLayerModesRespectTheirOverlapRules` | All eight modes follow the overlap equations for signed, neutral and HDR patches down to a foreground weight of 1e-8. |
+| `NestedMixersKeepBranchSamplesAndSceneAlpha` | The inner group keeps its mask edge. The outer group counts the prefix once and preserves alpha and the sampled input. |
+| `DetailAndLocalToneKeepObservationsBeforeFractionalMix` | Sharpen and Local Laplacian keep the same histogram and HLS sample when Mix changes. |
+| `ParallelOrderAndLayerPriorityHoldForThreeOverlappingMasks` | All six orders give identical Parallel pixels. Normal follows the saved order. |
+| `ADirectForegroundRestoresTheSplitAndAHiddenPathLeavesTheLook` | A direct input restores the split. A hidden input contributes zero coverage. |
+| `FailedMixerPublishesNoFrameOrCacheEntry` | Invalid bindings, invalid parameters, an upload failure and FP32 overflow leave no new image. The next render succeeds. |
+| `ExactReleaseCompletesTheMixerBeforeReturningItsWorkSlots` | Exact release frees the work slots. Both allocation policies produce the same display within tolerance. |
+| `WarmLayerModeUsesTheCurrentOwnerAndCachedCoverage` | One plan reads both frozen modes, reuses the mask and avoids a status transfer on a display hit. |
+
+Apple M4, macOS 27.0.1 arm64 Debug, Vulkan 1.3.357 via MoltenVK with validation. All commands returned 0.
+
+```bash
+source ~/Projects/vulkan_tools/env.sh
+required='VulkanPrimaryGradeTest VulkanMaskTest VulkanPipelinePointSampleTest VulkanGradeDetailTest VulkanLocalToneTest VulkanDrtTest'
+extra='GpuDagRawInputTest GpuDagGeometryTest GraphImageCacheRetentionTest GpuDagVulkanWorkspaceTest'
+for target in $required $extra; do
+  cmake --build --preset macos_debug --parallel 4 --target "$target" || exit 1
+done
+for pattern in '^VulkanPrimaryGradeTest\.VulkanMixer\.' "^(${required// /|})\." "^(${extra// /|})\."; do
+  ctest --test-dir build/macos-debug -N -R "$pattern" || exit 1
+  ctest --test-dir build/macos-debug -j 1 -R "$pattern" --no-tests=error --output-on-failure || exit 1
+done
+build/macos-debug/altraw/tests/edit/VulkanPrimaryGradeTest --gtest_filter='VulkanMixer.*'
+python3 scripts/check_std_jthread.py && python3 scripts/check_storage_boundary.py
+python3 scripts/relicense_headers.py --check
+```
+
+The focused 9/9 in 1.30 s are part of the required 132/134 in 15.85 s. Two cost tests were disabled.
+Primary Grade passed 31, Mask 41, Point Sample 12, Grade Detail 9, Local Tone 12 and DRT 27.
+The extra suites passed 436/444 in 22.22 s. Seven camera cases lacked samples. One grain case
+lacked lab data. No test failed in the final run. Maximum absolute errors were 1.1921e-7 for arithmetic and 3.5763e-7
+after conversion. The absolute and relative limits stayed at 1e-5 and 1e-4 respectively.
+
+The first test range excluded valid negative AP1 after a saturated blue lightness change.
+The revised bound uses the input peak and checks the mode equation. A mismatched owner failed
+during invalidation, so the test also injects an upload failure during recording.
+Some Homebrew libraries target newer systems than macOS 13.3. No Windows, Linux, QML input,
+full suite or client measurements ran. Source, build and tests add 1,123 lines and remove 59.
+The new tests have 527 lines. The largest changed runtime file has 614.
 
 ### MX6 · Client and resource evidence
 
