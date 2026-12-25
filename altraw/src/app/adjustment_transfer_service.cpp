@@ -47,10 +47,9 @@ auto UniqueVersionDisplayNameForGraph(const CommitGraph& graph, std::string requ
 
 }  // namespace
 
-auto AdjustmentTransferService::Capture(const PipelineDocument&    document,
-                                        const PipelineMgmtService* source)
+auto AdjustmentTransferService::Capture(const PipelineDocument& document)
     -> AdjustmentTransferPackage {
-  return CaptureDocumentTransfer(document, source);
+  return CaptureDocumentTransfer(document);
 }
 
 auto AdjustmentTransferService::ImportPackage(const nlohmann::json& package_json)
@@ -78,7 +77,6 @@ auto AdjustmentTransferService::PasteAsRootRelativeVersion(
   PreparedDocumentPaste prepared;
   try {
     prepared = DocumentTransferPlanner::Plan(package, root_document, options);
-    prepared.StoreBrushes(options.destination);
   } catch (const std::exception& ex) {
     result.error = ex.what();
     return result;

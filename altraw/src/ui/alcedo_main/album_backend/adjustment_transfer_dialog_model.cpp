@@ -31,11 +31,9 @@ AdjustmentTransferDialogModel::AdjustmentTransferDialogModel(QObject* parent)
       nodes_(new AdjustmentTransferNodeListModel(this)),
       items_(new AdjustmentTransferItemListModel(this)) {}
 
-auto AdjustmentTransferDialogModel::OpenSource(
-    std::shared_ptr<const altraw::CommitGraph>      graph,
-    std::shared_ptr<const altraw::PipelineDocument> root_document, std::string* error) -> bool {
-  graph_         = std::move(graph);
-  root_document_ = std::move(root_document);
+void AdjustmentTransferDialogModel::ResetSource() {
+  graph_.reset();
+  root_document_.reset();
   read_.reset();
   node_states_.clear();
   focused_node_ = 0;
@@ -43,7 +41,15 @@ auto AdjustmentTransferDialogModel::OpenSource(
   versions_->SetRows({}, {});
   nodes_->SetRows({});
   items_->SetRows({});
+  emit StateChanged();
+}
 
+auto AdjustmentTransferDialogModel::OpenSource(
+    std::shared_ptr<const altraw::CommitGraph>      graph,
+    std::shared_ptr<const altraw::PipelineDocument> root_document, std::string* error) -> bool {
+  ResetSource();
+  graph_         = std::move(graph);
+  root_document_ = std::move(root_document);
   if (error != nullptr) {
     error->clear();
   }
@@ -279,8 +285,7 @@ auto AdjustmentTransferDialogModel::BuildSelection() const -> altraw::Adjustment
   return selection;
 }
 
-auto AdjustmentTransferDialogModel::BuildPackage(std::string*               error,
-                                                 const PipelineMgmtService* source) const
+auto AdjustmentTransferDialogModel::BuildPackage(std::string* error) const
     -> std::optional<altraw::AdjustmentTransferPackage> {
   if (error != nullptr) {
     error->clear();
@@ -299,7 +304,7 @@ auto AdjustmentTransferDialogModel::BuildPackage(std::string*               erro
     return std::nullopt;
   }
   try {
-    return altraw::AdjustmentTransferPackageBuilder::Build(read_->document, selection, source);
+    return altraw::AdjustmentTransferPackageBuilder::Build(read_->document, selection);
   } catch (const std::exception& e) {
     if (error != nullptr) {
       *error = e.what();

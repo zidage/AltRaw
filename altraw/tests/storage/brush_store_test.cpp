@@ -170,11 +170,12 @@ TEST_F(BrushStoreTest, CleanupRetainsSharedVersionsAndRemovesAbandonedBranch) {
   MaskReferences live;
   live.brush = {left, right};
   {
-    StorageSession session(*db_);
-    const auto     data = session.Brushes().Collect(live.brush);
-    EXPECT_EQ(data.tiles.size(), 3u);
-    EXPECT_TRUE(data.objects.contains(shared_tip));
-    EXPECT_FALSE(data.objects.contains(abandoned));
+    StorageSession         session(*db_);
+    std::set<MaskAssetKey> tiles;
+    const auto             objects = session.Brushes().Trace(live.brush, tiles);
+    EXPECT_EQ(tiles.size(), 3u);
+    EXPECT_TRUE(objects.contains(shared_tip));
+    EXPECT_FALSE(objects.contains(abandoned));
     EXPECT_EQ(session.MaskAssets().CheckReferences(live, true), 2u);
     EXPECT_EQ(session.Brushes().ReadStroke(shared_tip).previous, "");
   }
@@ -192,7 +193,8 @@ TEST_F(BrushStoreTest, ReopenUsesNoStrokeReplay) {
   db_.reset();
   db_ = std::make_unique<Database>(path_);
   EXPECT_EQ(BrushRasterPixels(Read(last)), expected);
-  EXPECT_THROW(StorageSession(*db_).Brushes().Collect({last}), std::runtime_error);
+  std::set<MaskAssetKey> tiles;
+  EXPECT_THROW(StorageSession(*db_).Brushes().Trace({last}, tiles), std::runtime_error);
 }
 
 TEST_F(BrushStoreTest, DocumentSizeIgnoresDabCount) {

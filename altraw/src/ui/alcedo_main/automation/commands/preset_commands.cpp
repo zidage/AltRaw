@@ -175,10 +175,8 @@ auto BuildSavedPreset(ui::ApplicationModuleHost* host, ProjectService& project,
     return std::nullopt;
   }
   try {
-    return SavedPreset{
-        AdjustmentTransferPackageBuilder::Build(read->document, selection,
-                                                host->adjustment_transfer()->SourceProject().get()),
-        std::move(name)};
+    return SavedPreset{AdjustmentTransferPackageBuilder::Build(read->document, selection),
+                       std::move(name)};
   } catch (const std::exception& e) {
     SendAutomationOwnerError(reply, AutomationErrorCode::Rejected, QString::fromUtf8(e.what()));
     return std::nullopt;

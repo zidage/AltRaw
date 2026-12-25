@@ -99,6 +99,31 @@ TEST_F(AutomationAdjustmentCommandsTest, AdjustmentCommandsWithoutProjectAreNotR
             AutomationErrorCode::NotReady);
 }
 
+TEST_F(AutomationAdjustmentCommandsTest, CopyIdsExpireWhenTheProjectChanges) {
+  InProcessAutomationSession session;
+  auto                       copy = [&](const QString& name) {
+    const auto photos = StartWithCiPhotos(session, name);
+    if (photos.isEmpty()) return QString{};
+    return session
+        .CallResult(QStringLiteral("adjustments.copy"),
+                                          QJsonObject{{"element_id", photos.first().toObject().value("element_id")}})
+        .value("package_id")
+        .toString();
+  };
+  const auto old = copy(QStringLiteral("first"));
+  ASSERT_FALSE(old.isEmpty());
+  ASSERT_TRUE(session.CallResult(QStringLiteral("project.close"), QJsonObject{{"persist", false}})
+                  .value("closed")
+                  .toBool());
+  const auto current = copy(QStringLiteral("second"));
+  ASSERT_FALSE(current.isEmpty());
+  EXPECT_NE(current, old);
+  const auto rejected =
+      session.Call(QStringLiteral("adjustments.paste"), QJsonObject{{"package_id", old}});
+  ASSERT_EQ(ErrorCode(rejected), AutomationErrorCode::InvalidParams);
+  EXPECT_EQ(ErrorPointer(rejected), QStringLiteral("/package_id"));
+}
+
 TEST_F(AutomationAdjustmentCommandsTest, CopyAndPasteRejectUnknownIdsAndItems) {
   InProcessAutomationSession session;
   const QJsonArray           photos = StartWithCiPhotos(session, QStringLiteral("reject_project"));

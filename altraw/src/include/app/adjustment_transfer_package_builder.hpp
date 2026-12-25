@@ -7,7 +7,6 @@
 #include <vector>
 
 #include "app/adjustment_transfer_types.hpp"
-#include "app/pipeline_service.hpp"
 #include "edit/graph/graph_ids.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/mask/mask_id.hpp"
@@ -15,7 +14,7 @@
 namespace altraw {
 
 /**
- * @brief Builds sparse v7 transfer packages from one source document.
+ * @brief Builds sparse v6 transfer packages from one source document.
  *
  * Validates stable selection identities against the replayed source document,
  * preserves source backbone order, copies only selected values, and copies all
@@ -39,7 +38,6 @@ class AdjustmentTransferPackageBuilder {
    * Mask of the Grade except the AI Masks; when the Grade has only AI Masks, its entry has no
    * Mask set. @ref ListAiMasksExcludedFromTransfer names the skipped Masks.
    *
-   * @param source Project that owns selected Brush objects. Required for Brush masks.
    * @param document Replayed or live source document. Read-only.
    * @param selection Stable node and item identities to transfer.
    * @return Validated package with a computed fingerprint.
@@ -48,8 +46,7 @@ class AdjustmentTransferPackageBuilder {
    *         selection that produces no transferable content.
    */
   [[nodiscard]] static auto Build(const PipelineDocument&            document,
-                                  const AdjustmentTransferSelection& selection,
-                                  const PipelineMgmtService*         source = nullptr)
+                                  const AdjustmentTransferSelection& selection)
       -> AdjustmentTransferPackage;
 };
 

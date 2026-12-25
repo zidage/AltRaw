@@ -8,7 +8,6 @@
 
 #include "app/adjustment_transfer_types.hpp"
 #include "app/pipeline_root_state.hpp"
-#include "app/project_mask_asset_reader.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/graph/pipeline_graph_snapshot.hpp"
 #include "edit/history/commit_graph.hpp"
@@ -38,7 +37,6 @@ namespace altraw {
  * Reads @p graph and @p root only; the caller holds the history owner's access for the call.
  *
  * @param current Preview of the working values of the same image.
- * @param reader Project reader that resolves private Brush rasters during rendering.
  * @param package A checked preset package (ReadPresetFile or PresetLibraryService::PackageFor).
  * @throws std::runtime_error or std::invalid_argument with the real reason, for example when the
  *         package does not apply to the root.
@@ -46,8 +44,7 @@ namespace altraw {
 [[nodiscard]] auto BuildPresetPreviewDocument(
     const CommitGraph& graph, const LoadedRootState& root,
     const std::shared_ptr<const PipelineGraphSnapshot>& current, sl_element_id_t element_id,
-    const AdjustmentTransferPackage& package, const ProjectMaskAssetReader* reader = nullptr)
-    -> std::shared_ptr<const PipelineGraphSnapshot>;
+    const AdjustmentTransferPackage& package) -> std::shared_ptr<const PipelineGraphSnapshot>;
 
 /**
  * @brief Text key of the sensor settings that a preset preview takes from @p current.

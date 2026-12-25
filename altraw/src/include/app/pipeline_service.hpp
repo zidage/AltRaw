@@ -14,10 +14,8 @@
 #include <string_view>
 
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
-#include <set>
-
+#include "edit/mask/ai_mask_asset_references.hpp"
 #include "edit/mask/brush_state.hpp"
-#include "edit/mask/brush_transfer.hpp"
 #endif
 #include <unordered_set>
 #include <vector>
@@ -144,7 +142,7 @@ class PipelineMgmtService final {
 
   /// Reader of the Mask assets of this project, fixed for the life of the service. ReadMaskAsset
   /// and the executors of this project read through it.
-  const std::shared_ptr<const ProjectMaskAssetReader> mask_assets_;
+  const std::shared_ptr<const MaskAssetReader>     mask_assets_;
 
   std::uint64_t                       editor_pipeline_history_rebuild_count_ = 0;
 
@@ -416,12 +414,10 @@ class PipelineMgmtService final {
   auto BrushCoverageRoot(std::string_view key) const -> std::string;
   /// Reject a missing or corrupt stroke tip or raster before selecting a saved document.
   void VerifyBrush(std::string_view key) const;
-  /// Coordinate basis for input on a pasted mask. Reads one state record.
+  /// Check all copied references against storage before creating the target version.
+  void CheckMaskReferences(const MaskReferences& references) const;
+  /// Read the original coordinate basis when editing a pasted mask.
   auto BrushReference(std::string_view key) const -> Extent2D;
-  /// Capture the selected Brush data before the source project closes.
-  auto CollectBrushes(const std::set<std::string>& states) const -> BrushTransfer;
-  /// Store verified objects before the caller publishes a paste.
-  void ImportBrushes(const BrushTransfer& transfer, const std::set<std::string>& states);
 #endif
 
   /**
@@ -451,7 +447,7 @@ class PipelineMgmtService final {
   void               DeletePipelines(std::span<const sl_element_id_t> ids);
 
   /// Mask asset reader for the executors of this project; never null.
-  [[nodiscard]] auto MaskAssets() const -> const std::shared_ptr<const ProjectMaskAssetReader>& {
+  [[nodiscard]] auto MaskAssets() const -> const std::shared_ptr<const MaskAssetReader>& {
     return mask_assets_;
   }
 

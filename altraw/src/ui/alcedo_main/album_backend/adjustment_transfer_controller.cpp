@@ -85,6 +85,13 @@ AdjustmentTransferController::AdjustmentTransferController(
       dialog_model_(new AdjustmentTransferDialogModel(this)),
       apply_coordinator_(std::make_unique<AdjustmentTransferApplyCoordinator>(
           project, library, background_tasks, this)) {
+  if (project_) {
+    connect(project_, &ProjectModule::ProjectChanged, this, [this] {
+      prepared_source_title_.clear();
+      dialog_model_->ResetSource();
+      Discard();
+    });
+  }
   connect(apply_coordinator_.get(), &AdjustmentTransferApplyCoordinator::RunningChanged, this,
           &AdjustmentTransferController::PasteInProgressChanged);
   connect(apply_coordinator_.get(), &AdjustmentTransferApplyCoordinator::ApplyFinished, this,
@@ -102,10 +109,6 @@ AdjustmentTransferController::AdjustmentTransferController(
 
 void AdjustmentTransferController::SetEditorSession(EditorSessionController* editor_session) {
   editor_session_ = editor_session;
-}
-
-auto AdjustmentTransferController::SourceProject() const -> std::shared_ptr<PipelineMgmtService> {
-  return project_ ? project_->handler().pipeline_service() : nullptr;
 }
 
 auto AdjustmentTransferController::ReadSourceHistory(
@@ -177,7 +180,7 @@ auto AdjustmentTransferController::PrepareCopy(uint elementId) -> QVariantMap {
 
 auto AdjustmentTransferController::CommitCopy() -> QVariantMap {
   std::string error;
-  auto        package = dialog_model_->BuildPackage(&error, SourceProject().get());
+  auto        package = dialog_model_->BuildPackage(&error);
   if (!package.has_value()) {
     return ErrorResult(error.empty() ? Tr("No transferable adjustments.")
                                      : QString::fromStdString(error));

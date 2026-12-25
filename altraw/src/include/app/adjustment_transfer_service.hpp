@@ -8,7 +8,6 @@
 
 #include "app/adjustment_transfer_types.hpp"
 #include "app/document_transfer_planner.hpp"
-#include "app/pipeline_service.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/history/commit_graph.hpp"
 #include "edit/history/edit_commit_attribution.hpp"
@@ -29,11 +28,9 @@ class AdjustmentTransferService final {
   /**
    * @brief Capture transferable DAG data from @p document.
    *
-   * @param source Project that owns selected Brush objects. Required for Brush masks.
    * @param document Source pipeline DAG.
    */
-  [[nodiscard]] static auto Capture(const PipelineDocument&    document,
-                                    const PipelineMgmtService* source = nullptr)
+  [[nodiscard]] static auto Capture(const PipelineDocument& document)
       -> AdjustmentTransferPackage;
 
   /**
@@ -61,7 +58,7 @@ class AdjustmentTransferService final {
    * @param root_document Target immutable root. Develop and geometry stay here.
    * @param package Validated transfer document.
    * @param version_display_name Requested Version label; uniquified if needed.
-   * @param options Identity source and destination project for Brush objects.
+   * @param options Identity source.
    * @param attribution Author of the Paste commit; nullopt is the user. Only
    *        kEditCommitAuthorAgent can be stored.
    */

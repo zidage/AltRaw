@@ -3,12 +3,6 @@
 
 #include "app/document_transfer.hpp"
 
-#ifdef ALCEDO_ENABLE_BRUSH_MASK
-#include <QByteArray>
-#include <algorithm>
-#include <memory>
-#include <variant>
-#endif
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -272,99 +266,33 @@ void ValidateDevelopEntry(const TransferDevelopValue& develop) {
   }
 }
 
+// The clipboard can refer to immutable records in the open project. A preset cannot.
+void CheckPortableMasks(const AdjustmentTransferPackage& package) {
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
-// Each chunk fits the preset reader's 256-byte string limit. Use fixed-size blocks so
-// fingerprints do not depend on a compressor or platform.
-constexpr std::size_t kChunk = 192;
-
-auto                  EncodeBlocks(std::span<const std::uint8_t> bytes) -> nlohmann::json {
-  auto blocks = nlohmann::json::array();
-  while (!bytes.empty()) {
-    auto block = bytes.first(std::min(kChunk, bytes.size()));
-    blocks.push_back(
-        QByteArray::fromRawData(reinterpret_cast<const char*>(block.data()), block.size())
-            .toBase64()
-            .toStdString());
-    bytes = bytes.subspan(block.size());
+  for (const auto& grade : package.color_grades_) {
+    if (!grade.masks) continue;
+    for (const auto& mask : *grade.masks) {
+      if (GetMaskSourceKind(mask.source) == MaskSourceKind::Brush)
+        Fail("A Brush mask can only be copied within the open project");
+    }
   }
-  return blocks;
-}
-
-auto DecodeBlocks(const nlohmann::json& blocks, std::size_t limit, std::size_t& remaining)
-    -> BrushBytes {
-  limit = std::min(limit, remaining);
-  if (!blocks.is_array() || blocks.empty() || blocks.size() > (limit + kChunk - 1) / kChunk)
-    Fail("Invalid Brush record size");
-  BrushBytes bytes;
-  bytes.reserve(std::min(limit, blocks.size() * kChunk));
-  for (const auto& block : blocks) {
-    if (!block.is_string()) Fail("Invalid Brush block");
-    const auto& text = block.get_ref<const std::string&>();
-    if (text.empty() || text.size() > 256) Fail("Invalid Brush block size");
-    const auto data = QByteArray::fromBase64(QByteArray::fromStdString(text),
-                                             QByteArray::AbortOnBase64DecodingErrors);
-    if (data.isEmpty() || data.toBase64().toStdString() != text ||
-        (&block != &blocks.back() && data.size() != kChunk) || bytes.size() + data.size() > limit)
-      Fail("Invalid Brush block encoding");
-    bytes.insert(bytes.end(), data.begin(), data.end());
-  }
-  remaining -= bytes.size();
-  return bytes;
-}
-
-auto BrushRecords(const BrushTransfer& transfer) -> nlohmann::json {
-  auto objects = nlohmann::json::object();
-  auto tiles   = nlohmann::json::object();
-  for (const auto& [key, bytes] : transfer.objects) objects[key] = EncodeBlocks(bytes);
-  for (const auto& [key, tile] : transfer.tiles)
-    tiles[std::string(key.Value())] = EncodeBlocks(tile->pixels);
-  return {{"objects", std::move(objects)}, {"tiles", std::move(tiles)}};
-}
-
-auto ReadBrushRecords(const nlohmann::json& records) -> std::shared_ptr<const BrushTransfer> {
-  if (!records.is_object() || records.size() != 2 || !records.contains("objects") ||
-      !records.contains("tiles") || !records.at("objects").is_object() ||
-      !records.at("tiles").is_object() || records.at("objects").empty() ||
-      records.at("objects").size() + records.at("tiles").size() > BrushTransfer::kMaxRecords)
-    Fail("Invalid Brush records");
-  auto result    = std::make_shared<BrushTransfer>();
-  auto remaining = BrushTransfer::kMaxBytes;
-  for (const auto& [key, blocks] : records.at("objects").items()) {
-    if (key.size() != 32) Fail("Invalid Brush object key");
-    result->objects.emplace(key, DecodeBlocks(blocks, kMaxBrushObjectBytes, remaining));
-  }
-  for (const auto& [key, blocks] : records.at("tiles").items()) {
-    if (key.size() != 32) Fail("Invalid Brush tile key");
-    auto           pixels = DecodeBlocks(blocks, 512 * 512, remaining);
-    const unsigned side = pixels.size() == 128 * 128 ? 128 : pixels.size() == 256 * 256 ? 256 : 512;
-    if (pixels.size() != side * side) Fail("Invalid Brush tile size");
-    auto asset = std::make_shared<const MaskAsset>(
-        MaskAsset{MaskAssetKey{key}, {{side, side}, {}}, std::move(pixels)});
-    result->tiles.emplace(asset->key, asset);
-  }
-  return result;
-}
 #endif
+}
 
 auto CanonicalBody(const AdjustmentTransferPackage& package) -> nlohmann::json {
   nlohmann::json grades = nlohmann::json::array();
   for (const auto& grade : package.color_grades_) {
     grades.push_back(ColorGradeEntryJson(grade));
   }
-  nlohmann::json body = {
-      {"color_grades", std::move(grades)},
-      {"document_format_version", package.document_format_version_},
-      {"default_grade_id", package.default_grade_id_.Empty()
-                               ? nlohmann::json(nullptr)
-                               : nlohmann::json(package.default_grade_id_.Value())},
-      {"develop", DevelopEntryJson(package.develop_)},
-      {"drt_post", DrtPostEntryJson(package.drt_post_)},
-      {"schema",
-       package.schema_.empty() ? std::string{kAdjustmentTransferSchema} : package.schema_}};
-#ifdef ALCEDO_ENABLE_BRUSH_MASK
-  if (package.brushes) body["brush"] = BrushRecords(*package.brushes);
-#endif
-  return body;
+  return {{"color_grades", std::move(grades)},
+          {"document_format_version", package.document_format_version_},
+          {"default_grade_id", package.default_grade_id_.Empty()
+                                   ? nlohmann::json(nullptr)
+                                   : nlohmann::json(package.default_grade_id_.Value())},
+          {"develop", DevelopEntryJson(package.develop_)},
+          {"drt_post", DrtPostEntryJson(package.drt_post_)},
+          {"schema",
+           package.schema_.empty() ? std::string{kAdjustmentTransferSchema} : package.schema_}};
 }
 
 auto ComputeFingerprint(const AdjustmentTransferPackage& package) -> std::string {
@@ -388,19 +316,6 @@ void ValidateAdjustmentParams(const TransferAdjustmentValue& adjustment, std::st
 
 }  // namespace
 
-#ifdef ALCEDO_ENABLE_BRUSH_MASK
-auto AdjustmentTransferPackage::BrushStates() const -> std::set<std::string> {
-  std::set<std::string> states;
-  for (const auto& grade : color_grades_) {
-    if (!grade.masks) continue;
-    for (const auto& mask : *grade.masks)
-      if (const auto* brush = std::get_if<BrushMaskSource>(&mask.source))
-        states.insert(brush->state_key);
-  }
-  return states;
-}
-#endif
-
 void ValidateDocumentTransfer(const AdjustmentTransferPackage& package) {
   if (package.schema_ != kAdjustmentTransferSchema) {
     Fail("unsupported adjustment package schema");
@@ -412,11 +327,6 @@ void ValidateDocumentTransfer(const AdjustmentTransferPackage& package) {
     Fail("transfer package requires at least one selected item");
   }
   ValidateDevelopEntry(package.develop_);
-#ifdef ALCEDO_ENABLE_BRUSH_MASK
-  const auto states = package.BrushStates();
-  if (states.empty() != !package.brushes) Fail("Brush records do not match the selection");
-  if (package.brushes) package.brushes->Validate(states);
-#endif
 
   std::set<std::string> identities;
   const auto            claim = [&identities](const std::string& id, const char* kind) {
@@ -491,16 +401,12 @@ void ValidateDocumentTransfer(const AdjustmentTransferPackage& package) {
   }
 }
 
-auto CaptureDocumentTransfer(const PipelineDocument& document, const PipelineMgmtService* source)
-    -> AdjustmentTransferPackage {
-  return AdjustmentTransferPackageBuilder::Build(document, SelectAllTransferableItems(document),
-                                                 source);
+auto CaptureDocumentTransfer(const PipelineDocument& document) -> AdjustmentTransferPackage {
+  return AdjustmentTransferPackageBuilder::Build(document, SelectAllTransferableItems(document));
 }
 
 auto ExportDocumentTransfer(const AdjustmentTransferPackage& package) -> nlohmann::json {
-#ifdef ALCEDO_ENABLE_BRUSH_MASK
-  if (package.brushes || !package.BrushStates().empty()) ValidateDocumentTransfer(package);
-#endif
+  CheckPortableMasks(package);
   auto json = CanonicalBody(package);
   json["fingerprint"] =
       package.fingerprint_.empty() ? ComputeFingerprint(package) : package.fingerprint_;
@@ -518,21 +424,13 @@ auto ImportDocumentTransfer(const nlohmann::json& json) -> AdjustmentTransferPac
   }
   RejectUnknownKeys(json,
                     {"color_grades", "default_grade_id", "develop", "document_format_version",
-                     "drt_post", "fingerprint", "schema"
-#ifdef ALCEDO_ENABLE_BRUSH_MASK
-                     ,
-                     "brush"
-#endif
-                    },
+                     "drt_post", "fingerprint", "schema"},
                     "transfer package");
   if (!json.contains("schema") || !json.at("schema").is_string() ||
       json.at("schema").get<std::string>() != kAdjustmentTransferSchema) {
     Fail("unsupported adjustment package schema");
   }
   AdjustmentTransferPackage package;
-#ifdef ALCEDO_ENABLE_BRUSH_MASK
-  if (json.contains("brush")) package.brushes = ReadBrushRecords(json.at("brush"));
-#endif
   package.schema_ = json.at("schema").get<std::string>();
   if (!json.contains("document_format_version") ||
       !json.at("document_format_version").is_number_unsigned()) {
@@ -562,6 +460,7 @@ auto ImportDocumentTransfer(const nlohmann::json& json) -> AdjustmentTransferPac
     Fail("transfer package requires drt_post");
   }
   package.drt_post_ = DrtPostEntryFromJson(json.at("drt_post"));
+  CheckPortableMasks(package);
   ValidateDocumentTransfer(package);
   package.fingerprint_ = ComputeFingerprint(package);
   if (json.contains("fingerprint")) {

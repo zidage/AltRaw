@@ -12,7 +12,6 @@
 #include <optional>
 
 #include "app/adjustment_transfer_types.hpp"
-#include "app/pipeline_service.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/history/commit_graph.hpp"
 #include "type/type.hpp"
@@ -83,13 +82,10 @@ class AdjustmentTransferController final : public QObject {
                          std::shared_ptr<const altraw::PipelineDocument>* root_document,
                          QString*                                         error) -> bool;
 
-  /// Project owner for the synchronous copy of selected mask data.
-  [[nodiscard]] auto      SourceProject() const -> std::shared_ptr<PipelineMgmtService>;
-
   /// Load the source image catalog into the dialog model. Returns
   /// `{success, message?, sourceTitle?, activeVersionId?}` for the caller.
   Q_INVOKABLE QVariantMap PrepareCopy(uint elementId);
-  /// Build the v7 package from the dialog model's selection and publish it as
+  /// Build the v6 package from the dialog model's selection and publish it as
   /// the copied package. A failed build keeps the prior package.
   Q_INVOKABLE QVariantMap CommitCopy();
   /**

@@ -13,7 +13,6 @@
 
 #include "app/adjustment_transfer_catalog.hpp"
 #include "app/adjustment_transfer_types.hpp"
-#include "app/pipeline_service.hpp"
 #include "edit/graph/graph_ids.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/history/commit_graph.hpp"
@@ -68,6 +67,9 @@ class AdjustmentTransferDialogModel final : public QObject {
                   std::shared_ptr<const altraw::PipelineDocument> root_document, std::string* error)
       -> bool;
 
+  /// Release the previous project and any selection still open in the dialog.
+  void               ResetSource();
+
   // Commands invoked by QML delegates with stable identities.
   Q_INVOKABLE void   SelectVersion(const QString& versionId);
   Q_INVOKABLE void   FocusNode(const QString& nodeId);
@@ -99,8 +101,7 @@ class AdjustmentTransferDialogModel final : public QObject {
   [[nodiscard]] auto BuildSelection() const -> altraw::AdjustmentTransferSelection;
   /// Validated v6 package for the current selection. A failed build leaves the
   /// caller's prior package untouched; @p error receives the exact reason.
-  [[nodiscard]] auto BuildPackage(std::string*               error,
-                                  const PipelineMgmtService* source = nullptr) const
+  [[nodiscard]] auto BuildPackage(std::string* error) const
       -> std::optional<altraw::AdjustmentTransferPackage>;
   /// Read-only paste-summary rows: one row per selected item, tagged with its
   /// node's display name (`section`), node group index (`node`), item section

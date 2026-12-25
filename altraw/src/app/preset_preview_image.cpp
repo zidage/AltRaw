@@ -32,8 +32,7 @@ constexpr std::array<const char*, 7> kWhiteBalanceKeys = {
 auto BuildPresetPreviewDocument(const CommitGraph& graph, const LoadedRootState& root,
                                 const std::shared_ptr<const PipelineGraphSnapshot>& current,
                                 sl_element_id_t                                     element_id,
-                                const AdjustmentTransferPackage&                    package,
-                                const ProjectMaskAssetReader*                       reader)
+                                const AdjustmentTransferPackage&                    package)
     -> std::shared_ptr<const PipelineGraphSnapshot> {
   if (!current) {
     throw std::invalid_argument("The working state of the image is missing");
@@ -64,16 +63,8 @@ auto BuildPresetPreviewDocument(const CommitGraph& graph, const LoadedRootState&
   (void)document->Develop()->Params().DngProfile().RequireBound();
 
   // The private document is frozen and dropped here; only the frozen copy leaves this call.
-  auto preview = PipelineGraphSnapshot::Preview(document->Freeze(), current->ElementId(),
-                                                current->Lineage(), transaction_chain_hash_t{});
-#ifdef ALCEDO_ENABLE_BRUSH_MASK
-  if (prepared.package.brushes) {
-    if (!reader) throw std::runtime_error("Brush preset preview requires a project reader");
-    return reader->BindPreview(std::move(preview), *prepared.package.brushes,
-                               prepared.package.BrushStates());
-  }
-#endif
-  return preview;
+  return PipelineGraphSnapshot::Preview(document->Freeze(), current->ElementId(),
+                                        current->Lineage(), transaction_chain_hash_t{});
 }
 
 auto PresetPreviewSensorKey(const PipelineDocument& current) -> std::string {

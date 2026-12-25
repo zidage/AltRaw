@@ -223,8 +223,7 @@ auto BuildDevelopEntry(const PipelineDocument& document, const DevelopNodeModel&
 }  // namespace
 
 auto AdjustmentTransferPackageBuilder::Build(const PipelineDocument&            document,
-                                             const AdjustmentTransferSelection& selection,
-                                             const PipelineMgmtService*         source)
+                                             const AdjustmentTransferSelection& selection)
     -> AdjustmentTransferPackage {
   if (selection.nodes.empty()) {
     Fail("transfer selection contains no nodes");
@@ -283,12 +282,6 @@ auto AdjustmentTransferPackageBuilder::Build(const PipelineDocument&            
   if (package.Empty()) {
     Fail("transfer selection contains no transferable items");
   }
-#ifdef ALCEDO_ENABLE_BRUSH_MASK
-  if (const auto states = package.BrushStates(); !states.empty()) {
-    if (!source) Fail("Copy requires the source Brush project");
-    package.brushes = std::make_shared<const BrushTransfer>(source->CollectBrushes(states));
-  }
-#endif
   ValidateDocumentTransfer(package);
   package.fingerprint_ = DocumentTransferFingerprint(package);
   return package;

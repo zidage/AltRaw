@@ -76,12 +76,12 @@ auto EditorHistoryTransfer::PasteLiveRootRelativeVersion(
   const auto prior_version_id = graph.GetActiveVersionId();
   const auto prior = CaptureLivePastePrior(*state, state_);
 
-  altraw::DocumentTransferPasteOptions options;
+  const auto                           project          = state_.PipelineMapper();
+  altraw::DocumentTransferPasteOptions options{.project = project.get()};
 
   altraw::PreparedDocumentPaste prepared;
   try {
     prepared = altraw::DocumentTransferPlanner::Plan(package, state->root->document, options);
-    prepared.StoreBrushes(state_.PipelineMapper().get());
   } catch (const std::exception& ex) {
     return SetError(error, ex.what());
   }

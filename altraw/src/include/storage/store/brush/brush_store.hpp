@@ -7,7 +7,6 @@
 
 #include <cstdint>
 #include <map>
-#include <memory>
 #include <optional>
 #include <set>
 #include <span>
@@ -16,7 +15,6 @@
 #include <vector>
 
 #include "edit/mask/brush_state.hpp"
-#include "edit/mask/brush_transfer.hpp"
 #include "storage/store/mask_asset/mask_asset_store.hpp"
 
 namespace altraw {
@@ -45,11 +43,6 @@ class BrushStore {
   void CheckTip(std::string_view key);
   /// Read and verify one immutable stroke for editing.
   auto ReadStroke(std::string_view tip) -> StoredBrushStroke;
-
-  /// Collect all selected dependencies under this session's lock.
-  auto Collect(const std::set<std::string>& states) -> BrushTransfer;
-  /// Store a complete transfer in one transaction. Conflicting records abort the write.
-  void Import(const BrushTransfer& transfer, const std::set<std::string>& states);
 
   /// Validate live state graphs and add their referenced tiles to the shared asset set.
   auto Trace(const std::set<std::string>& states, std::set<MaskAssetKey>& assets)

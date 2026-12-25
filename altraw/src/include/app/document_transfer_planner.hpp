@@ -83,8 +83,6 @@ class CountingTransferIdentitySource final : public TransferIdentitySource {
 struct PreparedDocumentPaste {
   AdjustmentTransferPackage package;
   PipelineEditBatch         batch;
-  /// Write verified dependencies before creating a Version or appending its journal entry.
-  void                      StoreBrushes(PipelineMgmtService* destination) const;
 };
 
 /**
@@ -93,8 +91,8 @@ struct PreparedDocumentPaste {
  */
 struct DocumentTransferPasteOptions {
   TransferIdentitySource* identity_source = nullptr;
-  /// Required for publishing Brush masks. Plan itself does not write to storage.
-  PipelineMgmtService*    destination     = nullptr;
+  /// Verify Brush references in the open project before publishing a version.
+  const PipelineMgmtService* project         = nullptr;
 };
 
 /**

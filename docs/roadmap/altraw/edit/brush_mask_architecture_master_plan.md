@@ -4,7 +4,7 @@ Updated 2026-12-24. In progress. [Tracking issue #1698](https://github.com/zidag
 Source audit at [1dcd00955](https://github.com/zidage/AltRaw/tree/1dcd00955f8b62666eb12075222e2ac91bd67225).
 B1 through B3 are complete. B4 includes session history from [#1715](https://github.com/zidage/AltRaw/issues/1715).
 B4 passed automated checks and awaits physical input verification.
-B5 implements transfer. Device and interaction checks remain.
+B5 limits copied adjustments to the open project. Device and interaction checks remain.
 The product presets still disable Brush.
 
 ## Goal
@@ -40,7 +40,7 @@ Zero Feather preserves weak strokes. A positive sigma can soften a narrow gap. C
 **Why five steps?** The initial breakdown separated measurement, storage, Feather, display, input and history.
 Measure the format while building storage. Test Feather together with rendering.
 Test release order and Undo together. Keep a separate step for hands-on work with the controls.
-Finish with project transfer and release verification.
+Finish with copy and paste between photos of one project and release verification.
 
 The five steps and shared Feather are design decisions. Tile size, binary encoding, shortcuts and tip defaults are proposals.
 B1 records the measured format choice. B2 records the visual choice. B4 verifies the controls.
@@ -62,7 +62,7 @@ Paths below start at `altraw/src/`. Resolve public headers under `include/` and 
 | Rendering | `edit/runtime/mask_coverage_texture_cache.hpp` manages device reads and submissions. `edit/runtime/vulkan/vulkan_mask_pass.cpp` already samples R8 with range, invert and opacity. | Share texture lifetime, sampling and display. The AI candidate currently expects an AI allocation. Add a distinct Brush input. |
 | Edges | The detached Brush helper uses signed distance. `edit/runtime/vulkan/shader/ai_mask_coverage.slang` uses Gaussian weights in two passes. | Reuse the Gaussian passes and edge planner for both sources. Apply shared mask fields once. |
 | Controls | Historical revision `f0f3ecdd8^` had Paint, Erase, Move, diameter, strength and feather. The current `EditorMasksContextPanel.qml` keeps Range above a scrolling section. | Keep the current panel structure. Give the canvas direct controls. |
-| Paste | `app/adjustment_transfer_package_builder.cpp` omits AI masks or rejects expressions that require them. `app/document_transfer_planner.cpp` remaps experimental stroke IDs. | Preserve AI restrictions. Transfer reachable Brush data explicitly. |
+| Paste | `app/adjustment_transfer_package_builder.cpp` omits AI masks or rejects expressions that require them. `app/document_transfer_planner.cpp` remaps experimental stroke IDs. | Preserve AI restrictions. Share immutable Brush data within the open project. |
 
 ## Small storage experiment
 
@@ -139,8 +139,11 @@ Use the existing project database and `Storage::OpenSession`. Proposed records f
 - A cold read walks the selected raster index. It never walks the stroke chain. Undo and Redo switch roots and compare row and tile keys.
   Version branches share unchanged objects. A new stroke after Undo starts at the selected tip.
   Retain stroke bodies for exact source editing, transfer and explicit repair. Ordinary rendering never repairs corrupt data.
-- On transfer, preserve the source basis and map normalized placement. Remap IDs in the destination. Copy missing objects before publishing.
-  Reject incomplete packages. Keep the current AI expression restriction. Verify save, package extraction and reopen on another project.
+- Copy adjustments between photos of the open project only. Clear the copied values and prepared
+  selection when the project closes or changes. Keep them when the user changes photos.
+  Preserve the source basis and normalized placement. Give pasted masks new IDs. Reuse the
+  immutable state keys in this project. Reject missing data before publishing the edit.
+  Keep the AI expression restriction. Save and reopen the same project to verify the result.
 - The audited project metadata accepts 0.10.0 through 0.17.0. The document format is 7. The edit batch format is 4.
   Preserve supported Brush-free input. Reject abandoned experimental Brush encodings. Require a new project identity for Brush-bearing saves.
   Review old-reader rejection, migration, transfer schema and byte limits before the first format change. Do not reuse the old 0.7.0 cutoff.
@@ -259,7 +262,7 @@ Recheck the branch and callers. All new APIs, files and tests below are proposal
 | [B3](https://github.com/zidage/AltRaw/issues/1701) | Keep each effective release reversible within the session | B1, B2 | History 1000–1550, input 1100–1650 | Complete |
 | [B4](https://github.com/zidage/AltRaw/issues/1702) | Draw, erase and move with the editor controls | B3 | Controls 1050–1650 | Implemented, desktop checks pending |
 | [B4 session history](https://github.com/zidage/AltRaw/issues/1715) | Share local Undo with AI Mask and save one correction | B4 | 750–1200 | Implemented |
-| [B5](https://github.com/zidage/AltRaw/issues/1703) | Transfer, verify and enable the complete tool | B4 including #1714 and #1715 | Transfer 900–1500, package and device checks 500–1100 | Partial |
+| [B5](https://github.com/zidage/AltRaw/issues/1703) | Transfer, verify and enable the complete tool | B4 including #1714 and #1715 | Project copy 300–500, tests and device checks 900–1300 | Partial |
 
 Each range covers one reviewable change, including tests, registration and documentation.
 Keep separate reviews for the data format and database, GPU writes and reads, journal and input, transfer and packaging.
@@ -275,8 +278,8 @@ Keep 0.10.0–0.17.0 Brush-free projects readable and add the empty object table
 Product presets stay off and use 0.17.0. Keep document 7, batch 4 and WAL 7.
 Brush source 2 has exactly kind, source_format_version, state_key, placement_translation
 (two finite reference coordinates) and feather_radius (finite, nonnegative).
-Reject earlier inline strokes, single assets and unknown fields. Reject Brush transfer in v7
-until a package can carry its objects. No existing root or commit needs rehashing.
+Reject earlier inline strokes, single assets and unknown fields. Reject project-local Brush keys in
+portable v7 files. In-memory copy uses the open project. No existing root or commit needs rehashing.
 
 Each BrushObject holds a lowercase 32-digit XXH3-128 key and its exact bytes.
 All records start with a one-byte kind and version byte 1. Keys inside records use 16 bytes
@@ -856,8 +859,11 @@ ctest --test-dir build/release -j 1 -R $filter --no-tests=error --output-on-fail
 
 ### B5. Transfer and qualify the complete tool
 
-1. Extend the transfer builder, planner and reader to collect and remap reachable objects. Preserve normalized placement.
-2. Copy assets before the destination batch. Check mixed AI expressions and different aspect ratios. Pack and reopen in a fresh project.
+1. Keep copied parameters in the open project. Clear the dialog source, clipboard and automation
+   package IDs when the project closes or changes. A failed switch keeps the current project.
+2. For paste between photos, verify the stored references. Remap mask IDs and expression leaves.
+   Share immutable Brush states. Check mixed AI expressions and different aspect ratios.
+   Pack and reopen the same project. Keep Brush references out of portable preset files.
 3. Run maintenance with shared versions and an unreachable branch. Verify disabled builds reject unsupported sources.
 4. Inspect installation contents. Test one and five masks with 1, 100 and 1000 strokes on real RAW files. Run 1000 Undo and Redo transitions.
 5. Record p50, p95 and maximum latency from input to cursor, coverage and photo. Measure release to journal and next input separately.
@@ -867,9 +873,10 @@ ctest --test-dir build/release -j 1 -R $filter --no-tests=error --output-on-fail
    Check that zoom, selection and panel resize read no stroke bodies. Check resource release on image change.
 8. Change product presets only after the format, integrity, interaction and performance evidence passes review.
 
-A complete package renders and exports after the source project closes. Reject incomplete transfers before changing the destination.
+The pasted photo renders and exports after reopening its project. The clipboard starts empty.
+Reject missing references before changing the destination.
 Keep the product switch off if required evidence is missing.
-- [x] `PasteSurvivesSourceProjectClose` renders after reopen. `MissingTileLeavesDestinationUnchanged` preserves the destination head.
+- [x] `PasteSharesCoverageAcrossPhotosAndSurvivesProjectReopen` renders after reopen. `MissingTileLeavesDestinationUnchanged` preserves the destination head.
 - [x] `ReopenUsesNoStrokeReplay` checks cold input counts. Confirm that ordinary update work does not grow with previous dab count.
 
 #### B5 verification record, 2026-12-24
@@ -877,38 +884,38 @@ Keep the product switch off if required evidence is missing.
 **Status.** Partial. Work on top of `7fc7c45bd` for [#1703](https://github.com/zidage/AltRaw/issues/1703).
 Keep Brush disabled in product presets until the remaining measurements and interaction checks pass.
 
-**Transfer.** The package builder asks the source pipeline service for the selected states.
-The Brush store walks the linked strokes, row and column indexes and mask tiles once per distinct key.
-The package owns its data so the source project can close before paste. The optional `brush` member
-of transfer v7 contains two maps of keys to Base64 blocks. Each full block encodes 192 bytes to fit
-the preset reader's 256-character limit. The fingerprint covers both maps. The document and database
-formats stay unchanged. Existing presets retain the 4 MiB file limit. The decoded Brush data has limits
-of 256 MiB and 262144 records. Oversized transfers fail explicitly.
+**Project lifetime.** Copied adjustment values belong to the open project. The controller listens
+to `ProjectModule::ProjectChanged`. On close or successful replacement it drops the copied values,
+summary, source title and version. It also clears the dialog's graph, root document, selection and
+rows. This stops a later confirmation from restoring the old values. The editor receives the change
+in Paste availability. The automation registry clears its package map on the same signal and keeps
+the ID counter so old IDs stay invalid. Changing photos leaves the clipboard available.
 
-**Paste and preview.** The reader checks block sizes, content keys, record types, tile dimensions
-and the exact set reachable from the selected masks. The planner allocates new stroke and mask IDs and
-updates expression leaves. It rebuilds shared stroke prefixes once and keeps identical pixel assets shared.
-The live history path and the version service both store the validated objects in a transaction before
-they apply the edit batch. A preview owns the rasters for its remapped states. The project reader holds
-weak references to these rasters, so preview needs no project writes.
+**Paste.** The transfer builder copies the selected parameter values and immutable Brush state keys.
+The live editor and background worker pass the current project to `DocumentTransferPlanner::Plan`.
+The pipeline service asks the storage session to check references without cleanup. It verifies
+stroke links, indexes and tiles before a version or journal write. The planner assigns new mask IDs
+and updates the expression leaves. Both photos share the same immutable state until an edit creates
+a new state. Copy writes no additional Brush objects. The database and file formats stay unchanged.
 
 **Placement.** Store the source reference dimensions and translation unchanged. The renderer uses
 normalized positions. Move and Paint convert the two destination axes back to the saved basis before
 editing. A dab stores one radius. Multiplication by the geometric mean of the two scale factors preserves
 area. A change of aspect ratio can stretch the displayed footprint.
 
-**Failures.** Implicit Add omits AI masks. Explicit expressions that depend on AI masks fail during
-capture. A missing source, incomplete package, corrupt tile or unrelated record stops transfer before
-history changes. A storage error aborts import. If a later history write fails, maintenance can remove
-the unreachable objects. A disabled build rejects Brush sources and the optional package member.
+**Failures.** Implicit Add omits AI masks. Explicit expressions that depend on them fail during
+capture. A missing project, stroke, index or tile prevents paste. Portable import and export reject
+project-local Brush sources. The preset reader keeps its existing size limits.
 
-**Checks.** `PasteSurvivesSourceProjectClose` paints a 1500 px diameter stroke at 20% hardness and
-a smaller hard stroke. It closes the source, parses a preset, checks preview lifetime, pastes into
-another database, packs an `.alcd` project, unpacks it in a new workspace and exports at full size.
-It checks the source samples, changed identities and identical raster, then compares the two exports
-on the same device. `MissingTileLeavesDestinationUnchanged` checks the version, head and commit count.
-`ReopenUsesNoStrokeReplay` removes a previous stroke body. A raster read still succeeds and transfer
-fails. Maintenance must preserve shared rows and tiles and remove the abandoned branch.
+**Checks.** `PasteSharesCoverageAcrossPhotosAndSurvivesProjectReopen` paints a 1500 px diameter
+stroke at 20% hardness and a smaller hard stroke. It pastes to another photo in the project, packs
+the project, opens the extracted copy and exports at full size. It checks separate mask IDs, the
+same state and tip, and the rendered result on the same device. `MissingTileLeavesDestinationUnchanged`
+removes a stored tile after a renderer read. The destination head, version and commit count must stay
+unchanged. `ReopenUsesNoStrokeReplay` removes a previous stroke body. A raster read still succeeds
+and a full reference check fails. Maintenance must preserve shared tiles and remove abandoned data.
+`ClosingProjectClearsCopyAndPreparedSourceBeforeReopen` checks the dialog and both Paste paths.
+`CopyIdsExpireWhenTheProjectChanges` checks the automation ID after a second project makes a copy.
 
 **Measurement method.** Each Release case uses `raw/street/_DSC0155.NEF`, a 640 × 480 editor
 presentation and full resolution Batch export. The scheduler test port acknowledges frames.
@@ -927,7 +934,7 @@ returning full size pixels to the host. Each case warms a draft from the reopene
 bin and one dispatch per dab and one 65536-byte readback at seal.
 
 **Windows Release.** NVIDIA GeForce RTX 3080 Laptop GPU, driver 610.62, Vulkan. A Debug build
-also ran on this machine. The measurements precede the extra preview, package and portrait assertions.
+also ran on this machine. The measurements predate the change to clipboard lifetime. The cost probes are unchanged.
 Each probe uploaded 40 bytes per dab. The device allocator reported 34603008 live bytes at the end
 of every probe. These counters cover the workspace and exclude other processes and the display.
 
@@ -959,84 +966,84 @@ of every probe. These counters cover the workspace and exclude other processes a
 | 5 | 1000 | 30892177 | 5956 | 49422308 | 318028 | 1752107 |
 
 **macOS Release.** Apple M4, macOS 27.0.1, MoltenVK 1.4.2, Vulkan 1.4.357.
-The first build showed that the Brush session used the Vulkan render device without its target
-dependency ([#1718](https://github.com/zidage/AltRaw/issues/1718)). Linking the session to
-`EditRuntimeVulkan` supplies the allocator headers. Move the test helper definition before its
-first call so Apple Clang can deduce the return type. The combined run discovered 128 tests. 127 passed, including 12 transfer,
-11 store, 18 Vulkan, 22 session and 16 maintenance cases. Only the existing version-field assertion
-in [#554](https://github.com/zidage/AltRaw/issues/554) failed. The first maintenance run used
-DuckDB 1.4.0 extensions with DuckDB 1.5.6. The 9 failures cleared with the matching 1.5.6 extensions.
-All probes uploaded 40 bytes per dab and reported 34603008 live bytes. The RAW file SHA-256
-matched the Windows fixture.
+The original session target lacked the Vulkan allocator headers ([#1718](https://github.com/zidage/AltRaw/issues/1718)).
+Linking it to `EditRuntimeVulkan` supplies the headers. Apple Clang also requires the test helper
+definition before the first call that uses its deduced return type.
+
+After the clipboard change, all 49 discovered checks passed in 57.63 s on the M4. These include
+12 Brush transfer cases, 11 store cases, 21 dialog and controller cases, and 5 automation cases.
+The build and CTest returned 0. Each probe uploaded 40 bytes per dab and used 34603008 live bytes.
 
 In a separate 640 × 480 session test, each of 31 edits made two strokes without an intervening flush.
-The first release through acceptance of the second press took 868/1619/1658 µs. The last release
-through Close took 5824/7293/10981 µs. Each pair added two stored strokes, one photo commit and
+The first release through acceptance of the second press took 944/1751/1914 µs. The last release
+through Close took 7044/11188/14614 µs. Each pair added two stored strokes, one photo commit and
 one increase in journal length. These intervals exclude OS input and display latency.
 
 | Masks | Strokes each | Begin | Finish + flush | Close | Stamp + wait |
 | --- | --- | --- | --- | --- | --- |
-| 1 | 1 | 6/6/6 | 13851/13851/13851 | 1147/1147/1147 | 282/315/374 |
-| 1 | 100 | 2/2/6 | 3140/3423/12374 | 1364/1364/1364 | 288/315/421 |
-| 1 | 1000 | 1/2/7 | 3143/3733/13490 | 2612/2612/2612 | 267/289/406 |
-| 5 | 1 | 62/121/121 | 5265/13474/13474 | 1155/1196/1196 | 278/350/449 |
-| 5 | 100 | 63/125/130 | 3002/3275/13127 | 1467/1715/1715 | 279/333/419 |
-| 5 | 1000 | 63/130/138 | 3244/3830/19683 | 2822/3820/3820 | 287/557/734 |
+| 1 | 1 | 9/9/9 | 14659/14659/14659 | 1303/1303/1303 | 266/585/762 |
+| 1 | 100 | 2/3/8 | 2972/4658/13849 | 1627/1627/1627 | 294/1821/3730 |
+| 1 | 1000 | 1/2/8 | 3145/4818/18630 | 2648/2648/2648 | 298/1928/3070 |
+| 5 | 1 | 63/120/120 | 5482/11240/11240 | 1147/1239/1239 | 262/698/2481 |
+| 5 | 100 | 63/122/153 | 3023/4780/12728 | 1527/1782/1782 | 276/1925/2271 |
+| 5 | 1000 | 63/126/301 | 3365/5659/20968 | 2661/3979/3979 | 390/4668/5051 |
 
 | Masks | Strokes each | Local undo | Local redo | Photo undo | Photo redo |
 | --- | --- | --- | --- | --- | --- |
-| 1 | 1 | 161/161/161 | 113/113/113 | — | — |
-| 1 | 100 | 91/97/186 | 90/95/98 | — | — |
-| 1 | 1000 | 94/98/206 | 93/97/120 | 357/375/1125 | 871/923/2810 |
-| 5 | 1 | 168/168/168 | 110/110/110 | — | — |
-| 5 | 100 | 94/124/189 | 92/94/97 | — | — |
-| 5 | 1000 | 94/99/190 | 93/99/144 | 606/617/839 | 2195/2225/2587 |
+| 1 | 1 | 199/199/199 | 123/123/123 | — | — |
+| 1 | 100 | 95/101/195 | 95/102/503 | — | — |
+| 1 | 1000 | 94/100/198 | 92/99/124 | 360/377/542 | 871/903/1144 |
+| 5 | 1 | 176/176/176 | 110/110/110 | — | — |
+| 5 | 100 | 93/97/191 | 95/99/106 | — | — |
+| 5 | 1000 | 95/100/196 | 93/99/122 | 606/627/1124 | 2175/2240/2645 |
 
 | Masks | Strokes each | Open growth | Journal | Closed growth | Reopen | Reopen through export |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 1 | 2060 | 1140 | 5730961 | 24589 | 490848 |
-| 1 | 100 | 190746 | 1140 | 5730963 | 24669 | 498120 |
-| 1 | 1000 | 5086262 | 1140 | 11604740 | 32866 | 509518 |
-| 5 | 1 | 10542 | 5956 | 5735778 | 29634 | 524126 |
-| 5 | 100 | 903708 | 5956 | 6260068 | 32824 | 527895 |
-| 5 | 1000 | 30892490 | 5956 | 48898017 | 67463 | 591894 |
+| 1 | 1 | 2060 | 1140 | 5730961 | 26662 | 561128 |
+| 1 | 100 | 190746 | 1140 | 5730963 | 27311 | 631898 |
+| 1 | 1000 | 5086262 | 1140 | 11604740 | 35593 | 590596 |
+| 5 | 1 | 10542 | 5956 | 5735778 | 30447 | 715038 |
+| 5 | 100 | 903708 | 5956 | 6260068 | 35866 | 577254 |
+| 5 | 1000 | 30892490 | 5956 | 48898017 | 69281 | 812430 |
 
-**Build and verification commands.** Use the five target groups below plus
+**Earlier Windows verification commands.** Use the original five target groups plus
 `AdjustmentTransferServiceMiniGitTest`, `AdjustmentTransferCatalogTest`, `PresetFileTest` and
 `PresetPreviewImageTest` for the Windows Debug run. On Windows both builds also include
 `alcedo_main`, `alcedo_cli`, `alcedo_gpu_check` and `alcedo_update_installer`. The Release
 measurement used `win_release` with Brush enabled and
 `ctest --test-dir build/release -j 1 -R '^BrushTransferTest\.' -V --no-tests=error`.
-The disabled runs use DocumentTransferTest, AdjustmentTransferServiceTest, ProjectMaintenanceApplyTest
+The earlier disabled runs used DocumentTransferTest, AdjustmentTransferServiceTest, ProjectMaintenanceApplyTest
 and PresetFileTest.
 
-On the Mac, configure the local DuckDB headers, library and extensions for 1.5.6 and set
-`TEST_RES_DIR` to the directory containing the same sample images. Use the following commands.
-Repeat with Brush disabled and the four disabled targets above.
+On the Mac, configure the local DuckDB headers, library and extensions for 1.5.6. Set
+`TEST_RES_DIR` to the directory containing the same RAW file and the CI RAW sample folder.
 
 ```sh
 cmake --preset macos_release -DALCEDO_BUILD_TESTS=ON -DALCEDO_ENABLE_BRUSH_MASK=ON
-cmake --build --preset macos_release --parallel 4 --target alcedo_main BrushTransferTest \
-  BrushStoreTest BrushVulkanTest BrushSessionTest ProjectMaintenanceApplyTest \
-  DocumentTransferTest AdjustmentTransferServiceTest
-filter='^(BrushTransferTest|BrushVulkanTest|BrushStoreTest|BrushSessionTest|ProjectMaintenanceApplyTest|DocumentTransferTest|AdjustmentTransferServiceTest)\.'
+cmake --build --preset macos_release --parallel 4 --target BrushTransferTest BrushStoreTest \
+  AdjustmentTransferControllerTest AdjustmentTransferDialogModelTest AutomationAdjustmentCommandsTest
+filter='^(BrushTransferTest|BrushStoreTest|AdjustmentTransferControllerTest|AdjustmentTransferDialogModelTest|AutomationAdjustmentCommandsTest)\.'
 ctest --test-dir build/macos-release -N -R "$filter"
 ctest --test-dir build/macos-release -j 1 -V --no-tests=error -R "$filter"
 ```
 
-**macOS with Brush disabled.** The application and four test targets built. 89 of 91 checks
+**Earlier macOS checks at `d48c79a54`.** Of 128 enabled checks, 127 passed. Only the
+version-field assertion in [#554](https://github.com/zidage/AltRaw/issues/554) failed.
+The 16 maintenance tests passed with the matching DuckDB 1.5.6 extensions.
+
+**Earlier macOS run with Brush disabled.** The application and four test targets built. 89 of 91 checks
 passed, including `DisabledBuildRejectsBrushSourcesAndPackagedObjects`. Both failures reproduced
 on the unmodified parent `7fc7c45bd`. In addition to #554, the preset reader rejects a Windows drive
 path on macOS with the wrong error category ([#1719](https://github.com/zidage/AltRaw/issues/1719)).
 The parent comparison selected the two failing tests by name and returned CTest exit code 8.
 
-**Linux storage.** On Ubuntu 22.04 in WSL, configure `linux_release` with tests and Brush enabled,
+**Earlier Linux storage run.** On Ubuntu 22.04 in WSL, configure `linux_release` with tests and Brush enabled,
 then run `cmake --build --preset linux_release --parallel 2 --target BrushStoreTest` and
 `ctest --test-dir build/linux-release -j 1 -R '^BrushStoreTest\.' --no-tests=error --output-on-failure`.
 All 11 discovered cases passed in 29.85 s. The build and CTest returned 0. No GPU timings are
 attributed to this run.
 
-**Windows verification.** The Debug build with Brush enabled discovered 681 tests.
+**Earlier Windows verification (`d48c79a54`).** The Debug build with Brush enabled discovered 681 tests.
 678 passed, including all 12 BrushTransferTest cases. Two failed and one skipped. The Release
 build with Brush disabled discovered 93 tests. 91 passed, one failed and one skipped. Both runs
 reproduced [#554](https://github.com/zidage/AltRaw/issues/554). The enabled history run also
@@ -1054,15 +1061,34 @@ digests. Only the enabled directory and its list contained `brush_stamp_r8.spv` 
 `brush_stamp.kernels`. Reconfiguration with `cmd /c scripts\msvc_env.cmd --preset win_debug`
 restored the default. Both Windows caches show Brush off.
 
-**Result codes and scope.** Final builds, discovery, Windows installs, the storage boundary check,
+**Earlier result codes and scope.** The earlier builds, discovery, Windows installs, the storage boundary check,
 the thread check and preset restoration returned 0. Both combined CTest runs on each of Windows
 and macOS returned 8 for the failures above. No other tests failed and no other checks skipped.
 Temporary logs were in `build/tmp/brush_mask/transfer1703`. The tables here retain the measurements.
-The implementation and tests add 1346 and remove 324 lines across 44 files. The existing session
+The earlier patch added 1346 and removed 324 lines across 44 files. The existing session
 service (4759 lines) routes Move to the mask creation controller (1450 lines). The existing
 document transfer tests (1227 lines) cover reader rejection with Brush disabled. The UI test
 build definition (3840 lines) registers the new target. Shared session setup, transfer cases
 and timing probes are separate from these existing owners.
+
+**Windows after the clipboard change.** The enabled Debug and disabled Release applications built
+and installed successfully. All 145 enabled and 143 disabled Vulkan checksums matched. Only the
+enabled install contained the Brush module and inventory. The two new project-lifetime tests passed
+in both configurations. On Debug, 314 of 317 selected cases passed. The same #554 and #555
+assertions failed. One symlink check skipped because the account lacks permission. Discovery found
+323 cases before excluding the six depth probes that ran on the M4. On Release, 59 of 60 selected
+cases passed. Only #554 failed. Both CTest commands returned 8. The builds, installs, storage access,
+thread and license header checks returned 0. No full suite or physical viewport check ran.
+
+Use the MSVC commands below with these Debug and Release target groups. Build `alcedo_main` too.
+Run the Debug filter with `-E 'BrushTransferTest\.History/'` to reproduce this selection.
+The temporary logs were in `build/tmp/brush_mask/project_clipboard`. The project-local implementation and tests
+add 966 lines and remove 275 in 31 files relative to `7fc7c45bd`.
+
+```powershell
+$targetsByPhase['DebugCopy'] = 'BrushTransferTest BrushSessionTest BrushStoreTest AdjustmentTransferControllerTest AdjustmentTransferDialogModelTest AutomationAdjustmentCommandsTest DocumentTransferTest AdjustmentTransferServiceTest AdjustmentTransferServiceMiniGitTest PresetFileTest PresetPreviewImageTest AdjustmentTransferCatalogTest EditorSessionHistoryPortTest'
+$targetsByPhase['ReleaseCopy'] = 'AdjustmentTransferControllerTest AutomationAdjustmentCommandsTest DocumentTransferTest AdjustmentTransferServiceTest'
+```
 
 **Remaining evidence.** The two WSL hardware adapters expose Vulkan 1.2.354 through Dozen.
 The application requires Vulkan 1.3. No native Linux device run was available. Still required are
@@ -1086,7 +1112,7 @@ $targetsByPhase = @{
   B2 = 'BrushVulkanTest BrushSpatialIndexTest BrushCanonicalSamplerTest VulkanMaskTest AiMaskCoverageTextureTest MaskCoverageTextureCacheTest MaskCoveragePresentationTest MaskThumbnailServiceTest LibraryHistoryAndExportTest'
   B3 = 'BrushHistoryTest EditorSessionHistoryPortTest PipelineHistoryApplierTest EditorComparisonServiceTest BrushSessionTest EditorMaskCoveragePreviewTest EditorHistoryMoveDuringInputTest'
   B4 = 'BrushControlsTest MaskOverlayControlTest EditorMaskRangeAdapterTest AnalyticMaskCreationTest'
-  B5 = 'BrushTransferTest DocumentTransferTest AdjustmentTransferServiceTest ProjectMaintenanceApplyTest'
+  B5 = 'BrushTransferTest DocumentTransferTest AdjustmentTransferServiceTest ProjectMaintenanceApplyTest AdjustmentTransferControllerTest AdjustmentTransferDialogModelTest AutomationAdjustmentCommandsTest'
 }
 function Test-BrushPhase([string]$Phase) {
   $names = $targetsByPhase[$Phase].Split(' ')
@@ -1121,7 +1147,7 @@ Record discovered, passed, failed, skipped and unavailable checks separately. In
 | B2 | [Vulkan painting and shared Feather](#b2-completion-record-2026-12-24) | All 122 planned tests and 95 related checks passed. |
 | B3 | [Stroke history and recovery](#b3-completion-record-2026-12-24) | 19 new checks passed. 321 of 322 passed overall. See #555. |
 | B4 | | |
-| B5 | [Project transfer and costs](#b5-verification-record-2026-12-24) | Partial. See the device results and remaining checks. |
+| B5 | [Project clipboard and costs](#b5-verification-record-2026-12-24) | Partial. See the device results and remaining checks. |
 
 ## Reproduce the storage experiment
 

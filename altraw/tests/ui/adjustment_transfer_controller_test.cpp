@@ -151,6 +151,35 @@ TEST_F(AdjustmentTransferControllerTest, CopyDoesNotSaveOrRenderSourceImage) {
   ExpectSourceHistoryUnchanged(before, after);
 }
 
+TEST_F(AdjustmentTransferControllerTest, ClosingProjectClearsCopyAndPreparedSourceBeforeReopen) {
+  ApplicationModuleHost backend;
+  const auto            project = LoadSeededBackend(backend, 1);
+  ASSERT_TRUE(project);
+  auto*      transfer = backend.adjustment_transfer();
+  const auto id       = static_cast<uint>(project->images_.front().file_id_);
+  ASSERT_TRUE(transfer->PrepareCopy(id).value("success").toBool());
+  ASSERT_TRUE(transfer->CommitCopy().value("success").toBool());
+  ASSERT_TRUE(transfer->PrepareCopy(id).value("success").toBool());
+  QSignalSpy changed(transfer, &AdjustmentTransferController::PackageChanged);
+  ASSERT_TRUE(backend.project()->CloseProjectWithoutSaving());
+  EXPECT_FALSE(changed.isEmpty());
+  EXPECT_FALSE(transfer->package_available());
+  EXPECT_TRUE(transfer->package_source_title().isEmpty());
+  EXPECT_TRUE(transfer->package_source_version().isEmpty());
+  EXPECT_TRUE(transfer->package_summary().isEmpty());
+  EXPECT_FALSE(transfer->dialog_model()->has_source());
+  EXPECT_FALSE(transfer->dialog_model()->can_copy());
+  EXPECT_EQ(transfer->dialog_model()->versions()->rowCount(), 0);
+  EXPECT_EQ(transfer->dialog_model()->nodes()->rowCount(), 0);
+  EXPECT_EQ(transfer->dialog_model()->items()->rowCount(), 0);
+  ASSERT_TRUE(LoadPackedProject(backend, project->packed_path_));
+  EXPECT_FALSE(transfer->CommitCopy().value("success").toBool());
+  EXPECT_FALSE(transfer->Paste({}, QStringLiteral("paste")).value("success").toBool());
+  EXPECT_FALSE(transfer->PasteIntoEditor(nullptr).value("success").toBool());
+  ASSERT_TRUE(transfer->PrepareCopy(id).value("success").toBool());
+  EXPECT_TRUE(transfer->CommitCopy().value("success").toBool());
+}
+
 TEST_F(AdjustmentTransferControllerTest, CopyFailureKeepsPriorPackage) {
   ApplicationModuleHost backend;
   auto                  seeded = LoadSeededBackend(backend, 1);
