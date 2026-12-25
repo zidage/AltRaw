@@ -21,7 +21,7 @@ namespace altraw::test {
 /// In-memory topology fixture. Its inputs have a defined priority and its output has a distinct ID.
 class SceneJoin final : public INodeModel {
  public:
-  explicit SceneJoin(bool reverse) {
+  explicit SceneJoin(bool reverse, NodeId id = NodeId{"join"}) : id_(std::move(id)) {
     if (reverse) std::swap(inputs_[0], inputs_[1]);
   }
 
@@ -38,7 +38,7 @@ class SceneJoin final : public INodeModel {
   }
 
  private:
-  NodeId                        id_{"join"};
+  NodeId                        id_;
   OperatorTypeId                type_{"test.join"};
   std::array<PortDescriptor, 3> inputs_{
       {{PortId{"base"}}, {PortId{"layer"}}, {PortId{"extra"}, PortDataType::SceneImage, false}}};

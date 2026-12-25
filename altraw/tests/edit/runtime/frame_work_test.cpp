@@ -364,6 +364,115 @@ TEST(FrameWorkPlan, WideSplitCountsEachReaderAndSharedProducerOnce) {
   EXPECT_EQ(work.peak_active_bytes, (count + 1) * 16);
 }
 
+/// Fix the operation order. Only the time at which an independent operand is produced changes.
+/// The initial accumulator is leaf 0. Each step selects RB from it and G from the next leaf.
+TEST(FrameWorkPlan, BranchCountDoesNotPinEveryResult) {
+  for (int count : {2, 4, 8, 32}) {
+    for (bool replace : {false, true}) {
+      ExecutionPlan plan;
+      Add(plan, "shared");
+      const auto leaf = [](int i) { return "leaf" + std::to_string(i); };
+      for (int i = 0; i < count; ++i) Add(plan, leaf(i), {"shared"});
+      auto acc = leaf(0);
+      for (int i = 1; i < count; ++i) {
+        auto next = "select" + std::to_string(i);
+        Add(plan, next, {acc, leaf(i)}, replace);
+        acc = next;
+      }
+      auto& reads = plan.frame_reads;
+      reads.roots.push_back({FrameReadKind::Display, Image(acc), NodeId{"drt"}});
+      const auto eager = AllocateFrameWork(plan, reads, reads.required_passes);
+      const auto work  = ScheduleFrameWork(plan, reads);
+      CheckReaders(plan, eager);
+      CheckReaders(plan, work);
+      EXPECT_EQ(eager.work_slots.size(), static_cast<std::size_t>(count + 1));
+      EXPECT_EQ(work.work_slots.size(), replace || count == 2 ? 3U : 4U);
+      EXPECT_EQ(work.peak_live_bytes, work.work_slots.size() * 16);
+      // Replay both schedules from the same leaf pixels. Include fractional branch coverage.
+      const auto evaluate = [&](const FrameWork& order) {
+        using Pixel = std::array<float, 3>;
+        std::vector<Pixel> slots(order.work_slots.size());
+        for (const auto& step : order.steps) {
+          const auto read = [&](std::size_t port) {
+            return slots.at(order.values.at(step.reads.at(port).value).slot.value());
+          };
+          Pixel result{0.1f, 0.2f, 0.3f};
+          if (step.reads.size() == 1) {
+            result = read(0);
+            for (auto& value : result) value += 0.25f * static_cast<float>(step.pass);
+          } else if (step.reads.size() == 2) {
+            result    = read(0);
+            result[1] = read(1)[1];
+          }
+          slots.at(order.values.at(step.writes.at(0)).slot.value()) = result;
+        }
+        return slots.at(Value(order, Image(acc)).slot.value());
+      };
+      const auto result = evaluate(work);
+      EXPECT_EQ(result, evaluate(eager));
+      EXPECT_FLOAT_EQ(result[0], 0.35f);
+      EXPECT_FLOAT_EQ(result[1], 0.2f + 0.25f * count);
+      EXPECT_FLOAT_EQ(result[2], 0.55f);
+    }
+  }
+}
+
+/// Model a repeated point operation on one retained source. The two uses straddle
+/// independent work. Sharing saves a dispatch but holds one more result across the join.
+TEST(FrameWorkPlan, SharingAndRecomputationTradeOneWriteForALongerLifetime) {
+  for (bool share : {false, true}) {
+    ExecutionPlan plan;
+    Add(plan, "source");
+    Add(plan, "adjusted", {"source"});
+    Add(plan, "early", {"adjusted"});
+    Add(plan, "a", {"source"});
+    Add(plan, "b", {"source"});
+    Add(plan, "pair", {"a", "b"});
+    if (!share) Add(plan, "again", {"source"});
+    Add(plan, "display", {"early", "pair", share ? "adjusted" : "again"});
+    auto& reads = plan.frame_reads;
+    reads.roots.push_back({FrameReadKind::Display, Image("display"), NodeId{"drt"}});
+    // A published source belongs to the cache in both variants, even when no pass reads it late.
+    reads.held.push_back(Image("source"));
+    reads.required_passes.erase(reads.required_passes.begin());
+    const auto work = AllocateFrameWork(plan, reads, reads.required_passes);
+    CheckReaders(plan, work);
+    EXPECT_EQ(work.lease_bytes, 16U);
+    EXPECT_EQ(work.steps.size(), share ? 6U : 7U);
+    EXPECT_EQ(work.peak_live_bytes, share ? 96U : 80U);
+    EXPECT_EQ(Value(work, Image("adjusted")).last, share ? 5U : 1U);
+    // A retained observation of that result removes the apparent saving of recomputation.
+    reads.roots.push_back({FrameReadKind::GradeInput, Image("adjusted"), NodeId{"probe"}});
+    const auto observed = AllocateFrameWork(plan, reads, reads.required_passes);
+    CheckReaders(plan, observed);
+    EXPECT_EQ(observed.peak_live_bytes, 96U);
+  }
+}
+
+TEST(FrameWorkPlan, FoldingABranchIntoAJoinCannotDiscardAnObservedWrite) {
+  for (bool fused : {false, true}) {
+    ExecutionPlan plan;
+    Add(plan, "source");
+    Add(plan, "base", {"source"});
+    if (!fused) Add(plan, "adjusted", {"source"});
+    Add(plan, "display", {"base", fused ? "source" : "adjusted"});
+    auto& reads = plan.frame_reads;
+    reads.roots.push_back({FrameReadKind::Display, Image("display"), NodeId{"drt"}});
+    const auto work = ScheduleFrameWork(plan, reads);
+    CheckReaders(plan, work);
+    EXPECT_EQ(work.steps.size(), fused ? 3U : 4U);
+    EXPECT_EQ(work.peak_live_bytes, 48U);
+    reads.roots.push_back({FrameReadKind::GradeInput, Image("adjusted"), NodeId{"probe"}});
+    if (fused) {
+      EXPECT_THROW((void)ScheduleFrameWork(plan, reads), std::runtime_error);
+    } else {
+      const auto observed = ScheduleFrameWork(plan, reads);
+      CheckReaders(plan, observed);
+      EXPECT_TRUE(Value(observed, Image("adjusted")).retained);
+    }
+  }
+}
+
 TEST(FrameWorkPlan, MalformedDependenciesAndOrdersFailBeforeAllocation) {
   ExecutionPlan plan;
   Add(plan, "a", {"b"});

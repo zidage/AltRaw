@@ -271,6 +271,7 @@ if(ALCEDO_VULKAN_ENABLED)
     OUTPUT_DIR "${_join_kernels}"
     KERNELS select_scene_channels)
   add_executable(VulkanPrimaryGradeTest
+    ${ALCEDO_TEST_ROOT}/edit/runtime/serial_scene_cost_test.cpp
     ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_scene_schedule_test.cpp
     ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_primary_grade_test.cpp)
   target_include_directories(VulkanPrimaryGradeTest PUBLIC ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR})

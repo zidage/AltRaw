@@ -6,7 +6,7 @@
 Planned on 2026-12-25. Source audit at [61b59ba48](https://github.com/zidage/AltRaw/commit/61b59ba48).
 [Plan 1 of 3, #1724](https://github.com/zidage/AltRaw/issues/1724) owns all six implementation commits.
 Use one branch and one pull request for this work. Keep each commit buildable.
-[PR #1738](https://github.com/zidage/AltRaw/pull/1738) has completed CG1–CG5. CG6 remains planned.
+[PR #1738](https://github.com/zidage/AltRaw/pull/1738) has completed CG1–CG6.
 Record evidence below. Keep the issue open until the implementation passes the acceptance checks.
 
 ## Decisions and scope
@@ -272,7 +272,7 @@ Recheck the source revision, build targets and any changed ownership rules.
 | [CG3](#cg3-frame-dependencies) | Derive cache identity, invalidation and region requests from actual inputs | Per-frame inputs | CG2 | 750–1,150 | Complete |
 | [CG4](#cg4-scheduling-and-allocation) | Schedule ready passes and assign compatible slots by live interval | Device-independent planning | CG3 | 1,100–1,550 | Complete |
 | [CG5](#cg5-vulkan-execution) | Bind the work pool and execute the schedule on one queue | One resource owner | CG4 | 1,200–1,700 | Complete |
-| [CG6](#cg6-optimization-and-evidence) | Evaluate candidate rewrites and verify real render clients | Client evidence | CG5 | 850–1,350 | Planned |
+| [CG6](#cg6-optimization-and-evidence) | Evaluate candidate rewrites and verify real render clients | Client evidence | CG5 | 850–1,350 | Complete |
 
 Each commit uses the [verification commands](#verification-commands) with its listed targets.
 The next commit requires the previous exit evidence.
@@ -827,7 +827,7 @@ before Mix. That write now uses full strength. All 15 focused checks passed on t
 **Limits.** The 32 implementation and test files add 1,099 lines and remove 471. The pool has 112 lines,
 the binding owner 163, the executor 601 and the new Vulkan suite 312. No changed source
 exceeds 1,000 lines. The channel selector uses a separate test inventory and pipeline cache.
-It has no product registration. The measurements and client checks of CG6 remain pending.
+It has no product registration. See CG6 for the measurements and client checks.
 No full suite, QML input, Linux or macOS run.
 
 ### CG6 Optimization and evidence
@@ -855,9 +855,239 @@ Use VulkanExportTest, ThumbnailCommittedRenderTest and ExportServiceTest to chec
 
 **Build and run** with `Test-SceneGraphCommit 6` below.
 
-- [ ] All mandatory checks pass. Each optional rewrite has a recorded decision and evidence.
+- [x] All mandatory CG6 behavior checks pass. Each optional rewrite has a recorded decision and evidence.
 
-**CG6 completion record** — Pending. Use the [record format](#completion-record).
+**CG6 completion record** — 2026-12-25, `docs/scene-graph-compilation`, after `642eaf114`.
+Commit 6 of [#1724](https://github.com/zidage/AltRaw/issues/1724) in
+[PR #1738](https://github.com/zidage/AltRaw/pull/1738). Tests and measurements only.
+
+**Callers and failures.** Editor intent → render coordinator → session scheduler port →
+interactive executor → static plan and frame binding → Vulkan recording → target or sample sink.
+The thumbnail service reads the committed version. The export service resolves the committed
+recipe, renders through the batch executor and writes the destination. A missing version fails
+before enqueue. A render failure cancels unpublished work. An image job returns the error
+without pixels. Cancellation before encoding leaves no output file.
+
+Product clients use serial documents. The in-memory split uses the same compiler, scheduler,
+Grade encoders and display path through `PlanExecutor`. Only the test supplies the channel
+selector. It takes R and B from the first port and G and alpha from the second. One dispatch
+covers the rows separately, so large images stay within the workgroup count per axis.
+No product client accepts this node. Mixer semantics and controls stay with #1736 and #1737.
+
+| Check | Evidence |
+| --- | --- |
+| `RecordedJoinsUseScheduledInputsAndPeakStorage` | Compare every recorded join input and destination with the scheduled port and slot on cold and warm frames. Check pool peak bytes and actual member count. The four pointwise graphs give the same pixels as selecting only the first and last leaves. |
+| `ChangedRequestRebindsAliasedInput` | Reuse the device and plan at Mix 0, 0.5, 1 and 0. Check the exposure offset, sibling and selected channels at each pixel. The Grade count goes 2, 3, 3, 2. |
+| `FusedGradesKeepObservedInputs` | On one display and three hits, check the input, the HLS input before Mix, the next Grade input after Mix 0.25 and the sample before saturation. All four displays agree. |
+| `BranchCountDoesNotPinEveryResult` | Replay the same ordered operation and fractional weights in two legal orders. Check every storage owner, final channels, live bytes and slot counts. |
+| `EditorSessionRenderSchedulerPortTest`, `EditorRenderCoordinatorTest`, `ExecutorSnapshotRenderTest` | Check frame and detail targets, queue completion, real RAW rendering, reuse of source and plan, histogram and point sinks, and failed image jobs. |
+| `ThumbnailCommittedRenderTest`, `ExportServiceTest` | Check committed pixels during live edits, disk labels, missing history, readable output, ICC configuration, partial batch failure and cancellation. |
+| `VulkanExportTest`, `VulkanGradeDetailTest`, `VulkanFilmPrintTest` | Check full export, memory reuse across Grade counts, full-frame and edge crops, Film Print, and output errors. |
+| Earlier checks repeated below | Graph validation, checkpoint, undo, redo, checkout, transfer, eviction, held reads, allocation failure, failed recording and successful recovery. See CG1–CG5 for assertion details. |
+
+**Release measurements.** Windows x64, MSVC, NVIDIA GeForce RTX 3080 Laptop GPU,
+driver 610.62, Vulkan 1.4.341, validation on. A source is a full-resolution RGBA32F
+camera RGB ramp with a fixed test profile. These costs start after source preparation.
+The document uses its default curve and ALDRT. Each drag changes shared exposure from
+0.10 to 0.45 EV in 0.01 EV steps. Serial has two additional Grades at +0.25 and −0.25 EV.
+The splits add 0.125 EV per leaf index starting at one. Four and eight use a left fold.
+Nested combines two pairs. Detail adds Sharpen 65, radius 3 to the first of two leaves.
+
+Each case uses a fresh render device, one static compile, one cold frame, five warm-ups and
+30 measured changes. The process can reuse driver and pipeline state. Frame time starts
+at geometry binding and ends after the fence. The final readback checks size, finite values,
+range and variation outside the timer. No retry. The two source sizes are 6000 × 4000 and
+8256 × 5504. Full requests use those extents. Inspection uses the center half of each axis
+at 1:1, 3000 × 2000 or 4128 × 2752. The table gives the actual render grid. Only Detail adds
+16 pixels per side. The requested output keeps its original size.
+
+Times in ms. Pairs give median / nearest-rank p95, except dispatches which give cold / warm.
+Bind covers geometry and frame reads. GPU uses queue timestamps. Hits count warm image lookups
+that supplied pixels. The allocator reports bytes. Work is peak scene buffer capacity.
+Live is the backend peak including kept memory. Alloc is cumulative Vulkan allocation traffic
+during the 36 requests, including staging, with no subtraction for frees. Scratch is peak
+transient arena capacity. Lease is the final leased texture capacity. These columns overlap.
+
+| Graph | Input MP | Render | Compile | Cold | Frame | Bind | GPU | Dispatch | Slots | Work | Live | Alloc | Scratch | Lease | Hits |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| main | 24 | 3000x2000 | 0.316 | 2328.1 | 2.78/23.72 | 0.009/0.017 | 2.14/22.46 | 8/4 | 2 | 192000000 | 978455472 | 1814368256 | 0 | 672000000 | 3 |
+| main | 24 | 6000x4000 | 0.281 | 248.5 | 8.99/9.67 | 0.003/0.004 | 8.34/8.93 | 7/4 | 2 | 768000000 | 2340887472 | 3109691392 | 0 | 1152000000 | 3 |
+| main | 45 | 4128x2752 | 0.269 | 621.6 | 4.60/4.80 | 0.010/0.013 | 3.96/4.02 | 8/4 | 2 | 363528192 | 1834572720 | 3289317376 | 0 | 1272348672 | 3 |
+| main | 45 | 8256x5504 | 0.272 | 469.9 | 16.52/17.28 | 0.004/0.006 | 15.84/16.43 | 7/4 | 2 | 1454112768 | 4362361776 | 5817106432 | 0 | 2181169152 | 3 |
+| serial | 24 | 3000x2000 | 0.442 | 310.5 | 2.90/3.07 | 0.029/0.043 | 2.14/2.19 | 8/4 | 2 | 192000000 | 978455472 | 1814368256 | 0 | 672000000 | 1 |
+| serial | 24 | 6000x4000 | 0.301 | 240.5 | 9.79/10.33 | 0.012/0.015 | 9.28/9.82 | 7/4 | 2 | 768000000 | 2340887472 | 3109691392 | 0 | 1152000000 | 1 |
+| serial | 45 | 4128x2752 | 0.277 | 373.0 | 4.73/5.08 | 0.025/0.030 | 3.96/4.22 | 8/4 | 2 | 363528192 | 1834572720 | 3289317376 | 0 | 1272348672 | 1 |
+| serial | 45 | 8256x5504 | 0.299 | 374.5 | 16.53/17.05 | 0.011/0.014 | 15.77/16.30 | 7/4 | 2 | 1454112768 | 4362361776 | 5817106432 | 0 | 2181169152 | 1 |
+| two | 24 | 3000x2000 | 0.290 | 299.3 | 3.44/3.65 | 0.013/0.019 | 2.80/3.05 | 9/5 | 3 | 288000000 | 1074455472 | 1910368256 | 0 | 672000000 | 1 |
+| two | 24 | 6000x4000 | 0.311 | 195.2 | 11.79/12.35 | 0.009/0.015 | 11.13/11.66 | 8/5 | 3 | 1152000000 | 2724887472 | 3493691392 | 0 | 1152000000 | 1 |
+| four | 24 | 3000x2000 | 0.489 | 146.9 | 5.87/6.33 | 0.017/0.031 | 5.15/5.40 | 13/9 | 4 | 384000000 | 1170462992 | 1939259392 | 0 | 672000000 | 1 |
+| four | 24 | 6000x4000 | 0.465 | 216.0 | 21.30/21.92 | 0.015/0.018 | 20.42/20.96 | 12/9 | 4 | 1536000000 | 3108894992 | 3877691392 | 0 | 1152000000 | 1 |
+| eight | 24 | 3000x2000 | 0.827 | 156.5 | 10.78/11.27 | 0.030/0.042 | 9.84/10.34 | 21/17 | 4 | 384000000 | 1170478032 | 1939259392 | 0 | 672000000 | 1 |
+| eight | 24 | 6000x4000 | 0.873 | 235.5 | 40.52/40.93 | 0.017/0.019 | 39.49/39.60 | 20/17 | 4 | 1536000000 | 3108910032 | 3877691392 | 0 | 1152000000 | 1 |
+| nested | 24 | 3000x2000 | 0.478 | 152.4 | 6.69/7.06 | 0.032/0.041 | 5.90/6.20 | 13/9 | 4 | 384000000 | 1170462992 | 1939259392 | 0 | 672000000 | 1 |
+| nested | 24 | 6000x4000 | 0.493 | 218.7 | 21.37/21.89 | 0.013/0.017 | 20.42/20.95 | 12/9 | 4 | 1536000000 | 3108894992 | 3877691392 | 0 | 1152000000 | 1 |
+| detail | 24 | 3032x2032 | 0.289 | 153.5 | 5.07/5.53 | 0.014/0.020 | 4.39/4.91 | 11/7 | 3 | 295729152 | 1220596976 | 1989400576 | 134217728 | 679729152 | 1 |
+| detail | 24 | 6000x4000 | 0.297 | 214.3 | 18.07/19.77 | 0.014/0.017 | 17.29/18.24 | 10/7 | 3 | 1152000000 | 3060432112 | 3829235712 | 335544320 | 1152000000 | 1 |
+| two | 45 | 4128x2752 | 0.291 | 343.2 | 6.01/6.53 | 0.029/0.041 | 5.29/5.86 | 9/5 | 3 | 545292288 | 2016336816 | 3471081472 | 0 | 1272348672 | 1 |
+| two | 45 | 8256x5504 | 0.325 | 421.0 | 22.00/22.50 | 0.014/0.018 | 21.22/21.80 | 8/5 | 3 | 2181169152 | 5089418160 | 6544162816 | 0 | 2181169152 | 1 |
+| four | 45 | 4128x2752 | 0.483 | 478.9 | 10.38/10.79 | 0.030/0.034 | 9.70/10.22 | 13/9 | 4 | 727056384 | 2198108432 | 3652845568 | 0 | 1272348672 | 1 |
+| four | 45 | 8256x5504 | 0.480 | 411.8 | 41.18/45.78 | 0.016/0.019 | 40.30/44.77 | 12/9 | 4 | 2908225536 | 5816482064 | 7271219200 | 0 | 2181169152 | 1 |
+| eight | 45 | 4128x2752 | 0.863 | 500.6 | 20.09/20.99 | 0.042/0.055 | 18.92/20.02 | 21/17 | 4 | 727056384 | 2198123472 | 3652845568 | 0 | 1272348672 | 1 |
+| eight | 45 | 8256x5504 | 0.923 | 449.2 | 76.15/76.75 | 0.018/0.023 | 75.01/75.60 | 20/17 | 4 | 2908225536 | 5816497104 | 7271219200 | 0 | 2181169152 | 1 |
+| nested | 45 | 4128x2752 | 0.483 | 480.6 | 10.55/11.72 | 0.021/0.058 | 9.72/10.29 | 13/9 | 4 | 727056384 | 2198108432 | 3652845568 | 0 | 1272348672 | 1 |
+| nested | 45 | 8256x5504 | 0.486 | 407.0 | 40.39/46.20 | 0.015/0.018 | 39.51/45.36 | 12/9 | 4 | 2908225536 | 5816482064 | 7271219200 | 0 | 2181169152 | 1 |
+| detail | 45 | 4160x2784 | 0.295 | 473.8 | 9.99/10.73 | 0.027/0.049 | 9.22/10.03 | 11/7 | 3 | 555909120 | 2234047728 | 3688792064 | 201326592 | 1282965504 | 1 |
+| detail | 45 | 8256x5504 | 0.316 | 398.7 | 34.85/35.51 | 0.014/0.030 | 34.00/34.58 | 10/7 | 3 | 2181169152 | 5693398256 | 7148142592 | 603979776 | 2181169152 | 1 |
+
+**Serial cost check.** The audited and current plans use identical slot counts, dispatch
+counts, peak live bytes and cumulative allocated bytes at each size. The old loop checked
+three cached stages. A confirmed Develop hit now stops the upstream walk. The new frame
+binding does more CPU work. Full-frame median binding rose by about 0.009 ms at 24 MP and
+0.007 ms at 45 MP. The 24 MP frame increase in this run accompanied a 0.94 ms increase
+in GPU time. The first 45 MP run also varied (18.36 ms against 16.52 ms on main).
+
+Four interleaved reruns used the same driver, shader set, input and 30 changes each.
+The higher GPU times occurred on both revisions. The 24 MP difference did not repeat.
+There is no consistent increase in serial GPU work in these runs. They do not identify
+the cause of the device timing variation or establish a speedup.
+
+| Order | Revision | 24 MP frame ms | 45 MP frame ms | 45 MP GPU ms |
+| --- | --- | --- | --- | --- |
+| 1 | main | 8.96 / 9.40 | 16.56 / 17.59 | 15.81 / 16.39 |
+| 2 | branch | 9.00 / 9.51 | 16.92 / 17.39 | 15.93 / 16.59 |
+| 3 | branch | 8.99 / 9.75 | 18.53 / 19.07 | 17.79 / 18.37 |
+| 4 | main | 9.12 / 9.55 | 18.53 / 19.18 | 17.71 / 18.38 |
+
+**Decisions.** Keep the CG1–CG5 behavior. The tests can supply hypotheses that production
+does not declare. The one-pixel planning experiments count 16 bytes per RGBA32F value.
+The numbers for orders that the GPU did not record are planning results.
+
+| Candidate | Experiment, limit and decision |
+| --- | --- |
+| Identity removal | Keep unary forwarding. Zero Mix saves one Grade execution and requires no copy. Retain the shared source through the last read. The observed HLS stage still runs when requested. This says nothing about removing a visible layer. |
+| Early accumulation | Keep scheduling the declared binary steps. In the 2/4/8/32 split, producing all leaves first needs 3/5/9/33 slots. Scheduling the same ordered selectors needs 3/4/4/4. A pairwise average would change the weights. Do not decompose unknown joins. |
+| In-place reuse | Only the host experiment declares that the last-use accumulator can be replaced. It needs three slots at every width. A delayed alias reader prevents replacement. Vulkan uses distinct destinations and reported no validation errors. No in-place encoder was qualified. |
+| Cross-Grade fusion | Two full-strength exposures agree exactly in the bounded Vulkan trial below. Keep each product Grade separate. The combined range has no place to supply the intermediate input or apply the first Grade's fractional Mix. No data for other LUTs or register pressure. |
+| Fuse branch write and join | `FoldingABranchIntoAJoinCannotDiscardAnObservedWrite` reduces four writes to three with the same three-slot peak. Estimated traffic saving per eliminated write and read is 32 bytes per pixel. The folded plan rejects a request for the removed value. No production encoder combines these operations. |
+| Common subexpressions | `SharingAndRecomputationTradeOneWriteForALongerLifetime` models identical point operations on one held source. Sharing saves one of seven writes but extends last use from step 1 to 5 and raises peak demand from 80 to 96 bytes. Keep distinct producers. Parameter, grid or resource differences forbid sharing. |
+| Rematerialization | Reversing that change saves 16 bytes at the cost of one more operation. Holding the first result for a probe restores the 96-byte peak. This model has no GPU time measurement for the repeated operation. Do not repeat work on memory pressure. |
+| Cache retention | A live texture saved three dispatches on an unchanged sharpened leaf. A copy back to the selector buffer and a 12 MiB lease gave no median drag benefit. Keep the current cache policy. Eviction forces a fresh write. |
+
+`PointCommandsAndRetainedDetailPreserveTheRequestedPixels` isolates the Grade encoders at
+1024 × 768. It starts with a published Develop result, changes the second exposure and
+compares all final pixels within each pair. Both variants use the same source and commands.
+The trial excludes Develop and display. Cold numbers include first-use setup in one process.
+The retained trial checks 35 hits including warm-up. Eviction and refill took 1.679 ms and
+five dispatches. The image matched the last hit. No trial changes the product registry.
+
+| Trial | Cold ms | Frame ms | GPU ms | Dispatches | Work bytes | Extra lease bytes |
+| --- | --- | --- | --- | --- | --- | --- |
+| Two exposures | 8.664 | 0.434 / 0.576 | 0.137 / 0.141 | 2 | 25165824 | 0 |
+| Combined offsets | 0.875 | 0.353 / 0.486 | 0.066 / 0.068 | 1 | 12582912 | 0 |
+| Sharpen and sibling | 8.673 | 0.845 / 0.955 | 0.491 / 0.549 | 5 | 37748736 | 0 |
+| Retained Sharpen | 2.679 | 0.848 / 1.136 | 0.482 / 0.485 | 2 | 37748736 | 12582912 |
+
+**Build and checks.** One link job, `/CGTHREADS:2`. For the serial control, extracted
+`altraw/src/edit` and `altraw/src/include` with `git archive 61b59ba48`. A temporary
+CMake project include selected those sources and headers for EditGeometry, EditGraph,
+EditRuntime, EditRuntimeVulkan and EditRuntimeVulkanPasses. The test target compiled only
+the serial caller with those headers. Unchanged dependencies and kernels used the same
+Release build. The first run passed 1/1. Removed the include and rebuilt the branch.
+The initial matrix passed 11/11. The separate retention trial first failed 0/1 with
+`Vulkan scene image is missing`. The fixture published a texture without recording its
+revision. It now records the revision and representation before publication and checks
+the lease for each read. The final Release run passed 12/12 in 38.02 s, including the
+two explicitly selected measurements. Each serial rerun passed 1/1. All successful runs
+and builds exited 0. The initial missing-image run exited 1.
+
+```powershell
+$env:_LINK_ = '/CGTHREADS:2'
+cmd /c scripts\msvc_env.cmd --preset win_release -DALCEDO_BUILD_TESTS=ON -DCMAKE_JOB_POOLS=link_one=1 -DCMAKE_JOB_POOL_LINK=link_one -UCMAKE_PROJECT_INCLUDE
+cmd /c scripts\msvc_env.cmd --build --preset win_release --parallel 4 --target VulkanPrimaryGradeTest
+$exe = 'build/release/altraw/tests/edit/VulkanPrimaryGradeTest_runtime/VulkanPrimaryGradeTest.exe'
+& $exe --gtest_also_run_disabled_tests --gtest_filter=SerialSceneCost.*:VulkanSceneSchedule.*
+& $exe --gtest_also_run_disabled_tests --gtest_filter=SerialSceneCost.*
+```
+
+Debug used the commands below. The first six focused tests passed in 3.25 s.
+The first run of all seven passed in 3.61 s. Both runs exited 0. They are included in the larger run.
+
+```powershell
+$env:PATH = "$PWD/build/debug/vcpkg_installed/x64-windows/debug/bin;$PWD/vcpkg/installed/x64-windows/debug/bin;$env:PATH"
+$targets = @(
+  'GpuDagRawInputTest GpuDagVulkanWorkspaceTest VulkanPrimaryGradeTest VulkanGradeDetailTest VulkanExportTest ThumbnailCommittedRenderTest ExportServiceTest'
+  'GpuDagModelGraphTest PipelineDocumentCheckpointTest PipelineGraphTopologyDeltaTest PipelineHistoryApplierTest DocumentTransferTest PresetFileTest AdjustmentTransferCatalogTest EditorPipelineCommandServiceTest EditorNodeGraphProjectionTest EditorNodeGraphDraftTest GpuDagGeometryTest GraphImageCacheRetentionTest VulkanMaskTest VulkanPipelinePointSampleTest VulkanDrtTest'
+  'EditorSessionRenderSchedulerPortTest EditorRenderCoordinatorTest ExecutorSnapshotRenderTest EditorSessionHistoryPortTest VulkanFilmPrintTest VulkanLocalToneTest'
+) -join ' ' -split ' '
+cmd /c scripts\msvc_env.cmd --build --preset win_debug --parallel 4 --target @targets
+$pattern = '^(GpuDagRawInputTest\.FrameWorkPlan\.(BranchCount|SharingAnd|FoldingA)|VulkanPrimaryGradeTest\.VulkanSceneSchedule\.(ChangedRequest|FusedGrades|RecordedJoins|PointCommands))'
+ctest --test-dir build/debug -N -R $pattern
+ctest --test-dir build/debug -j 1 -R $pattern --no-tests=error --output-on-failure
+$pattern = '^(' + ($targets -join '|') + ')\.'
+ctest --test-dir build/debug -N -R $pattern
+ctest --test-dir build/debug -j 1 -R $pattern --no-tests=error --output-on-failure
+```
+
+The 28 targets built and discovery exited 0. CTest found 1,327 cases. In 540.38 s,
+1,316 passed, three failed, two skipped and six were disabled (exit 8). The seven
+targets of this phase accounted for 439 passes, two failures, one skip and five
+disabled cases out of 447. The editor scheduler port passed 33/33, coordinator 43/43,
+executor 9/9 and enabled export service cases 11/11.
+
+- `CheckoutAndPasteHashesAreUnchanged` was the only failure in 150 editor history
+  cases. The head `c609b37491b4f7a2af7d146f7d0694c7` and chain
+  `6066b2afb0170a803d22c19dca59cfa2` match the pre-PR failure recorded in CG1
+  ([#555](https://github.com/zidage/AltRaw/issues/555)). Expected hashes did not change.
+- `FullResolutionExportStaysInTheSubmissionBudget` reached 8.921, 5.809 and 9.068 ms
+  on the 5512 × 8272 input. The isolated rerun passed 1/1 in 6.95 s (exit 0) with
+  6.491, 5.747 and 6.253 ms. The 8 ms budget and image quality are unchanged.
+  [#1308](https://github.com/zidage/AltRaw/issues/1308) tracks the variation.
+- `DiskCacheEntriesAreLabelledWithTheRenderedCommittedState` had zero disk hits
+  instead of two. An isolated run reproduced it (0/1, 5.03 s, exit 8).
+  `ReleaseThumbnail` unpins a memory entry. The next request could reuse it after
+  publication. The test now sets the service memory limit to zero, verifies eviction
+  after release and checks distinct delivered pixels before reading both versions
+  back from disk. It keeps the two-hit and JPEG error checks. Product cache policy
+  is unchanged.
+- The grain lab needs `ALCEDO_FILM_PRINT_EXPECTED_DIR`. The preset link test lacked
+  permission to create a symbolic link. Debug excluded the two large measurements,
+  Film Print timing and three export service cases (HDR JPEG, batch limit and manual
+  output retention). The two large measurements ran in Release.
+
+```powershell
+ctest --test-dir build/debug -j 1 -R '^VulkanExportTest\.VulkanExportTest\.FullResolutionExportStaysInTheSubmissionBudget$' --no-tests=error -V
+ctest --test-dir build/debug -j 1 -R '^ThumbnailCommittedRenderTest\.ThumbnailCommittedRenderTest\.DiskCacheEntriesAreLabelledWithTheRenderedCommittedState$' --no-tests=error -V
+cmd /c scripts\msvc_env.cmd --build --preset win_debug --parallel 4 --target VulkanPrimaryGradeTest ThumbnailCommittedRenderTest
+$pattern = '^(ThumbnailCommittedRenderTest\.|GpuDagRawInputTest\.FrameWorkPlan\.(BranchCount|SharingAnd|FoldingA)|VulkanPrimaryGradeTest\.VulkanSceneSchedule\.(ChangedRequest|FusedGrades|RecordedJoins|PointCommands))'
+ctest --test-dir build/debug -N -R $pattern
+ctest --test-dir build/debug -j 1 -R $pattern --no-tests=error --output-on-failure
+```
+
+After the thumbnail correction and an explicit size check before the first readback
+pixel, the seven focused cases and all 13 thumbnail cases passed together (20/20,
+33.68 s). Release passed 12/12 again in 36.44 s with the readback check.
+Both builds and reruns exited 0. All 28 table rows match the measurement logs. No skipped or disabled case counts as a pass.
+
+The final run of the seven targets in `Test-SceneGraphCommit 6` used the first target
+group and the build, discovery and serial CTest commands above. All exited 0.
+Of 447 cases, 441 passed, none failed, one skipped and five were disabled in 193.40 s.
+The full-resolution submission limit passed in this group. All 13 thumbnail cases passed.
+The separate history hash failure above remains outside these seven targets.
+
+**Combined review.** Compared with `origin/main` at `61b59ba48`. The plan is `6ce42fcc5`.
+The implementation commits are `18b25406e` (document), `3bc871557` (compilation),
+`7733c021f` (frame reads), `230f18462` (allocation), `642eaf114` (execution) and
+`feat(graph-compiler): Verify scene scheduling costs and render clients` (this commit).
+The test operation has no product registration, codec or shader entry. The transfer
+path rejects unsupported shapes. The executor rejects a missing encoder before upload.
+
+The full PR changes 100 files (+7182/−1974). This commit changes nine (+933/−16).
+The eight CG6 test and build files add 698 lines and remove 11. The Vulkan schedule
+suite has 710 lines and the host planning suite has 533. The combined change keeps the
+existing editor history file focused on publication. The new topology calculations
+live in the app history owner. Transfer and invalidation have their own tests.
+No full suite, QML input, Linux or macOS run. The large matrix does not measure RAW
+unpacking, UI presentation or a production Mixer.
 
 ## Verification commands
 
