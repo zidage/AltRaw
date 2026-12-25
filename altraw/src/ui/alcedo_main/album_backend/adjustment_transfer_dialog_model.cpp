@@ -279,7 +279,8 @@ auto AdjustmentTransferDialogModel::BuildSelection() const -> altraw::Adjustment
   return selection;
 }
 
-auto AdjustmentTransferDialogModel::BuildPackage(std::string* error) const
+auto AdjustmentTransferDialogModel::BuildPackage(std::string*               error,
+                                                 const PipelineMgmtService* source) const
     -> std::optional<altraw::AdjustmentTransferPackage> {
   if (error != nullptr) {
     error->clear();
@@ -298,7 +299,7 @@ auto AdjustmentTransferDialogModel::BuildPackage(std::string* error) const
     return std::nullopt;
   }
   try {
-    return altraw::AdjustmentTransferPackageBuilder::Build(read_->document, selection);
+    return altraw::AdjustmentTransferPackageBuilder::Build(read_->document, selection, source);
   } catch (const std::exception& e) {
     if (error != nullptr) {
       *error = e.what();

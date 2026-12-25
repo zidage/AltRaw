@@ -6,6 +6,7 @@
 #include <cstdint>
 
 #include "app/adjustment_transfer_types.hpp"
+#include "app/pipeline_service.hpp"
 #include "edit/graph/graph_ids.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/history/pipeline_edit_batch.hpp"
@@ -82,6 +83,8 @@ class CountingTransferIdentitySource final : public TransferIdentitySource {
 struct PreparedDocumentPaste {
   AdjustmentTransferPackage package;
   PipelineEditBatch         batch;
+  /// Write verified dependencies before creating a Version or appending its journal entry.
+  void                      StoreBrushes(PipelineMgmtService* destination) const;
 };
 
 /**
@@ -90,6 +93,8 @@ struct PreparedDocumentPaste {
  */
 struct DocumentTransferPasteOptions {
   TransferIdentitySource* identity_source = nullptr;
+  /// Required for publishing Brush masks. Plan itself does not write to storage.
+  PipelineMgmtService*    destination     = nullptr;
 };
 
 /**

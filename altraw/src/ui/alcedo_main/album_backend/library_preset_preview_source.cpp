@@ -116,8 +116,9 @@ auto LibraryPresetPreviewSource::RenderPresetPreview(EditorPresetPreviewRequest 
         // The stored history of the photo; the editor session does not hold the photo.
         const auto history = pipelines->LoadHistorySnapshot(element_id);
         *sensor_key        = PresetPreviewSensorKey(committed->Document());
-        auto document      = altraw::BuildPresetPreviewDocument(*history.graph_, *history.root_,
-                                                                committed, element_id, *package);
+        auto document =
+            altraw::BuildPresetPreviewDocument(*history.graph_, *history.root_, committed,
+                                               element_id, *package, pipelines->MaskAssets().get());
         auto output_color  = altraw::BrowserPreviewOutputColor(document->Document());
         return altraw::ThumbnailPreviewDocument{std::move(document), std::move(output_color)};
       };

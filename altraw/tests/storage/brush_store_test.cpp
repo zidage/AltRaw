@@ -15,6 +15,7 @@
 
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/history/pipeline_edit_batch.hpp"
+#include "edit/mask/ai_mask_asset_references.hpp"
 #include "edit/mask/mask_model.hpp"
 #include "storage/mapper/duckorm/duckdb_orm.hpp"
 #include "storage/store/storage_session.hpp"
@@ -158,6 +159,40 @@ TEST_F(BrushStoreTest, MissingRowAndDamagedStateRejectColdRead) {
   EXPECT_THROW(Read(key), std::runtime_error);
   Execute("UPDATE BrushObject SET data='bad'::BLOB WHERE object_key='" + key + "'");
   EXPECT_THROW(Read(key), std::runtime_error);
+}
+
+TEST_F(BrushStoreTest, CleanupRetainsSharedVersionsAndRemovesAbandonedBranch) {
+  const auto     base       = Put("", 1, {Tile(0, 0, 1), Tile(1, 1, 2)}).value();
+  const auto     left       = Put(base, 2, {Tile(0, 0, 3)}).value();
+  const auto     right      = Put(base, 3, {Tile(0, 0, 4)}).value();
+  const auto     abandoned  = Put(base, 4, {Tile(0, 0, 5)}).value();
+  const auto     shared_tip = Read(base).state.tip;
+  MaskReferences live;
+  live.brush = {left, right};
+  {
+    StorageSession session(*db_);
+    const auto     data = session.Brushes().Collect(live.brush);
+    EXPECT_EQ(data.tiles.size(), 3u);
+    EXPECT_TRUE(data.objects.contains(shared_tip));
+    EXPECT_FALSE(data.objects.contains(abandoned));
+    EXPECT_EQ(session.MaskAssets().CheckReferences(live, true), 2u);
+    EXPECT_EQ(session.Brushes().ReadStroke(shared_tip).previous, "");
+  }
+  EXPECT_EQ(Count("MaskAsset"), 3);
+  EXPECT_EQ(Read(left).rows.at(1), Read(right).rows.at(1));
+  EXPECT_THROW(Read(abandoned), std::runtime_error);
+}
+
+TEST_F(BrushStoreTest, ReopenUsesNoStrokeReplay) {
+  auto       first    = Put("", 1, {Tile(0, 0, 7)}).value();
+  const auto tip      = Read(first).state.tip;
+  auto       last     = Put(first, 2, {Tile(1, 0, 9)}).value();
+  const auto expected = BrushRasterPixels(Read(last));
+  Execute("DELETE FROM BrushObject WHERE object_key='" + tip + "'");
+  db_.reset();
+  db_ = std::make_unique<Database>(path_);
+  EXPECT_EQ(BrushRasterPixels(Read(last)), expected);
+  EXPECT_THROW(StorageSession(*db_).Brushes().Collect({last}), std::runtime_error);
 }
 
 TEST_F(BrushStoreTest, DocumentSizeIgnoresDabCount) {

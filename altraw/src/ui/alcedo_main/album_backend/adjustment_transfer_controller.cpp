@@ -104,6 +104,10 @@ void AdjustmentTransferController::SetEditorSession(EditorSessionController* edi
   editor_session_ = editor_session;
 }
 
+auto AdjustmentTransferController::SourceProject() const -> std::shared_ptr<PipelineMgmtService> {
+  return project_ ? project_->handler().pipeline_service() : nullptr;
+}
+
 auto AdjustmentTransferController::ReadSourceHistory(
     sl_element_id_t element_id, std::shared_ptr<const altraw::CommitGraph>* graph,
     std::shared_ptr<const altraw::PipelineDocument>* root_document, QString* error) -> bool {
@@ -173,7 +177,7 @@ auto AdjustmentTransferController::PrepareCopy(uint elementId) -> QVariantMap {
 
 auto AdjustmentTransferController::CommitCopy() -> QVariantMap {
   std::string error;
-  auto        package = dialog_model_->BuildPackage(&error);
+  auto        package = dialog_model_->BuildPackage(&error, SourceProject().get());
   if (!package.has_value()) {
     return ErrorResult(error.empty() ? Tr("No transferable adjustments.")
                                      : QString::fromStdString(error));

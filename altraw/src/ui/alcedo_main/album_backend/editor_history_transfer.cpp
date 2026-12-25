@@ -81,6 +81,7 @@ auto EditorHistoryTransfer::PasteLiveRootRelativeVersion(
   altraw::PreparedDocumentPaste prepared;
   try {
     prepared = altraw::DocumentTransferPlanner::Plan(package, state->root->document, options);
+    prepared.StoreBrushes(state_.PipelineMapper().get());
   } catch (const std::exception& ex) {
     return SetError(error, ex.what());
   }

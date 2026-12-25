@@ -486,7 +486,7 @@ def_library(AdjustmentTransferService
         "${ALCEDO_APP_ROOT}/document_transfer_planner.cpp"
     PUBLIC_DEPS PipelineMgmtService EditPipeline EditGraph EditMaskCore PipelineHistory
                 PipelineHistoryApplier
-    PRIVATE_DEPS EditorAdjustmentPipeline EditorPipelineCommandService
+    PRIVATE_DEPS EditorAdjustmentPipeline EditorPipelineCommandService Qt6::Core
 )
 
 # Preset files (edit_presets_plan.md, PS1A): the only reader of a preset file, with the safety
@@ -824,7 +824,7 @@ target_link_libraries(EditorSessionService PUBLIC EditorMaskCoveragePreview)
 target_link_libraries(EditorSessionService PUBLIC EditorWorkingDocument)
 if(ALCEDO_ENABLE_BRUSH_MASK)
     target_sources(EditorSessionService PRIVATE "${ALCEDO_APP_ROOT}/brush_edit_session.cpp")
-    target_link_libraries(EditorSessionService PRIVATE EditRuntime)
+    target_link_libraries(EditorSessionService PRIVATE EditRuntimeVulkan)
 endif()
 
 def_library(ImportService

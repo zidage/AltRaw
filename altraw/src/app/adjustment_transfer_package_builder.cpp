@@ -125,11 +125,6 @@ auto BuildColorGradeEntry(const ColorGradeNodeModel&            grade,
     // D18: an AI Mask describes the content of its own image; Paste never copies it.
     std::vector<MaskModel> masks;
     for (const auto& mask : grade.Masks()) {
-#ifdef ALCEDO_ENABLE_BRUSH_MASK
-      if (std::holds_alternative<BrushMaskSource>(mask.source)) {
-        Fail("Transfer packages cannot contain project-local Brush keys");
-      }
-#endif
       if (GetMaskSourceKind(mask.source) != MaskSourceKind::AiSegmentation) {
         masks.push_back(mask);
       } else if (!grade.Expression().empty()) {
@@ -228,7 +223,8 @@ auto BuildDevelopEntry(const PipelineDocument& document, const DevelopNodeModel&
 }  // namespace
 
 auto AdjustmentTransferPackageBuilder::Build(const PipelineDocument&            document,
-                                             const AdjustmentTransferSelection& selection)
+                                             const AdjustmentTransferSelection& selection,
+                                             const PipelineMgmtService*         source)
     -> AdjustmentTransferPackage {
   if (selection.nodes.empty()) {
     Fail("transfer selection contains no nodes");
@@ -287,6 +283,12 @@ auto AdjustmentTransferPackageBuilder::Build(const PipelineDocument&            
   if (package.Empty()) {
     Fail("transfer selection contains no transferable items");
   }
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  if (const auto states = package.BrushStates(); !states.empty()) {
+    if (!source) Fail("Copy requires the source Brush project");
+    package.brushes = std::make_shared<const BrushTransfer>(source->CollectBrushes(states));
+  }
+#endif
   ValidateDocumentTransfer(package);
   package.fingerprint_ = DocumentTransferFingerprint(package);
   return package;

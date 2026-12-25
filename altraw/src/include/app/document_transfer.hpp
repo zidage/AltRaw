@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "app/adjustment_transfer_types.hpp"
+#include "app/pipeline_service.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "json.hpp"
 
@@ -19,11 +20,13 @@ namespace altraw {
  *
  * Omits the camera profile, as-shot white balance, history, Version ids, and UI state.
  *
+ * @param source Project that owns selected Brush objects. Required for Brush masks.
  * @param document Source DAG. Must have at least one Color Grade on the backbone.
  * @return Validated package with a computed fingerprint.
  * @throws std::runtime_error when the document, owners, or referenced assets fail.
  */
-[[nodiscard]] auto CaptureDocumentTransfer(const PipelineDocument& document)
+[[nodiscard]] auto CaptureDocumentTransfer(const PipelineDocument&    document,
+                                           const PipelineMgmtService* source = nullptr)
     -> AdjustmentTransferPackage;
 
 /**

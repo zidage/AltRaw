@@ -34,6 +34,8 @@ struct BrushProject {
       put;
   /// Compare the sparse index roots without loading tiles. Empty keys mean blank coverage.
   std::function<std::string(std::string_view)> coverage_root;
+  /// A transferred mask keeps the reference size of the original photo.
+  std::function<Extent2D(std::string_view)>    reference;
 };
 
 /// Open targets one image and grade until Close. Positions are full reference pixels.

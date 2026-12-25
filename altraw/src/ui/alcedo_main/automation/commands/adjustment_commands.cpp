@@ -497,7 +497,8 @@ auto RegisterAutomationAdjustmentCommands(AutomationCommandRegistry& registry,
     const auto                selection = MakeSelection(catalog->read_.version.version_id, *chosen);
     AdjustmentTransferPackage package;
     try {
-      package = AdjustmentTransferPackageBuilder::Build(catalog->read_.document, selection);
+      package = AdjustmentTransferPackageBuilder::Build(
+          catalog->read_.document, selection, host->adjustment_transfer()->SourceProject().get());
     } catch (const std::exception& e) {
       SendAutomationOwnerError(reply, AutomationErrorCode::Rejected, QString::fromUtf8(e.what()));
       return;

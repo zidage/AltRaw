@@ -366,8 +366,10 @@ auto EditorSessionHistoryPort::BuildPresetPreviewDocument(
   return BuildRootPreviewDocument(
       guard, captured_current, "preset preview",
       [&](const altraw::CommitGraph& graph, const altraw::LoadedRootState& root) {
-        return altraw::BuildPresetPreviewDocument(graph, root, captured_current, guard.element_id,
-                                                  package);
+        auto pipelines = state_->PipelineMapper();
+        return altraw::BuildPresetPreviewDocument(
+            graph, root, captured_current, guard.element_id, package,
+            pipelines ? pipelines->MaskAssets().get() : nullptr);
       },
       preview, error);
 }

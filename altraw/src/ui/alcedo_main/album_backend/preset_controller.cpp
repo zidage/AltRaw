@@ -188,7 +188,9 @@ auto PresetController::VersionPackage(const QString& versionId, QString* version
   }
   try {
     auto package = std::make_shared<const altraw::AdjustmentTransferPackage>(
-        altraw::AdjustmentTransferPackageBuilder::Build(read->document, selection));
+        altraw::AdjustmentTransferPackageBuilder::Build(
+            read->document, selection,
+            adjustment_transfer_ ? adjustment_transfer_->SourceProject().get() : nullptr));
     *versionName = QString::fromStdString(read->version.display_name);
     return package;
   } catch (const std::exception& e) {
@@ -249,7 +251,8 @@ auto PresetController::SaveDialogSelectionAsPreset() -> QVariantMap {
     return ErrorResult(Tr("No source Version is loaded."));
   }
   std::string error;
-  const auto  package = copy_dialog_->BuildPackage(&error);
+  const auto  package = copy_dialog_->BuildPackage(
+      &error, adjustment_transfer_ ? adjustment_transfer_->SourceProject().get() : nullptr);
   if (!package.has_value()) {
     return ErrorResult(error.empty() ? Tr("No transferable adjustments.")
                                      : QString::fromStdString(error));

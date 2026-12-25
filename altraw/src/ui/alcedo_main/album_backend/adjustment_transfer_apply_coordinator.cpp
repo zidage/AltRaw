@@ -233,6 +233,7 @@ auto AdjustmentTransferApplyCoordinator::ApplyPackageToTargets(
         CommitGraph                          graph = *base.snapshot->graph_;
         // A root-relative Paste creates both immutable commits and a named Version.
         altraw::DocumentTransferPasteOptions options;
+        options.destination = &pipeline_service;
         auto paste_result = altraw::AdjustmentTransferService::PasteAsRootRelativeVersion(
             graph, base.snapshot->root_->document, package, version_display_name, options,
             attribution);

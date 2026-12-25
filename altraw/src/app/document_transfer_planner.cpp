@@ -86,6 +86,49 @@ void RejectCollision(const std::string& id, const std::set<std::string>& occupie
   }
 }
 
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+/// Rebuild each reachable link once, oldest first. Shared prefixes and pixel assets stay shared.
+auto RemapBrushes(const AdjustmentTransferPackage& package, TransferIdentitySource& source,
+                  std::set<std::string>& occupied, std::map<std::string, std::string>& states)
+    -> std::shared_ptr<const BrushTransfer> {
+  const auto& objects = package.brushes->objects;
+  auto        result  = std::make_shared<BrushTransfer>();
+  result->tiles       = package.brushes->tiles;
+  for (const auto& [key, bytes] : objects) {
+    if (bytes.front() == 'S')
+      occupied.emplace(DecodeBrushStroke(bytes).stroke.id.Value());
+    else if (bytes.front() != 'B')
+      result->objects.emplace(key, bytes);
+  }
+  auto add = [&](BrushBytes bytes) {
+    auto key = BrushObjectKey(bytes);
+    result->objects.emplace(key, std::move(bytes));
+    return key;
+  };
+  std::map<std::string, std::string> tips{{"", ""}};
+  for (const auto& key : package.BrushStates()) {
+    auto                     state = DecodeBrushState(objects.at(key));
+    std::vector<std::string> path;
+    auto                     tip = state.tip;
+    while (!tips.contains(tip)) {
+      path.push_back(tip);
+      tip = PreviousBrushTip(objects.at(tip));
+    }
+    for (auto it = path.rbegin(); it != path.rend(); ++it) {
+      auto link      = DecodeBrushStroke(objects.at(*it));
+      link.stroke.id = source.NextStrokeId();
+      const std::string id(link.stroke.id.Value());
+      RejectCollision(id, occupied, "StrokeId");
+      occupied.insert(id);
+      tips.emplace(*it, add(EncodeBrushStroke(link.stroke, tips.at(link.previous))));
+    }
+    state.tip = tips.at(state.tip);
+    states.emplace(key, add(EncodeBrushState(state)));
+  }
+  return result;
+}
+#endif
+
 class DefaultTransferIdentitySource final : public TransferIdentitySource {
  public:
   auto NextNodeId() -> NodeId override { return NodeId{"grade." + Token()}; }
@@ -153,7 +196,8 @@ auto RootDefaultGrade(const PipelineDocument& root) -> const ColorGradeNodeModel
  */
 auto RemapGradeEntry(const TransferColorGradeValue& grade, TransferIdentitySource& identity,
                      std::set<std::string>* occupied, bool becomes_default,
-                     const ColorGradeNodeModel* base) -> RemappedGradeEntry {
+                     const ColorGradeNodeModel*                base,
+                     const std::map<std::string, std::string>& states) -> RemappedGradeEntry {
   const auto new_node = identity.NextNodeId();
   RejectCollision(std::string{new_node.Value()}, *occupied, "NodeId");
   occupied->insert(std::string{new_node.Value()});
@@ -211,8 +255,9 @@ auto RemapGradeEntry(const TransferColorGradeValue& grade, TransferIdentitySourc
       ids.emplace(mask.id, new_mask);
       mask.id = new_mask;
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
-      if (std::holds_alternative<BrushMaskSource>(mask.source)) {
-        throw std::runtime_error("Transfer package lacks Brush objects");
+      if (auto* brush = std::get_if<BrushMaskSource>(&mask.source)) {
+        // The renderer normalizes placement against the saved reference, even on another aspect.
+        brush->state_key = states.at(brush->state_key);
       }
 #endif
       clean->AddMask(mask, index++);
@@ -486,6 +531,15 @@ void SetDocumentTransferIdentitySourceForTesting(TransferIdentitySource* source)
   g_identity_for_testing = source;
 }
 
+void PreparedDocumentPaste::StoreBrushes(PipelineMgmtService* destination) const {
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  if (package.brushes) {
+    if (!destination) Fail("Paste requires the destination Brush project");
+    destination->ImportBrushes(*package.brushes, package.BrushStates());
+  }
+#endif
+}
+
 auto DocumentTransferPlanner::Plan(const AdjustmentTransferPackage&    package,
                                    const PipelineDocument&             root_document,
                                    const DocumentTransferPasteOptions& options)
@@ -506,9 +560,15 @@ auto DocumentTransferPlanner::Plan(const AdjustmentTransferPackage&    package,
   CollectSourceIdentities(package, &occupied);
 
   PreparedDocumentPaste prepared;
-  prepared.package = package;
-  prepared.package.color_grades_.clear();
-  prepared.package.default_grade_id_ = NodeId{};
+  std::map<std::string, std::string> states;
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  if (package.brushes) {
+    prepared.package.brushes = RemapBrushes(package, source, occupied, states);
+  }
+#endif
+  prepared.package.schema_                  = package.schema_;
+  prepared.package.document_format_version_ = package.document_format_version_;
+  prepared.package.color_grades_.reserve(package.color_grades_.size());
   std::vector<nlohmann::json> materialized_grades;
   materialized_grades.reserve(package.color_grades_.size());
   for (std::size_t index = 0; index < package.color_grades_.size(); ++index) {
@@ -519,8 +579,8 @@ auto DocumentTransferPlanner::Plan(const AdjustmentTransferPackage&    package,
     const bool  becomes_default = !package.default_grade_id_.Empty()
                                       ? grade.source_node_id == package.default_grade_id_
                                       : index == 0;
-    auto        remapped =
-        RemapGradeEntry(grade, source, &occupied, becomes_default, RootDefaultGrade(root_document));
+    auto        remapped        = RemapGradeEntry(grade, source, &occupied, becomes_default,
+                                                  RootDefaultGrade(root_document), states);
     materialized_grades.push_back(remapped.node);
     if (becomes_default) {
       prepared.package.default_grade_id_ = remapped.value.source_node_id;

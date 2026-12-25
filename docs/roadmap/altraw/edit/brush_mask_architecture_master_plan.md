@@ -4,6 +4,7 @@ Updated 2026-12-24. In progress. [Tracking issue #1698](https://github.com/zidag
 Source audit at [1dcd00955](https://github.com/zidage/AltRaw/tree/1dcd00955f8b62666eb12075222e2ac91bd67225).
 B1 through B3 are complete. B4 includes session history from [#1715](https://github.com/zidage/AltRaw/issues/1715).
 B4 passed automated checks and awaits physical input verification.
+B5 implements transfer. Device and interaction checks remain.
 The product presets still disable Brush.
 
 ## Goal
@@ -258,7 +259,7 @@ Recheck the branch and callers. All new APIs, files and tests below are proposal
 | [B3](https://github.com/zidage/AltRaw/issues/1701) | Keep each effective release reversible within the session | B1, B2 | History 1000–1550, input 1100–1650 | Complete |
 | [B4](https://github.com/zidage/AltRaw/issues/1702) | Draw, erase and move with the editor controls | B3 | Controls 1050–1650 | Implemented, desktop checks pending |
 | [B4 session history](https://github.com/zidage/AltRaw/issues/1715) | Share local Undo with AI Mask and save one correction | B4 | 750–1200 | Implemented |
-| [B5](https://github.com/zidage/AltRaw/issues/1703) | Transfer, verify and enable the complete tool | B4 including #1714 and #1715 | Transfer 900–1500, package and device checks 500–1100 | Proposed |
+| [B5](https://github.com/zidage/AltRaw/issues/1703) | Transfer, verify and enable the complete tool | B4 including #1714 and #1715 | Transfer 900–1500, package and device checks 500–1100 | Partial |
 
 Each range covers one reviewable change, including tests, registration and documentation.
 Keep separate reviews for the data format and database, GPU writes and reads, journal and input, transfer and packaging.
@@ -868,8 +869,206 @@ ctest --test-dir build/release -j 1 -R $filter --no-tests=error --output-on-fail
 
 A complete package renders and exports after the source project closes. Reject incomplete transfers before changing the destination.
 Keep the product switch off if required evidence is missing.
-- [ ] `PasteSurvivesSourceProjectClose` renders after reopen. `MissingTileLeavesDestinationUnchanged` preserves the destination head.
-- [ ] `ReopenUsesNoStrokeReplay` checks cold input counts. Confirm that ordinary update work does not grow with previous dab count.
+- [x] `PasteSurvivesSourceProjectClose` renders after reopen. `MissingTileLeavesDestinationUnchanged` preserves the destination head.
+- [x] `ReopenUsesNoStrokeReplay` checks cold input counts. Confirm that ordinary update work does not grow with previous dab count.
+
+#### B5 verification record, 2026-12-24
+
+**Status.** Partial. Work on top of `7fc7c45bd` for [#1703](https://github.com/zidage/AltRaw/issues/1703).
+Keep Brush disabled in product presets until the remaining measurements and interaction checks pass.
+
+**Transfer.** The package builder asks the source pipeline service for the selected states.
+The Brush store walks the linked strokes, row and column indexes and mask tiles once per distinct key.
+The package owns its data so the source project can close before paste. The optional `brush` member
+of transfer v7 contains two maps of keys to Base64 blocks. Each full block encodes 192 bytes to fit
+the preset reader's 256-character limit. The fingerprint covers both maps. The document and database
+formats stay unchanged. Existing presets retain the 4 MiB file limit. The decoded Brush data has limits
+of 256 MiB and 262144 records. Oversized transfers fail explicitly.
+
+**Paste and preview.** The reader checks block sizes, content keys, record types, tile dimensions
+and the exact set reachable from the selected masks. The planner allocates new stroke and mask IDs and
+updates expression leaves. It rebuilds shared stroke prefixes once and keeps identical pixel assets shared.
+The live history path and the version service both store the validated objects in a transaction before
+they apply the edit batch. A preview owns the rasters for its remapped states. The project reader holds
+weak references to these rasters, so preview needs no project writes.
+
+**Placement.** Store the source reference dimensions and translation unchanged. The renderer uses
+normalized positions. Move and Paint convert the two destination axes back to the saved basis before
+editing. A dab stores one radius. Multiplication by the geometric mean of the two scale factors preserves
+area. A change of aspect ratio can stretch the displayed footprint.
+
+**Failures.** Implicit Add omits AI masks. Explicit expressions that depend on AI masks fail during
+capture. A missing source, incomplete package, corrupt tile or unrelated record stops transfer before
+history changes. A storage error aborts import. If a later history write fails, maintenance can remove
+the unreachable objects. A disabled build rejects Brush sources and the optional package member.
+
+**Checks.** `PasteSurvivesSourceProjectClose` paints a 1500 px diameter stroke at 20% hardness and
+a smaller hard stroke. It closes the source, parses a preset, checks preview lifetime, pastes into
+another database, packs an `.alcd` project, unpacks it in a new workspace and exports at full size.
+It checks the source samples, changed identities and identical raster, then compares the two exports
+on the same device. `MissingTileLeavesDestinationUnchanged` checks the version, head and commit count.
+`ReopenUsesNoStrokeReplay` removes a previous stroke body. A raster read still succeeds and transfer
+fails. Maintenance must preserve shared rows and tiles and remove the abandoned branch.
+
+**Measurement method.** Each Release case uses `raw/street/_DSC0155.NEF`, a 640 × 480 editor
+presentation and full resolution Batch export. The scheduler test port acknowledges frames.
+Times are in microseconds as p50 / p95 / maximum. Storage figures are bytes. Begin measures submission.
+Finish + flush waits for the stroke write. Close measures one completed edit per mask, including the
+photo journal update. Local history traverses every stroke of the first mask in both directions.
+At 1000 strokes per mask, photo history alternates 1000 undo and redo pairs over the last session
+and checks the head each time. These are command timings. They do not measure physical input or
+screen presentation.
+
+Open growth sums project files relative to the saved empty project before the photo history loop.
+Closed growth includes save, database close and any photo history transitions. Reopen ends at
+materialization of the current document. Reopen through export also includes decoding the RAW and
+returning full size pixels to the host. Each case warms a draft from the reopened state and alternates
+31 single dabs at (144, 144) with radius 5. Stamp + wait includes the device wait. The test checks one
+bin and one dispatch per dab and one 65536-byte readback at seal.
+
+**Windows Release.** NVIDIA GeForce RTX 3080 Laptop GPU, driver 610.62, Vulkan. A Debug build
+also ran on this machine. The measurements precede the extra preview, package and portrait assertions.
+Each probe uploaded 40 bytes per dab. The device allocator reported 34603008 live bytes at the end
+of every probe. These counters cover the workspace and exclude other processes and the display.
+
+| Masks | Strokes each | Begin | Finish + flush | Close | Stamp + wait |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 1 | 12/12/12 | 31954/31954/31954 | 6312/6312/6312 | 253/619/3020 |
+| 1 | 100 | 16/27/41 | 17912/24668/42986 | 11285/11285/11285 | 271/439/1872 |
+| 1 | 1000 | 17/30/266 | 19511/27069/42919 | 15066/15066/15066 | 224/546/1549 |
+| 5 | 1 | 267/565/565 | 29415/42365/42365 | 9809/12784/12784 | 231/400/437 |
+| 5 | 100 | 261/734/1371 | 18303/25832/38324 | 11581/14518/14518 | 497/746/1528 |
+| 5 | 1000 | 272/737/1267 | 20494/29952/123907 | 17609/27531/27531 | 616/1049/1775 |
+
+| Masks | Strokes each | Local undo | Local redo | Photo undo | Photo redo |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 1 | 589/589/589 | 465/465/465 | — | — |
+| 1 | 100 | 528/782/834 | 438/717/995 | — | — |
+| 1 | 1000 | 629/890/1212 | 583/880/1320 | 2982/4808/6832 | 7734/11416/16172 |
+| 5 | 1 | 658/658/658 | 490/490/490 | — | — |
+| 5 | 100 | 484/841/1005 | 499/743/994 | — | — |
+| 5 | 1000 | 434/735/988 | 410/653/1465 | 5391/7285/22537 | 15278/21609/28368 |
+
+| Masks | Strokes each | Open growth | Journal | Closed growth | Reopen | Reopen through export |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 1 | 2060 | 1140 | 5730964 | 137041 | 1078324 |
+| 1 | 100 | 190746 | 1140 | 5730966 | 121855 | 1202357 |
+| 1 | 1000 | 5086262 | 1140 | 11604743 | 219118 | 1359946 |
+| 5 | 1 | 10542 | 5956 | 5735781 | 166303 | 1208104 |
+| 5 | 100 | 903701 | 5956 | 5997927 | 206010 | 1419737 |
+| 5 | 1000 | 30892177 | 5956 | 49422308 | 318028 | 1752107 |
+
+**macOS Release.** Apple M4, macOS 27.0.1, MoltenVK 1.4.2, Vulkan 1.4.357.
+The first build showed that the Brush session used the Vulkan render device without its target
+dependency ([#1718](https://github.com/zidage/AltRaw/issues/1718)). Linking the session to
+`EditRuntimeVulkan` supplies the allocator headers. Move the test helper definition before its
+first call so Apple Clang can deduce the return type. The combined run discovered 128 tests. 127 passed, including 12 transfer,
+11 store, 18 Vulkan, 22 session and 16 maintenance cases. Only the existing version-field assertion
+in [#554](https://github.com/zidage/AltRaw/issues/554) failed. The first maintenance run used
+DuckDB 1.4.0 extensions with DuckDB 1.5.6. The 9 failures cleared with the matching 1.5.6 extensions.
+All probes uploaded 40 bytes per dab and reported 34603008 live bytes. The RAW file SHA-256
+matched the Windows fixture.
+
+In a separate 640 × 480 session test, each of 31 edits made two strokes without an intervening flush.
+The first release through acceptance of the second press took 868/1619/1658 µs. The last release
+through Close took 5824/7293/10981 µs. Each pair added two stored strokes, one photo commit and
+one increase in journal length. These intervals exclude OS input and display latency.
+
+| Masks | Strokes each | Begin | Finish + flush | Close | Stamp + wait |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 1 | 6/6/6 | 13851/13851/13851 | 1147/1147/1147 | 282/315/374 |
+| 1 | 100 | 2/2/6 | 3140/3423/12374 | 1364/1364/1364 | 288/315/421 |
+| 1 | 1000 | 1/2/7 | 3143/3733/13490 | 2612/2612/2612 | 267/289/406 |
+| 5 | 1 | 62/121/121 | 5265/13474/13474 | 1155/1196/1196 | 278/350/449 |
+| 5 | 100 | 63/125/130 | 3002/3275/13127 | 1467/1715/1715 | 279/333/419 |
+| 5 | 1000 | 63/130/138 | 3244/3830/19683 | 2822/3820/3820 | 287/557/734 |
+
+| Masks | Strokes each | Local undo | Local redo | Photo undo | Photo redo |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 1 | 161/161/161 | 113/113/113 | — | — |
+| 1 | 100 | 91/97/186 | 90/95/98 | — | — |
+| 1 | 1000 | 94/98/206 | 93/97/120 | 357/375/1125 | 871/923/2810 |
+| 5 | 1 | 168/168/168 | 110/110/110 | — | — |
+| 5 | 100 | 94/124/189 | 92/94/97 | — | — |
+| 5 | 1000 | 94/99/190 | 93/99/144 | 606/617/839 | 2195/2225/2587 |
+
+| Masks | Strokes each | Open growth | Journal | Closed growth | Reopen | Reopen through export |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 1 | 2060 | 1140 | 5730961 | 24589 | 490848 |
+| 1 | 100 | 190746 | 1140 | 5730963 | 24669 | 498120 |
+| 1 | 1000 | 5086262 | 1140 | 11604740 | 32866 | 509518 |
+| 5 | 1 | 10542 | 5956 | 5735778 | 29634 | 524126 |
+| 5 | 100 | 903708 | 5956 | 6260068 | 32824 | 527895 |
+| 5 | 1000 | 30892490 | 5956 | 48898017 | 67463 | 591894 |
+
+**Build and verification commands.** Use the five target groups below plus
+`AdjustmentTransferServiceMiniGitTest`, `AdjustmentTransferCatalogTest`, `PresetFileTest` and
+`PresetPreviewImageTest` for the Windows Debug run. On Windows both builds also include
+`alcedo_main`, `alcedo_cli`, `alcedo_gpu_check` and `alcedo_update_installer`. The Release
+measurement used `win_release` with Brush enabled and
+`ctest --test-dir build/release -j 1 -R '^BrushTransferTest\.' -V --no-tests=error`.
+The disabled runs use DocumentTransferTest, AdjustmentTransferServiceTest, ProjectMaintenanceApplyTest
+and PresetFileTest.
+
+On the Mac, configure the local DuckDB headers, library and extensions for 1.5.6 and set
+`TEST_RES_DIR` to the directory containing the same sample images. Use the following commands.
+Repeat with Brush disabled and the four disabled targets above.
+
+```sh
+cmake --preset macos_release -DALCEDO_BUILD_TESTS=ON -DALCEDO_ENABLE_BRUSH_MASK=ON
+cmake --build --preset macos_release --parallel 4 --target alcedo_main BrushTransferTest \
+  BrushStoreTest BrushVulkanTest BrushSessionTest ProjectMaintenanceApplyTest \
+  DocumentTransferTest AdjustmentTransferServiceTest
+filter='^(BrushTransferTest|BrushVulkanTest|BrushStoreTest|BrushSessionTest|ProjectMaintenanceApplyTest|DocumentTransferTest|AdjustmentTransferServiceTest)\.'
+ctest --test-dir build/macos-release -N -R "$filter"
+ctest --test-dir build/macos-release -j 1 -V --no-tests=error -R "$filter"
+```
+
+**macOS with Brush disabled.** The application and four test targets built. 89 of 91 checks
+passed, including `DisabledBuildRejectsBrushSourcesAndPackagedObjects`. Both failures reproduced
+on the unmodified parent `7fc7c45bd`. In addition to #554, the preset reader rejects a Windows drive
+path on macOS with the wrong error category ([#1719](https://github.com/zidage/AltRaw/issues/1719)).
+The parent comparison selected the two failing tests by name and returned CTest exit code 8.
+
+**Linux storage.** On Ubuntu 22.04 in WSL, configure `linux_release` with tests and Brush enabled,
+then run `cmake --build --preset linux_release --parallel 2 --target BrushStoreTest` and
+`ctest --test-dir build/linux-release -j 1 -R '^BrushStoreTest\.' --no-tests=error --output-on-failure`.
+All 11 discovered cases passed in 29.85 s. The build and CTest returned 0. No GPU timings are
+attributed to this run.
+
+**Windows verification.** The Debug build with Brush enabled discovered 681 tests.
+678 passed, including all 12 BrushTransferTest cases. Two failed and one skipped. The Release
+build with Brush disabled discovered 93 tests. 91 passed, one failed and one skipped. Both runs
+reproduced [#554](https://github.com/zidage/AltRaw/issues/554). The enabled history run also
+reproduced the Paste head and chain of [#555](https://github.com/zidage/AltRaw/issues/555).
+The account cannot create a symlink, so `SymbolicLinkPresetIsRefused` skipped on Windows.
+The Mac ran that check. The Windows junction check passed. The earlier enabled Release run
+passed all 10 then-registered transfer checks in 208.52 s.
+
+Both Windows installs required the separate `gmock` and `gmock_main` targets. For each configuration
+build them with the MSVC wrapper and `--parallel 4`, then run
+`cmd /c scripts\msvc_env.cmd --install build\debug --prefix <enabled-directory>` or
+`cmd /c scripts\msvc_env.cmd --install build\release --prefix <disabled-directory>`.
+All 145 enabled and 143 disabled files in the installed Vulkan checksum lists matched their SHA-256
+digests. Only the enabled directory and its list contained `brush_stamp_r8.spv` and
+`brush_stamp.kernels`. Reconfiguration with `cmd /c scripts\msvc_env.cmd --preset win_debug`
+restored the default. Both Windows caches show Brush off.
+
+**Result codes and scope.** Final builds, discovery, Windows installs, the storage boundary check,
+the thread check and preset restoration returned 0. Both combined CTest runs on each of Windows
+and macOS returned 8 for the failures above. No other tests failed and no other checks skipped.
+Temporary logs were in `build/tmp/brush_mask/transfer1703`. The tables here retain the measurements.
+The implementation and tests add 1346 and remove 324 lines across 44 files. The existing session
+service (4759 lines) routes Move to the mask creation controller (1450 lines). The existing
+document transfer tests (1227 lines) cover reader rejection with Brush disabled. The UI test
+build definition (3840 lines) registers the new target. Shared session setup, transfer cases
+and timing probes are separate from these existing owners.
+
+**Remaining evidence.** The two WSL hardware adapters expose Vulkan 1.2.354 through Dozen.
+The application requires Vulkan 1.3. No native Linux device run was available. Still required are
+physical mouse and pen checks, input to cursor, coverage and photo display, physical release to next input,
+first displayed frame after reopen, read counts during zoom, selection and panel resize, and resource
+release on image change. No preset changes.
 
 ## Verification commands for implementation
 
@@ -922,7 +1121,7 @@ Record discovered, passed, failed, skipped and unavailable checks separately. In
 | B2 | [Vulkan painting and shared Feather](#b2-completion-record-2026-12-24) | All 122 planned tests and 95 related checks passed. |
 | B3 | [Stroke history and recovery](#b3-completion-record-2026-12-24) | 19 new checks passed. 321 of 322 passed overall. See #555. |
 | B4 | | |
-| B5 | | |
+| B5 | [Project transfer and costs](#b5-verification-record-2026-12-24) | Partial. See the device results and remaining checks. |
 
 ## Reproduce the storage experiment
 

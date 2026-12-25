@@ -4,6 +4,12 @@
 #pragma once
 
 #include <cstdint>
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+#include <memory>
+#include <set>
+
+#include "edit/mask/brush_transfer.hpp"
+#endif
 #include <optional>
 #include <string>
 #include <vector>
@@ -157,6 +163,11 @@ struct AdjustmentTransferPackage {
   NodeId                               default_grade_id_;
   TransferDrtPostValue                 drt_post_;
   std::string                          fingerprint_;
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  std::shared_ptr<const BrushTransfer> brushes;
+  /// Selected states, independent of source and destination mask identities.
+  [[nodiscard]] auto                   BrushStates() const -> std::set<std::string>;
+#endif
 
   /// True when nothing transferable was selected anywhere in the package.
   [[nodiscard]] auto Empty() const -> bool {

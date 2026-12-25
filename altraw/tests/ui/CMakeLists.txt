@@ -206,7 +206,11 @@ if(ALCEDO_ENABLE_BRUSH_MASK)
   add_executable(BrushHistoryTest ${ALCEDO_TEST_ROOT}/edit/history/brush_history_test.cpp)
   add_executable(BrushSessionTest ${ALCEDO_TEST_ROOT}/app/brush_session_test.cpp)
   add_dependencies(BrushSessionTest AlcedoVulkanKernels)
-  foreach(target BrushHistoryTest BrushSessionTest)
+  add_executable(BrushTransferTest ${ALCEDO_TEST_ROOT}/app/brush_transfer_test.cpp
+      ${ALCEDO_TEST_ROOT}/app/brush_history_cost_test.cpp)
+  add_dependencies(BrushTransferTest AlcedoVulkanKernels)
+  target_link_libraries(BrushTransferTest PRIVATE PresetFile)
+  foreach(target BrushHistoryTest BrushSessionTest BrushTransferTest)
     target_link_libraries(${target} PRIVATE BrushEditorTestPorts GTest::gtest_main)
     set_target_properties(${target} PROPERTIES
       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/altraw/tests"
