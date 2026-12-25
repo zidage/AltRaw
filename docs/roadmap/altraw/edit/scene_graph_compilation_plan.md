@@ -6,7 +6,7 @@
 Planned on 2026-12-25. Source audit at [61b59ba48](https://github.com/zidage/AltRaw/commit/61b59ba48).
 [Plan 1 of 3, #1724](https://github.com/zidage/AltRaw/issues/1724) owns all six implementation commits.
 Use one branch and one pull request for this work. Keep each commit buildable.
-[PR #1738](https://github.com/zidage/AltRaw/pull/1738) has completed CG1. CG2–CG6 remain planned.
+[PR #1738](https://github.com/zidage/AltRaw/pull/1738) has completed CG1 and CG2. CG3–CG6 remain planned.
 Record evidence below. Keep the issue open until the implementation passes the acceptance checks.
 
 ## Decisions and scope
@@ -268,7 +268,7 @@ Recheck the source revision, build targets and any changed ownership rules.
 | Commit | Result | Boundary | Requires | Lines | Status |
 | --- | --- | --- | --- | ---: | --- |
 | [CG1](#cg1-document-and-history) | Preserve typed connections through edits, history and transfer | One reversible edit | Audited main | 1,150–1,600 | Complete |
-| [CG2](#cg2-pass-compilation) | Compile required outputs from actual ports and validate the resulting passes | Typed plan only | CG1 | 900–1,300 | Planned |
+| [CG2](#cg2-pass-compilation) | Compile required outputs from actual ports and validate the resulting passes | Typed plan only | CG1 | 900–1,300 | Complete |
 | [CG3](#cg3-frame-dependencies) | Derive cache identity, invalidation and region requests from actual inputs | Per-frame inputs | CG2 | 750–1,150 | Planned |
 | [CG4](#cg4-scheduling-and-allocation) | Schedule ready passes and assign compatible slots by live interval | Device-independent planning | CG3 | 1,100–1,550 | Planned |
 | [CG5](#cg5-vulkan-execution) | Bind the work pool and execute the schedule on one queue | One resource owner | CG4 | 1,200–1,700 | Planned |
@@ -429,9 +429,91 @@ Split GraphCompilerRejectsSceneImageBranch into rejection of an open branch and 
 
 **Build and run** with `Test-SceneGraphCommit 2` below.
 
-- [ ] The final producer and all observed inputs follow the actual edges.
+- [x] The final producer and all observed inputs follow the actual edges.
 
-**CG2 completion record** — Pending. Use the [record format](#completion-record).
+**CG2 completion record — 2026-12-25**
+
+**Complete.** Commit 2, `feat(graph-compiler): Compile scene passes from connected ports`,
+on `docs/scene-graph-compilation` after `18b25406e`.
+
+**Compilation and frame reads**
+
+```text
+PipelineDocument.Freeze -> GraphCompiler::CompileStatic -> SceneOrder
+  -> LowerScene -> ResolveInputs -> LowerGrade or join -> CompileDrt
+  -> ValidateExecutionPlan -> static cache insert on success
+Renderer::RenderImageOnce -> BindFrameReads -> display and observation roots
+  -> walk pass inputs backwards -> required pass indices on the frame only
+Missing output, unsupported operation or invalid read -> owner and port or type diagnostic
+  -> throw before insertion -> retain the previous entry and reject the request
+```
+
+- The compiler reuses the validated DRT traversal from CG1. It resolves each output once by
+  node and port. A disabled Grade passes its input through. A visible Grade keeps the mask
+  ranges on the same input and retains Detail, Basic Tone, Local Tone, Color and final Mix.
+  Adjustment slots and LUT bindings keep their existing owners.
+- Each Develop step defines a distinct logical result. Only Lens defines `sensor_linear`.
+  The encoder keeps its private storage. The validator distinguishes source RGB, ACEScc AP1,
+  linear AP1, masks and display values. No pass permits destructive reuse. Unknown scratch
+  estimates stay empty.
+- `SceneInputForDrt` reads the resolved DRT input. Removed the unused `LastGrade`.
+  `FirstGrade` selects a default owner for the two local tone key helpers. Grade records
+  supply parameter, mask, thumbnail and encoder details. CG3 owns the remaining serial key
+  and region calculations. CG5 owns dispatch and release in the Vulkan executor.
+- Frame binding starts with the display value for preview and export. It keeps the Grade
+  and read position for Curve and HLS, including a zero Mix. An observed mask can require
+  evaluation independently of its Grade. The static plan keeps no request or sink.
+  The test supplies the join operation for one call. Product compilation rejects it.
+
+**Windows MSVC Debug, Vulkan enabled**
+
+Used the MSVC wrapper with `--parallel 4`, one link job and `/CGTHREADS:2`.
+The GPU was an NVIDIA GeForce RTX 3080 Laptop GPU with driver 610.62.
+
+- The first focused run passed 49 of 54. Five cases constructed a full luminance interval,
+  which the model stores as an absent range. The fixture now selects 0.1–0.4 on the left
+  and 0.6–0.9 on the right. Added the relation and candidate case. The rerun passed 55/55
+  with `ctest --test-dir build/debug -j 1 -R '^GpuDagRawInputTest\.(GpuDagGraphCompiler|GpuDagBranchJoinPlan)\.' --no-tests=error --output-on-failure`.
+- The first `Test-SceneGraphCommit 2` run had 598 passes, one skip and one failure (exit 8).
+  `FilmPrintResultsFollowANewDrtInput` only cleared the Grade vector. The DRT edge still
+  selected the same value. The test now disables the Grade, recompiles and checks both
+  endpoint bindings before checking the original invalidation assertions. All 36 passed
+  with `ctest --test-dir build/debug -j 1 -R '^GpuDagRawInputTest\.(RuntimeInvalidation)\.' --no-tests=error --output-on-failure`.
+- Repeated the build, discovery and test commands of `Test-SceneGraphCommit 2` below.
+  All exited 0. Of 600 discovered, 599 passed, 0 failed and 1 skipped in 84.41 s.
+  `GpuDagModelGraphTest` passed 285/285. `GpuDagRawInputTest` passed 314/315.
+  `FilmGrainPlanLabTest.LabValuesAreConfigured` skipped because the build has no
+  `ALCEDO_FILM_PRINT_EXPECTED_DIR`.
+- For the direct callers, repeated the same build, discovery and serial test commands
+  with `$targets = 'VulkanPrimaryGradeTest VulkanMaskTest VulkanGradeDetailTest VulkanPipelinePointSampleTest VulkanExportTest'.Split(' ')`.
+  Build and discovery exited 0. CTest exited 8 in 84.01 s. Of 83 discovered, 82 passed,
+  1 failed and none skipped. Grade 12/12, Mask 41/41, Detail 9/9, Point Sample 11/11,
+  Export 9/10.
+- [Existing issue #1308](https://github.com/zidage/AltRaw/issues/1308) tracks the same
+  `FullResolutionExportStaysInTheSubmissionBudget` failure on this GPU in Debug. The
+  maximum submission times for the three 5512 × 8272 exports were 13.685, 6.937 and
+  12.427 ms against 8 ms. The isolated rerun also failed (exit 8, 1/1 failed, 0 skipped)
+  at 9.399, 5.520 and 8.291 ms with
+  `ctest --test-dir build/debug -j 1 -R '^VulkanExportTest\.VulkanExportTest\.FullResolutionExportStaysInTheSubmissionBudget$' --no-tests=error -V`.
+  This run did not rebuild the prior revision or establish the cause. No changes to
+  submission splitting, quality or limits.
+
+| Evidence | What the assertions checked |
+| --- | --- |
+| `BothBranchesReadTheSameProducer`, `SharedInputSurvivesBothBranchReaders` | Both range reads and both Grade inputs use one shared Grade. A shared Develop survives its first reader. |
+| `DrtReadsTheJoinPort`, `DisabledReaderResolvesOnlyItsOwnPorts` | DRT reads `join.result` across storage permutations. Declared input order and repeated reads survive the disabled branch. |
+| `ProbeKeepsAnOtherwiseUnusedResult`, `HistogramSampleAndThumbnailKeepSeparateOwners`, `MaskRelationAndCandidateReadTheirOwnBranch` | Rebinding changes only required work. Each observation keeps its owner, stage and source. |
+| `GraphCompilerRejectsOpenSceneImageBranch`, `MissingProducerNamesBothEndpoints`, `UnregisteredJoinCannotReplaceACachedPlan` | Reject an incomplete graph and report missing endpoints. A failed compile leaves the prior cache entry usable. |
+| `PrivateDevelopWritesCannotRedefineTheirInput`, `MaskAndDrtCannotReadAnotherValidScene` | Reject overwrites for five source layouts, wrong range or display inputs, duplicate ports and source RGB at an ACEScc join. |
+
+**Scope and cost.** The implementation and tests change 15 files (+997, −429).
+The new compiler modules take 467 lines. They separate port traversal, Grade compilation
+and per-frame reads. The phase exceeds its estimate because the tests now compile a
+document in place of the hand-built join and check additional frame observations.
+The largest changed source or test file has 956 lines. Branch cases stay in the dedicated
+join suite. The Vulkan checks exercise serial product documents. The join tests stop at
+typed passes and frame reads. No Vulkan branch dispatch, comparative benchmark, full
+suite, QML input simulation, Linux or macOS run was part of this step.
 
 ### CG3 Frame dependencies
 

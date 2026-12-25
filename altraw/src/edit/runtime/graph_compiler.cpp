@@ -10,9 +10,9 @@
 #include <string>
 #include <string_view>
 #include <utility>
-#include <variant>
 #include <vector>
 
+#include "compiler/scene_lowering.hpp"
 #include "edit/geometry/render_geometry_resolver.hpp"
 #include "edit/geometry/source_geometry.hpp"
 #include "edit/graph/adjustment_ownership.hpp"
@@ -21,7 +21,6 @@
 #include "edit/graph/i_node_model.hpp"
 #include "edit/graph/pipeline_graph.hpp"
 #include "edit/mask/mask_model.hpp"
-#include "edit/operators/models/builtin_type_ids.hpp"
 #include "edit/operators/models/operator_type_id.hpp"
 #include "edit/runtime/adjustment_runtime.hpp"
 #include "edit/runtime/develop_demosaic.hpp"
@@ -104,18 +103,6 @@ auto MixText(std::uint64_t hash, std::string_view text) -> std::uint64_t {
   return MixU64(hash, 0xFFull);
 }
 
-auto CompileAdjustmentAlgorithm(const OperatorTypeId& type) -> CompiledAdjustmentAlgorithm {
-  if (type == type_ids::Shadows() || type == type_ids::Highlights()) {
-    return CompiledAdjustmentAlgorithm::LocalLaplacian;
-  }
-  if (type == type_ids::Clarity() || type == type_ids::GradeClarity() ||
-      type == type_ids::Sharpen() || type == type_ids::GradeSharpen() ||
-      type == type_ids::Halation() || type == type_ids::FilmGrain()) {
-    return CompiledAdjustmentAlgorithm::Neighborhood;
-  }
-  return CompiledAdjustmentAlgorithm::Pointwise;
-}
-
 /// What a region render needs for the neighborhood operations of a plan.
 struct NeighborhoodReach {
   /// The render pixels around an output pixel that the operations read: the sum of their
@@ -186,31 +173,6 @@ auto RoundNeighborhoodMargin(std::uint32_t margin) -> std::uint32_t {
     return 0;
   }
   return std::bit_ceil(std::max<std::uint32_t>(margin, 8U));
-}
-
-auto StageKindFor(CompiledAdjustmentAlgorithm algorithm) -> CompiledGradeStageKind {
-  switch (algorithm) {
-    case CompiledAdjustmentAlgorithm::LocalLaplacian:
-      return CompiledGradeStageKind::LocalLaplacian;
-    case CompiledAdjustmentAlgorithm::Neighborhood:
-      return CompiledGradeStageKind::Neighborhood;
-    case CompiledAdjustmentAlgorithm::Pointwise:
-      return CompiledGradeStageKind::Pointwise;
-  }
-  return CompiledGradeStageKind::Pointwise;
-}
-
-void AppendGradeStage(CompiledGradeNode& grade, CompiledAdjustmentAlgorithm algorithm) {
-  const auto kind  = StageKindFor(algorithm);
-  const auto index = static_cast<std::uint32_t>(grade.adjustments.size() - 1);
-  if (!grade.stages.empty()) {
-    auto& last = grade.stages.back();
-    if (last.kind == kind && kind != CompiledGradeStageKind::Neighborhood) {
-      ++last.count;
-      return;
-    }
-  }
-  grade.stages.push_back(CompiledGradeStage{kind, index, 1});
 }
 
 auto HashGraphTopology(const PipelineDocument& document) -> std::uint64_t {
@@ -291,239 +253,40 @@ auto HashGraphTopology(const PipelineDocument& document) -> std::uint64_t {
   return hash;
 }
 
-void RequireValidGraph(const PipelineDocument& document) {
-  const auto errors = document.Graph().Validate();
-  if (!errors.empty()) {
-    throw std::runtime_error("GraphCompiler: graph is invalid: " + errors.front().message);
-  }
-  const auto backbone = document.Graph().ValidateImageBackbone();
-  if (!backbone.empty()) {
-    throw std::runtime_error("GraphCompiler: image backbone is invalid: " +
-                             backbone.front().message);
-  }
-  if (document.Develop() == nullptr) {
-    throw std::runtime_error("GraphCompiler: missing develop endpoint");
-  }
-  if (document.Drt() == nullptr) {
-    throw std::runtime_error("GraphCompiler: missing DRT endpoint");
-  }
-  for (const auto& node : document.Graph().Nodes()) {
-    const auto& type = node->Type();
-    if (type == type_ids::DevelopNode() || type == type_ids::ColorGradeNode() ||
-        type == type_ids::DrtNode()) {
-      continue;
-    }
-    throw std::runtime_error("GraphCompiler: unsupported GPU DAG node");
-  }
-}
-
-auto NextOrdinal(const ExecutionPlan& plan, GpuPassKind kind) -> std::uint32_t {
-  std::uint32_t ordinal = 0;
-  for (const auto& pass : plan.passes) {
-    if (pass.kind == kind) {
-      ++ordinal;
-    }
-  }
-  return ordinal;
-}
-
-void PushPass(ExecutionPlan& plan, GpuPassKind kind, NodeId owner,
-              std::vector<CompiledPassInput> inputs, std::vector<CompiledPassOutput> outputs,
-              std::optional<AdjustmentInstanceId> adjustment = {},
-              std::vector<AdjustmentInstanceId> parameters = {}, MaskId mask_id = {}) {
-  const auto ordinal = NextOrdinal(plan, kind);
-  plan.passes.push_back(MakeGpuPass(kind, std::move(owner), ordinal, std::move(inputs),
-                                    std::move(outputs), std::move(adjustment),
-                                    std::move(parameters), std::move(mask_id)));
-}
-
-auto SceneImageIncoming(const PipelineDocument& document, const NodeId& node_id) -> GraphValueId {
-  for (const auto& edge : document.Graph().Edges()) {
-    if (edge.to_node == node_id && edge.to_port == PortId{"image"}) {
-      return GraphValueId{edge.from_node, edge.from_port};
-    }
-  }
-  throw std::runtime_error("GraphCompiler: missing scene-image incoming edge for " +
-                           std::string{node_id.Value()});
-}
-
-auto CompileGradeOwnedMaskStack(const ColorGradeNodeModel& grade, GraphValueId scene_input,
-                                ExecutionPlan& plan) -> std::optional<CompiledMaskStack> {
-  if (grade.MaskCount() == 0) {
-    return std::nullopt;
-  }
-
-  CompiledMaskStack stack;
-  stack.owner_node_id = grade.Id();
-  stack.union_output  = MaskUnionValue(grade.Id());
-  stack.sources.reserve(grade.MaskCount());
-  for (const auto& mask : grade.Masks()) {
-    CompiledMaskSource compiled;
-    compiled.owner_node_id    = grade.Id();
-    compiled.mask_id          = mask.id;
-    compiled.source_kind      = GetMaskSourceKind(mask.source);
-    compiled.source_output    = MaskSourceValue(grade.Id(), mask.id);
-    compiled.effective_output = compiled.source_output;
-    compiled.range_input      = scene_input;
-    stack.sources.push_back(std::move(compiled));
-  }
-  std::sort(stack.sources.begin(), stack.sources.end(),
-            [](const CompiledMaskSource& lhs, const CompiledMaskSource& rhs) {
-              return lhs.mask_id < rhs.mask_id;
-            });
-
-  std::vector<CompiledPassInput> union_inputs;
-  union_inputs.reserve(stack.sources.size());
-  for (const auto& compiled : stack.sources) {
-    PushPass(plan, GpuPassKind::MaskEvaluate, grade.Id(),
-             {{PortId{"image"}, plan.geometry_output, CompiledValueKind::SceneImage},
-              {PortId{"range"}, compiled.range_input, CompiledValueKind::SceneImage}},
-             {{compiled.source_output, CompiledValueKind::Mask}}, {}, {}, compiled.mask_id);
-    union_inputs.push_back({PortId{std::string{compiled.mask_id.Value()}},
-                            compiled.effective_output, CompiledValueKind::Mask});
-  }
-  PushPass(plan, GpuPassKind::MaskUnion, grade.Id(), std::move(union_inputs),
-           {{stack.union_output, CompiledValueKind::Mask}});
-  return stack;
-}
-
-/// @p backbone_input is the document value on the incoming edge (the previous backbone node,
-/// hidden or not); @p scene_input is the compiled value the grade reads (the last visible one).
-auto CompileColorGrade(const PipelineDocument& document, const ColorGradeNodeModel& grade,
-                       const GraphValueId& backbone_input, GraphValueId scene_input,
-                       ExecutionPlan& plan) -> CompiledGradeNode {
-  const auto incoming = SceneImageIncoming(document, grade.Id());
-  if (incoming != backbone_input) {
-    throw std::runtime_error(
-        "GraphCompiler: Color Grade scene input does not follow the image backbone");
-  }
-
-  CompiledGradeNode compiled;
-  compiled.node_id      = grade.Id();
-  compiled.scene_input  = scene_input;
-  compiled.scene_output = GraphValueId{grade.Id(), PortId{"image"}};
-  compiled.mask_stack   = CompileGradeOwnedMaskStack(grade, scene_input, plan);
-  if (compiled.mask_stack.has_value()) {
-    compiled.mask_output = compiled.mask_stack->union_output;
-  }
-
-  // Fixed stage order: Basic Tone pointwise stage, the Local Laplacian stage, then the
-  // Color pointwise stage. Stored document order never selects execution order.
-  std::vector<OperatorTypeId> document_types;
-  document_types.reserve(grade.AdjustmentCount());
-  for (std::size_t index = 0; index < grade.AdjustmentCount(); ++index) {
-    document_types.push_back(grade.AdjustmentAt(index).Type());
-  }
-  const auto                        compile_order = ColorGradeCompileIndexOrder(document_types);
-
-  std::vector<AdjustmentInstanceId> parameters;
-  parameters.reserve(grade.AdjustmentCount());
-  compiled.adjustments.reserve(grade.AdjustmentCount());
-  for (const auto index : compile_order) {
-    const auto& type = grade.AdjustmentAt(index).Type();
-    RequireAdjustmentOwner(type, AdjustmentParameterOwner::ColorGrade, "GraphCompiler Color Grade");
-    const auto algorithm = CompileAdjustmentAlgorithm(type);
-    const auto instance  = grade.AdjustmentIdAt(index);
-    compiled.adjustments.push_back({instance, type, algorithm});
-    AppendGradeStage(compiled, algorithm);
-    parameters.push_back(instance);
-  }
-
-  std::vector<CompiledPassInput> inputs{
-      {PortId{"image"}, compiled.scene_input, CompiledValueKind::SceneImage}};
-  if (compiled.mask_stack.has_value()) {
-    inputs.push_back({PortId{"mask"}, compiled.mask_output, CompiledValueKind::Mask});
-  }
-  PushPass(plan, GpuPassKind::PrimaryColorGrade, grade.Id(), std::move(inputs),
-           {{compiled.scene_output, CompiledValueKind::SceneImage}}, {}, std::move(parameters));
-  return compiled;
-}
-
-auto CompileDrt(const DrtNodeModel& drt, GraphValueId scene_input, ExecutionPlan& plan)
-    -> CompiledDrtNode {
-  CompiledDrtNode compiled;
-  compiled.node_id        = drt.Id();
-  compiled.scene_input    = scene_input;
-  compiled.scene_linear   = GraphValueId{drt.Id(), PortId{"runtime.scene_linear"}};
-  compiled.scene_output   = GraphValueId{drt.Id(), PortId{"runtime.display_base"}};
-  compiled.display_output = GraphValueId{drt.Id(), PortId{"display"}};
-
-  std::vector<OperatorTypeId>       drt_types;
-  std::vector<AdjustmentInstanceId> parameters;
-  drt_types.reserve(drt.AdjustmentCount());
-  parameters.reserve(drt.AdjustmentCount());
-  compiled.post_adjustments.reserve(drt.AdjustmentCount());
-  compiled.steps.push_back(CompiledDrtStep{CompiledDrtStepKind::DisplayTransform,
-                                           {},
-                                           OperatorTypeId{},
-                                           compiled.scene_linear,
-                                           compiled.scene_output});
-  GraphValueId step_input = compiled.scene_output;
-  for (std::size_t index = 0; index < drt.AdjustmentCount(); ++index) {
-    const auto& type = drt.AdjustmentAt(index).Type();
-    drt_types.push_back(type);
-    const auto algorithm = CompileAdjustmentAlgorithm(type);
-    if (algorithm != CompiledAdjustmentAlgorithm::Neighborhood) {
-      throw std::runtime_error(
-          "GraphCompiler: DRT/Post adjustment is not a neighborhood operation");
-    }
-    const auto instance = drt.AdjustmentIdAt(index);
-    compiled.post_adjustments.push_back({instance, type, algorithm});
-    parameters.push_back(instance);
-    const GraphValueId step_output{drt.Id(), PortId{"runtime.post." + std::to_string(index)}};
-    compiled.steps.push_back(CompiledDrtStep{CompiledDrtStepKind::Neighborhood, instance, type,
-                                             step_input, step_output});
-    step_input = step_output;
-  }
-  RequireCompleteDrtPostTypes(drt_types, "GraphCompiler DRT");
-  if (compiled.steps.size() >= 2) {
-    compiled.steps.back().output = compiled.display_output;
-  }
-
-  // Always compiled: strength 0 still decodes ACEScc to linear, so a strength edit never
-  // recompiles and the DRT never repeats the transfer-function decode.
-  PushPass(plan, GpuPassKind::DiffusionFilter, drt.Id(),
-           {{PortId{"image"}, compiled.scene_input, CompiledValueKind::SceneImage}},
-           {{compiled.scene_linear, CompiledValueKind::SceneImage}});
-  PushPass(plan, GpuPassKind::Drt, drt.Id(),
-           {{PortId{"image"}, compiled.scene_linear, CompiledValueKind::SceneImage}},
-           {{compiled.scene_output, CompiledValueKind::DisplayImage},
-            {compiled.display_output, CompiledValueKind::DisplayImage}},
-           {}, std::move(parameters));
-  return compiled;
-}
-
 void CompileDevelopPasses(ExecutionPlan& plan, const NodeId& develop_id,
                           const DevelopCompileSource& source) {
-  const CompiledPassInput  sensor_in{PortId{"sensor_linear"}, plan.sensor_linear_output,
-                                    CompiledValueKind::SceneImage};
-  const CompiledPassOutput sensor_out{plan.sensor_linear_output, CompiledValueKind::SceneImage};
-  if (source.kind == DevelopInputKind::DirectRgb || source.kind == DevelopInputKind::Raster) {
-    // Raster input: UploadRgb runs LinearizeRaster, so lens and geometry see linear light.
-    PushPass(plan, GpuPassKind::UploadRgb, develop_id, {}, {sensor_out});
-  } else if (source.kind == DevelopInputKind::DenoisedRgb) {
-    // AI Denoise output: the model replaced Linearize and Demosaic. UploadRgb applies the white
-    // balance and the clamp of the CFA path, then the highlight recovery runs as for a CFA.
-    PushPass(plan, GpuPassKind::UploadRgb, develop_id, {}, {sensor_out});
-    PushPass(plan, GpuPassKind::HighlightRecover, develop_id, {sensor_in}, {sensor_out});
-    PushPass(plan, GpuPassKind::InverseCamMulPack, develop_id, {sensor_in}, {sensor_out});
+  using compiler::PushPass;
+  // Each Develop step defines a distinct logical value. The encoder owns its private storage.
+  std::vector<CompiledPassInput> reads;
+  const auto                     step = [&](GpuPassKind kind) {
+    const GraphValueId value{develop_id, PortId{"runtime." + std::string{GpuPassKindName(kind)}}};
+    PushPass(plan, kind, develop_id, std::move(reads),
+                                 {{value, CompiledValueKind::DevelopIntermediate}});
+    reads = {{PortId{"input"}, value, CompiledValueKind::DevelopIntermediate}};
+  };
+  if (source.kind == DevelopInputKind::BayerCfa || source.kind == DevelopInputKind::XTransCfa) {
+    step(GpuPassKind::UploadRaw);
+    step(GpuPassKind::Linearize);
+    step(GpuPassKind::CfaClamp);
+    step(GpuPassKind::Demosaic);
   } else {
-    PushPass(plan, GpuPassKind::UploadRaw, develop_id, {}, {sensor_out});
-    PushPass(plan, GpuPassKind::Linearize, develop_id, {sensor_in}, {sensor_out});
-    PushPass(plan, GpuPassKind::CfaClamp, develop_id, {sensor_in}, {sensor_out});
-    PushPass(plan, GpuPassKind::Demosaic, develop_id, {sensor_in}, {sensor_out});
-    PushPass(plan, GpuPassKind::HighlightRecover, develop_id, {sensor_in}, {sensor_out});
-    PushPass(plan, GpuPassKind::InverseCamMulPack, develop_id, {sensor_in}, {sensor_out});
+    step(GpuPassKind::UploadRgb);
   }
-  PushPass(plan, GpuPassKind::Lens, develop_id, {sensor_in}, {sensor_out});
-  PushPass(plan, GpuPassKind::GeometryResample, NodeId{"geometry"}, {sensor_in},
-           {{plan.geometry_output, CompiledValueKind::SceneImage}});
+  if (source.kind != DevelopInputKind::DirectRgb && source.kind != DevelopInputKind::Raster) {
+    step(GpuPassKind::HighlightRecover);
+    step(GpuPassKind::InverseCamMulPack);
+  }
+  PushPass(plan, GpuPassKind::Lens, develop_id, std::move(reads),
+           {{plan.sensor_linear_output, CompiledValueKind::SourceRgb}});
+  PushPass(plan, GpuPassKind::GeometryResample, NodeId{"geometry"},
+           {{PortId{"sensor_linear"}, plan.sensor_linear_output, CompiledValueKind::SourceRgb}},
+           {{plan.geometry_output, CompiledValueKind::SourceRgb}});
   // Raster input never uses the camera color transform; DisplayToAp1 writes develop_output.
   PushPass(plan,
            source.kind == DevelopInputKind::Raster ? GpuPassKind::DisplayToAp1
                                                    : GpuPassKind::CameraToAp1,
            develop_id,
-           {{PortId{"scene_source"}, plan.geometry_output, CompiledValueKind::SceneImage}},
+           {{PortId{"scene_source"}, plan.geometry_output, CompiledValueKind::SourceRgb}},
            {{plan.develop_output, CompiledValueKind::SceneImage}});
 }
 
@@ -557,10 +320,11 @@ auto GraphCompiler::MakeStaticPlanKey(const PipelineDocument&     document,
   return key;
 }
 
-auto GraphCompiler::CompileStatic(const PipelineDocument&     document,
-                                  const DevelopCompileSource& source,
-                                  std::uint32_t backend_capability_version) -> ExecutionPlan {
-  RequireValidGraph(document);
+auto GraphCompiler::CompileStatic(const PipelineDocument&         document,
+                                  const DevelopCompileSource&     source,
+                                  std::uint32_t                   backend_capability_version,
+                                  std::span<const SceneOperation> operations) -> ExecutionPlan {
+  const auto order = compiler::SceneOrder(document);
   if (source.host_extent.Empty() || source.develop_output_extent.Empty() ||
       source.full_reference_extent.Empty()) {
     throw std::runtime_error("GraphCompiler: source extents must be positive");
@@ -577,36 +341,7 @@ auto GraphCompiler::CompileStatic(const PipelineDocument&     document,
 
   CompileDevelopPasses(plan, develop->Id(), plan.source);
 
-  GraphValueId scene          = plan.develop_output;
-  GraphValueId backbone_value = plan.develop_output;
-  for (const auto& id : document.Graph().ImageBackboneNodeIds()) {
-    const auto* node = document.Graph().FindNode(id);
-    if (node == nullptr) {
-      throw std::runtime_error("GraphCompiler: backbone node is missing");
-    }
-    const auto* grade = dynamic_cast<const ColorGradeNodeModel*>(node);
-    if (grade == nullptr) {
-      continue;
-    }
-    const auto document_input = backbone_value;
-    backbone_value            = GraphValueId{grade->Id(), PortId{"image"}};
-    // A hidden Color Grade compiles to nothing: no grade pass, no Mask stack, no Mask
-    // evaluation. The last visible scene value flows on to the next node.
-    if (!grade->Enabled()) {
-      continue;
-    }
-    auto compiled = CompileColorGrade(document, *grade, document_input, scene, plan);
-    scene         = compiled.scene_output;
-    plan.grade_nodes.push_back(std::move(compiled));
-  }
-
-  const auto* drt     = document.Drt();
-  plan.drt            = CompileDrt(*drt, scene, plan);
-  plan.display_output = plan.drt.display_output;
-  if (plan.drt.scene_input != plan.SceneInputForDrt()) {
-    throw std::runtime_error("GraphCompiler: DRT scene input is not the last backbone scene value");
-  }
-
+  compiler::LowerScene(document, plan, order, operations);
   ValidateExecutionPlan(plan);
   return plan;
 }
@@ -633,6 +368,7 @@ auto GraphCompiler::Compile(const PipelineDocument& document, const DevelopCompi
                             const RenderRequest& request) -> ExecutionPlan {
   auto plan = CompileStatic(document, source);
   BindFrameGeometry(plan, document, request);
+  plan.frame_reads = BindFrameReads(plan, document);
   return plan;
 }
 

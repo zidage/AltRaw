@@ -496,6 +496,12 @@ auto Renderer<Backend>::RenderImageOnce(const PipelineGraphSnapshot&        snap
   GraphValueId output_id;
   try {
     diag::PreviewCpuInterval encode(diag::PreviewCpuStage::Encode);
+    plan.frame_reads = GraphCompiler::BindFrameReads(
+        plan, document,
+        {request.curve_input_histogram ? &*request.curve_input_histogram : nullptr,
+         request.pipeline_point_sample ? &*request.pipeline_point_sample : nullptr,
+         request.mask_coverage_probe ? &*request.mask_coverage_probe : nullptr,
+         thumbnails != nullptr});
     output_id = render_device->Execute(plan, prepared, document, false,
                                        interactive ? TransientAllocationPolicy::SessionPacked
                                                    : TransientAllocationPolicy::ExactRelease,

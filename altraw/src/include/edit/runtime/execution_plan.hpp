@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "edit/geometry/resolved_render_geometry.hpp"
@@ -55,9 +56,12 @@ struct PassInstanceId {
 
 /** @brief Logical type of a compiled value. Used to reject invalid pass input bindings. */
 enum class CompiledValueKind : std::uint8_t {
-  SceneImage   = 0,
+  SceneImage   = 0,  ///< ACEScc AP1.
   Mask         = 1,
   DisplayImage = 2,
+  DevelopIntermediate,
+  SourceRgb,  ///< Before the Develop color transform.
+  LinearAp1,  ///< After diffusion decodes the ACEScc scene.
 };
 
 /** @brief One consumer input port bound to a producer value. */
@@ -73,7 +77,11 @@ struct CompiledPassOutput {
   CompiledValueKind kind = CompiledValueKind::SceneImage;
 };
 
+/// A pass writes distinct results. Scratch size is unknown until the operation supplies a bound.
 struct GpuPassDesc {
+  std::optional<std::size_t>          scratch_bytes;
+  /// No destructive input reuse unless the operation explicitly permits the port.
+  std::optional<PortId>               in_place_input;
   GpuPassKind                         kind = GpuPassKind::UploadRaw;
   PassInstanceId                      instance;
   NodeId                              owner;
@@ -287,6 +295,32 @@ inline auto operator<(const StaticPlanKey& a, const StaticPlanKey& b) -> bool {
   return a.source_layout.sensor_active_area.height < b.source_layout.sensor_active_area.height;
 }
 
+/// One observation of a frame. Curve and HLS inputs name a point inside the owning Grade.
+enum class FrameReadKind : std::uint8_t {
+  Display,
+  CameraRgb,
+  GradeInput,
+  CurveInput,
+  HlsInput,
+  MaskLeaf,
+  MaskRelation,
+  MaskUnion,
+  MaskCandidate,
+  Thumbnail
+};
+
+struct FrameRead {
+  FrameReadKind kind;
+  GraphValueId  source;
+  NodeId        owner;
+};
+
+/// Indices and observations for one request only. The static cache holds neither.
+struct FrameReads {
+  std::vector<FrameRead>   roots;
+  std::vector<std::size_t> required_passes;
+};
+
 /**
  * @brief Compiled backend work for one graph. Does not own GPU memory.
  *
@@ -296,13 +330,14 @@ inline auto operator<(const StaticPlanKey& a, const StaticPlanKey& b) -> bool {
  * encoder aliases `geometry.scene_source` onto `develop.sensor_linear` instead of
  * copying a second full-resolution texture.
  *
- * Color Grades are @ref grade_nodes in backbone edge order. DRT/Post is @ref drt.
+ * Color Grades are @ref grade_nodes in producer order for lookup. DRT/Post is @ref drt.
  * @ref peak_transient_bytes is a compiler exclusive-stage upper bound for tests.
  * SensorDevelop does not pre-reserve from this field or from prior slab capacity.
  * Finished full-frame planes are released after GPU last-use.
  */
 struct ExecutionPlan {
   StaticPlanKey                  static_key{};
+  FrameReads                     frame_reads;
   std::vector<GpuPassDesc>       passes;
   GraphValueId                   sensor_linear_output{NodeId{"develop"}, PortId{"sensor_linear"}};
   GraphValueId                   geometry_output{NodeId{"geometry"}, PortId{"scene_source"}};
@@ -386,24 +421,12 @@ struct ExecutionPlan {
     return nullptr;
   }
 
-  /**
-   * @brief Scene value consumed by DRT/Post: last Color Grade output, or Develop when none.
-   */
-  [[nodiscard]] auto SceneInputForDrt() const -> GraphValueId {
-    if (grade_nodes.empty()) {
-      return develop_output;
-    }
-    return grade_nodes.back().scene_output;
-  }
+  /// The ACEScc input selected by the DRT edge, including any disabled Grade aliases.
+  [[nodiscard]] auto SceneInputForDrt() const -> GraphValueId { return drt.scene_input; }
 
-  /** @brief First compiled Color Grade, or null when the backbone has none. */
+  /// First compiled Grade for callers that request a default Grade.
   [[nodiscard]] auto FirstGrade() const -> const CompiledGradeNode* {
     return grade_nodes.empty() ? nullptr : &grade_nodes.front();
-  }
-
-  /** @brief Last compiled Color Grade, or null when the backbone has none. */
-  [[nodiscard]] auto LastGrade() const -> const CompiledGradeNode* {
-    return grade_nodes.empty() ? nullptr : &grade_nodes.back();
   }
 };
 
@@ -419,7 +442,7 @@ void               ValidateExecutionPlan(const ExecutionPlan& plan);
 /**
  * @brief Parameter slots for every compiled Color Grade adjustment and DRT/Post adjustment.
  *
- * Order is backbone Grade order, then DRT/Post. Does not include Develop camera-color.
+ * Order is compiled Grade order, then DRT/Post. Does not include Develop camera-color.
  * Duplicate (node, instance) pairs are not expected; the compiler assigns unique instance ids.
  */
 [[nodiscard]] auto CollectParameterSlotKeys(const ExecutionPlan& plan)

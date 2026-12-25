@@ -552,12 +552,42 @@ TEST(GpuDagGraphCompiler, RepeatedAdjustmentInstancesKeepTheirOrder) {
   EXPECT_NE(exposures.front(), exposures.back());
 }
 
-TEST(GpuDagGraphCompiler, GraphCompilerRejectsSceneImageBranch) {
+TEST(GpuDagGraphCompiler, GraphCompilerRejectsOpenSceneImageBranch) {
   auto document = CreateDefaultPipelineDocument();
   document.Graph().AddNode(ColorGradeNodeModel::MakeDefault(NodeId{"grade.b"}));
   document.Graph().Connect(NodeId{"grade.primary"}, PortId{"image"}, NodeId{"grade.b"},
                            PortId{"image"});
   EXPECT_THROW((void)GraphCompiler::CompileStatic(document, DirectRgbSource()), std::runtime_error);
+}
+
+TEST(GpuDagGraphCompiler, MissingProducerNamesBothEndpoints) {
+  auto  document = CreateDefaultPipelineDocument();
+  auto& graph    = document.Graph();
+  graph.Disconnect(NodeId{"grade.primary"}, PortId{"image"}, NodeId{"drt"}, PortId{"image"});
+  graph.Connect(NodeId{"absent"}, PortId{"result"}, NodeId{"drt"}, PortId{"image"});
+  try {
+    (void)GraphCompiler::CompileStatic(document, DirectRgbSource());
+    FAIL() << "Missing producer accepted";
+  } catch (const std::runtime_error& error) {
+    EXPECT_NE(std::string{error.what()}.find("absent.result"), std::string::npos);
+    EXPECT_NE(std::string{error.what()}.find("drt.image"), std::string::npos);
+  }
+}
+
+TEST(GpuDagGraphCompiler, PrivateDevelopWritesCannotRedefineTheirInput) {
+  const auto document = CreateDefaultPipelineDocument();
+  for (const auto kind :
+       {DevelopInputKind::DirectRgb, DevelopInputKind::DenoisedRgb, DevelopInputKind::Raster,
+        DevelopInputKind::BayerCfa, DevelopInputKind::XTransCfa}) {
+    auto source = DirectRgbSource();
+    source.kind = kind;
+    auto  plan  = GraphCompiler::CompileStatic(document, source);
+    auto& lens  = plan.passes.at(plan.IndexOf(GpuPassKind::Lens));
+    EXPECT_EQ(lens.outputs.at(0).value, plan.sensor_linear_output);
+    EXPECT_NE(lens.inputs.at(0).source, plan.sensor_linear_output);
+    lens.outputs.push_back({lens.inputs.front().source, lens.inputs.front().expected_kind});
+    EXPECT_THROW(ValidateExecutionPlan(plan), std::runtime_error);
+  }
 }
 
 TEST(GpuDagGraphCompiler, InvalidCompiledBindingsFailBeforeGpuWork) {

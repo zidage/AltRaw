@@ -253,7 +253,10 @@ TEST(RuntimeInvalidation, FilmPrintResultsFollowANewDrtInput) {
   const auto halation = FilmHalationResultId(harness.plan.drt.node_id);
   const auto flare    = FilmFlareResultId(harness.plan.drt.node_id);
   const auto required = harness.Required(halation);
-  harness.plan.grade_nodes.clear();
+  ASSERT_EQ(harness.plan.SceneInputForDrt(), harness.Primary().scene_output);
+  harness.document.PrimaryGrade()->SetEnabled(false);
+  harness.Recompile();
+  ASSERT_EQ(harness.plan.SceneInputForDrt(), harness.plan.develop_output);
   harness.Collect();
   EXPECT_GT(harness.Required(halation), required);
   EXPECT_EQ(harness.Required(flare), harness.Required(halation));

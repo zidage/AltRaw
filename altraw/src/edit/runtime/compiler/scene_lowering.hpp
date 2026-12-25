@@ -1,0 +1,35 @@
+//  Copyright 2026 Yurun Zi
+//  SPDX-License-Identifier: Apache-2.0
+
+#pragma once
+
+#include <span>
+#include <vector>
+
+#include "edit/graph/color_grade_node_model.hpp"
+#include "edit/graph/pipeline_document.hpp"
+#include "edit/runtime/execution_plan.hpp"
+#include "edit/runtime/graph_compiler.hpp"
+
+namespace altraw::compiler {
+
+/// Append one pass with a unique ordinal within its operation family.
+void PushPass(ExecutionPlan& plan, GpuPassKind kind, NodeId owner,
+              std::vector<CompiledPassInput> inputs, std::vector<CompiledPassOutput> outputs,
+              std::vector<AdjustmentInstanceId> parameters = {}, MaskId mask_id = {});
+
+/// Select the same algorithm for Grade and DRT adjustments of the same type.
+auto CompileAdjustmentAlgorithm(const OperatorTypeId& type) -> CompiledAdjustmentAlgorithm;
+
+/// Emit mask and adjustment reads from one resolved ACEScc input. Return the Grade details.
+auto LowerGrade(const ColorGradeNodeModel& grade, const GraphValueId& scene_input,
+                ExecutionPlan& plan) -> CompiledGradeNode;
+
+/// Return the validated producer order or throw with the graph owner's diagnostic.
+auto SceneOrder(const PipelineDocument& document) -> std::vector<NodeId>;
+
+/// Lower the validated scene once in declared port order. Throws on unsupported operations.
+void LowerScene(const PipelineDocument& document, ExecutionPlan& plan,
+                std::span<const NodeId> order, std::span<const SceneOperation> operations);
+
+}  // namespace altraw::compiler

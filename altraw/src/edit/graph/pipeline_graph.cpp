@@ -403,7 +403,11 @@ auto PipelineGraph::Validate() const -> std::vector<GraphValidationError> {
     const auto* to   = FindNode(edge.to_node);
     if (from == nullptr) {
       errors.push_back({GraphValidationCode::UnknownNode,
-                        "Unknown from node: " + std::string{edge.from_node.Value()}});
+                        "Unknown from node: " + std::string{edge.from_node.Value()} + "." +
+                            std::string{edge.from_port.Value()} + " for " +
+                            std::string{edge.to_node.Value()} + "." +
+                            std::string{edge.to_port.Value()},
+                        edge.to_node});
       continue;
     }
     if (to == nullptr) {
