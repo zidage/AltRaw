@@ -626,7 +626,8 @@ TEST(NodeGraphTopologyHistory, MaskGroupTopInsertAndBridgeRemoveCommitOnceAndRep
   EditorHistorySnapshot snapshot;
   ASSERT_TRUE(history.ReadHistorySnapshot(handle, &snapshot, &error)) << error;
   EXPECT_TRUE(std::any_of(snapshot.commits.begin(), snapshot.commits.end(), [](const auto& commit) {
-    return commit.operation_kind == "add_color_grade";
+    return commit.operation_kind == "edit_node_graph" &&
+           commit.presentation_key == "history.operation.add_color_grade";
   }));
 
   // Undo removes the node; Redo restores the exact stored state.
@@ -664,11 +665,10 @@ TEST(NodeGraphTopologyHistory, MaskGroupTopInsertAndBridgeRemoveCommitOnceAndRep
   EXPECT_FALSE(history.RemoveColorGradeAndBridge(handle, NodeId{"drt"}, &error));
   EXPECT_EQ(graph_of()->CommitCount(), commits_before_endpoint);
 
-  // Both removals undo back to the stored post-insert topology. Node and edge
-  // container positions are not part of the stored typed change, so the check is
-  // semantic: identical backbone order and identical restored node JSON.
+  // Undo both removals, including the original node and edge positions.
   ASSERT_TRUE(history.Undo(handle, &error)) << error;
   ASSERT_TRUE(history.Undo(handle, &error)) << error;
+  EXPECT_EQ(CanonicalPipelineDocumentJson(working()->Document()), inserted_hash);
   EXPECT_EQ(working()->Document().Graph().ImageBackboneNodeIds(), inserted_backbone);
   EXPECT_EQ(working()->Document().NextColorGradeNameNumber(), 3u);
   EXPECT_EQ(working()->Document().Graph().FindNode(NodeId{"grade.top"})->ToJson().dump(),

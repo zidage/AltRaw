@@ -13,6 +13,7 @@
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/graph/pipeline_graph.hpp"
 #include "edit/graph/pipeline_graph_commands.hpp"
+#include "support/scene_join.hpp"
 
 namespace {
 
@@ -89,8 +90,7 @@ TEST(PipelineGraphTopologyDelta, ForwardInsertKeepsUnaffectedNodeAddresses) {
   ASSERT_NE(drt, nullptr);
 
   auto change = InsertGradeChange(document, NodeId{"grade.extra"});
-  // Incomplete graph: extra node with no edges. ApplyTopologyDelta validates the
-  // complete graph, so connect Develop->primary->extra->DRT in one delta.
+  // Split the original DRT input in one delta.
   change.disconnected_edges.push_back(
       NodeGraphDisconnectedEdge{Scene(NodeId{"grade.primary"}, NodeId{"drt"}),
                                 static_cast<std::uint32_t>(EdgeIndex(
@@ -144,7 +144,8 @@ TEST(PipelineGraphTopologyDelta, ValidationFailureRestoresLiveGraphAndCounter) {
   auto document = CreateDefaultPipelineDocument();
   const auto* primary = document.Graph().FindNode(NodeId{"grade.primary"});
   auto        change  = InsertGradeChange(document, NodeId{"grade.extra"});
-  // Insert the node without connecting it: backbone validation must fail.
+  // A completely detached Grade is valid. An input without a path to DRT is invalid.
+  change.connected_edges.push_back({Scene(NodeId{"develop"}, NodeId{"grade.extra"}), 2});
   const auto before_json = document.ToJson().dump();
   const auto errors =
       ApplyNodeGraphTopologyChange(document, change, PipelineEditApplyDirection::Forward);
@@ -196,6 +197,66 @@ TEST(PipelineGraphTopologyDelta, FailureAfterEachStepRestoresExactState) {
     EXPECT_EQ(document.NextColorGradeNameNumber(), 2u) << fail_step;
     EXPECT_EQ(document.ToJson().dump(), before) << fail_step;
   }
+}
+
+TEST(PipelineGraphTopologyDelta, NamedJoinInputSurvivesStoredBatchAndInverse) {
+  auto         document = altraw::test::JoinedDocument();
+  const auto   frozen   = document.Freeze();
+  const NodeId left{"left"};
+  const auto   batch  = altraw::MakeGradeRemovalBatch(document, left);
+  const auto   stored = altraw::PipelineEditBatch::FromJSON(batch.CanonicalJSON());
+  std::string  error;
+  ASSERT_TRUE(ApplyPipelineEditBatch(document, stored, PipelineEditApplyDirection::Forward, &error))
+      << error;
+  const auto& graph = document.Graph();
+  EXPECT_EQ(graph.FindNode(left), nullptr);
+  ASSERT_EQ(graph.Edges().size(), 5u);
+  EXPECT_EQ(graph.Edges()[4],
+            (GraphEdge{NodeId{"grade.primary"}, Image(), NodeId{"join"}, PortId{"base"}}));
+  EXPECT_EQ(graph.Edges()[3], frozen->Graph().Edges()[3]);
+  ASSERT_TRUE(ApplyPipelineEditBatch(document, stored, PipelineEditApplyDirection::Inverse, &error))
+      << error;
+  EXPECT_EQ(graph.Edges(), frozen->Graph().Edges());
+  EXPECT_EQ(NodeIndex(document, left), 4u);
+  EXPECT_EQ(graph.FindNode("join"), frozen->Graph().FindNode("join"));
+  EXPECT_EQ(graph.FindNode("right"), frozen->Graph().FindNode("right"));
+}
+
+TEST(PipelineGraphTopologyDelta, EachRemovalFailureRetainsDefaultIdentityAndFrozenNodes) {
+  auto       document  = CreateDefaultPipelineDocument();
+  const auto original  = document.Freeze();
+  const auto batch     = altraw::MakeGradeRemovalBatch(document, document.DefaultGradeId());
+  const auto interrupt = [&](PipelineEditApplyDirection      direction,
+                             const std::vector<std::string>& steps) {
+    const auto frozen   = document.Freeze();
+    const auto before   = document.ToJson();
+    const auto revision = document.TopologyRevision();
+    for (std::size_t fail = 0; fail < steps.size(); ++fail) {
+      std::size_t                         index = 0;
+      altraw::PipelineHistoryApplyContext context;
+      context.after_topology_step = [&](std::string_view step, std::size_t) {
+        EXPECT_EQ(step, steps.at(index));
+        if (index++ == fail) throw std::runtime_error("interrupted edit");
+      };
+      std::string error;
+      EXPECT_FALSE(ApplyPipelineEditBatch(document, batch, direction, &error, context));
+      EXPECT_EQ(error, "interrupted edit");
+      EXPECT_EQ(index, fail + 1);
+      EXPECT_EQ(document.ToJson(), before);
+      EXPECT_EQ(document.Graph().Nodes(), frozen->Graph().Nodes());
+      EXPECT_EQ(document.TopologyRevision(), revision);
+    }
+  };
+  interrupt(PipelineEditApplyDirection::Forward,
+            {"counter", "disconnect", "disconnect", "remove_node", "connect", "validate"});
+  std::string error;
+  ASSERT_TRUE(ApplyPipelineEditBatch(document, batch, PipelineEditApplyDirection::Forward, &error))
+      << error;
+  interrupt(PipelineEditApplyDirection::Inverse,
+            {"counter", "disconnect", "insert_node", "connect", "connect", "validate"});
+  ASSERT_TRUE(ApplyPipelineEditBatch(document, batch, PipelineEditApplyDirection::Inverse, &error))
+      << error;
+  EXPECT_EQ(document.ToJson(), original->ToJson());
 }
 
 TEST(PipelineGraphTopologyDelta, TypedBatchApplyDoesNotCloneTheLiveGraph) {

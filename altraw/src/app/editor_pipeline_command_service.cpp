@@ -88,11 +88,7 @@ auto OperatorTypeForCurrentPanelField(std::string_view field) -> const OperatorT
 }
 
 auto CurrentPanelColorGrade(const PipelineDocument& document) -> const ColorGradeNodeModel* {
-  if (const auto* primary = document.PrimaryGrade(); primary != nullptr) {
-    return primary;
-  }
-  const auto grades = ColorGradesOnImageBackbone(document);
-  return grades.empty() ? nullptr : grades.front();
+  return document.PrimaryGrade();
 }
 
 auto DrtPostModel(const DrtNodeModel& drt, const AdjustmentInstanceId& id, std::string* error)

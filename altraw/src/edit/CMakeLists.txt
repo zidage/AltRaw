@@ -96,6 +96,7 @@ set(EDIT_GRAPH_SRCS
     ${ALCEDO_SRC_ROOT}/edit/graph/drt_node_model.cpp
     ${ALCEDO_SRC_ROOT}/edit/graph/pipeline_document.cpp
     ${ALCEDO_SRC_ROOT}/edit/graph/pipeline_graph.cpp
+    ${ALCEDO_SRC_ROOT}/edit/graph/scene_topology.cpp
     ${ALCEDO_SRC_ROOT}/edit/graph/pipeline_graph_commands.cpp
     ${ALCEDO_SRC_ROOT}/edit/graph/pipeline_graph_snapshot.cpp
 )

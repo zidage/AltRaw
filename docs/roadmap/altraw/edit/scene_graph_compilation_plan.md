@@ -6,6 +6,7 @@
 Planned on 2026-12-25. Source audit at [61b59ba48](https://github.com/zidage/AltRaw/commit/61b59ba48).
 [Plan 1 of 3, #1724](https://github.com/zidage/AltRaw/issues/1724) owns all six implementation commits.
 Use one branch and one pull request for this work. Keep each commit buildable.
+[PR #1738](https://github.com/zidage/AltRaw/pull/1738) has completed CG1. CG2–CG6 remain planned.
 Record evidence below. Keep the issue open until the implementation passes the acceptance checks.
 
 ## Decisions and scope
@@ -266,7 +267,7 @@ Recheck the source revision, build targets and any changed ownership rules.
 
 | Commit | Result | Boundary | Requires | Lines | Status |
 | --- | --- | --- | --- | ---: | --- |
-| [CG1](#cg1-document-and-history) | Preserve typed connections through edits, history and transfer | One reversible edit | Audited main | 1,150–1,600 | Planned |
+| [CG1](#cg1-document-and-history) | Preserve typed connections through edits, history and transfer | One reversible edit | Audited main | 1,150–1,600 | Complete |
 | [CG2](#cg2-pass-compilation) | Compile required outputs from actual ports and validate the resulting passes | Typed plan only | CG1 | 900–1,300 | Planned |
 | [CG3](#cg3-frame-dependencies) | Derive cache identity, invalidation and region requests from actual inputs | Per-frame inputs | CG2 | 750–1,150 | Planned |
 | [CG4](#cg4-scheduling-and-allocation) | Schedule ready passes and assign compatible slots by live interval | Device-independent planning | CG3 | 1,100–1,550 | Planned |
@@ -307,9 +308,100 @@ Verify redo, frozen reads, checkpoint identity, default Grade and no extra histo
 
 **Build and run** with `Test-SceneGraphCommit 1` below.
 
-- [ ] Reopen and undo preserve identities, port associations and supported files.
+- [x] Reopen and undo preserve identities, port associations and supported files.
 
-**CG1 completion record** — Pending. Use the [record format](#completion-record).
+**CG1 completion record — 2026-12-25**
+
+Commit `feat(scene-graph): Preserve typed connections across edits and history`
+on `docs/scene-graph-compilation` after `6ce42fcc5`, in [PR #1738](https://github.com/zidage/AltRaw/pull/1738).
+
+- **Document.** Validate endpoints, port types, input counts and cycles independently of
+  reachability. Check that each connected node is reachable from Develop and can reach DRT.
+  A shared output is valid. A Grade with no edges stays editable.
+- **Readers.** Walk upstream from DRT in declared input order. Visit shared producers once.
+  The primary Grade lookup, Mask Groups and automation use connected nodes. The Nodes
+  projection retains every edge index and rejects unsupported kinds. The compiler still
+  requires supported operations and uses the serial path until CG2. The root loader and
+  Sleeve duplication already call both graph checks. Format 7 and the checkpoint keys stay unchanged.
+- **Edits.** Split the actual DRT input or bridge a unique pair of Grade edges. Save node
+  and edge indices in one existing `EditNodeGraph` change. Keep the add or remove presentation
+  key. The older unary records still replay. A node-only move requires one destination edge.
+- **Transfer.** The current package encodes a serial Grade sequence. Check the path before
+  building the catalog, copying a selection or assigning IDs. Remap each Grade once and split
+  the destination DRT input. Reject graphs the package cannot represent. No Mixer payload or
+  product registration was added. The two-input join exists only in tests.
+
+```text
+EditorHistoryMutation -> MakeEditNodeGraphBatch -> ApplyNodeGraphTopologyChange
+  -> ApplyTopologyDelta -> publish one edit -> checkpoint reload -> undo / redo
+Ambiguous destination -> reject before editing
+Interrupted delta -> restore retained nodes and edges at their indices -> restore counter
+  -> keep default Grade, frozen reads and history head
+Journal failure -> restore the document and panel selection -> keep the prior head
+Unsupported transfer -> reject before asset checks, ID assignment or version creation
+```
+
+**Verification on Windows, MSVC Debug, Vulkan enabled**
+
+- Configured `win_debug` with tests and Vulkan enabled. Used the MSVC wrapper,
+  `--parallel 4`, one link job and `/CGTHREADS:2`. Configuration and final builds exited 0.
+- `Test-SceneGraphCommit 1` built all ten targets and ran CTest with one job.
+  It discovered 484 tests. 483 passed, 0 failed and 1 skipped. Exit 0.
+  `PresetFileTest.SymbolicLinkPresetIsRefused` could not create a symbolic link under
+  this Windows account. The directory junction test ran.
+- `SharedOutputAcceptsDistinctReaders`, `InvalidPortLeavesGraphUnchanged` and
+  `NamedJoinInputSurvivesStoredBatchAndInverse` checked shared reads, port identity,
+  edge order and rejection before mutation. `EachRemovalFailureRetainsDefaultIdentityAndFrozenNodes`
+  interrupted the forward and inverse operations at each step.
+- `UndoRestoresEndpointOrder` reopened a checkpoint with a detached Grade. Undo restored
+  the root bytes and default ID. Redo restored the checkpoint and kept one commit.
+  `IncompleteTransferLeavesDestinationUnchanged` checked the active version, commit count,
+  frozen graph and unused ID source. The reordered serial paste checked the remapped endpoints.
+
+**Direct callers**
+
+Built `EditorSessionHistoryPortTest`, `PipelineEditBatchTest`, `AdjustmentTransferServiceTest`,
+`EditorSessionNodeCommandTest`, `PipelineDocumentDefaultNameTest`, `GpuDagRawInputTest` and
+`AutomationGuiSessionTest` with the same options. Ran the first five targets in full.
+Selected `GpuDagGraphCompiler`, `GradeSchedule` and `GpuDagBranchJoinPlan` in the sixth and
+the four `NodeList`, `SetVisibility` and `OtherNodeFields` cases in the seventh.
+Used `ctest --test-dir build/debug -N -R $pattern` and
+`ctest --test-dir build/debug -j 1 -R $pattern --no-tests=error --output-on-failure`.
+
+- 269 discovered, 268 passed, 1 failed, 0 skipped. CTest exited 8 after 52.43 s.
+  All six `NodeGraphTopologyHistory` cases passed, including recovery, checkout and journal
+  failure. All four headless Vulkan editor cases passed with the CI RAW input.
+- [Existing issue #555](https://github.com/zidage/AltRaw/issues/555) tracks
+  `CheckoutAndPasteHashesAreUnchanged`. The paste head `c609b37491b4f7a2af7d146f7d0694c7`
+  and chain `6066b2afb0170a803d22c19dca59cfa2` match the
+  [recorded unmodified base 205eb7c08](https://github.com/zidage/AltRaw/blob/6ce42fcc5cd5888d10dc02a2b6e149e3c995a33b/docs/roadmap/altraw/edit/brush_mask_architecture_master_plan.md#L661-L665).
+  This run did not rebuild that base or change its expected hashes.
+
+**Corrections during verification**
+
+- The first editor link missed the new Grade batch functions. Rebuilding the history
+  library and its callers resolved both symbols. MSVC also required an explicit string
+  read in the new color wheel assertion.
+- A fully detached Grade is valid. The rollback test now leaves one edge attached to
+  exercise a real validation failure.
+- The first ten-target run failed five cases. Four compatibility tests reconstructed old
+  roots with current import saturation or Film Print fields. Recreate saturation 1.30 and
+  the historical Film Print values, including retained OpenDRT settings. Keep all stored
+  bytes and hash checks. The fifth test now checks the color wheel parameter format
+  version separately and continues to reject history versions elsewhere.
+  The five focused tests passed before the ten-target rerun. Product defaults did not change.
+
+**Scope and cost**
+
+- The phase changes 35 files (+1,041, −421). The cumulative PR changes 2,008 lines.
+- The implementation changes 23 source and build files (+475, −371) and 10 test files
+  (+455, −34). The large editor mutation file only routes commands. The app test build
+  file registers cases. A separate test file owns the new transfer cases.
+- The plan, issue and draft PR track each step on the same branch under the revised
+  AGENTS.md rules. CG1 introduces no scheduling or image allocation policy.
+- Windows, NVIDIA GeForce RTX 3080 Laptop GPU, driver 610.62. The ten-target run took
+  124.67 s. This measures test time only. No branch rendering, performance comparison,
+  full suite, QML input simulation, Linux or macOS run was part of this step.
 
 ### CG2 Pass compilation
 

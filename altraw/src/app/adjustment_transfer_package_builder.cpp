@@ -16,6 +16,7 @@
 #include "edit/graph/develop_node_model.hpp"
 #include "edit/graph/drt_node_model.hpp"
 #include "edit/mask/mask_model.hpp"
+#include "transfer_scene_path.hpp"
 
 namespace altraw {
 namespace {
@@ -225,6 +226,7 @@ auto BuildDevelopEntry(const PipelineDocument& document, const DevelopNodeModel&
 auto AdjustmentTransferPackageBuilder::Build(const PipelineDocument&            document,
                                              const AdjustmentTransferSelection& selection)
     -> AdjustmentTransferPackage {
+  RequireSerialTransferPath(document);
   if (selection.nodes.empty()) {
     Fail("transfer selection contains no nodes");
   }
@@ -313,6 +315,7 @@ auto ListAiMasksExcludedFromTransfer(const PipelineDocument&            document
 }
 
 auto SelectAllTransferableItems(const PipelineDocument& document) -> AdjustmentTransferSelection {
+  RequireSerialTransferPath(document);
   AdjustmentTransferSelection selection;
   if (const auto* develop = document.Develop(); develop != nullptr) {
     AdjustmentTransferNodeSelection node;
