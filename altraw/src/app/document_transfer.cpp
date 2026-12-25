@@ -266,6 +266,19 @@ void ValidateDevelopEntry(const TransferDevelopValue& develop) {
   }
 }
 
+// The clipboard can refer to immutable records in the open project. A preset cannot.
+void CheckPortableMasks(const AdjustmentTransferPackage& package) {
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  for (const auto& grade : package.color_grades_) {
+    if (!grade.masks) continue;
+    for (const auto& mask : *grade.masks) {
+      if (GetMaskSourceKind(mask.source) == MaskSourceKind::Brush)
+        Fail("A Brush mask can only be copied within the open project");
+    }
+  }
+#endif
+}
+
 auto CanonicalBody(const AdjustmentTransferPackage& package) -> nlohmann::json {
   nlohmann::json grades = nlohmann::json::array();
   for (const auto& grade : package.color_grades_) {
@@ -393,6 +406,7 @@ auto CaptureDocumentTransfer(const PipelineDocument& document) -> AdjustmentTran
 }
 
 auto ExportDocumentTransfer(const AdjustmentTransferPackage& package) -> nlohmann::json {
+  CheckPortableMasks(package);
   auto json = CanonicalBody(package);
   json["fingerprint"] =
       package.fingerprint_.empty() ? ComputeFingerprint(package) : package.fingerprint_;
@@ -446,6 +460,7 @@ auto ImportDocumentTransfer(const nlohmann::json& json) -> AdjustmentTransferPac
     Fail("transfer package requires drt_post");
   }
   package.drt_post_ = DrtPostEntryFromJson(json.at("drt_post"));
+  CheckPortableMasks(package);
   ValidateDocumentTransfer(package);
   package.fingerprint_ = ComputeFingerprint(package);
   if (json.contains("fingerprint")) {

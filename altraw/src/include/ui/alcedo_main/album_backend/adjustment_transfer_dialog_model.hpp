@@ -67,6 +67,9 @@ class AdjustmentTransferDialogModel final : public QObject {
                   std::shared_ptr<const altraw::PipelineDocument> root_document, std::string* error)
       -> bool;
 
+  /// Release the previous project and any selection still open in the dialog.
+  void               ResetSource();
+
   // Commands invoked by QML delegates with stable identities.
   Q_INVOKABLE void   SelectVersion(const QString& versionId);
   Q_INVOKABLE void   FocusNode(const QString& nodeId);

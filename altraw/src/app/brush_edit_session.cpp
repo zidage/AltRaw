@@ -196,6 +196,7 @@ auto BrushEditHistory::Finish(PipelineDocument& document, const BrushProject* pr
 struct BrushEditSession::Impl {
   BrushProject                            project;
   Extent2D                                reference;
+  Vector2                                 input_scale{1, 1};
   std::optional<MaskId>                   mask;
   BrushMaskSource                         source;
   Publish                                 publish;
@@ -287,7 +288,9 @@ BrushEditSession::BrushEditSession(BrushProject project, Extent2D reference,
   if (!project.reader || !project.put || reference.Empty())
     throw std::invalid_argument("Brush requires project storage and a reference size");
   impl_->project   = std::move(project);
-  impl_->reference = reference;
+  impl_->reference   = mask ? impl_->project.reference(source.state_key) : reference;
+  impl_->input_scale = {float(impl_->reference.width) / reference.width,
+                        float(impl_->reference.height) / reference.height};
   impl_->mask      = std::move(mask);
   impl_->source    = std::move(source);
   impl_->publish   = std::move(publish);
@@ -363,6 +366,9 @@ void BrushEditSession::Apply(const BrushInput& input, std::uint64_t operation) {
   }
   if (input.kind == Kind::Cancel) return s.Cancel();
   if (Failed()) throw std::runtime_error(s.failure);
+  // Map each axis into the stored basis before subtracting the saved placement.
+  // A dab has one radius. The geometric mean preserves its area across aspect changes.
+  const Vector2 point{input.point.x * s.input_scale.x, input.point.y * s.input_scale.y};
   switch (input.kind) {
     case Kind::BeginSelected:
     case Kind::Begin:
@@ -376,7 +382,8 @@ void BrushEditSession::Apply(const BrushInput& input, std::uint64_t operation) {
           throw std::invalid_argument("Invalid Brush feather");
         s.source.feather_radius = input.initial_feather;
       }
-      s.sampler.BeginStroke(input.mode, input.point, s.source.placement_translation, input.radius,
+      s.sampler.BeginStroke(input.mode, point, s.source.placement_translation,
+                            input.radius * std::sqrt(s.input_scale.x * s.input_scale.y),
                             input.strength, input.hardness);
       s.sent = 0;
       s.Send(input.mode, s.sampler.DraftSamples());
@@ -384,13 +391,13 @@ void BrushEditSession::Apply(const BrushInput& input, std::uint64_t operation) {
     case Kind::Resume:
     case Kind::Append:
       if (input.kind == Kind::Resume)
-        s.sampler.ResumeReference(input.point);
+        s.sampler.ResumeReference(point);
       else
-        s.sampler.AppendReference(input.point);
+        s.sampler.AppendReference(point);
       s.Send(s.sampler.Mode(), s.sampler.DraftSamples().subspan(s.sent));
       break;
     case Kind::Finish: {
-      s.sampler.AppendReference(input.point);
+      s.sampler.AppendReference(point);
       const auto mode   = s.sampler.Mode();
       auto       stroke = MakeBrushStroke(
           StrokeId{QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString()}, mode,

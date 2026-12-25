@@ -225,6 +225,7 @@ bool EditorBrushControls::Transform(Command kind, Vector2 point) {
   command.handle                  = action_ == Action::Move ? AnalyticMaskHandle::BrushPlacement
                                                             : AnalyticMaskHandle::BrushFeather;
   command.sample.reference_pixels = point;
+  command.sample.brush_view_extent = reference_;
   command.sample.brush_feather_px = float(feather_);
   if (edit_(std::move(command))) return true;
   error_  = tr("Cannot edit this Brush mask.");

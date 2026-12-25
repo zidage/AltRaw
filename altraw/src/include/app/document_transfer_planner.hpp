@@ -6,6 +6,7 @@
 #include <cstdint>
 
 #include "app/adjustment_transfer_types.hpp"
+#include "app/pipeline_service.hpp"
 #include "edit/graph/graph_ids.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/history/pipeline_edit_batch.hpp"
@@ -90,6 +91,8 @@ struct PreparedDocumentPaste {
  */
 struct DocumentTransferPasteOptions {
   TransferIdentitySource* identity_source = nullptr;
+  /// Verify Brush references in the open project before publishing a version.
+  const PipelineMgmtService* project         = nullptr;
 };
 
 /**

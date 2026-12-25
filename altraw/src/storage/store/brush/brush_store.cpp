@@ -138,6 +138,10 @@ auto BrushStore::ReadRaster(std::string_view key) -> BrushRaster {
   return result;
 }
 
+auto BrushStore::Reference(std::string_view key) -> Extent2D {
+  return DecodeBrushState(ReadObject(key)).reference;
+}
+
 auto BrushStore::CoverageRoot(std::string_view key) -> std::string {
   if (key.empty()) return BrushObjectKey(EncodeBrushIndex(BrushIndexKind::Rows, {}));
   return DecodeBrushState(ReadObject(key)).root;

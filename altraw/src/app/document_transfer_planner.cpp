@@ -24,6 +24,7 @@
 #include "edit/graph/drt_node_model.hpp"
 #include "edit/graph/film_format.hpp"
 #include "edit/graph/pipeline_graph_commands.hpp"
+#include "edit/mask/ai_mask_asset_references.hpp"
 #include "edit/mask/mask_model.hpp"
 #include "edit/operators/models/builtin_type_ids.hpp"
 #include "type/hash_type.hpp"
@@ -210,11 +211,6 @@ auto RemapGradeEntry(const TransferColorGradeValue& grade, TransferIdentitySourc
       occupied->insert(std::string{new_mask.Value()});
       ids.emplace(mask.id, new_mask);
       mask.id = new_mask;
-#ifdef ALCEDO_ENABLE_BRUSH_MASK
-      if (std::holds_alternative<BrushMaskSource>(mask.source)) {
-        throw std::runtime_error("Transfer package lacks Brush objects");
-      }
-#endif
       clean->AddMask(mask, index++);
       remapped.value.masks->push_back(std::move(mask));
     }
@@ -491,6 +487,22 @@ auto DocumentTransferPlanner::Plan(const AdjustmentTransferPackage&    package,
                                    const DocumentTransferPasteOptions& options)
     -> PreparedDocumentPaste {
   ValidateDocumentTransfer(package);
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  MaskReferences references;
+  // Paste creates independent mask IDs. The immutable stroke chain and raster stay in this project.
+  for (const auto& grade : package.color_grades_) {
+    if (!grade.masks) continue;
+    for (const auto& mask : *grade.masks) {
+      if (const auto* brush = std::get_if<BrushMaskSource>(&mask.source)) {
+        references.brush.insert(brush->state_key);
+      }
+    }
+  }
+  if (!references.brush.empty()) {
+    if (!options.project) Fail("Brush paste requires the open project");
+    options.project->CheckMaskReferences(references);
+  }
+#endif
   if (root_document.Develop() == nullptr || root_document.Drt() == nullptr) {
     Fail("target root must contain Develop and DRT");
   }

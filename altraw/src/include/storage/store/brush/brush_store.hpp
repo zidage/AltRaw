@@ -35,6 +35,8 @@ class BrushStore {
   /// Reuse verified tiles of an exclusively held raster. Return the number of new asset reads.
   /// A failed read leaves the previous raster intact.
   auto Checkout(std::string_view key, BrushRaster& resident) -> std::size_t;
+  /// Read the coordinate basis without loading tiles or stroke bodies.
+  auto Reference(std::string_view key) -> Extent2D;
   /// Read only the raster index key. An absent mask has the empty row index.
   auto CoverageRoot(std::string_view key) -> std::string;
   /// Check a directly referenced tip without replaying previous samples.

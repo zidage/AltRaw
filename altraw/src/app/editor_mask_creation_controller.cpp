@@ -1112,11 +1112,9 @@ auto EditorMaskCreationController::BeginMaskInput(MaskCreationSample  sample,
   return Ok();
 }
 
-auto EditorMaskCreationController::BeginMaskMove(AnalyticMaskHandle  handle,
-                                                 MaskCreationSample  sample,
-                                                 MaskPointerIdentity identity,
-                                                 MaskSourceKind      expected_source)
-    -> EditorMaskCreationResult {
+auto EditorMaskCreationController::BeginMaskMove(
+    AnalyticMaskHandle handle, MaskCreationSample sample, MaskPointerIdentity identity,
+    MaskSourceKind expected_source, Vector2 placement_scale) -> EditorMaskCreationResult {
   if (range_edit_.has_value()) {
     return Reject(kRangeEditOpen);
   }
@@ -1149,8 +1147,10 @@ auto EditorMaskCreationController::BeginMaskMove(AnalyticMaskHandle  handle,
   press_normalized_ = sample.normalized;
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
   if (const auto* brush = std::get_if<BrushMaskSource>(&mask->source)) {
-    brush_drag_offset_ = {brush->placement_translation.x - sample.reference_pixels.x,
-                          brush->placement_translation.y - sample.reference_pixels.y};
+    brush_drag_scale_  = placement_scale;
+    brush_drag_offset_ = {
+        brush->placement_translation.x - sample.reference_pixels.x * placement_scale.x,
+        brush->placement_translation.y - sample.reference_pixels.y * placement_scale.y};
   }
 #endif
   handle_           = handle;
@@ -1216,8 +1216,9 @@ auto EditorMaskCreationController::UpdateExisting(const MaskCreationSample& samp
   if (const auto* brush = std::get_if<BrushMaskSource>(&mask->source)) {
     auto changed = *brush;
     if (handle_ == AnalyticMaskHandle::BrushPlacement) {
-      changed.placement_translation = {brush_drag_offset_.x + sample.reference_pixels.x,
-                                       brush_drag_offset_.y + sample.reference_pixels.y};
+      changed.placement_translation = {
+          brush_drag_offset_.x + sample.reference_pixels.x * brush_drag_scale_.x,
+          brush_drag_offset_.y + sample.reference_pixels.y * brush_drag_scale_.y};
     } else {
       changed.feather_radius = sample.brush_feather_px;
     }

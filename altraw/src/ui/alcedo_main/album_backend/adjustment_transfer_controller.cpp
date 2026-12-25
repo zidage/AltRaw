@@ -85,6 +85,13 @@ AdjustmentTransferController::AdjustmentTransferController(
       dialog_model_(new AdjustmentTransferDialogModel(this)),
       apply_coordinator_(std::make_unique<AdjustmentTransferApplyCoordinator>(
           project, library, background_tasks, this)) {
+  if (project_) {
+    connect(project_, &ProjectModule::ProjectChanged, this, [this] {
+      prepared_source_title_.clear();
+      dialog_model_->ResetSource();
+      Discard();
+    });
+  }
   connect(apply_coordinator_.get(), &AdjustmentTransferApplyCoordinator::RunningChanged, this,
           &AdjustmentTransferController::PasteInProgressChanged);
   connect(apply_coordinator_.get(), &AdjustmentTransferApplyCoordinator::ApplyFinished, this,

@@ -1626,9 +1626,27 @@ auto EditorSessionService::ApplyMaskCreationCommand(const EditorMaskCreationComm
     case EditorMaskCreationCommandKind::BeginInput:
       return mask_creation_.BeginMaskInput(command.sample, command.identity,
                                            command.source_kind);
-    case EditorMaskCreationCommandKind::BeginMove:
+    case EditorMaskCreationCommandKind::BeginMove: {
+      Vector2 scale{1, 1};
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+      const auto view = command.sample.brush_view_extent;
+      if (command.handle == AnalyticMaskHandle::BrushPlacement && !view.Empty()) {
+        const auto source = mask_creation_.CurrentSource();
+        if (!source || !std::holds_alternative<BrushMaskSource>(*source) ||
+            !dependencies_.mask_assets)
+          return {.error = "Missing Brush placement source"};
+        try {
+          const auto project = dependencies_.mask_assets->OpenBrushProject();
+          const auto basis   = project.reference(std::get<BrushMaskSource>(*source).state_key);
+          scale              = {float(basis.width) / view.width, float(basis.height) / view.height};
+        } catch (const std::exception& ex) {
+          return {.error = ex.what()};
+        }
+      }
+#endif
       return mask_creation_.BeginMaskMove(command.handle, command.sample, command.identity,
-                                          command.source_kind);
+                                          command.source_kind, scale);
+    }
     case EditorMaskCreationCommandKind::Append:
       return mask_creation_.AppendMaskInput(command.sample, command.identity);
     case EditorMaskCreationCommandKind::Finish:

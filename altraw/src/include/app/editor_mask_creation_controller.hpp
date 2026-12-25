@@ -51,6 +51,8 @@ struct MaskCreationSample {
   float   reference_aspect  = 1.0f;
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
   float brush_feather_px = 0;
+  /// Photo dimensions at the start of a placement drag in the viewer.
+  Extent2D brush_view_extent{};
 #endif
 };
 
@@ -328,12 +330,13 @@ class EditorMaskCreationController {
   /**
    * @brief Start an existing-mask handle drag. Shape fields stay fixed for center/origin.
    *
+   * @p placement_scale maps viewer pixels to the original Brush reference.
    * @p expected_source must equal the selected Mask kind; a mismatch rejects
    * the stale dispatch without opening an operation.
    */
   auto BeginMaskMove(AnalyticMaskHandle handle, MaskCreationSample sample,
-                     MaskPointerIdentity identity, MaskSourceKind expected_source)
-      -> EditorMaskCreationResult;
+                     MaskPointerIdentity identity, MaskSourceKind expected_source,
+                     Vector2 placement_scale = {1, 1}) -> EditorMaskCreationResult;
 
   /**
    * @brief Continue the captured sequence. Applies provisional fields and Interactive.
@@ -426,6 +429,7 @@ class EditorMaskCreationController {
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
   // Original placement minus press position. The live placement changes on each sample.
   Vector2 brush_drag_offset_{};
+  Vector2 brush_drag_scale_{1, 1};
 #endif
   float                     unwrapped_rotation_ = 0.0f;
   nlohmann::json            before_source_;

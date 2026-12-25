@@ -14,6 +14,7 @@
 #include <string_view>
 
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
+#include "edit/mask/ai_mask_asset_references.hpp"
 #include "edit/mask/brush_state.hpp"
 #endif
 #include <unordered_set>
@@ -413,6 +414,10 @@ class PipelineMgmtService final {
   auto BrushCoverageRoot(std::string_view key) const -> std::string;
   /// Reject a missing or corrupt stroke tip or raster before selecting a saved document.
   void VerifyBrush(std::string_view key) const;
+  /// Check all copied references against storage before creating the target version.
+  void CheckMaskReferences(const MaskReferences& references) const;
+  /// Read the original coordinate basis when editing a pasted mask.
+  auto BrushReference(std::string_view key) const -> Extent2D;
 #endif
 
   /**

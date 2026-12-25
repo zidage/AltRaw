@@ -501,6 +501,14 @@ auto PipelineMgmtService::BrushCoverageRoot(std::string_view key) const -> std::
   return storage_->OpenSession().Brushes().CoverageRoot(key);
 }
 
+void PipelineMgmtService::CheckMaskReferences(const MaskReferences& references) const {
+  storage_->OpenSession().MaskAssets().CheckReferences(references, false);
+}
+
+auto PipelineMgmtService::BrushReference(std::string_view key) const -> Extent2D {
+  return storage_->OpenSession().Brushes().Reference(key);
+}
+
 void PipelineMgmtService::VerifyBrush(std::string_view key) const {
   storage_->OpenSession().Brushes().CheckTip(key);
   (void)mask_assets_->ReadBrush(key);

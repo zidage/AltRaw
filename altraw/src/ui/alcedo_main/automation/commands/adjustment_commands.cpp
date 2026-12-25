@@ -4,6 +4,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QJsonValue>
+#include <QObject>
 #include <algorithm>
 #include <map>
 #include <memory>
@@ -17,6 +18,8 @@
 #include "app/adjustment_transfer_types.hpp"
 #include "edit/history/edit_commit_attribution.hpp"
 #include "ui/alcedo_main/album_backend/adjustment_transfer_controller.hpp"
+#include "ui/alcedo_main/album_backend/application_module_host.hpp"
+#include "ui/alcedo_main/album_backend/project_module.hpp"
 #include "ui/alcedo_main/automation/automation_adjustment_commands.hpp"
 #include "ui/alcedo_main/automation/automation_agent_paste.hpp"
 #include "ui/alcedo_main/automation/automation_command_support.hpp"
@@ -332,8 +335,8 @@ auto MakeSelection(const version_ref_id_t& version_id, const std::vector<ChosenI
 /// Packages of adjustments.copy in this session, by package id. A package is the point-in-time
 /// copy that Paste needs: the source photo can change after the copy, and the package must
 /// still paste the copied values, like the copied package of the GUI. It is immutable and lives
-/// until the session ends.
-struct AdjustmentPackageStore {
+/// until the project closes or the session ends.
+struct AdjustmentPackageStore : QObject {
   int                                                                 next_number_ = 0;
   std::map<QString, std::shared_ptr<const AdjustmentTransferPackage>> packages_;
 };
@@ -345,6 +348,11 @@ auto RegisterAutomationAdjustmentCommands(AutomationCommandRegistry& registry,
                                           QString* error) -> bool {
   bool              ok                  = true;
   auto              store               = std::make_shared<AdjustmentPackageStore>();
+  if (host && host->project()) {
+    // Keep numbering across projects so an old ID cannot name a later copy.
+    QObject::connect(host->project(), &ui::ProjectModule::ProjectChanged, store.get(),
+                     [owner = store.get()] { owner->packages_.clear(); });
+  }
   const bool        selection_available = host_mode != QStringLiteral("headless");
   auto* const       registry_ptr        = &registry;
 
@@ -439,7 +447,7 @@ auto RegisterAutomationAdjustmentCommands(AutomationCommandRegistry& registry,
       "'package_id' for adjustments.paste. Without 'items' every available item is copied, "
       "also crop_rotate and color_temp. An entry of 'items' names a node (adjustments.items) "
       "and one 'item' of it; an entry without 'item' copies every available item of the node. "
-      "The package keeps the copied values for the session; later edits of the photo do not "
+      "The package expires on project change or session end. Later edits of the photo do not "
       "change it.");
   copy.params_schema = AutomationClosedParamsSchema(
       QJsonObject{

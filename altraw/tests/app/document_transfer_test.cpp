@@ -52,6 +52,21 @@
 namespace altraw {
 namespace {
 
+#ifndef ALCEDO_ENABLE_BRUSH_MASK
+TEST(DocumentTransferTest, DisabledBuildRejectsBrushSourcesAndPackagedObjects) {
+  auto json = ExportDocumentTransfer(CaptureDocumentTransfer(CreateDefaultPipelineDocument()));
+  json.erase("fingerprint");
+  json["brush"] = {{"objects", nlohmann::json::object()}, {"tiles", nlohmann::json::object()}};
+  EXPECT_THROW((void)ImportDocumentTransfer(json), std::runtime_error);
+  EXPECT_THROW((void)MaskSourceFromJson({{"kind", "brush"},
+                                         {"source_format_version", 2},
+                                         {"state_key", std::string(32, 'f')},
+                                         {"placement_translation", {0, 0}},
+                                         {"feather_radius", 0}}),
+               std::runtime_error);
+}
+#endif
+
 auto CollectIds(const TransferColorGradeValue& grade) -> std::set<std::string> {
   std::set<std::string> ids;
   ids.insert(std::string{grade.source_node_id.Value()});

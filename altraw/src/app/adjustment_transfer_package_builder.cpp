@@ -125,11 +125,6 @@ auto BuildColorGradeEntry(const ColorGradeNodeModel&            grade,
     // D18: an AI Mask describes the content of its own image; Paste never copies it.
     std::vector<MaskModel> masks;
     for (const auto& mask : grade.Masks()) {
-#ifdef ALCEDO_ENABLE_BRUSH_MASK
-      if (std::holds_alternative<BrushMaskSource>(mask.source)) {
-        Fail("Transfer packages cannot contain project-local Brush keys");
-      }
-#endif
       if (GetMaskSourceKind(mask.source) != MaskSourceKind::AiSegmentation) {
         masks.push_back(mask);
       } else if (!grade.Expression().empty()) {

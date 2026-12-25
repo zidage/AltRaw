@@ -76,7 +76,8 @@ auto EditorHistoryTransfer::PasteLiveRootRelativeVersion(
   const auto prior_version_id = graph.GetActiveVersionId();
   const auto prior = CaptureLivePastePrior(*state, state_);
 
-  altraw::DocumentTransferPasteOptions options;
+  const auto                           project          = state_.PipelineMapper();
+  altraw::DocumentTransferPasteOptions options{.project = project.get()};
 
   altraw::PreparedDocumentPaste prepared;
   try {
