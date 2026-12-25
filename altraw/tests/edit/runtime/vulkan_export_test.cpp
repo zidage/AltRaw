@@ -28,6 +28,10 @@
 #include <string>
 #include <vector>
 
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+#include "edit/graph/color_grade_node_model.hpp"
+#include "edit/runtime/brush_preview.hpp"
+#endif
 #include "edit/graph/develop_color_transform.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/graph/pipeline_graph_commands.hpp"
@@ -144,6 +148,59 @@ auto LargestDifference(const cv::Mat& a, const cv::Mat& b) -> double {
 }
 
 class VulkanExportTest : public vulkan_workspace_test::VulkanWorkspaceFixture {};
+
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+TEST_F(VulkanExportTest, UnreleasedBrushChangesTheRawPhotoWithoutTintAndCancelRestoresIt) {
+  auto input = LoadExportInput("raw/street/_DSC0155.NEF");
+  ApplyEdits(*input.document);
+  PipelineExecutor     executor(ExecutorRole::Interactive);
+  PipelineApplyRequest request;
+  request.role                         = ExecutorRole::Interactive;
+  request.decode_res                   = DecodeRes::FULL;
+  request.geometry.resolution.max_edge = 1024;
+  request.geometry.resolution.quality  = RenderQuality::Preview;
+  request.require_host_output          = true;
+  const auto photo                     = PipelineGraphSnapshot::Preview(
+      input.document->Freeze(), 1, PipelineLineageId::Next(), transaction_chain_hash_t{});
+  const auto initial = executor.ApplyImage(*photo, input.encoded, request);
+  const auto extent  = initial.geometry.full_reference_extent;
+  ASSERT_FALSE(extent.Empty());
+  const auto original = initial.pixels->GetCPUData().clone();
+  ASSERT_EQ(original.type(), CV_32FC4);
+  ASSERT_TRUE(cv::checkRange(original));
+  auto render = [&](const std::shared_ptr<const BrushPreview>& preview) {
+    auto frame = photo;
+    executor.PrepareBrushPreview(preview, frame);
+    auto output = executor.ApplyImage(*frame, input.encoded, request);
+    auto pixels = output.pixels->GetCPUData().clone();
+    EXPECT_EQ(pixels.size(), original.size());
+    EXPECT_EQ(pixels.type(), CV_32FC4);
+    EXPECT_TRUE(cv::checkRange(pixels));
+    return pixels;
+  };
+  const float x = extent.width / 2.f, y = extent.height / 2.f;
+  const float radius = std::min(x, y) / 2;
+  auto        dabs   = std::make_shared<BrushPreviewDabs>();
+  dabs->mode         = BrushStrokeMode::Paint;
+  dabs->samples.push_back({x, y, radius, 1, 1});
+  const auto grade = input.document->PrimaryGrade()->Id();
+  auto       show  = [&](std::shared_ptr<const BrushPreviewDabs> span) {
+    return render(std::make_shared<BrushPreview>(
+        BrushPreview{photo, grade, std::nullopt, extent, {}, std::move(span)}));
+  };
+  const auto painted = show(dabs);
+  EXPECT_GT(LargestDifference(painted, original), 0.001);
+  auto erase      = std::make_shared<BrushPreviewDabs>();
+  erase->previous = dabs;
+  erase->mode     = BrushStrokeMode::Erase;
+  erase->samples.push_back({x, y, radius / 2, 1, 1});
+  const auto erased = show(erase);
+  EXPECT_GT(LargestDifference(painted, erased), 0.001);
+  EXPECT_LT(LargestDifference(erased, show(erase)), 1e-5);
+  EXPECT_LT(LargestDifference(original, render(nullptr)), 1e-5);
+  EXPECT_EQ(photo->Document().PrimaryGrade()->MaskCount(), 0u);
+}
+#endif
 
 TEST_F(VulkanExportTest, BayerExportWithoutASavedMethodUsesLmmse) {
   // #1282: the export resolves the Bayer default of the Vulkan backend, as the editor does.

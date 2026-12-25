@@ -113,6 +113,17 @@ void BrushCanonicalSampler::AppendReference(Vector2 reference) {
   WalkTo({reference.x - translation_.x, reference.y - translation_.y});
 }
 
+void BrushCanonicalSampler::ResumeReference(Vector2 reference) {
+  RequireOpen();
+  RequireFinitePoint(reference, "reference");
+  const auto& last = samples_.back();
+  if (last.local_x != last_local_.x || last.local_y != last_local_.y)
+    Emit(ValidatedSample(last_local_.x, last_local_.y, radius_, strength_, hardness_));
+  remainder_  = 0;
+  last_local_ = {reference.x - translation_.x, reference.y - translation_.y};
+  Emit(ValidatedSample(last_local_.x, last_local_.y, radius_, strength_, hardness_));
+}
+
 auto BrushCanonicalSampler::FinishStroke() -> std::vector<BrushCanonicalSample> {
   RequireOpen();
   if (samples_.empty()) {

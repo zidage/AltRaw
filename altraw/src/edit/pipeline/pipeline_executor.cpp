@@ -10,6 +10,13 @@
 #include <stdexcept>
 #include <utility>
 
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+#include <vector>
+
+#include "edit/graph/color_grade_node_model.hpp"
+#include "edit/graph/pipeline_document.hpp"
+#include "edit/runtime/brush_draft.hpp"
+#endif
 #include "edit/runtime/mask_coverage_display.hpp"
 #include "edit/runtime/mask_coverage_presentation.hpp"
 #include "image/image_buffer.hpp"
@@ -129,6 +136,73 @@ auto PipelineExecutor::Render(const PipelineGraphSnapshot&        snapshot,
   (void)input;
   throw std::runtime_error("PipelineExecutor: product rendering requires a supported GPU backend");
 }
+
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+void PipelineExecutor::PrepareBrushPreview(const std::shared_ptr<const BrushPreview>&    preview,
+                                           std::shared_ptr<const PipelineGraphSnapshot>& photo) {
+  const auto& renderer = vulkan_renderers_.interactive;
+  if (!preview) {
+    if (renderer && renderer->DebugDeviceIdentity())
+      renderer->Device().Workspace().DiscardBrushDraft();
+    displayed_dabs_.reset();
+    return;
+  }
+  if (!renderer || !preview->photo || !preview->last || !photo ||
+      preview->photo->ElementId() != photo->ElementId())
+    throw std::runtime_error("Brush preview needs the displayed photograph");
+  auto&                                device    = renderer->Device();
+  auto&                                workspace = device.Workspace();
+  auto&                                context   = device.CommandContext();
+  auto*                                draft     = workspace.CurrentBrushDraft();
+  const auto                           last      = draft ? displayed_dabs_.lock() : nullptr;
+  std::vector<const BrushPreviewDabs*> spans;
+  auto                                 current = preview->last.get();
+  while (current && current != last.get()) {
+    spans.push_back(current);
+    current = current->previous.get();
+  }
+  if (!current) {
+    workspace.DiscardBrushDraft();
+    draft = nullptr;
+  }
+  if (!spans.empty()) {
+    device.BeginCoverageWork();
+    try {
+      if (!draft) draft = &workspace.BeginBrushDraft(preview->reference, preview->parent, context);
+      for (auto it = spans.rbegin(); it != spans.rend(); ++it) {
+        if (!draft->Append(context, (*it)->mode, (*it)->samples))
+          throw std::runtime_error("Brush preview has no writable grid");
+      }
+      device.EndCoverageWork();
+      displayed_dabs_ = preview->last;
+    } catch (...) {
+      device.CancelCoverageWork();
+      workspace.DiscardBrushDraft();
+      throw;
+    }
+  }
+  // The draft key resolves only on this device. It must never enter history or project storage.
+  auto document =
+      std::make_shared<PipelineDocument>(ClonePipelineDocument(preview->photo->Document()));
+  auto* grade = dynamic_cast<ColorGradeNodeModel*>(document->Graph().FindNode(preview->grade));
+  if (!grade) throw std::runtime_error("Missing Brush preview grade");
+  if (preview->mask) {
+    const auto* mask = grade->FindMask(*preview->mask);
+    if (!mask) throw std::runtime_error("Missing Brush preview mask");
+    auto source      = std::get<BrushMaskSource>(mask->source);
+    source.state_key = draft->Key();
+    grade->ReplaceMaskSource(*preview->mask, std::move(source));
+  } else {
+    MaskModel mask;
+    mask.id           = BrushPreview::DraftId();
+    mask.display_name = "Brush";
+    mask.source       = BrushMaskSource{draft->Key(), {}, preview->initial_feather};
+    grade->AddMask(std::move(mask), grade->MaskCount());
+  }
+  photo = PipelineGraphSnapshot::Preview(std::move(document), preview->photo->ElementId(),
+                                         preview->photo->Lineage(), preview->photo->Chain());
+}
+#endif
 
 auto PipelineExecutor::PresentMaskCoverage(const MaskCoverageSelection&     selection,
                                            MaskCoverageInvertOpacity        mask,

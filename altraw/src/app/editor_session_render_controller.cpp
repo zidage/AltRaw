@@ -71,6 +71,9 @@ auto EditorSessionRenderController::MakeRenderIntent(const EditorRenderCommand& 
     return std::nullopt;
   }
   EditorRenderIntent intent;
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  intent.brush_preview = command.brush_preview;
+#endif
   intent.element_id            = identity.element_id;
   intent.image_id              = identity.image_id;
   intent.operation_id          = command.operation_id;
@@ -111,6 +114,13 @@ auto EditorSessionRenderController::MakeRenderIntent(const EditorRenderCommand& 
     // describe the working document, which the pair does not show.
     if (probe_source_ && !intent.comparison_frame) {
       intent.mask_coverage_probe = probe_source_();
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+      if (intent.mask_coverage_probe &&
+          intent.mask_coverage_probe->mask_id == BrushPreview::DraftId() &&
+          (!intent.brush_preview || intent.brush_preview->mask)) {
+        intent.mask_coverage_probe.reset();
+      }
+#endif
     }
     if (!intent.comparison_frame) {
       intent.curve_input_histogram = curve_input_histogram_;

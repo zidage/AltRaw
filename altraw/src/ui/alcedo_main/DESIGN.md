@@ -1518,6 +1518,25 @@ DPR. Image-space Brush cursor radius is transformed through the shared
 ReferenceSpace mapping. Do not add a coverage-area color to the QSG overlay. Do
 not use Material controls, badges, pills, or status dots on this overlay.
 
+The Brush page keeps Range above the scrolling controls. Paint, Erase and Move share a
+single segmented selector. Diameter in photograph pixels and Strength affect future dabs.
+Remember Diameter and Feather across sessions. A new mask uses these values on its first
+press. A saved mask retains its own Feather. Show coverage while the first stroke is down.
+Disable Erase, Move, Opacity and Invert until the first effective release creates a row.
+Move hides the tip and changes only placement. Draw antialiased rings with a solid Paint tip
+and a dashed Erase tip with a minus sign. The dashed outer ring estimates the transition at
+two Gaussian standard deviations beyond the tip. Leaving the node ends the preview. Clicking
+the active Brush group header again toggles combined coverage.
+
+While the Brush owns input, keep pinned samples in the readout above the filmstrip.
+Show the resize and erase keys there, then Space when it fits. Highlight a held key.
+The keyboard button in the Brush heading and Ctrl+/ open the complete list even when
+the readout has no room. Read the bindings from the shortcut registry. A text field
+keeps its own editing keys. Hold Alt and drag horizontally to resize about the press.
+Hold Ctrl to erase temporarily. Select the action on press and keep it until release.
+Space and drag pan between strokes. Escape cancels unfinished input before it exits
+the page. Losing focus cancels unfinished input and clears the held keys.
+
 Selected Radial shows the base ellipse plus inner and outer feather boundary
 lines from the evaluator inverse. Coincident rhos are drawn once. A collapsed
 inner contour is omitted rather than producing invalid geometry. Feather

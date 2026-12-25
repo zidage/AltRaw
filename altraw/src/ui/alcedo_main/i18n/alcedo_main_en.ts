@@ -2278,6 +2278,7 @@ Original source files on disk will be kept.</source>
         <source>Add Gradient Mask</source>
         <translation type="unfinished"></translation>
     </message>
+    <message><source>Add Brush Mask</source><translation>Add Brush Mask</translation></message>
 </context>
 <context>
     <name>EditorAdjustmentStack</name>
@@ -3360,6 +3361,7 @@ Original source files on disk will be kept.</source>
         <source>Invert %1</source>
         <translation type="unfinished"></translation>
     </message>
+    <message><source>Brush</source><translation>Brush</translation></message>
 </context>
 <context>
     <name>EditorMaskGroupsPanel</name>
@@ -3643,6 +3645,7 @@ Original source files on disk will be kept.</source>
         <source>Delete %1</source>
         <translation type="unfinished"></translation>
     </message>
+    <message><source>Brush</source><translation>Brush</translation></message>
 </context>
 <context>
     <name>EditorNodePortDelegate</name>
@@ -7805,5 +7808,57 @@ The verified backup was restored and reopened.</translation>
     <message><source>Separate analysis of update and download requests can still use a code derived from the IP address to estimate usage. The statistics switch controls only the daily count.</source><translation>Separate analysis of update and download requests can still use a code derived from the IP address to estimate usage. The statistics switch controls only the daily count.</translation></message>
     <message><source>Your choices</source><translation>Your choices</translation></message>
     <message><source>Change either choice in Settings → Updates. Both are optional. You can manage, edit and export photos locally with both off. For questions, contact the maintainers at github.com/zidage/AltRaw/discussions. Do not post private data there.</source><translation>Change either choice in Settings → Updates. Both are optional. You can manage, edit and export photos locally with both off. For questions, contact the maintainers at github.com/zidage/AltRaw/discussions. Do not post private data there.</translation></message>
+</context>
+<context>
+    <name>EditorBrushPanel</name>
+    <message><source>Brush</source><translation>Brush</translation></message>
+    <message><source>Brush shortcuts</source><translation>Brush shortcuts</translation></message>
+    <message><source>Close</source><translation>Close</translation></message>
+    <message><source>Drag horizontally to resize</source><translation>Drag horizontally to resize</translation></message>
+    <message><source>Hold to erase</source><translation>Hold to erase</translation></message>
+    <message><source>Diameter</source><translation>Diameter</translation></message>
+    <message><source>Feather</source><translation>Feather</translation></message>
+    <message><source>Drag to pan</source><translation>Drag to pan</translation></message>
+    <message><source>Space</source><translation>Space</translation></message>
+    <message><source>Zoom</source><translation>Zoom</translation></message>
+    <message><source>Wheel</source><translation>Wheel</translation></message>
+    <message><source>Undo</source><translation>Undo</translation></message>
+    <message><source>Cancel or exit</source><translation>Cancel or exit</translation></message>
+    <message><source>Confirm</source><translation>Confirm</translation></message>
+    <message><source>Retry</source><translation>Retry</translation></message>
+    <message><source>Discard unsaved strokes</source><translation>Discard unsaved strokes</translation></message>
+    <message><source>Paint</source><translation>Paint</translation></message>
+    <message><source>Erase</source><translation>Erase</translation></message>
+    <message><source>Move</source><translation>Move</translation></message>
+    <message><source>Strength</source><translation>Strength</translation></message>
+    <message><source>Limits the coverage of new dabs. Repeating a dab does not build up coverage.</source><translation>Limits the coverage of new dabs. Repeating a dab does not build up coverage.</translation></message>
+    <message><source>Mask</source><translation>Mask</translation></message>
+    <message><source>Opacity</source><translation>Opacity</translation></message>
+    <message><source>Invert</source><translation>Invert</translation></message>
+</context>
+<context>
+    <name>EditorColorProbeReadout</name>
+    <message><source>Drag horizontally to resize</source><translation>Drag horizontally to resize</translation></message>
+    <message><source>Hold to erase</source><translation>Hold to erase</translation></message>
+    <message><source>Drag to pan</source><translation>Drag to pan</translation></message>
+    <message><source>Space</source><translation>Space</translation></message>
+</context>
+<context>
+    <name>EditorBrushCursor</name>
+    <message><source>%1 px</source><translation>%1 px</translation></message>
+</context>
+<context>
+    <name>altraw::ui::EditorBrushControls</name>
+    <message><source>Cannot edit this Brush mask.</source><translation>Cannot edit this Brush mask.</translation></message>
+</context>
+<context>
+    <name>ShortcutRegistry</name>
+    <message><source>Hold to erase</source><translation>Hold to erase</translation></message>
+    <message><source>Drag horizontally to resize the brush</source><translation>Drag horizontally to resize the brush</translation></message>
+    <message><source>Decrease brush diameter</source><translation>Decrease brush diameter</translation></message>
+    <message><source>Increase brush diameter</source><translation>Increase brush diameter</translation></message>
+    <message><source>Decrease brush feather</source><translation>Decrease brush feather</translation></message>
+    <message><source>Increase brush feather</source><translation>Increase brush feather</translation></message>
+    <message><source>Show brush shortcuts</source><translation>Show brush shortcuts</translation></message>
 </context>
 </TS>

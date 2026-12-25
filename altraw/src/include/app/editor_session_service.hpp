@@ -1439,6 +1439,7 @@ class EditorSessionService final : public IEditorSessionBackend {
   /// close, and shutdown call this before they release the image.
   void               EndAiMaskWorkForImageChange();
   /// The image that coverage preview requests present on: the held image and its load request.
+  void               EndMaskRangeCoverage();
   [[nodiscard]] auto CoveragePreviewTarget() const -> EditorMaskCoveragePreview::ImageTarget;
   /**
    * @brief Read the committed AI Mask @p mask_id of Grade @p grade_id from the working document.
@@ -1609,7 +1610,10 @@ class EditorSessionService final : public IEditorSessionBackend {
   std::unique_ptr<BrushEditSession> brush_;
   /// Finish released work before the next history operation reads or changes the document.
   auto                              FinishBrushWork(bool close) -> bool;
-  void                              OpenBrush(const BrushInput& input);
+  void                              OpenBrush(BrushInput input);
+  void                              RouteBrushPreview();
+  /// Report failed input and distinguish recoverable stroke writes from admission errors.
+  auto                              RejectBrush(std::string message) -> EditorSessionResult;
   auto PublishBrush(const NodeId& grade, const std::optional<MaskId>& mask,
                     const BrushMaskSource& source, std::uint64_t operation) -> MaskId;
 #endif

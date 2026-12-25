@@ -148,6 +148,14 @@ Item {
         return !root.nodeLayoutStore || root.nodeLayoutStore.drawerOpen(nodeId)
     }
 
+    function hasBrushMask(masks) {
+        for (let i = 0; i < masks.length; ++i) {
+            if (masks[i].sourceKind === "brush")
+                return true
+        }
+        return false
+    }
+
     function groupOwnsMask(groupRow, maskId) {
         if (!groupRow || maskId.length === 0 || !groupRow.masks) {
             return false
@@ -686,8 +694,15 @@ Item {
                     width: groupsList.width
 
                     onHeaderClicked: {
+                        // Returning to a Brush grade selects the node. A second click on
+                        // the active header explicitly requests the combined coverage.
+                        const preview = !root.hasBrushMask(masks)
+                                        || (selected && !root.maskCreation?.maskControlsActive)
                         root.selectGroup(nodeId)
-                        root.nodeController.previewMaskGroup(nodeId)
+                        if (preview)
+                            root.nodeController.previewMaskGroup(nodeId)
+                        else if (root.maskCreation?.maskControlsActive)
+                            root.maskCreation.finishBody()
                     }
                     onMaskEditRequested: function (maskId, code, destination) {
                         root.nodeController.editMaskRow(nodeId, maskId, code, destination)

@@ -810,7 +810,11 @@ void EditorSessionRenderSchedulerPort::DispatchPipelineFrame(
     // The executor belongs to this port and every use of it runs on the single worker, which has
     // exclusive access, so the target sink is attached there before the frame. It changes only
     // when the frame goes to another target.
-    task.prepare_ = [this, sink, stale_detail_coverage](altraw::PipelineTask& prepared_task) {
+    task.prepare_                    = [
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+                        brush = job.request.intent.brush_preview,
+#endif
+                        this, sink, stale_detail_coverage](altraw::PipelineTask& prepared_task) {
       // Read on the worker, which orders it against the release work item: a frame that runs
       // after AcquireGpuResourceRelease allocates nothing while a holder holds the GPU.
       if (const auto released = GpuReleasedMessage(); !released.empty()) {
@@ -820,6 +824,9 @@ void EditorSessionRenderSchedulerPort::DispatchPipelineFrame(
       if (executor.GetFrameSink() != sink) {
         executor.AttachFrameSink(sink);
       }
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+      executor.PrepareBrushPreview(brush, prepared_task.snapshot_);
+#endif
       if (stale_detail_coverage != nullptr) {
         stale_detail_coverage->ClearCoverage();
       }

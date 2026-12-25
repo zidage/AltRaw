@@ -94,6 +94,10 @@ constexpr float    kPi = 3.14159265358979323846f;
 
 [[nodiscard]] auto ToolKindFromSource(MaskSourceKind kind) -> QString {
   switch (kind) {
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+    case MaskSourceKind::Brush:
+      return QStringLiteral("brush");
+#endif
     case MaskSourceKind::Radial:
       return QStringLiteral("radial");
     case MaskSourceKind::LinearGradient:
@@ -182,9 +186,25 @@ constexpr int      kLuminanceGradientSegments   = 16;
 EditorMaskCreationAdapter::EditorMaskCreationAdapter(EditorSessionController* session,
                                                      QObject*                 parent)
     : QObject(parent), session_(session), range_step_timer_(new QTimer(this)) {
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  brush_ = new EditorBrushControls(
+      [this] { return interaction_ ? interaction_->maskEditViewMapping() : MaskEditViewMapping{}; },
+      [this](BrushInput input) {
+        if (session_ && session_->session_backend())
+          return session_->session_backend()->SubmitBrushInput(std::move(input));
+        EditorSessionResult rejected;
+        rejected.kind    = EditorSessionResultKind::Rejected;
+        rejected.message = "Brush session closed";
+        return rejected;
+      },
+      [this](EditorMaskCreationCommand command) { return Enqueue(std::move(command)); }, this);
+#endif
   if (session_) {
     connect(session_, &EditorSessionController::SessionResultObserved, this,
             [this](const EditorSessionResult& result) {
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+              if (BrushActive()) brush_->Observe(result);
+#endif
               if (result.mask_range_rejected && result.identity.image_id == session_->image_id()) {
                 SyncFromSession();
                 RejectRange(QString::fromStdString(result.message));
@@ -206,6 +226,9 @@ EditorMaskCreationAdapter::~EditorMaskCreationAdapter() {
 }
 
 auto EditorMaskCreationAdapter::owns_left_button() const -> bool {
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  if (BrushActive()) return true;
+#endif
   if (edit_mode_ == EditMode::Creating) {
     return true;
   }
@@ -269,6 +292,9 @@ void EditorMaskCreationAdapter::bindInteractionItem(QObject* interaction) {
     overlay_geometry_connection_ = {};
   }
   interaction_ = typed;
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  brush_->MappingChanged();
+#endif
   ConnectInteraction(typed);
   PublishOverlay();
 }
@@ -293,6 +319,9 @@ void EditorMaskCreationAdapter::ConnectInteraction(
       });
   overlay_geometry_connection_ = connect(
       interaction, &editor_rhi::EditorInteractionController::overlayGeometryChanged, this, [this] {
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+        if (BrushActive()) brush_->MappingChanged();
+#endif
         // Mask chrome is item-space: a viewport/view change moves it even
         // though the owner Mask did not. Republish the display so handles and
         // contours track the letterbox without a backend NotifyChange.
@@ -306,6 +335,12 @@ void EditorMaskCreationAdapter::ConnectInteraction(
         }
       });
 }
+
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+void EditorMaskCreationAdapter::beginBrush() {
+  BeginTool(MaskSourceKind::Brush, QStringLiteral("brush"));
+}
+#endif
 
 void EditorMaskCreationAdapter::beginRadial() {
   BeginTool(MaskSourceKind::Radial, QStringLiteral("radial"));
@@ -566,6 +601,11 @@ void EditorMaskCreationAdapter::BeginTool(MaskSourceKind kind, const QString& to
   if (command.node_id.Empty() || !Enqueue(command)) {
     return;
   }
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  if (BrushActive()) brush_->Deactivate();
+  if (kind == MaskSourceKind::Brush)
+    brush_->Activate({session_->element_id(), session_->image_id()}, grade, {}, 0);
+#endif
   source_kind_  = kind;
   tool_kind_    = tool_kind;
   edit_node_id_ = grade;
@@ -595,6 +635,9 @@ void EditorMaskCreationAdapter::cancel() {
 }
 
 void EditorMaskCreationAdapter::cancelOpenPointerInput() {
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  if (BrushActive()) brush_->cancelInput();
+#endif
   if (!open_ || open_via_panel_) {
     return;
   }
@@ -619,6 +662,15 @@ void EditorMaskCreationAdapter::finishBody() {
   }
   emit rangeTargetChanging();
   if (!FinishPendingRange()) return;
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  if (BrushActive()) {
+    if (brush_->retryAvailable()) return;
+    brush_->cancelInput();
+    // During the first stroke the display owns a draft, before the panel has a row to hide.
+    if (selected_mask_id_.isEmpty() && session_ && session_->session_backend())
+      (void)session_->session_backend()->HideMaskRangeCoverage();
+  }
+#endif
   EditorMaskCreationCommand finish;
   finish.kind     = EditorMaskCreationCommandKind::FinishMode;
   finish.node_id  = edit_node_id_;
@@ -659,6 +711,14 @@ void EditorMaskCreationAdapter::selectMask(const QString& node_id, const QString
   if (!Enqueue(command)) {
     return;
   }
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  if (BrushActive()) brush_->cancelInput();
+  const auto& source = target->FindMask(MaskIdFromQString(mask_id))->source;
+  if (std::holds_alternative<BrushMaskSource>(source) || BrushActive()) {
+    edit_node_id_ = grade;
+    ApplyOwnerSource(MaskIdFromQString(mask_id), source);
+  }
+#endif
   selected_mask_id_ = mask_id;
   edit_node_id_     = grade;
   edit_mode_        = EditMode::Editing;
@@ -822,6 +882,14 @@ void EditorMaskCreationAdapter::SyncOwnerSelection() {
 }
 
 void EditorMaskCreationAdapter::ApplyOwnerSource(const MaskId& mask_id, const MaskSource& source) {
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  if (const auto* brush = std::get_if<BrushMaskSource>(&source)) {
+    brush_->Activate({session_->element_id(), session_->image_id()}, edit_node_id_, mask_id,
+                     brush->feather_radius);
+  } else if (BrushActive()) {
+    brush_->Deactivate();
+  }
+#endif
   overlay_source_   = source;
   source_kind_      = GetMaskSourceKind(source);
   tool_kind_        = ToolKindFromSource(source_kind_);
@@ -832,6 +900,9 @@ void EditorMaskCreationAdapter::ApplyOwnerSource(const MaskId& mask_id, const Ma
 }
 
 void EditorMaskCreationAdapter::ResetLocal() {
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  if (BrushActive()) brush_->Deactivate();
+#endif
   const bool changed = active() || open_;
   tool_kind_.clear();
   selected_mask_id_.clear();
@@ -1014,6 +1085,9 @@ void EditorMaskCreationAdapter::PublishOverlay() {
 }
 
 void EditorMaskCreationAdapter::handleHover(qreal x, qreal y) {
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  if (BrushActive()) return brush_->Hover({x, y});
+#endif
   if (!owns_left_button()) {
     return;
   }
@@ -1275,6 +1349,9 @@ auto EditorMaskCreationAdapter::handlePress(qreal x, qreal y, int button) -> boo
   if (!CanAuthorMasks() || interaction_ == nullptr) {
     return true;
   }
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  if (BrushActive()) return brush_->Press({x, y});
+#endif
   // Handles of an existing Mask may sit outside the photograph (a center
   // dragged past the edge); only new-Mask creation requires an inside press.
   const auto sample = MakeSample(x, y, true);
@@ -1343,6 +1420,12 @@ auto EditorMaskCreationAdapter::handlePress(qreal x, qreal y, int button) -> boo
 }
 
 auto EditorMaskCreationAdapter::handleMove(qreal x, qreal y, int /*buttons*/) -> bool {
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  if (BrushActive()) {
+    brush_->Move({x, y}, false);
+    return true;
+  }
+#endif
   if (!open_ || open_via_panel_) {
     return owns_left_button();
   }
@@ -1370,6 +1453,12 @@ auto EditorMaskCreationAdapter::handleMove(qreal x, qreal y, int /*buttons*/) ->
 }
 
 auto EditorMaskCreationAdapter::handleRelease(qreal x, qreal y, int button) -> bool {
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  if (BrushActive()) {
+    brush_->Move({x, y}, true);
+    return true;
+  }
+#endif
   if (!open_ || open_via_panel_ || button != static_cast<int>(Qt::LeftButton)) {
     return owns_left_button() && button == static_cast<int>(Qt::LeftButton);
   }

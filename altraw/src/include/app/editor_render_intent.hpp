@@ -13,6 +13,9 @@
 #include "app/editor_session_request_ids.hpp"
 #include "edit/frame_presentation_types.hpp"
 #include "edit/graph/pipeline_graph_snapshot.hpp"
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+#include "edit/runtime/brush_preview.hpp"
+#endif
 #include "edit/runtime/curve_input_histogram.hpp"
 #include "edit/runtime/mask_coverage_probe.hpp"
 #include "edit/runtime/pipeline_point_sample.hpp"
@@ -175,6 +178,9 @@ struct EditorRenderIntent {
   // The Mask whose coverage this frame also presents (Mask ranges D9). Presentation state: the
   // port hands it to the renderer with the coverage channel of the frame role; it is in no key.
   std::optional<MaskCoverageProbe>               mask_coverage_probe;
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  std::shared_ptr<const BrushPreview> brush_preview;
+#endif
   // The Color Grade whose curve input this frame also counts, and the receiver of the counts
   // (issue #888). Presentation state in no key; only a render of the whole frame counts it.
   std::optional<CurveInputHistogramRequest>      curve_input_histogram;

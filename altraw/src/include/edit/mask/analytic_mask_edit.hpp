@@ -29,17 +29,21 @@ inline constexpr float kAnalyticCreationDefaultInnerFeather = 0.5f;
  * use a handle: Radial is center-out from the press, Linear uses two endpoints.
  */
 enum class AnalyticMaskHandle : std::uint8_t {
-  None                 = 0,
-  RadialCenter         = 1,
-  RadialMajor          = 2,
-  RadialMinor          = 3,
-  RadialRotate         = 4,
-  RadialInnerFeather   = 5,
-  RadialOuterFeather   = 6,
-  LinearOrigin         = 7,
-  LinearDirection      = 8,
-  LinearStartBoundary  = 9,
-  LinearEndBoundary    = 10,
+  None                = 0,
+  RadialCenter        = 1,
+  RadialMajor         = 2,
+  RadialMinor         = 3,
+  RadialRotate        = 4,
+  RadialInnerFeather  = 5,
+  RadialOuterFeather  = 6,
+  LinearOrigin        = 7,
+  LinearDirection     = 8,
+  LinearStartBoundary = 9,
+  LinearEndBoundary   = 10,
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  BrushPlacement,
+  BrushFeather,
+#endif
 };
 
 /**

@@ -54,7 +54,9 @@ Item {
         }
         if (!root.maskCreation)
             return
-        if (kind === "radial")
+        if (kind === "brush")
+            root.maskCreation.beginBrush()
+        else if (kind === "radial")
             root.maskCreation.beginRadial()
         else
             root.maskCreation.beginLinear()
@@ -220,6 +222,23 @@ Item {
                             root.requestMaskTool("linear")
                         }
                     }
+                }
+
+                IconActionButton {
+                    objectName: "editorAdjustmentHeaderBrushButton"
+                    compact: true
+                    visible: !!(root.maskCreation && root.maskCreation.brush)
+                    enabled: root.controlsEnabled && root.selectedNodeKind === "colorGrade"
+                    selected: root.isArmedMaskTool("brush")
+                    iconSrc: "qrc:/mask_icons/brush-add.svg"
+                    actionName: qsTr("Add Brush Mask")
+                    iconColorDefault: root.colIcon
+                    iconColorMuted: root.colIconMuted
+                    fillIdle: appTheme.buttonIdleFillColor
+                    fillHover: appTheme.buttonHoveredFillColor
+                    fillPressed: appTheme.buttonPressedFillColor
+                    fillSelected: appTheme.buttonSelectedFillColor
+                    onClicked: selected ? root.maskCreation.finishBody() : root.requestMaskTool("brush")
                 }
 
                 IconActionButton {

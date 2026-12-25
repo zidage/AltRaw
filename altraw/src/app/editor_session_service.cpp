@@ -1965,8 +1965,11 @@ void EditorSessionService::TryConsumePendingInput() {
     has_mask_commands = !pending_mask_commands_.empty();
   }
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
-  if (brush_ && (has_mask_commands || pending_input_.HasConsumableWork()) && !FinishBrushWork(true))
-    return;
+  if (brush_ && (has_mask_commands || pending_input_.HasConsumableWork())) {
+    // A field edit needs the last published source and the selection that owns it.
+    if (!FinishBrushWork(!has_mask_commands)) return;
+    brush_.reset();
+  }
 #endif
   if (has_mask_commands) {
     ConsumePendingMaskCommands();
@@ -2756,6 +2759,10 @@ auto EditorSessionService::SetAdjustmentProjectionNode(const NodeId& node_id)
   result.kind     = EditorSessionResultKind::Accepted;
   result.state    = lifecycle_.state();
   result.identity = lifecycle_.identity();
+  if (const auto& shown = coverage_preview_.RangeProbe();
+      shown && !shown->candidate && shown->grade_id != node_id) {
+    EndMaskRangeCoverage();
+  }
   result.message  = "Selected node panel projection updated";
   return Emit(std::move(result));
 }
@@ -3510,11 +3517,22 @@ auto EditorSessionService::OpenAiMaskEdit(const NodeId& grade_id, std::optional<
   ai_mask_edit_ = AiMaskEditTarget{grade_id, std::move(mask_id)};
   ai_mask_edit_active_.store(true, std::memory_order_release);
   // The AI Mask edit shows its candidate; the range probe of a committed Mask ends (D11).
-  coverage_preview_.HideRangeProbe(current_operation_id_);
+  EndMaskRangeCoverage();
   return finish(EditorSessionResultKind::Accepted, "AI Mask edit opened", std::move(opened));
 }
 
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
+auto EditorSessionService::RejectBrush(std::string message) -> EditorSessionResult {
+  EditorSessionResult result;
+  result.kind                  = EditorSessionResultKind::Rejected;
+  result.identity              = lifecycle_.identity();
+  result.state                 = lifecycle_.state();
+  result.message               = std::move(message);
+  result.brush_input_rejected  = true;
+  result.brush_retry_available = brush_ && brush_->Failed();
+  return Emit(std::move(result));
+}
+
 auto EditorSessionService::SubmitBrushInput(BrushInput input) -> EditorSessionResult {
   EditorSessionCommand command;
   command.kind = EditorSessionCommandKind::BrushInput;
@@ -3527,11 +3545,21 @@ auto EditorSessionService::SubmitBrushInput(BrushInput input) -> EditorSessionRe
       if (input.kind == BrushInput::Kind::Open) {
         OpenBrush(input);
       } else {
-        if (!brush_) return Reject("No open Brush");
+        if (input.kind == BrushInput::Kind::BeginSelected) {
+          if (brush_ && mask_creation_commands_pending()) {
+            if (!FinishBrushWork(false))
+              return RejectBrush("Resolve the failed Brush release first");
+            brush_.reset();
+          }
+          if (!brush_) OpenBrush(input);
+        }
+        if (!brush_) return RejectBrush("No open Brush");
         if (input.kind == BrushInput::Kind::Close) {
           if (!FinishBrushWork(true)) return Reject("Resolve the failed Brush release first");
         } else {
+          const auto before = brush_->Preview();
           brush_->Apply(input, queued.operation.command_id);
+          if (before != brush_->Preview()) RouteBrushPreview();
         }
       }
       EditorSessionResult result;
@@ -3540,12 +3568,36 @@ auto EditorSessionService::SubmitBrushInput(BrushInput input) -> EditorSessionRe
       result.operation_id = queued.operation.command_id;
       return result;
     } catch (const std::exception& ex) {
-      return Reject(ex.what());
+      if (brush_ && brush_->Failed()) RouteBrushPreview();
+      return RejectBrush(ex.what());
     }
   });
 }
 
-void EditorSessionService::OpenBrush(const BrushInput& input) {
+void EditorSessionService::RouteBrushPreview() {
+  const auto          image = lifecycle_.identity();
+  EditorRenderCommand command;
+  command.operation_id  = current_operation_id_;
+  command.brush_preview = brush_->PreviewFrame(
+      dependencies_.pipeline->CurrentPreview(image.element_id), mask_creation_.node_id());
+  const auto& probe = coverage_preview_.RangeProbe();
+  if (command.brush_preview && !command.brush_preview->mask) {
+    // A new Brush has no document row until its first effective release.
+    if (!probe || probe->mask_id != BrushPreview::DraftId()) {
+      coverage_preview_.ShowRangeProbe({command.brush_preview->grade,
+                                        BrushPreview::DraftId(),
+                                        {},
+                                        MaskCoverageTarget::Relation});
+    }
+  } else if (probe && probe->mask_id == BrushPreview::DraftId()) {
+    EndMaskRangeCoverage();
+  }
+  command.reason = command.brush_preview ? EditorRenderReason::InteractiveAdjustment
+                                         : EditorRenderReason::SettledMaskEdit;
+  render_.RouteInitialRender(command, image, lifecycle_.active_image_load_request());
+}
+
+void EditorSessionService::OpenBrush(BrushInput input) {
   if (brush_) throw std::runtime_error("A Brush is already open");
   if (const auto decision = EvaluateDocumentWriteAdmission(false); !decision.allowed)
     throw std::runtime_error(decision.reason);
@@ -3553,6 +3605,16 @@ void EditorSessionService::OpenBrush(const BrushInput& input) {
     throw std::runtime_error("Brush requires project storage and editor history");
   std::string error;
   if (!SettlePendingInputForBoundary(&error)) throw std::runtime_error(error);
+  if (input.kind == BrushInput::Kind::BeginSelected) {
+    if (mask_creation_.source_kind() != MaskSourceKind::Brush ||
+        mask_creation_.node_id() != input.grade ||
+        (mask_creation_.state() != EditorMaskCreationState::Selected &&
+         mask_creation_.state() != EditorMaskCreationState::Creating))
+      throw std::runtime_error("Select a Brush mask before painting");
+    const auto& selected = mask_creation_.selected_mask_id();
+    if (input.mask && *input.mask != selected) throw std::runtime_error("Brush selection changed");
+    if (!selected.Empty()) input.mask = selected;
+  }
   const auto working = dependencies_.pipeline->CurrentPreview(input.image.element_id);
   if (!working) throw std::runtime_error("Missing Brush document");
   const auto* grade =
@@ -3575,9 +3637,15 @@ void EditorSessionService::OpenBrush(const BrushInput& input) {
           if (!brush_) return;
           BeginPublication();
           try {
+            const auto before = brush_->Preview();
+            const auto head   = history_revision();
             brush_->Poll(false);
+            // Publication already routes the settled photo. Keep showing a later stroke, or
+            // restore the document when an ineffective release did not publish anything.
+            if (before && (brush_->Preview() || history_revision() == head)) RouteBrushPreview();
           } catch (const std::exception& ex) {
-            (void)Reject(ex.what());
+            RouteBrushPreview();
+            (void)RejectBrush(ex.what());
           }
           EndPublication();
         });
@@ -3604,6 +3672,10 @@ auto EditorSessionService::PublishBrush(const NodeId& grade, const std::optional
           &error))
     throw std::runtime_error(error);
   RefreshMaskCreationReadState();
+  const auto& probe = coverage_preview_.RangeProbe();
+  if (!mask && probe && probe->mask_id == BrushPreview::DraftId()) {
+    coverage_preview_.ShowRangeProbe({grade, result.mask_id, {}, MaskCoverageTarget::Relation});
+  }
   const auto previous = std::exchange(current_operation_id_, operation);
   (void)PublishTypedNodeHistorySuccess("Brush stroke committed");
   current_operation_id_ = previous;
@@ -3616,13 +3688,15 @@ auto EditorSessionService::FinishBrushWork(bool close) -> bool {
     if (close) {
       brush_.reset();
       if (mask_creation_.source_kind() == MaskSourceKind::Brush) {
+        EndMaskRangeCoverage();
         mask_creation_.DetachClosedDocument();
         RefreshMaskCreationReadState();
       }
     }
     return true;
   } catch (const std::exception& ex) {
-    (void)Reject(ex.what());
+    RouteBrushPreview();
+    (void)RejectBrush(ex.what());
     return false;
   }
 }
@@ -3953,6 +4027,12 @@ auto EditorSessionService::ShowMaskCoverage(const NodeId& grade_id, const MaskId
   return result;
 }
 
+void EditorSessionService::EndMaskRangeCoverage() {
+  if (!coverage_preview_.RangeProbe()) return;
+  if (dependencies_.render) dependencies_.render->DropPendingMaskCoverage();
+  coverage_preview_.HideRangeProbe(current_operation_id_);
+}
+
 auto EditorSessionService::HideMaskRangeCoverage() -> EditorSessionResult {
   if (!InOwnerReduction()) {
     EditorSessionCommand command;
@@ -3960,7 +4040,7 @@ auto EditorSessionService::HideMaskRangeCoverage() -> EditorSessionResult {
     return SubmitCommand(std::move(command),
                          [this](const EditorSessionCommand&) { return HideMaskRangeCoverage(); });
   }
-  coverage_preview_.HideRangeProbe(current_operation_id_);
+  EndMaskRangeCoverage();
   EditorSessionResult result;
   result.kind     = EditorSessionResultKind::Accepted;
   result.state    = lifecycle_.state();

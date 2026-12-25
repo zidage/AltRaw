@@ -23,6 +23,9 @@
 #include "edit/mask/mask_id.hpp"
 #include "edit/mask/mask_model.hpp"
 #include "json.hpp"
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+#include "ui/alcedo_main/album_backend/editor_brush_controls.hpp"
+#endif
 #include "ui/edit_viewer/mask_edit_geometry.hpp"
 #include "ui/edit_viewer/mask_overlay_geometry.hpp"
 
@@ -45,6 +48,7 @@ class EditorSessionController;
  */
 class EditorMaskCreationAdapter : public QObject {
   Q_OBJECT
+  Q_PROPERTY(QObject* brush READ brush CONSTANT)
   Q_PROPERTY(bool active READ active NOTIFY maskCreationChanged)
   Q_PROPERTY(bool creating READ creating NOTIFY maskCreationChanged)
   Q_PROPERTY(bool ownsLeftButton READ owns_left_button NOTIFY maskCreationChanged)
@@ -236,6 +240,17 @@ class EditorMaskCreationAdapter : public QObject {
 
   Q_INVOKABLE void   bindInteractionItem(QObject* interaction);
   Q_INVOKABLE void   bindOverlayItem(QObject* overlay);
+  /// A disabled build exposes no Brush commands or controls.
+  auto                      brush() const -> QObject* {
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+    return brush_;
+#else
+    return nullptr;
+#endif
+  }
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  Q_INVOKABLE void beginBrush();
+#endif
   Q_INVOKABLE void   beginRadial();
   Q_INVOKABLE void   beginLinear();
   Q_INVOKABLE void   setMaskEnabled(bool enabled);
@@ -400,6 +415,10 @@ class EditorMaskCreationAdapter : public QObject {
   [[nodiscard]] auto Enqueue(EditorMaskCreationCommand command) -> bool;
   void               ConnectInteraction(editor_rhi::EditorInteractionController* interaction);
 
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  EditorBrushControls* brush_ = nullptr;
+  auto BrushActive() const -> bool { return active() && source_kind_ == MaskSourceKind::Brush; }
+#endif
   QPointer<EditorSessionController>                 session_;
   QPointer<editor_rhi::EditorInteractionController> interaction_;
   QPointer<editor_rhi::EditorOverlayItem>           overlay_;

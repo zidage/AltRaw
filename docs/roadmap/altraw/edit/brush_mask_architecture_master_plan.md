@@ -2,7 +2,8 @@
 
 Updated 2026-12-24. In progress. [Tracking issue #1698](https://github.com/zidage/AltRaw/issues/1698).
 Source audit at [1dcd00955](https://github.com/zidage/AltRaw/tree/1dcd00955f8b62666eb12075222e2ac91bd67225).
-B1 storage, B2 rendering and B3 stroke history are complete. The product presets still disable Brush.
+B1 through B3 are complete. B4 passed automated checks and awaits physical input verification.
+The product presets still disable Brush.
 
 ## Goal
 
@@ -214,7 +215,9 @@ Invert                                  [ ]
   Distinguish Erase by dashes and a minus sign. Hide the tip in Move. Move changes placement only.
   Keep the cursor on the input path without waiting for photo rendering. Hide it on mapping loss.
 - Route bracket keys to size and Shift with brackets to feather through the mask shortcut scope. Ignore text fields.
-  Hold Alt or Option before pressing to swap Paint and Erase temporarily. Latch the mode for the stroke.
+  Hold Alt or Option and drag horizontally to change Diameter. Hold Ctrl to erase temporarily.
+  Keep the action of the press until release. Use the readout above the filmstrip for the common keys.
+  The keyboard button in the Brush heading and Ctrl+/ open the full list.
   Keep wheel zoom. Use Space with drag to pan between strokes. Preserve current keys outside the tool.
   Escape cancels the open stroke. A second Escape exits. Enter exits after pending releases. Ctrl or Cmd with Z uses main history.
 - A Brush can subtract from an AI subject through the existing group operation. Paint the region to exclude on that row.
@@ -234,7 +237,7 @@ Recheck the branch and callers. All new APIs, files and tests below are proposal
 | [B1](https://github.com/zidage/AltRaw/issues/1699) | Save changed tiles and reopen the selected result | Source audit | Encoding 1100–1650, storage 1100–1650 | Complete |
 | [B2](https://github.com/zidage/AltRaw/issues/1700) | Paint on Vulkan and render with the shared Gaussian Feather | B1 | Stamps 1000–1600, shared coverage and display 1250–1750 | Complete |
 | [B3](https://github.com/zidage/AltRaw/issues/1701) | Publish one reversible edit per effective release | B1, B2 | History 1000–1550, input 1100–1650 | Complete |
-| [B4](https://github.com/zidage/AltRaw/issues/1702) | Draw, erase and move with the editor controls | B3 | Controls 1050–1650 | Proposed |
+| [B4](https://github.com/zidage/AltRaw/issues/1702) | Draw, erase and move with the editor controls | B3 | Controls 1050–1650 | Implemented, desktop checks pending |
 | [B5](https://github.com/zidage/AltRaw/issues/1703) | Transfer, verify and enable the complete tool | B4 | Transfer 900–1500, package and device checks 500–1100 | Proposed |
 
 Each range covers one reviewable change, including tests, registration and documentation.
@@ -647,8 +650,88 @@ build ran. The product presets remain unchanged. B4 owns the viewport and contro
 4. Paint a correction on an AI subject. Erase part of that correction. Check the selected mask and the final grade separately.
 
 Selection activates the tool and the mapped outline. On focus loss cancel only unfinished input. Keep committed strokes.
-- [ ] `TipChangesDoNotEditHistory` and `TemporaryEraseRestoresPaint` pass through the owner. Verify a real mouse and stylus manually.
-- [ ] Verify that three quick releases create three edits and that a tool switch preserves the AI recipe.
+- [x] `TipChangesDoNotEditHistory` and `TemporaryEraseRestoresPaint` pass through the control owner.
+- [x] Verify that three quick releases create three edits and that switching to Erase preserves the AI recipe.
+- [ ] Verify mouse and pen delivery, focus, keyboard traversal and narrow windows on a desktop.
+
+**Implementation and evidence for [#1702](https://github.com/zidage/AltRaw/issues/1702).**
+The mask header opens the Brush on the selected grade through the existing locked-grade choice.
+The first effective release creates a row. Selecting that row resumes the tool. The upper Range
+section stays in place. Move changes placement. Feather, Opacity and Invert affect the selected
+operand. Diameter and Strength only affect new dabs.
+
+The approved interaction replaces the proposed Alt mode swap. Hold Alt and drag left or right to
+resize around the press. A movement of 86 logical pixels to the right doubles the diameter.
+Hold Ctrl for temporary Erase. The action stays fixed through release. The filmstrip readout
+keeps pinned samples and shows the available keys. The keyboard button and Ctrl+/ show the list.
+
+```text
+Arm or select -> map press into full reference pixels -> BeginSelected -> sampler
+  -> new spans -> display worker -> Vulkan draft -> photo and selected coverage
+  -> release worker -> seal -> store -> journal -> selected row -> settled photo
+Move or Feather -> BeginMove -> Append -> Finish -> one source edit, same raster
+Leave photo -> stop adding points -> reenter -> restart spacing within this stroke
+Escape, focus loss or mapping change -> cancel unfinished input -> restore committed photo
+Write failure -> remove the draft -> retain released strokes for Retry or Discard
+```
+
+Both workers read the same immutable spans. A display request can replace an earlier request.
+The display worker follows the spans back to its last draw and appends the missing ones in order.
+The frame holds the document that existed at submission. This prevents a queued first stroke from
+adding a second row if the journal publishes the new row before the display worker starts.
+Only the display device can resolve its temporary key. No draft key enters project storage.
+
+The first press requests coverage of the draft relation. Publication moves this request to the
+saved row. Leaving the node clears the tint from queued frames and returning selects the group
+without reopening coverage. The active header toggles combined coverage. New masks recall the last
+diameter and feather in photograph pixels. Each saved mask keeps its own feather. The cursor uses
+antialiased curves and a dashed outer feather guide.
+
+**Verification.** Windows Debug with Brush enabled, Vulkan on the NVIDIA GeForce RTX 3080 Laptop GPU.
+The enabled build included the desktop application. The targeted tests ran serially.
+Discovery found 210 tests. CTest passed all 210 in 98.92 seconds with no skips.
+The four planned targets passed 85 tests. The sampler, session, history, geometry, shortcuts,
+coverage and Vulkan checks passed the other 125. The storage boundary and thread checks passed.
+
+- `TipChangesDoNotEditHistory` and `TemporaryEraseRestoresPaint` check press-time mode, sizing
+  and the next tip. The cursor test covers a rotated crop and 1, 1.5 and 2 display scales.
+  A QML component test loads the panel at width 260, the cursor, the readout and the bindings.
+- Three releases through the selected tool produce three reversible writes. Move and Feather
+  undo independently and leave the raster key unchanged. Cancel leaves no empty row.
+- A stored AI subject fixture uses a known R8 ellipse. The session changes implicit Add to
+  Subtract, erases part of the correction and verifies the original recipe, pixels and stroke
+  link. A Vulkan test reads the selected operand and the grade separately. The grade regains
+  the erased center and still excludes the painted rim.
+- The Interactive executor decoded `raw/street/_DSC0155.NEF` at FULL with a 1024-pixel preview
+  edge. With tint off, both painting and erasing changed the photo by more than 0.001.
+  Repeating a frame and cancelling the draft each stayed within 0.00001 of the expected frame.
+
+**Windows Release verification after desktop feedback.** All 143 targeted tests passed in
+26.06 seconds with Brush enabled. The Vulkan test read back the first dab before release and
+checked the center, feather transition and exterior. Session and UI tests covered publication,
+cancel, queued photo frames, node changes and remembered settings. Qt rendered the Paint and
+Erase cursors separately for visual inspection. This run did not drive physical pointer input.
+
+```powershell
+cmd /c scripts\msvc_env.cmd --preset win_debug -DALCEDO_BUILD_TESTS=ON -DALCEDO_ENABLE_BRUSH_MASK=ON
+$names = 'BrushControlsTest BrushSessionTest BrushHistoryTest MaskOverlayControlTest EditorMaskRangeAdapterTest AnalyticMaskCreationTest ShortcutRegistryTest EditorMaskCoveragePreviewTest MaskEditGeometryTest BrushVulkanTest BrushCanonicalSamplerTest'.Split(' ')
+cmd /c scripts\msvc_env.cmd --build build\debug --parallel 4 --target $names VulkanExportTest alcedo_main
+$env:PATH = "$PWD\build\debug\vcpkg_installed\x64-windows\debug\bin;$env:PATH"
+$filter = '^(' + ($names -join '|') + ')\.|^VulkanExportTest\.VulkanExportTest\.UnreleasedBrush'
+ctest --test-dir build/debug -N -R $filter
+ctest --test-dir build/debug -j 1 -R $filter --no-tests=error --output-on-failure
+python scripts/check_storage_boundary.py
+python scripts/check_std_jthread.py
+cmd /c scripts\msvc_env.cmd --preset win_debug
+```
+
+**Size and remaining checks.** The source and resources added 1519 lines and removed 47.
+Tests added 543 lines and removed 7. Counts exclude translations and documentation.
+The unchanged preset restores the switch to OFF. The tests exercised control events,
+component loading, the session owner and a real Vulkan renderer. Physical mouse and pen use,
+native focus and tab traversal, the locked-grade dialog and visual layout at narrow window
+sizes still need a desktop check. No full suite, disabled build, Release timing or other
+platform ran. B5 retains the transfer, performance and enablement work.
 
 ### B5. Transfer and qualify the complete tool
 

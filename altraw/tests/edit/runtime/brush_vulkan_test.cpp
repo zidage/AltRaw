@@ -11,13 +11,16 @@
 #include <memory>
 #include <span>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include "ai_mask_raster_test_support.hpp"
 #include "edit/mask/brush_canonical_sampler.hpp"
 #include "edit/mask/brush_placement.hpp"
+#include "edit/mask/mask_model.hpp"
 #include "edit/operators/models/builtin_type_ids.hpp"
 #include "edit/runtime/brush_draft.hpp"
+#include "edit/runtime/brush_preview.hpp"
 #include "edit/runtime/grade_thumbnails.hpp"
 #include "edit/runtime/result_content_key.hpp"
 #include "edit/runtime/vulkan/vulkan_mask_pass.hpp"
@@ -387,6 +390,84 @@ TEST_F(BrushVulkanTest, FailedStampDiscardsOnlyTheDraft) {
   device_->CancelCoverageWork();
   EXPECT_EQ(device_->Workspace().CurrentBrushDraft(), nullptr);
   EXPECT_EQ(before, Download(old));
+}
+
+TEST_F(BrushVulkanTest, FirstUnreleasedDabShowsFeatheredRelationCoverage) {
+  auto& draft = Start({128, 128});
+  Add(draft, paint, {{64, 64, 24, 1, 1}});
+  Wait();
+  auto      doc   = multi_grade_test::MakeIdentityGradeDocument();
+  auto&     grade = *doc.PrimaryGrade();
+  MaskModel mask;
+  mask.id           = BrushPreview::DraftId();
+  mask.display_name = "Brush";
+  mask.source       = BrushMaskSource{draft.Key(), {}, 4.f};
+  grade.AddMask(std::move(mask), 0);
+  const auto                             input = MakeInput(128, 128);
+  const auto                             plan  = Compile(doc, input);
+  MaskCoverageProbeRecord<VulkanBackend> probe{
+      {grade.Id(), BrushPreview::DraftId(), {}, MaskCoverageTarget::Relation}};
+  (void)device_->Execute(plan, input, doc, true, TransientAllocationPolicy::SessionPacked,
+                         ResultPersistenceScope::AllCurrentResults, &probe);
+  device_->WaitIdle();
+  ASSERT_NE(probe.target, nullptr);
+  const auto& texture = probe.target->texture;
+  ASSERT_EQ(texture.Width(), 128u);
+  ASSERT_EQ(texture.Height(), 128u);
+  std::vector<float> pixels(128 * 128 * 4);
+  device_->Workspace().Device().DownloadTexture2D(
+      texture, std::as_writable_bytes(std::span(pixels)), device_->CommandContext());
+  ASSERT_TRUE(
+      std::ranges::all_of(pixels, [](float v) { return std::isfinite(v) && v >= 0 && v <= 1; }));
+  const auto coverage = [&](int x) { return pixels[4 * (64 * 128 + x)]; };
+  EXPECT_GT(coverage(64), 0.98f);
+  EXPECT_GT(coverage(88), 0.1f);
+  EXPECT_LT(coverage(88), 0.9f);
+  EXPECT_LT(coverage(112), 0.01f);
+}
+
+TEST_F(BrushVulkanTest, ErasingAnAiSubtractionRestoresOnlyTheErasedPartOfTheGrade) {
+  constexpr Extent2D extent{128, 128};
+  auto&              draft = Start(extent);
+  Add(draft, paint, {{64, 64, 28, 1, 1}});
+  Wait();
+  auto       doc    = multi_grade_test::MakeIdentityGradeDocument();
+  auto&      grade  = *doc.PrimaryGrade();
+  const auto asset  = ai_mask_test::MakeEllipseAsset(extent, {0, 0, 128, 128});
+  auto       reader = std::make_shared<ai_mask_test::InMemoryMaskAssetReader>();
+  reader->Put(asset);
+  device_->Workspace().SetMaskAssets(reader);
+  const MaskId brush{"brush"}, ai{"ai"};
+  AddMask(doc, ai_mask_test::MakeAiMask(asset, extent, "ai"));
+  grade_mask_test::AddBrushMask(doc, brush, draft.Key());
+  grade.SetMaskExpression({{MaskOp::Leaf, ai}, {MaskOp::Leaf, brush}, {MaskOp::Subtract}});
+  const auto input = MakeInput(128, 128);
+  const auto check = [&](bool erased) {
+    const auto                             plan = Compile(doc, input);
+    MaskCoverageProbeRecord<VulkanBackend> probe{{grade.Id(), brush, {}, MaskCoverageTarget::Leaf}};
+    (void)device_->Execute(plan, input, doc, true, TransientAllocationPolicy::SessionPacked,
+                           ResultPersistenceScope::AllCurrentResults, &probe);
+    device_->WaitIdle();
+    ASSERT_NE(probe.target, nullptr);
+    std::vector<float> display(128 * 128 * 4);
+    device_->Workspace().Device().DownloadTexture2D(probe.target->texture,
+                                                    std::as_writable_bytes(std::span(display)),
+                                                    device_->CommandContext());
+    ASSERT_TRUE(std::ranges::all_of(display, [](float v) { return std::isfinite(v); }));
+    const auto combined = DownloadR8(*device_, plan.FirstGrade()->mask_output);
+    ASSERT_EQ(combined.size(), 128 * 128);
+    constexpr int center = 64 * 128 + 64, edge = 64 * 128 + 80;
+    EXPECT_NEAR(display[4 * center], erased ? 0.f : 1.f, 0.003f);
+    EXPECT_NEAR(display[4 * edge], 1.f, 0.003f);
+    EXPECT_EQ(combined[center], erased ? 255 : 0);
+    EXPECT_EQ(combined[edge], 0);
+  };
+  check(false);
+  device_->BeginCoverageWork();
+  Add(draft, erase, {{64, 64, 8, 1, 1}});
+  Wait();
+  grade.ReplaceMaskSource(brush, BrushMaskSource{draft.Key()});
+  check(true);
 }
 
 TEST_F(BrushVulkanTest, BrushMinusAiUsesSelectedOperand) {

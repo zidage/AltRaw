@@ -2446,6 +2446,26 @@ alcedo_ui_gtest_discover_tests(EditorMaskRangeAdapterTest
     PROPERTIES LABELS "editor_session;mask_ranges")
 alcedo_register_test_target(EditorMaskRangeAdapterTest ui)
 
+if(ALCEDO_ENABLE_BRUSH_MASK)
+    add_executable(BrushControlsTest
+        ${ALCEDO_TEST_ROOT}/ui/brush_controls_test.cpp
+        ${ALCEDO_TEST_ROOT}/ui/widget_test_main.cpp)
+    target_include_directories(BrushControlsTest PRIVATE ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR})
+    target_link_libraries(BrushControlsTest PRIVATE AlbumBackendLib EditorSessionService
+        EditMaskCore AppTheme GTest::gtest Qt6::Quick Qt6::QuickControls2 Qt6::Test Qt6::Widgets)
+    target_compile_definitions(BrushControlsTest PRIVATE ALCEDO_TEST_SRC_DIR="${ALCEDO_SRC_DIR}")
+    qt_add_resources(BrushControlsTest "brush_icons"
+        PREFIX "/" BASE "${ALCEDO_SRC_DIR}/config"
+        FILES "${ALCEDO_SRC_DIR}/config/mask_icons/brush-paint.svg"
+              "${ALCEDO_SRC_DIR}/config/mask_icons/brush-erase.svg"
+              "${ALCEDO_SRC_DIR}/config/mask_icons/brush-move.svg"
+              "${ALCEDO_SRC_DIR}/config/panel_icons/keyboard.svg"
+              "${ALCEDO_SRC_DIR}/config/panel_icons/close.svg")
+    alcedo_ui_gtest_discover_tests(BrushControlsTest
+        TEST_PREFIX "BrushControlsTest." PROPERTIES LABELS "mask_creation;brush")
+    alcedo_register_test_target(BrushControlsTest ui)
+endif()
+
 # AI Models plan, AM5: the AI Mask tool reads the installed AI Mask model set before it starts
 # the sidecar, through the production EditorSessionController and session facade.
 add_executable(EditorAiMaskModelSetTest

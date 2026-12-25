@@ -579,6 +579,16 @@ void EditorRenderCoordinator::ReleaseRegionHold() {
   DeliverPendingResults();
 }
 
+void EditorRenderCoordinator::DropPendingMaskCoverage() {
+  std::scoped_lock lock(mutex_);
+  // The scheduler clears frames already sent to its worker. A request waiting for a slot
+  // would otherwise publish the old tint after that clear. Keep its photo render.
+  for (auto& slot : slots_) {
+    if (slot) slot->request.intent.mask_coverage_probe.reset();
+  }
+  for (auto& entry : region_pending_) entry.request.intent.mask_coverage_probe.reset();
+}
+
 void EditorRenderCoordinator::ScheduleNext() {
   if (inflight_ || !scheduler_) {
     return;
