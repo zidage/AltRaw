@@ -5,9 +5,9 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cstring>
 #include <future>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -16,6 +16,7 @@
 
 #include "utils/diagnostics/preview_performance.hpp"
 #include "utils/logging/log.hpp"
+#include "vulkan/render_memory_manager.hpp"
 #include "vulkan/vulkan_api_counters.hpp"
 #include "vulkan/vulkan_device_capabilities.hpp"
 #include "vulkan/vulkan_present_target.hpp"
@@ -26,6 +27,15 @@ namespace altraw {
 namespace {
 
 using vulkan::ThrowIfVulkanError;
+
+/// Bytes to reclaim when usage already exceeds the limit or growth consumes the remaining space.
+auto AllocationExcess(std::size_t usage, std::size_t growth, std::size_t limit) -> std::size_t {
+  if (usage > limit) {
+    const auto over = usage - limit;
+    return over + std::min(growth, std::numeric_limits<std::size_t>::max() - over);
+  }
+  return growth - std::min(growth, limit - usage);
+}
 
 constexpr VkFormatFeatureFlags2 kRequiredImageFeatures = VK_FORMAT_FEATURE_2_STORAGE_IMAGE_BIT |
                                                          VK_FORMAT_FEATURE_2_TRANSFER_SRC_BIT |
@@ -225,22 +235,8 @@ VulkanBackend::VulkanBackend()
       functions_(&context_->PipelineDeviceFunctions()),
       device_(context_->PipelineQueue().device),
       allocator_(context_->PipelineAllocator()) {
-  const VkPhysicalDeviceMemoryProperties* memory = nullptr;
-  vmaGetMemoryProperties(allocator_, &memory);
-  bool found = false;
-  for (std::uint32_t index = 0; index < memory->memoryHeapCount; ++index) {
-    const auto& heap = memory->memoryHeaps[index];
-    if ((heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0 && heap.size > heap_bytes_) {
-      heap_index_ = index;
-      heap_bytes_ = static_cast<std::size_t>(heap.size);
-      found       = true;
-    }
-  }
-  if (!found) {
-    // The requirement check accepts no device without device-local memory.
-    throw std::logic_error("VulkanBackend: the pipeline device has no device-local heap");
-  }
   const auto& capabilities = context_->Capabilities();
+  heap_bytes_              = static_cast<std::size_t>(capabilities.device_local_heap_bytes);
   max_buffer_bytes_ = static_cast<std::size_t>(capabilities.max_buffer_bytes) & ~std::size_t{255};
   max_image_dimension_ = capabilities.limits.maxImageDimension2D;
 }
@@ -274,22 +270,12 @@ auto VulkanBackend::MaxTransientBytes() const -> std::size_t {
   return (std::max)(heap_bytes_ - heap_bytes_ / 4, kMinTransientLimitBytes);
 }
 
-auto VulkanBackend::ReadHeapBudget() const -> VmaBudget {
-  // VMA reads VK_EXT_memory_budget again at each frame index change. The budget changes with the
-  // memory use of other processes, so each allocation reads it again (plan section 4.2).
-  static std::atomic<std::uint32_t> frame_index{0};
-  vmaSetCurrentFrameIndex(allocator_, frame_index.fetch_add(1, std::memory_order_relaxed) + 1);
-  std::array<VmaBudget, VK_MAX_MEMORY_HEAPS> budgets{};
-  vmaGetHeapBudgets(allocator_, budgets.data());
-  return budgets[heap_index_];
-}
-
 auto VulkanBackend::QueryDeviceMemory() const -> GpuDeviceMemorySnapshot {
-  const VmaBudget         budget = ReadHeapBudget();
+  const auto              budget = context_->RenderMemory().DeviceLocalBudget();
   GpuDeviceMemorySnapshot snapshot;
-  snapshot.total_bytes = static_cast<std::size_t>(budget.budget);
+  snapshot.total_bytes = static_cast<std::size_t>(*budget.budget);
   snapshot.free_bytes =
-      budget.budget > budget.usage ? static_cast<std::size_t>(budget.budget - budget.usage) : 0;
+      static_cast<std::size_t>(*budget.budget - std::min(*budget.budget, *budget.usage));
   snapshot.valid = snapshot.total_bytes > 0;
   return snapshot;
 }
@@ -310,29 +296,28 @@ void VulkanBackend::CheckMemoryLimit(const char* operation, std::size_t bytes) c
             << " bytes";
     ThrowAllocationFailure(operation, bytes, message.str());
   }
-  if (memory_limit_bytes_ != 0 && live_bytes_ + bytes > memory_limit_bytes_) {
+  if (memory_limit_bytes_ != 0 && AllocationExcess(live_bytes_, bytes, memory_limit_bytes_) != 0) {
     std::ostringstream message;
     message << operation << " failed: VK_ERROR_OUT_OF_DEVICE_MEMORY (memory limit): " << bytes
             << " bytes are above the application memory limit: " << live_bytes_
             << " bytes are live of the limit " << memory_limit_bytes_;
     ThrowAllocationFailure(operation, bytes, message.str());
   }
-  const VmaBudget budget = ReadHeapBudget();
-  const auto      limit =
-      budget.budget > kBudgetReserveBytes ? budget.budget - kBudgetReserveBytes : VkDeviceSize{0};
+  const auto budget = context_->RenderMemory().DeviceLocalBudget();
+  const auto limit  = budget.Limit();
   if (bytes > limit) {
     // No state of the heap can hold this allocation in device memory.
     std::ostringstream message;
     message << operation << " failed: VK_ERROR_OUT_OF_DEVICE_MEMORY (memory limit): " << bytes
-            << " bytes are above the memory limit: the device-local heap has " << budget.usage
-            << " bytes in use of the limit " << limit << " (budget " << budget.budget
+            << " bytes are above the memory limit: the device-local heap has " << *budget.usage
+            << " bytes in use of the limit " << limit << " (budget " << *budget.budget
             << " minus a reserve of " << kBudgetReserveBytes << ")";
     ThrowAllocationFailure(operation, bytes, message.str());
   }
   // Above the limit with the memory in use the allocation goes on: Windows moves a part of the
   // process to shared memory, which is slow and still renders the photo (#1271; CUDA and OpenCL
   // have no check either). One line marks each time the heap goes above the limit.
-  const bool above = budget.usage + bytes > limit;
+  const bool above = AllocationExcess(*budget.usage, bytes, limit) != 0;
   if (above && !above_budget_) {
     gpu_memory_log::AboveBudget(kName, operation, bytes, QueryDeviceMemory(), AllocationTotals());
   }
@@ -758,15 +743,10 @@ void VulkanBackend::MakeRoomForAllocation(std::size_t bytes) noexcept {
     return;
   }
   // The bytes that the allocation would be above a limit: the larger value of the two limits.
-  std::size_t excess = 0;
-  if (memory_limit_bytes_ != 0 && live_bytes_ + bytes > memory_limit_bytes_) {
-    excess = live_bytes_ + bytes - memory_limit_bytes_;
-  }
-  const VmaBudget budget = ReadHeapBudget();
-  const auto      limit =
-      budget.budget > kBudgetReserveBytes ? budget.budget - kBudgetReserveBytes : VkDeviceSize{0};
-  if (budget.usage + bytes > limit) {
-    excess = (std::max)(excess, static_cast<std::size_t>(budget.usage + bytes - limit));
+  const auto budget = context_->RenderMemory().DeviceLocalBudget();
+  auto       excess = AllocationExcess(*budget.usage, bytes, budget.Limit());
+  if (memory_limit_bytes_ != 0) {
+    excess = std::max(excess, AllocationExcess(live_bytes_, bytes, memory_limit_bytes_));
   }
   if (excess == 0) {
     return;

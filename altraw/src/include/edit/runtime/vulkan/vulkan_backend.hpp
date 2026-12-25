@@ -31,6 +31,7 @@
 #include "edit/runtime/texture_format.hpp"
 #include "edit/runtime/vulkan/vulkan_command_context.hpp"
 #include "gpu/gpu_device_memory.hpp"
+#include "vulkan/render_memory_manager.hpp"
 #include "vulkan/vulkan_context.hpp"
 
 namespace altraw {
@@ -100,7 +101,7 @@ class VulkanBackend {
   /// keeps the session as kept memory instead (#1287).
   static constexpr bool          kEnforcesDeviceMemoryLimit = true;
   /// Plan section 4.2 (VX5): the budget of the heap minus this reserve is the memory limit.
-  static constexpr std::size_t   kBudgetReserveBytes   = std::size_t{512} << 20;
+  static constexpr std::size_t   kBudgetReserveBytes   = vulkan::kDeviceReserveBytes;
   /// The limit of the transient arena is 3/4 of the device-local heap and at least this value
   /// (#1615): on a small heap the memory limit and the driver decide, not a part of the heap size.
   static constexpr std::size_t   kMinTransientLimitBytes = std::size_t{12} << 30;
@@ -675,7 +676,6 @@ class VulkanBackend {
   void               NoteAllocation(std::size_t bytes);
   [[noreturn]] void  ThrowAllocationFailure(const char* operation, std::size_t bytes,
                                             const std::string& message) const;
-  [[nodiscard]] auto ReadHeapBudget() const -> VmaBudget;
   [[nodiscard]] auto ConsumeInjectedFailure(std::optional<std::uint32_t>& calls_to_pass) -> bool;
   /// @ref CreateTexture2D with the memory priority @p priority.
   [[nodiscard]] auto CreateTexture2DWithPriority(std::uint32_t width, std::uint32_t height,
@@ -697,7 +697,6 @@ class VulkanBackend {
   const VolkDeviceTable* functions_;
   VkDevice               device_;
   VmaAllocator           allocator_;
-  std::uint32_t          heap_index_          = 0;
   /// The heap usage was above the memory limit at the last allocation.
   mutable bool           above_budget_        = false;
   std::size_t            heap_bytes_          = 0;

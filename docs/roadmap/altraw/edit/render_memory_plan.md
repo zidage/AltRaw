@@ -3,7 +3,7 @@
 
 # Plan GPU memory and bounded RAM swap for rendering
 
-2026-12-25 · [#1741](https://github.com/zidage/AltRaw/issues/1741) · Planned · 0 of 9 steps complete.
+2026-12-25 · [#1741](https://github.com/zidage/AltRaw/issues/1741) · In progress · 1 of 9 steps complete.
 
 Schedule this work after [#1736](https://github.com/zidage/AltRaw/issues/1736) and before [#1737](https://github.com/zidage/AltRaw/issues/1737).
 The [Mixer plan](scene_mixer_plan.md) records MX1–MX6. Audit revision `7442c4e6c` on `feature/scene-mixers`.
@@ -249,7 +249,7 @@ Check cumulative additions against the 10,000-line PR limit after each step. Reu
 
 | Step | Deliverable and reason for separation | Requires | Changed lines | Status |
 | --- | --- | --- | ---: | --- |
-| RM1 | Shared accounting and simulated heaps, independent of rendering | MX6 | 900–1,350 | Planned |
+| RM1 | Shared accounting and simulated heaps, independent of rendering | MX6 | 900–1,350 | Complete |
 | RM2 | Input and Develop requirements, including RAW workspaces | RM1 | 900–1,450 | Planned |
 | RM3 | Scene lifetimes and early export release before DRT | RM2 | 950–1,500 | Planned |
 | RM4 | Film Print, DRT, Post and output substeps with private storage | RM3 | 1,150–1,700 | Planned |
@@ -284,9 +284,60 @@ Run `Test-RenderMemory 1`.
 - `ReserveAboveBudgetLeavesZeroHeadroom` checks underflow, exact fit and one byte over.
 - `UnknownBudgetAndOverflowPreventReservation` checks empty evidence and multiplication overflow.
 
-- [ ] Final commitments equal the initial commitments after success, refusal and failed acquisition.
+- [x] Final commitments equal the initial commitments after success, refusal and failed acquisition.
 
-**RM1 record** — Pending.
+##### RM1 completion record (2026-12-25)
+
+**Complete** on `feature/render-memory-planning` above `7e81b9493`. The context owns one
+`RenderMemoryManager` for the selected physical device. The host lock covers the whole request
+across heaps, ordinary RAM and swap. Live contexts share the process RAM policy.
+The manager reads raw `VK_EXT_memory_budget` for reservations because VMA can estimate a missing budget.
+Existing backend reports still use VMA. The backend keeps allocation, destruction, application limits,
+cumulative warnings and the device error path.
+
+- Success follows `VulkanContext::RenderMemory` → `TryReserve` → `Reservation::Commit` →
+  shared block references → last reference after completion → returned capacity.
+  A block represents one acquisition or a group with one physical lifetime. Reuse keeps the reference.
+- Failure follows the same check → busy with the holder, a limit with its deficit, or missing evidence →
+  no partial reservation. Failed acquisition drops the uncommitted reservation.
+- Integrated GPUs share RAM. Count their backing once in each applicable limit and allow zero swap.
+  The default discrete cap is the smaller of 4 GiB and one eighth of RAM. Keep 2 GiB free.
+  A manager can also take an explicit cap, including zero.
+- A reverse-order simulation initially reported zero free bytes instead of 16. The older claim
+  restored a base of 40 after an unrelated release reduced it to 8. Commit now accounts for
+  the lower observation while protecting growth that the driver has yet to report.
+
+**Windows Debug verification.** Run `Test-RenderMemory 1` from [Verification](#verification).
+Set `$env:LINK='/CGTHREADS:2'` and add `$PWD/vcpkg/installed/x64-windows/debug/bin` to PATH
+for this cache. All four builds, discovery and serial CTest exited 0. The test DLLs matched the build.
+CTest discovered 62 cases. Execution took 24.39 s. 61 passed, none failed, one skipped and none disabled.
+
+| Target | Passed / discovered | Evidence |
+| --- | ---: | --- |
+| `RenderMemoryPlanTest` | 10/10 | All five named cases above, rollback across heaps and RAM, shared swap, budget changes, policy limits and reverse commit order |
+| `VulkanContextTest` | 7/8 | Device selection, shared manager and validation. Windows skipped the macOS display case. |
+| `GpuDagVulkanWorkspaceTest` | 38/38 | Existing allocation limits, diagnostic values, reuse, submission lifetime and readback |
+| `VulkanBackendErrorTest` | 6/6 | Existing failure records, cache release and one retry on device memory failure |
+
+**Simulation.** Set `VK_DRIVER_FILES` and `VK_ICD_FILENAMES` to a nonexistent manifest.
+Run `build/debug/altraw/tests/edit/RenderMemoryPlanTest_runtime/RenderMemoryPlanTest.exe` (10/10)
+and repeat with `--gtest_filter=RenderMemory.TwoClientsCannotReserveTheSameLastBlock --gtest_repeat=500 --gtest_fail_fast`
+(500/500). Both exited 0. Two clients competed for the last 100 bytes. Only one held them.
+A separate exact fit used 128 host bytes including 64 bytes of staging. Failed acquisition returned both heaps and RAM.
+
+**Live sampling.** Set `ALCEDO_VULKAN_DEVICE` to `RTX` and then `Iris`.
+Run `ctest --test-dir build/debug -j 1 -R '^VulkanContextTest\..*ClientsShareReservationsOnTheSelectedDevice$' --no-tests=error -V`.
+Both runs passed with validation on and exit 0. Each used heap 0 and a single 536,870,912-byte reserve.
+
+| Adapter | Driver | Heap bytes | Budget bytes | Usage bytes |
+| --- | --- | ---: | ---: | ---: |
+| NVIDIA GeForce RTX 3080 Laptop GPU | 610.62.0.0 | 8,405,385,216 | 7,600,078,848 | 3,125,248 |
+| Intel Iris Xe Graphics | 101.7092 | 17,024,516,096 | 16,219,209,728 | 221,184 |
+
+**Scope.** The manager implementation has 416 lines. The existing backend (1,460 lines) gives up
+budget sampling. The context (1,068 lines) manages its lifetime. The new test and provider have 275 and 90 lines.
+The live checks sample limits and exercise reservations. They do not measure render peaks or physical residency.
+RM6 and RM7 cover enforcement and client integration. No manual UI, full suite, Linux or macOS run.
 
 ### RM2 — Describe input, RAW and Develop work
 
@@ -562,4 +613,4 @@ Replace each pending record with the date, revision, branch, changed owners, dec
 Record success and failure paths, commands, exit codes, discovery and pass, fail, skip and disabled counts.
 Separate simulations, live device measurements and manual verification. Record the device, driver, provider and limits.
 Include peak contributors, timing, differences, unavailable platforms and unresolved failures.
-Summarize results here before removing temporary evidence. No implementation step has run at this revision.
+Summarize results here before removing temporary evidence.

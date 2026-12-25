@@ -1,0 +1,416 @@
+//  Copyright 2026 Yurun Zi
+//  SPDX-License-Identifier: Apache-2.0
+
+#include "vulkan/render_memory_manager.hpp"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <limits>
+#include <mutex>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#elif defined(__APPLE__)
+#include <mach/mach.h>
+#include <sys/sysctl.h>
+#else
+#include <fstream>
+#endif
+
+namespace altraw::vulkan {
+namespace {
+
+constexpr uint64_t kMax = (std::numeric_limits<uint64_t>::max)();
+
+auto               Remaining(uint64_t capacity, uint64_t used) noexcept -> uint64_t {
+  return capacity - (std::min)(capacity, used);
+}
+
+auto Add(uint64_t& total, uint64_t bytes) -> bool {
+  if (bytes > kMax - total) return false;
+  total += bytes;
+  return true;
+}
+
+/// Available physical memory excludes the page file. Use free and speculative pages on macOS.
+auto ReadHost() -> RenderHostBudget {
+  RenderHostBudget host;
+#if defined(_WIN32)
+  MEMORYSTATUSEX status{};
+  status.dwLength = sizeof(status);
+  if (GlobalMemoryStatusEx(&status)) {
+    host.physical  = status.ullTotalPhys;
+    host.available = status.ullAvailPhys;
+  }
+#elif defined(__APPLE__)
+  size_t                 size = sizeof(host.physical);
+  vm_statistics64_data_t stats{};
+  mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+  const auto             port  = mach_host_self();
+  const auto             result =
+      host_statistics64(port, HOST_VM_INFO64, reinterpret_cast<host_info64_t>(&stats), &count);
+  mach_port_deallocate(mach_task_self(), port);
+  if (result == KERN_SUCCESS &&
+      sysctlbyname("hw.memsize", &host.physical, &size, nullptr, 0) == 0) {
+    host.available = uint64_t{stats.free_count} * vm_page_size;
+  }
+#else
+  std::ifstream info("/proc/meminfo");
+  std::string   key, unit;
+  uint64_t      kib = 0;
+  while (info >> key >> kib >> unit) {
+    if (unit != "kB" || kib > kMax / 1024) break;
+    if (key == "MemTotal:") host.physical = kib * 1024;
+    if (key == "MemAvailable:") {
+      host.available = kib * 1024;
+      break;
+    }
+  }
+#endif
+  return host;
+}
+
+/// VMA can substitute a percentage for a missing driver budget. Admission needs raw evidence.
+auto ReadDevice(VkPhysicalDevice device, bool unified) -> RenderMemoryBudget {
+  VkPhysicalDeviceMemoryBudgetPropertiesEXT budget{
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+  VkPhysicalDeviceMemoryProperties2 properties{
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2, &budget};
+  vkGetPhysicalDeviceMemoryProperties2(device, &properties);
+  RenderMemoryBudget result;
+  result.unified     = unified;
+  result.host        = ReadHost();
+  const auto& memory = properties.memoryProperties;
+  for (uint32_t i = 0; i < memory.memoryHeapCount; ++i) {
+    const auto& heap = memory.memoryHeaps[i];
+    auto&       out  = result.heaps[i];
+    out.size         = heap.size;
+    if (budget.heapBudget[i]) out.budget = budget.heapBudget[i];
+    out.usage      = budget.heapUsage[i];
+    out.shares_ram = unified || !(heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT);
+  }
+  return result;
+}
+
+/// A claim keeps the usage outside already covered blocks at admission. A new block protects
+/// that base until a sample includes the growth, even when the driver reports it in parts.
+struct Growth {
+  uint64_t bytes = 0;
+  uint64_t base  = 0;
+};
+
+struct Commitments {
+  uint64_t pending       = 0;
+  uint64_t held          = 0;
+  uint64_t minimum_usage = 0;
+  uint64_t observed_base = 0;
+
+  auto     Reconcile(uint64_t reported) -> uint64_t {
+    observed_base = Remaining(reported, held);
+    if (reported >= minimum_usage) minimum_usage = 0;
+    return (std::max)({reported, held, minimum_usage});
+  }
+
+  void Reserve(Growth& growth, uint64_t usage) {
+    growth.base = Remaining(usage, held);
+    pending += growth.bytes;
+  }
+
+  void Commit(const Growth& growth) {
+    if (!growth.bytes) return;
+    pending -= growth.bytes;
+    held += growth.bytes;
+    // A later observation may confirm a release before this claim commits. A higher reading
+    // may already include this acquisition. Keep earlier unreported growth protected in either
+    // case.
+    const auto outside = (std::min)(growth.base, observed_base);
+    const auto base    = (std::max)(Remaining(minimum_usage, held - growth.bytes), outside);
+    minimum_usage      = base > kMax - held ? kMax : base + held;
+  }
+
+  void Release(uint64_t bytes, bool committed) {
+    if (!committed) {
+      pending -= bytes;
+    } else {
+      held -= bytes;
+      minimum_usage = held ? Remaining(minimum_usage, bytes) : 0;
+    }
+  }
+};
+
+struct Capacity {
+  uint64_t usage    = 0;
+  uint64_t free     = 0;
+  uint64_t headroom = 0;
+};
+
+auto Measure(Commitments& charges, uint64_t limit, uint64_t reported) -> Capacity {
+  const auto usage = charges.Reconcile(reported);
+  const auto free  = Remaining(limit, usage);
+  return {usage, free, Remaining(free, charges.pending)};
+}
+
+}  // namespace
+
+auto RenderHeapBudget::Limit() const noexcept -> uint64_t {
+  return Remaining((std::min)(size, budget.value_or(0)), reserve);
+}
+
+struct RenderMemoryManager::Host {
+  std::mutex                mutex;
+  std::optional<uint64_t>   swap_cap;
+  Commitments               ram;
+  Commitments               swap;
+  std::vector<const Block*> pending;
+
+  auto                      MeasureRam(const RenderHostBudget& host) -> std::optional<Capacity> {
+    if (!host.physical || !host.available || *host.available > host.physical) return {};
+    return Measure(ram, Remaining(host.physical, host.reserve), host.physical - *host.available);
+  }
+
+  auto SwapCapacity(const RenderMemoryBudget& limits) const -> uint64_t {
+    if (limits.unified) return 0;
+    return Remaining(swap_cap.value_or((std::min)(uint64_t{4} << 30, limits.host.physical / 8)),
+                     swap.held);
+  }
+};
+
+struct RenderMemoryManager::Adapter {
+  std::shared_ptr<Host>                        host;
+  std::array<Commitments, VK_MAX_MEMORY_HEAPS> heaps{};
+  VkPhysicalDevice                             device     = VK_NULL_HANDLE;
+  VmaAllocator                                 allocator  = VK_NULL_HANDLE;
+  bool                                         unified    = false;
+  uint32_t                                     local_heap = 0;
+  uint64_t                                     local_size = 0;
+  std::atomic<uint32_t>                        frame{0};
+  const RenderMemoryBudget*                    simulation = nullptr;
+
+  explicit Adapter(std::shared_ptr<Host> shared) : host(std::move(shared)) {
+    if (!host) throw std::invalid_argument("Render memory requires a shared host");
+  }
+
+  auto MeasureHeap(const RenderMemoryBudget& limits, uint32_t index) -> std::optional<Capacity> {
+    if (index >= heaps.size()) return {};
+    const auto& heap = limits.heaps[index];
+    if (!heap.size || !heap.budget || !heap.usage) return {};
+    return Measure(heaps[index], heap.Limit(), *heap.usage);
+  }
+};
+
+struct RenderMemoryManager::Block {
+  std::shared_ptr<Adapter>                adapter;
+  std::string                             owner;
+  std::array<Growth, VK_MAX_MEMORY_HEAPS> heaps{};
+  Growth                                  ram;
+  Growth                                  swap;
+  bool                                    registered = false;
+  bool                                    committed  = false;
+
+  /// Accumulate physical backing, including both constraints on host-visible staging.
+  auto Include(const RenderMemoryDemand& demand, const RenderMemoryBudget& limits) -> bool {
+    if (!demand.bytes || !demand.count || *demand.bytes > kMax / demand.count) return false;
+    const uint64_t bytes = *demand.bytes * demand.count;
+    bool           host  = demand.host != HostUse::None;
+    if (demand.heap) {
+      const auto i = *demand.heap;
+      if (i >= heaps.size() || !Add(heaps[i].bytes, bytes)) return false;
+      host = host || limits.unified || limits.heaps[i].shares_ram;
+    } else if (!host) {
+      return false;
+    }
+    if (host && !Add(ram.bytes, bytes)) return false;
+    return demand.host != HostUse::Swap || Add(swap.bytes, bytes);
+  }
+
+  /// Only a confirmed release of the last reference returns physical capacity.
+  ~Block() {
+    if (!registered) return;
+    auto&           host = *adapter->host;
+    std::lock_guard lock(host.mutex);
+    if (!committed) std::erase(host.pending, this);
+    for (size_t i = 0; i < heaps.size(); ++i) {
+      adapter->heaps[i].Release(heaps[i].bytes, committed);
+    }
+    host.ram.Release(ram.bytes, committed);
+    host.swap.Release(swap.bytes, committed);
+  }
+};
+
+auto RenderMemoryManager::CreateHost(std::optional<uint64_t> swap_cap) -> std::shared_ptr<Host> {
+  auto host      = std::make_shared<Host>();
+  host->swap_cap = swap_cap;
+  return host;
+}
+
+RenderMemoryManager::RenderMemoryManager(std::shared_ptr<Host> host, VkPhysicalDevice device,
+                                         VmaAllocator allocator, bool unified)
+    : adapter_(std::make_shared<Adapter>(std::move(host))) {
+  auto& a                                        = *adapter_;
+  a.device                                       = device;
+  a.allocator                                    = allocator;
+  a.unified                                      = unified;
+  const VkPhysicalDeviceMemoryProperties* memory = nullptr;
+  vmaGetMemoryProperties(allocator, &memory);
+  for (uint32_t i = 0; i < memory->memoryHeapCount; ++i) {
+    const auto& heap = memory->memoryHeaps[i];
+    if ((heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && heap.size > a.local_size) {
+      a.local_heap = i;
+      a.local_size = heap.size;
+    }
+  }
+  if (!a.local_size) throw std::logic_error("The pipeline device has no device-local heap");
+}
+
+RenderMemoryManager::RenderMemoryManager(std::shared_ptr<Host>     host,
+                                         const RenderMemoryBudget& measurements)
+    : adapter_(std::make_shared<Adapter>(std::move(host))) {
+  adapter_->simulation = &measurements;
+}
+
+auto RenderMemoryManager::DeviceLocalBudget() const noexcept -> RenderHeapBudget {
+  auto& a = *adapter_;
+  if (a.simulation) return a.simulation->heaps[a.local_heap];
+  vmaSetCurrentFrameIndex(a.allocator, a.frame.fetch_add(1, std::memory_order_relaxed) + 1);
+  std::array<VmaBudget, VK_MAX_MEMORY_HEAPS> budgets{};
+  vmaGetHeapBudgets(a.allocator, budgets.data());
+  const auto& budget = budgets[a.local_heap];
+  return {.size       = a.local_size,
+          .budget     = budget.budget,
+          .usage      = budget.usage,
+          .shares_ram = a.unified};
+}
+
+RenderMemoryManager::Reservation::Reservation(std::shared_ptr<Block> block)
+    : block_(std::move(block)) {}
+
+auto RenderMemoryManager::Reservation::Commit() -> Allocation {
+  if (!block_) return {};
+  auto&           block = *block_;
+  auto&           host  = *block.adapter->host;
+  std::lock_guard lock(host.mutex);
+  for (size_t i = 0; i < block.heaps.size(); ++i) {
+    block.adapter->heaps[i].Commit(block.heaps[i]);
+  }
+  host.ram.Commit(block.ram);
+  host.swap.Commit(block.swap);
+  std::erase(host.pending, &block);
+  block.committed = true;
+  return std::move(block_);
+}
+
+auto RenderMemoryManager::Inspect(uint32_t heap) const -> RenderMemoryUsage {
+  auto&              a    = *adapter_;
+  auto&              host = *a.host;
+  std::lock_guard    lock(host.mutex);
+  RenderMemoryBudget live;
+  if (!a.simulation) live = ReadDevice(a.device, a.unified);
+  const auto&       limits = a.simulation ? *a.simulation : live;
+  RenderMemoryUsage result;
+  if (heap < a.heaps.size()) {
+    result.heap      = limits.heaps[heap];
+    result.committed = a.heaps[heap].held;
+    result.pending   = a.heaps[heap].pending;
+    if (const auto capacity = a.MeasureHeap(limits, heap)) {
+      result.reconciled = capacity->usage;
+      result.headroom   = capacity->headroom;
+    }
+  }
+  result.unified      = limits.unified;
+  result.held_host    = host.ram.held;
+  result.pending_host = host.ram.pending;
+  result.held_swap    = host.swap.held;
+  result.pending_swap = host.swap.pending;
+  if (const auto ram = host.MeasureRam(limits.host)) {
+    result.host_headroom = ram->headroom;
+    result.swap_headroom =
+        (std::min)(ram->headroom, Remaining(host.SwapCapacity(limits), host.swap.pending));
+  }
+  return result;
+}
+
+auto RenderMemoryManager::TryReserve(std::string owner, std::span<const RenderMemoryDemand> demand)
+    -> Result {
+  Result result{.owner = std::move(owner)};
+  if (result.owner.empty() || demand.empty()) return result;
+  auto block              = std::make_shared<Block>();
+  block->adapter          = adapter_;
+  block->owner            = result.owner;
+  auto&              a    = *adapter_;
+  auto&              host = *a.host;
+  std::lock_guard    lock(host.mutex);
+  RenderMemoryBudget live;
+  if (!a.simulation) live = ReadDevice(a.device, a.unified);
+  const auto& limits = a.simulation ? *a.simulation : live;
+  for (const auto& range : demand) {
+    if (!block->Include(range, limits)) {
+      result.heap = range.heap;
+      return result;
+    }
+  }
+
+  // A busy result requires that the entire request fits without the temporary claims.
+  result.status    = MemoryStatus::Fits;
+  const auto check = [&](uint64_t bytes, Capacity capacity, MemoryStatus shortage,
+                         std::optional<uint32_t> heap = {}) {
+    if (bytes <= capacity.headroom) return;
+    if (bytes > capacity.free) {
+      result.status  = shortage;
+      result.heap    = heap;
+      result.deficit = bytes - capacity.free;
+      result.holder.clear();
+      return;
+    }
+    if (result.status != MemoryStatus::Fits) return;
+    result.status  = MemoryStatus::Busy;
+    result.heap    = heap;
+    result.deficit = bytes - capacity.headroom;
+    for (const auto* other : host.pending) {
+      const bool overlaps = heap ? other->adapter == adapter_ && other->heaps[*heap].bytes
+                            : shortage == MemoryStatus::SwapLimit ? other->swap.bytes
+                                                                  : other->ram.bytes;
+      if (overlaps) {
+        result.holder = other->owner;
+        break;
+      }
+    }
+  };
+
+  std::array<Capacity, VK_MAX_MEMORY_HEAPS> capacity{};
+  for (uint32_t i = 0; i < block->heaps.size(); ++i) {
+    if (!block->heaps[i].bytes) continue;
+    const auto heap = a.MeasureHeap(limits, i);
+    if (!heap) return {.owner = result.owner, .heap = i};
+    capacity[i] = *heap;
+    check(block->heaps[i].bytes, *heap, MemoryStatus::DeviceLimit, i);
+  }
+  const auto ram = host.MeasureRam(limits.host);
+  if (block->ram.bytes) {
+    if (!ram) return {.owner = result.owner};
+    check(block->ram.bytes, *ram, MemoryStatus::HostLimit);
+    const auto free = host.SwapCapacity(limits);
+    check(block->swap.bytes, {.free = free, .headroom = Remaining(free, host.swap.pending)},
+          MemoryStatus::SwapLimit);
+  }
+  if (result.status != MemoryStatus::Fits) return result;
+
+  // All potentially throwing operations finish before publishing the first counter.
+  host.pending.push_back(block.get());
+  for (size_t i = 0; i < block->heaps.size(); ++i) {
+    a.heaps[i].Reserve(block->heaps[i], capacity[i].usage);
+  }
+  host.ram.Reserve(block->ram, ram ? ram->usage : 0);
+  host.swap.Reserve(block->swap, host.swap.held);
+  block->registered  = true;
+  result.reservation = Reservation(std::move(block));
+  return result;
+}
+
+}  // namespace altraw::vulkan

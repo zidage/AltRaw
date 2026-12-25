@@ -1,0 +1,275 @@
+//  Copyright 2026 Yurun Zi
+//  SPDX-License-Identifier: Apache-2.0
+
+#include <gtest/gtest.h>
+
+#include <barrier>
+#include <cstdint>
+#include <limits>
+#include <thread>
+#include <utility>
+
+#include "render_memory_test_support.hpp"
+#include "vulkan/render_memory_manager.hpp"
+
+namespace altraw::vulkan::test {
+namespace {
+
+TEST(RenderMemory, TwoClientsCannotReserveTheSameLastBlock) {
+  SimulatedAdapter         gpu;
+  std::barrier             start(2);
+  SimulatedAdapter::Result preview;
+  std::thread              worker([&] {
+    start.arrive_and_wait();
+    preview = gpu.Reserve("preview", {{.heap = 0, .bytes = 100}});
+  });
+  start.arrive_and_wait();
+  auto batch = gpu.Reserve("batch", {{.heap = 0, .bytes = 100}});
+  worker.join();
+  if (!preview.reservation) std::swap(preview, batch);
+  ASSERT_EQ(preview.status, MemoryStatus::Fits);
+  ASSERT_TRUE(preview.reservation);
+  EXPECT_EQ(batch.status, MemoryStatus::Busy);
+  EXPECT_EQ(batch.holder, preview.owner);
+  EXPECT_EQ(batch.heap, 0U);
+  EXPECT_EQ(batch.deficit, 100U);
+  EXPECT_FALSE(batch.reservation);
+  gpu.ExpectHeap(0, 100, 0, 0);
+  auto block = preview.reservation.Commit();
+  gpu.ExpectHeap(0, 0, 100, 0);
+  block.reset();
+  gpu.ExpectHeap(0, 0, 0, 100);
+}
+
+TEST(RenderMemory, AllocationReplacesItsClaimOnce) {
+  SimulatedAdapter gpu;
+  gpu.Report(0, 120, 40);
+  auto claim = gpu.Reserve("preview", {{.heap = 0, .bytes = 16, .count = 2}});
+  gpu.ExpectHeap(0, 32, 0, 32);
+  auto retained = claim.reservation.Commit();
+  ASSERT_TRUE(retained);
+  EXPECT_FALSE(claim.reservation.Commit());
+  gpu.ExpectHeap(0, 0, 32, 32);
+  gpu.Report(0, 120, 51);
+  gpu.ExpectHeap(0, 0, 32, 32);
+  auto next = gpu.Grow(8);
+  gpu.ExpectHeap(0, 0, 40, 24);
+  gpu.Report(0, 120, 80);
+  gpu.ExpectHeap(0, 0, 40, 24);
+  gpu.Submit(retained);
+  EXPECT_FALSE(gpu.Reuse(retained));
+  gpu.ExpectHeap(0, 0, 40, 24);
+  gpu.Complete();
+  auto reused = gpu.Reuse(retained);
+  ASSERT_TRUE(reused);
+  EXPECT_EQ(reused, retained);
+  gpu.ExpectHeap(0, 0, 40, 24);
+  retained.reset();
+  gpu.Submit(std::move(reused));
+  next.reset();
+  gpu.ExpectHeap(0, 0, 32, 24);
+  gpu.Report(0, 120, 72);
+  gpu.ExpectHeap(0, 0, 32, 32);
+  gpu.Complete();
+  gpu.ExpectHeap(0, 0, 0, 32);
+  gpu.Report(0, 120, 40);
+  gpu.ExpectHeap(0, 0, 0, 64);
+}
+
+TEST(RenderMemory, SharedHeapCountsImportedStorageOnce) {
+  const auto       host = RenderMemoryManager::CreateHost(64);
+  SimulatedAdapter gpu(host), other(host);
+  gpu.limits.unified = true;
+  auto claim         = gpu.Reserve("display", {{.heap = 0, .bytes = 48, .host = HostUse::Normal}});
+  gpu.ExpectHeap(0, 48, 0, 52);
+  gpu.ExpectHost(48, 0, 0, 0, 80, 0);
+  auto source   = claim.reservation.Commit();
+  auto imported = source;
+  auto view     = imported;
+  source.reset();
+  imported.reset();
+  gpu.ExpectHeap(0, 0, 48, 52);
+  gpu.ExpectHost(0, 48, 0, 0, 80, 0);
+  other.ExpectHeap(0, 0, 0, 100);
+  auto independent = other.Grow(100);
+  other.ExpectHeap(0, 0, 100, 0);
+  auto same_pool = gpu.Reserve("copy", {{.bytes = 1, .host = HostUse::Swap}});
+  EXPECT_EQ(same_pool.status, MemoryStatus::SwapLimit);
+  EXPECT_FALSE(same_pool.reservation);
+  auto shared = gpu.Grow(32);
+  gpu.ExpectHost(0, 80, 0, 0, 48, 0);
+  other.ExpectHost(0, 80, 0, 0, 48, 48);
+  shared.reset();
+  view.reset();
+  independent.reset();
+  gpu.ExpectHeap(0, 0, 0, 100);
+  other.ExpectHeap(0, 0, 0, 100);
+  other.ExpectHost(0, 0, 0, 0, 128, 64);
+}
+
+TEST(RenderMemory, ReserveAboveBudgetLeavesZeroHeadroom) {
+  SimulatedAdapter gpu;
+  gpu.Report(0, 15, 0);
+  gpu.ExpectHeap(0, 0, 0, 0);
+  auto none = gpu.Reserve("export", {{.heap = 0, .bytes = 1}});
+  EXPECT_EQ(none.status, MemoryStatus::DeviceLimit);
+  EXPECT_EQ(none.deficit, 1U);
+  gpu.Report(0, 200, 12);
+  gpu.ExpectHeap(0, 0, 0, 100);
+  auto over = gpu.Reserve("export", {{.heap = 0, .bytes = 101}});
+  EXPECT_EQ(over.status, MemoryStatus::DeviceLimit);
+  EXPECT_EQ(over.deficit, 1U);
+  gpu.ExpectHeap(0, 0, 0, 100);
+  auto exact = gpu.Grow(100);
+  gpu.ExpectHeap(0, 0, 100, 0);
+  exact.reset();
+  EXPECT_FALSE(gpu.Grow(100, false));
+  gpu.ExpectHeap(0, 0, 0, 100);
+}
+
+TEST(RenderMemory, UnknownBudgetAndOverflowPreventReservation) {
+  SimulatedAdapter gpu;
+  gpu.limits.heaps[1].budget.reset();
+  EXPECT_FALSE(gpu.manager.Inspect(1).headroom);
+  const auto unknown = gpu.Reserve("film", {{.heap = 0, .bytes = 20}, {.heap = 1, .bytes = 1}});
+  EXPECT_EQ(unknown.status, MemoryStatus::Unresolved);
+  EXPECT_EQ(unknown.owner, "film");
+  EXPECT_EQ(unknown.heap, 1U);
+  gpu.ExpectHeap(0, 0, 0, 100);
+  constexpr auto max = std::numeric_limits<uint64_t>::max();
+  EXPECT_EQ(gpu.Reserve("table", {{.heap = 0, .bytes = max / 2 + 1, .count = 2}}).status,
+            MemoryStatus::Unresolved);
+  EXPECT_EQ(gpu.Reserve("sum", {{.heap = 0, .bytes = max}, {.heap = 0, .bytes = 1}}).status,
+            MemoryStatus::Unresolved);
+  EXPECT_EQ(gpu.Reserve("scratch", {{.heap = 0}}).status, MemoryStatus::Unresolved);
+  EXPECT_EQ(gpu.Reserve("index", {{.heap = VK_MAX_MEMORY_HEAPS, .bytes = 1}}).status,
+            MemoryStatus::Unresolved);
+  gpu.limits.host.available.reset();
+  EXPECT_EQ(gpu.Reserve("host", {{.bytes = 1, .host = HostUse::Normal}}).status,
+            MemoryStatus::Unresolved);
+  EXPECT_FALSE(gpu.manager.Inspect(0).swap_headroom);
+  auto local = gpu.Grow(1);
+  gpu.ExpectHeap(0, 0, 1, 99);
+  local.reset();
+  gpu.ExpectHeap(0, 0, 0, 100);
+}
+
+TEST(RenderMemory, FailureOnAnotherHeapOrHostReturnsEveryClaim) {
+  SimulatedAdapter gpu;
+  auto             first = gpu.Reserve("preview", {{.heap = 0, .bytes = 64}});
+  auto impossible = gpu.Reserve("export", {{.heap = 0, .bytes = 48}, {.heap = 1, .bytes = 81}});
+  EXPECT_EQ(impossible.status, MemoryStatus::DeviceLimit);
+  EXPECT_EQ(impossible.heap, 1U);
+  EXPECT_TRUE(impossible.holder.empty());
+  EXPECT_EQ(impossible.deficit, 1U);
+  gpu.ExpectHeap(0, 64, 0, 36);
+  gpu.ExpectHeap(1, 0, 0, 80);
+  auto excessive = gpu.Reserve("batch", {{.heap = 0, .bytes = 36},
+                                         {.heap = 1, .bytes = 64, .host = HostUse::Swap},
+                                         {.bytes = 65, .host = HostUse::Normal}});
+  EXPECT_EQ(excessive.status, MemoryStatus::HostLimit);
+  EXPECT_EQ(excessive.deficit, 1U);
+  gpu.ExpectHost(0, 0, 0, 0, 128, 64);
+  {
+    auto exact = gpu.Reserve("batch", {{.heap = 0, .bytes = 36},
+                                       {.heap = 1, .bytes = 64, .host = HostUse::Swap},
+                                       {.bytes = 64, .host = HostUse::Normal}});
+    ASSERT_TRUE(exact.reservation);
+    gpu.ExpectHeap(0, 100, 0, 0);
+    gpu.ExpectHeap(1, 64, 0, 16);
+    gpu.ExpectHost(128, 0, 64, 0, 0, 0);
+    // Physical acquisition fails before commit.
+  }
+  gpu.ExpectHeap(0, 64, 0, 36);
+  gpu.ExpectHeap(1, 0, 0, 80);
+  gpu.ExpectHost(0, 0, 0, 0, 128, 64);
+  first.reservation = {};
+  gpu.ExpectHeap(0, 0, 0, 100);
+}
+
+TEST(RenderMemory, AdaptersShareSwapAndAccountForPendingNormalRam) {
+  auto             host = RenderMemoryManager::CreateHost(64);
+  SimulatedAdapter a(host), b(host);
+  auto             copy = a.Reserve("transfer", {{.bytes = 32, .host = HostUse::Swap}});
+  b.ExpectHost(32, 0, 32, 0, 96, 32);
+  auto busy = b.Reserve("mask", {{.bytes = 33, .host = HostUse::Swap}});
+  EXPECT_EQ(busy.status, MemoryStatus::Busy);
+  EXPECT_EQ(busy.holder, "transfer");
+  EXPECT_EQ(busy.deficit, 1U);
+  auto block = copy.reservation.Commit();
+  b.ExpectHost(0, 32, 0, 32, 96, 32);
+  b.limits.host.available = 128;
+  b.ExpectHost(0, 32, 0, 32, 96, 32);
+  auto ordinary = b.Reserve("writer", {{.bytes = 80, .host = HostUse::Normal}});
+  b.ExpectHost(80, 32, 0, 32, 16, 16);
+  auto second  = b.Reserve("readback", {{.heap = 1, .bytes = 16, .host = HostUse::Swap}});
+  auto staging = second.reservation.Commit();
+  b.ExpectHeap(1, 0, 16, 64);
+  b.ExpectHost(80, 48, 0, 48, 0, 0);
+  ordinary.reservation = {};
+  b.ExpectHost(0, 48, 0, 48, 80, 16);
+  staging.reset();
+  block.reset();
+  b.limits.host.available = 160;
+  b.ExpectHost(0, 0, 0, 0, 128, 64);
+  b.ExpectHeap(1, 0, 0, 80);
+}
+
+TEST(RenderMemory, ExternalPressureCannotSpendPendingOrSubmittedStorage) {
+  SimulatedAdapter gpu;
+  gpu.Submit(gpu.Grow(48));
+  gpu.Report(0, 72, 52);
+  gpu.ExpectHeap(0, 0, 48, 4);
+  auto last = gpu.Reserve("mask", {{.heap = 0, .bytes = 4}});
+  gpu.Report(0, 40, 52);
+  gpu.ExpectHeap(0, 4, 48, 0);
+  auto refused = gpu.Reserve("export", {{.heap = 0, .bytes = 1}});
+  EXPECT_EQ(refused.status, MemoryStatus::DeviceLimit);
+  last.reservation = {};
+  gpu.ExpectHeap(0, 0, 48, 0);
+  gpu.Complete();
+  gpu.ExpectHeap(0, 0, 0, 0);
+  gpu.Report(0, 120, 4);
+  gpu.ExpectHeap(0, 0, 0, 100);
+}
+
+TEST(RenderMemory, AutomaticAndZeroSwapCapsPreserveTheHostReserve) {
+  SimulatedAdapter automatic(RenderMemoryManager::CreateHost());
+  automatic.limits.host.available = 512;
+  automatic.ExpectHost(0, 0, 0, 0, 480, 128);
+  automatic.limits.host = {.physical = uint64_t{64} << 30, .available = uint64_t{8} << 30};
+  automatic.ExpectHost(0, 0, 0, 0, uint64_t{6} << 30, uint64_t{4} << 30);
+  automatic.limits.host.available = 1;
+  automatic.ExpectHost(0, 0, 0, 0, 0, 0);
+  SimulatedAdapter disabled(RenderMemoryManager::CreateHost(0));
+  EXPECT_EQ(disabled.Reserve("swap", {{.bytes = 1, .host = HostUse::Swap}}).status,
+            MemoryStatus::SwapLimit);
+  disabled.ExpectHost(0, 0, 0, 0, 128, 0);
+}
+
+TEST(RenderMemory, ReverseCommitOrderUsesTheLowerObservedBase) {
+  SimulatedAdapter gpu;
+  gpu.Report(0, 120, 40);
+  auto first = gpu.Reserve("preview", {{.heap = 0, .bytes = 16}});
+  gpu.ExpectHeap(0, 16, 0, 48);
+  // An unrelated allocation is freed before the second client reserves its block.
+  gpu.Report(0, 120, 8);
+  auto second = gpu.Reserve("batch", {{.heap = 0, .bytes = 64}});
+  gpu.ExpectHeap(0, 80, 0, 16);
+  auto batch = second.reservation.Commit();
+  gpu.ExpectHeap(0, 16, 64, 16);
+  auto preview = first.reservation.Commit();
+  gpu.ExpectHeap(0, 0, 80, 16);
+  gpu.Report(0, 120, 88);
+  gpu.ExpectHeap(0, 0, 80, 16);
+  gpu.Report(0, 120, 70);
+  gpu.ExpectHeap(0, 0, 80, 24);
+  batch.reset();
+  gpu.ExpectHeap(0, 0, 16, 34);
+  preview.reset();
+  gpu.Report(0, 120, 8);
+  gpu.ExpectHeap(0, 0, 0, 96);
+}
+
+}  // namespace
+}  // namespace altraw::vulkan::test

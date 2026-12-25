@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <iostream>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -18,6 +19,8 @@
 #include <utility>
 #include <vector>
 
+#include "vulkan/render_memory_manager.hpp"
+#include "vulkan/vulkan_device_capabilities.hpp"
 #include "vulkan/vulkan_requirements.hpp"
 #include "vulkan/vulkan_shared_frame_image.hpp"
 
@@ -226,6 +229,56 @@ TEST_F(VulkanContextTest, CreateOnLocalGpuReportsVulkan13AndAComputeQueue) {
   // The device-level functions come from the device table of the context.
   ASSERT_NE(context.PipelineDeviceFunctions().vkQueueWaitIdle, nullptr);
   EXPECT_EQ(context.PipelineDeviceFunctions().vkQueueWaitIdle(queue.queue), VK_SUCCESS);
+}
+
+TEST_F(VulkanContextTest, ClientsShareReservationsOnTheSelectedDevice) {
+  auto& context = VulkanContext::Create(OptionsOfThisRun());
+  auto& manager = context.RenderMemory();
+  auto& second  = VulkanContext::Instance().RenderMemory();
+  ASSERT_EQ(&manager, &second);
+  const auto local = manager.DeviceLocalBudget();
+  EXPECT_EQ(local.size, context.Capabilities().device_local_heap_bytes);
+  ASSERT_TRUE(local.budget);
+  EXPECT_GT(*local.budget, 0U);
+  const VkPhysicalDeviceMemoryProperties* properties = nullptr;
+  vmaGetMemoryProperties(context.PipelineAllocator(), &properties);
+  for (uint32_t i = 0; i < properties->memoryHeapCount; ++i) {
+    const auto& heap   = properties->memoryHeaps[i];
+    const auto  before = manager.Inspect(i);
+    EXPECT_EQ(before.heap.size, heap.size);
+    EXPECT_EQ(before.pending, 0U);
+    if (!(heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) || heap.size != local.size) continue;
+    ASSERT_TRUE(before.heap.usage);
+    const RenderMemoryDemand byte{.heap = i, .bytes = 1};
+    auto                     claim = manager.TryReserve("preview", {&byte, 1});
+    if (!before.heap.budget) {
+      EXPECT_FALSE(before.headroom);
+      EXPECT_EQ(claim.status, MemoryStatus::Unresolved);
+      EXPECT_FALSE(claim.reservation);
+      return;
+    }
+    EXPECT_EQ(before.heap.reserve, kDeviceReserveBytes);
+    EXPECT_EQ(before.heap.Limit(),
+              std::min(heap.size, *before.heap.budget) -
+                  std::min({heap.size, *before.heap.budget, kDeviceReserveBytes}));
+    const auto& caps = context.Capabilities();
+    std::cout << caps.name << " driver "
+              << FormatVulkanDriverVersion(caps.vendor_id, caps.driver_version) << " heap " << i
+              << " size " << heap.size << " budget " << *before.heap.budget << " usage "
+              << *before.heap.usage << " validation " << context.ValidationLayerEnabled() << '\n';
+    if (claim.status == MemoryStatus::Fits) {
+      EXPECT_EQ(second.Inspect(i).pending, 1U);
+      claim.reservation = {};
+    } else {
+      EXPECT_TRUE(claim.status == MemoryStatus::DeviceLimit ||
+                  claim.status == MemoryStatus::HostLimit);
+      EXPECT_EQ(claim.deficit, 1U);
+    }
+    EXPECT_EQ(second.Inspect(i).pending, 0U);
+    EXPECT_EQ(second.Inspect(i).committed, 0U);
+    return;
+  }
+  FAIL() << "Missing device-local heap";
 }
 
 TEST_F(VulkanContextTest, DeviceNameFilterSelectsTheMatchingDevice) {

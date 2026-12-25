@@ -30,6 +30,7 @@
 #include <filesystem>
 
 #include "utils/logging/log.hpp"
+#include "vulkan/render_memory_manager.hpp"
 #include "vulkan/vulkan_api_counters.hpp"
 #include "vulkan/vulkan_device_selection.hpp"
 #include "vulkan/vulkan_pipeline_cache_store.hpp"
@@ -870,6 +871,10 @@ void VulkanContext::CreatePipelineAllocator() {
   };
   create_info.pDeviceMemoryCallbacks = &memory_callbacks;
   ThrowIfVulkanError(vmaCreateAllocator(&create_info, &pipeline_allocator_), "vmaCreateAllocator");
+  static const auto host = RenderMemoryManager::CreateHost();
+  render_memory_ = std::make_unique<RenderMemoryManager>(
+      host, physical_device_, pipeline_allocator_,
+      capabilities_.device_type == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU);
 }
 
 void VulkanContext::CreateKernelObjects(const VulkanInitializationOptions& options) {
@@ -1038,6 +1043,7 @@ void VulkanContext::Release() noexcept {
     queue_timeline_ = VK_NULL_HANDLE;
   }
   if (pipeline_allocator_ != VK_NULL_HANDLE) {
+    render_memory_.reset();
     vmaDestroyAllocator(pipeline_allocator_);
     pipeline_allocator_ = VK_NULL_HANDLE;
   }

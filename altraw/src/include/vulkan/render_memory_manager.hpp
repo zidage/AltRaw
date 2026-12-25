@@ -1,0 +1,134 @@
+//  Copyright 2026 Yurun Zi
+//  SPDX-License-Identifier: Apache-2.0
+
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+
+// clang-format off
+#include <volk.h>
+#include <vma/vk_mem_alloc.h>
+// clang-format on
+
+namespace altraw::vulkan {
+
+inline constexpr uint64_t kDeviceReserveBytes = uint64_t{512} << 20;
+
+/// Byte measurements from one budget query. Absent evidence blocks only the affected domain.
+struct RenderHeapBudget {
+  uint64_t                size = 0;
+  std::optional<uint64_t> budget;
+  std::optional<uint64_t> usage;
+  uint64_t                reserve    = kDeviceReserveBytes;
+  bool                    shares_ram = false;
+
+  /// Usable heap size after one device reserve.
+  [[nodiscard]] auto      Limit() const noexcept -> uint64_t;
+};
+
+struct RenderHostBudget {
+  uint64_t                physical = 0;
+  std::optional<uint64_t> available;
+  uint64_t                reserve = uint64_t{2} << 30;
+};
+
+struct RenderMemoryBudget {
+  std::array<RenderHeapBudget, VK_MAX_MEMORY_HEAPS> heaps{};
+  RenderHostBudget                                  host;
+  bool                                              unified = false;
+};
+
+enum class HostUse { None, Normal, Swap };
+
+/// One new physical range. Staging may charge both a heap and the host, once in each domain.
+/// Include padding and allocator growth. Leave bytes absent for a required but unknown bound.
+struct RenderMemoryDemand {
+  std::optional<uint32_t> heap;
+  std::optional<uint64_t> bytes;
+  uint64_t                count = 1;
+  HostUse                 host  = HostUse::None;
+};
+
+enum class MemoryStatus { Fits, Busy, DeviceLimit, HostLimit, SwapLimit, Unresolved };
+
+/// A single observation for a planner. Headroom excludes all outstanding growth.
+struct RenderMemoryUsage {
+  RenderHeapBudget        heap;
+  uint64_t                committed = 0;
+  uint64_t                pending   = 0;
+  std::optional<uint64_t> reconciled;
+  std::optional<uint64_t> headroom;
+  bool                    unified      = false;
+  uint64_t                held_host    = 0;
+  uint64_t                pending_host = 0;
+  uint64_t                held_swap    = 0;
+  uint64_t                pending_swap = 0;
+  std::optional<uint64_t> host_headroom;
+  std::optional<uint64_t> swap_headroom;
+};
+
+/// Shared by every client of one physical adapter. A common host serializes reservations across
+/// adapters. No GPU submission, allocation, release callback or wait runs under its lock.
+class RenderMemoryManager {
+  struct Adapter;
+
+ public:
+  /// Opaque ownership of the RAM policy and commitments. A zero policy disables swap.
+  struct Host;
+  [[nodiscard]] static auto CreateHost(std::optional<uint64_t> swap_cap = std::nullopt)
+      -> std::shared_ptr<Host>;
+
+  /// Live context. The device and allocator must outlive all queries.
+  RenderMemoryManager(std::shared_ptr<Host> host, VkPhysicalDevice device, VmaAllocator allocator,
+                      bool unified);
+  /// Simulation. The provider owns the measurements and changes them only between operations.
+  RenderMemoryManager(std::shared_ptr<Host> host, const RenderMemoryBudget& measurements);
+  RenderMemoryManager(std::shared_ptr<Host>, RenderMemoryBudget&&) = delete;
+
+  /// The allocation owner keeps this reference through device completion and physical release.
+  /// Aliases, imported views and retained ranges share it. Last reference returns the charge.
+  struct Block;
+  using Allocation = std::shared_ptr<const Block>;
+
+  class Reservation {
+   public:
+    Reservation()                                          = default;
+    Reservation(Reservation&&) noexcept                    = default;
+    auto operator=(Reservation&&) noexcept -> Reservation& = default;
+    /// Internal construction. Dropping an uncommitted reservation cancels the entire request.
+    explicit Reservation(std::shared_ptr<Block> block);
+    [[nodiscard]] explicit operator bool() const noexcept { return block_ != nullptr; }
+    /// Convert once after successful acquisition. Empty after cancellation or a prior commit.
+    [[nodiscard]] auto     Commit() -> Allocation;
+
+   private:
+    std::shared_ptr<Block> block_;
+  };
+
+  struct Result {
+    MemoryStatus            status = MemoryStatus::Unresolved;
+    std::string             owner;
+    std::string             holder;
+    std::optional<uint32_t> heap;
+    uint64_t                deficit = 0;
+    Reservation             reservation;
+  };
+
+  /// Check incremental backing on every affected heap and RAM together. Failure changes no claim.
+  [[nodiscard]] auto TryReserve(std::string owner, std::span<const RenderMemoryDemand> demand)
+      -> Result;
+  /// Sample usage and current commitments without reserving space. Unknown heaps lack headroom.
+  [[nodiscard]] auto Inspect(uint32_t heap) const -> RenderMemoryUsage;
+  /// VMA measurements for the existing backend diagnostics and allocation checks.
+  [[nodiscard]] auto DeviceLocalBudget() const noexcept -> RenderHeapBudget;
+
+ private:
+  std::shared_ptr<Adapter> adapter_;
+};
+
+}  // namespace altraw::vulkan

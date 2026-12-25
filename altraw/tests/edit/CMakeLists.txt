@@ -190,6 +190,16 @@ endif()
 gtest_discover_tests(PipelineAcceleratorTest TEST_PREFIX "PipelineAcceleratorTest.")
 alcedo_register_test_target(PipelineAcceleratorTest edit)
 
+# Simulated heaps and host memory. No loader initialization or physical device required.
+if(ALCEDO_VULKAN_ENABLED)
+  add_executable(RenderMemoryPlanTest ${ALCEDO_TEST_ROOT}/edit/runtime/render_memory_plan_test.cpp)
+  target_include_directories(RenderMemoryPlanTest PRIVATE ${ALCEDO_INCLUDE_DIR})
+  target_link_libraries(RenderMemoryPlanTest PRIVATE GTest::gtest_main VulkanContext)
+  gtest_discover_tests(RenderMemoryPlanTest TEST_PREFIX "RenderMemoryPlanTest."
+    PROPERTIES LABELS "ci_core_flow;edit;runtime")
+  alcedo_register_test_target(RenderMemoryPlanTest edit)
+endif()
+
 # VulkanBackend, VulkanCommandContext, and the shared device and workspace templates on the local
 # GPU with the validation layer (#1036, phase VK2).
 if(ALCEDO_VULKAN_ENABLED)
