@@ -466,10 +466,25 @@ auto ProjectVersionIsSupported(std::string_view version) -> bool {
   std::array<int, 3> parsed{};
   std::array<int, 3> min_supported{};
   std::array<int, 3> max_supported{};
-  return ParseSemVer(version, &parsed) &&
-         ParseSemVer(kMinSupportedProjectFileVersion, &min_supported) &&
-         ParseSemVer(kMaxSupportedProjectFileVersion, &max_supported) &&
-         parsed >= min_supported && parsed <= max_supported;
+  if (!ParseSemVer(version, &parsed)) return false;
+#ifndef ALCEDO_ENABLE_BRUSH_MASK
+  if (parsed > std::array{0, 17, 0} && parsed < std::array{0, 19, 0}) return false;
+#endif
+  return ParseSemVer(kMinSupportedProjectFileVersion, &min_supported) &&
+         ParseSemVer(kMaxSupportedProjectFileVersion, &max_supported) && parsed >= min_supported &&
+         parsed <= max_supported;
+}
+
+auto ProjectMetadataIsSupported(const nlohmann::json& metadata) -> bool {
+  const auto& version = metadata.at("project_file_version").get_ref<const std::string&>();
+#ifndef ALCEDO_ENABLE_BRUSH_MASK
+  // A project that uses Mixers may also contain Brush objects.
+  if (version == kMixerProjectFileVersion &&
+      metadata.contains(nlohmann::json::json_pointer{"/data_summary/tables/BrushObject"})) {
+    return false;
+  }
+#endif
+  return ProjectVersionIsSupported(version);
 }
 
 auto BuildUniquePackedProjectPath(const std::filesystem::path& folder,
@@ -1204,7 +1219,7 @@ auto UnpackProjectToWorkspace(const std::filesystem::path& packedPath,
     }
     return false;
   }
-  if (!ProjectVersionIsSupported(metadata.at("project_file_version").get<std::string>())) {
+  if (!ProjectMetadataIsSupported(metadata)) {
     if (errorOut) {
       *errorOut = Tr("Incompatible project format: packed project metadata version is not "
                      "supported. Older project packages are not migrated.");

@@ -448,6 +448,7 @@ def_library(PhotoStackService
 
 def_library(ProjectService
     SOURCES
+        "${ALCEDO_APP_ROOT}/project_metadata_writer.cpp"
         "${ALCEDO_APP_ROOT}/project_service.cpp"
         "${ALCEDO_APP_ROOT}/project_package_backend.cpp"
         "${ALCEDO_APP_ROOT}/project_package_service.cpp"

@@ -3,9 +3,13 @@
 
 #include "sleeve/storage.hpp"
 
+#include <stdexcept>
+#include <utility>
+
 namespace altraw {
-Storage::Storage(std::filesystem::path db_path)
-    : database_(db_path),
+Storage::Storage(std::filesystem::path db_path, std::function<void()> require_mixer_version)
+    : require_mixer_version_(std::move(require_mixer_version)),
+      database_(db_path),
       element_store_(database_),
       folder_entry_store_(database_),
       photo_stack_store_(database_),
@@ -20,7 +24,14 @@ Storage::Storage(std::filesystem::path db_path)
       maintenance_(database_),
       project_maintenance_(database_) {}
 
-auto Storage::OpenSession() -> StorageSession { return StorageSession(database_); }
+void Storage::RequireMixerVersion() const {
+  if (!require_mixer_version_) throw std::runtime_error("Mixer requires project metadata");
+  require_mixer_version_();
+}
+
+auto Storage::OpenSession() -> StorageSession {
+  return StorageSession(database_, [this] { RequireMixerVersion(); });
+}
 
 auto Storage::Maintenance() -> StorageMaintenance& { return maintenance_; }
 

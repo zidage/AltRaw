@@ -15,6 +15,7 @@ namespace altraw {
 using pipeline_edit_json::CanonicalColorGradeNodeJson;
 using pipeline_edit_json::CanonicalMaskJson;
 using pipeline_edit_json::CanonicalMaskSourceJson;
+using pipeline_edit_json::CanonicalSceneNodeJson;
 using pipeline_edit_json::EdgeFromJson;
 using pipeline_edit_json::EdgeToJson;
 using pipeline_edit_json::Fail;
@@ -476,7 +477,7 @@ auto DecodePipelineEditChange(const nlohmann::json& json) -> PipelineEditChange 
         inserted.final_node_index =
             RequireNonNegativeUint32(item, "final_node_index", "NodeGraphTopologyChange");
         inserted.node =
-            CanonicalColorGradeNodeJson(item.at("node"), "NodeGraphTopologyChange inserted node");
+            CanonicalSceneNodeJson(item.at("node"), "NodeGraphTopologyChange inserted node");
         change.inserted_nodes.push_back(std::move(inserted));
       }
       for (const auto& item : json.at("removed_nodes")) {
@@ -486,7 +487,7 @@ auto DecodePipelineEditChange(const nlohmann::json& json) -> PipelineEditChange 
         removed.original_node_index =
             RequireNonNegativeUint32(item, "original_node_index", "NodeGraphTopologyChange");
         removed.node =
-            CanonicalColorGradeNodeJson(item.at("node"), "NodeGraphTopologyChange removed node");
+            CanonicalSceneNodeJson(item.at("node"), "NodeGraphTopologyChange removed node");
         change.removed_nodes.push_back(std::move(removed));
       }
       for (const auto& item : json.at("disconnected_edges")) {

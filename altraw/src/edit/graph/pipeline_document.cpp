@@ -17,12 +17,28 @@
 
 #include "color/color_encoding_catalog.hpp"
 #include "color/color_encoding_math.h"
+#include "edit/graph/mixer_node_model.hpp"
 #include "edit/graph/scene_topology.hpp"
 #include "edit/operators/models/builtin_type_ids.hpp"
 #include "edit/operators/models/curve_model.hpp"
 #include "edit/operators/models/tone_curve_presets.hpp"
 
 namespace altraw {
+
+auto ReadSceneNode(const nlohmann::json& node) -> std::unique_ptr<INodeModel> {
+  if (!node.contains("type") || !node.at("type").is_string()) {
+    throw std::runtime_error("Scene node requires a string type");
+  }
+  const auto& type = node.at("type").get_ref<const std::string&>();
+  if (MixerNodeModel::IsMixer(type)) return MixerNodeModel::FromJson(node);
+  if (type != type_ids::ColorGradeNode().Text()) {
+    throw std::runtime_error("Unknown scene node type: " + type);
+  }
+  if (!node.contains("id") || !node.at("id").is_string() || node.at("id") == "") {
+    throw std::runtime_error("Color Grade requires a nonempty string id");
+  }
+  return ColorGradeNodeModel::FromJson(node);
+}
 
 namespace {
 
@@ -41,17 +57,10 @@ auto NodeFromJson(const nlohmann::json& json) -> std::unique_ptr<INodeModel> {
   if (type == type_ids::DevelopNode().Text()) {
     return DevelopNodeModel::FromJson(json);
   }
-  if (type == type_ids::ColorGradeNode().Text()) {
-    return ColorGradeNodeModel::FromJson(json);
-  }
   if (type == type_ids::DrtNode().Text()) {
     return DrtNodeModel::FromJson(json);
   }
-  if (type == type_ids::AnalyticMaskNode().Text() || type == type_ids::RasterMaskNode().Text()) {
-    throw std::runtime_error(
-        "Unsupported pipeline document: top-level Mask nodes are not allowed");
-  }
-  throw std::runtime_error("Unknown node type: " + type);
+  return ReadSceneNode(json);
 }
 
 void ValidateFiniteNumbers(const nlohmann::json& value, const std::string& path) {
@@ -110,6 +119,7 @@ void ValidateDocumentShape(const nlohmann::json& json) {
     }
 
     const auto type = node["type"].get<std::string>();
+    if (MixerNodeModel::IsMixer(type)) continue;
     if (type == type_ids::AnalyticMaskNode().Text() || type == type_ids::RasterMaskNode().Text()) {
       throw std::runtime_error(
           "Unsupported pipeline document: top-level Mask nodes are not allowed");
@@ -168,7 +178,8 @@ void ValidateDocumentShape(const nlohmann::json& json) {
     const auto from_port = edge["from"][1].get<std::string>();
     const auto to_port   = edge["to"][1].get<std::string>();
     if (from_port == "mask" || to_port == "mask") {
-      throw std::runtime_error("Unsupported pipeline document: Mask edges are not allowed");
+      throw std::runtime_error("Unsupported pipeline document: Mask edges are not allowed at " +
+                               path + " for " + edge["to"][0].get<std::string>() + "/" + to_port);
     }
   }
 
@@ -341,7 +352,8 @@ auto PipelineDocument::ToJson() const -> nlohmann::json {
   nlohmann::json nodes = nlohmann::json::array();
   for (const auto& node : graph_.Nodes()) {
     if (node->Type() != type_ids::DevelopNode() && node->Type() != type_ids::DrtNode() &&
-        node->Type() != type_ids::ColorGradeNode()) {
+        node->Type() != type_ids::ColorGradeNode() &&
+        !MixerNodeModel::IsMixer(node->Type().Text())) {
       throw std::runtime_error("Unsupported document node: " + std::string{node->Type().Text()});
     }
     nodes.push_back(node->ToJson());

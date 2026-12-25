@@ -15,6 +15,7 @@
 #include <utility>
 
 #include "edit/history/pipeline_history_format.hpp"
+#include "json.hpp"
 
 class QString;
 namespace altraw {
@@ -56,6 +57,9 @@ auto WriteFileBytes(const std::filesystem::path& path, const std::string& data) 
 auto ComputeFileChecksum(const std::filesystem::path& path, uint64_t* checksumOut) -> bool;
 auto FormatChecksum(uint64_t checksum) -> std::string;
 auto ProjectVersionIsSupported(std::string_view version) -> bool;
+
+/// Check the version and any Brush data in a Mixer project before opening its database.
+auto ProjectMetadataIsSupported(const nlohmann::json& metadata) -> bool;
 
 auto BuildUniquePackedProjectPath(const std::filesystem::path& folder,
                                   const QString& projectName,

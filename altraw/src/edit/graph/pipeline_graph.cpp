@@ -420,7 +420,9 @@ auto PipelineGraph::Validate() const -> std::vector<GraphValidationError> {
     if (from_port == nullptr) {
       errors.push_back({GraphValidationCode::UnknownPort,
                         "Unknown output port: " + std::string{edge.from_node.Value()} + "." +
-                            std::string{edge.from_port.Value()},
+                            std::string{edge.from_port.Value()} + " for " +
+                            std::string{edge.to_node.Value()} + "/" +
+                            std::string{edge.to_port.Value()},
                         edge.from_node});
       continue;
     }
@@ -456,8 +458,18 @@ auto PipelineGraph::Validate() const -> std::vector<GraphValidationError> {
     }
   }
 
-  if (SortNodes(*this).size() != nodes_.size()) {
-    errors.push_back({GraphValidationCode::Cycle, "PipelineGraph contains a cycle"});
+  const auto order = SortNodes(*this);
+  if (order.size() != nodes_.size()) {
+    // Readers downstream of the cycle can also remain unsorted. Report blocked inputs.
+    const std::set<NodeId> sorted(order.begin(), order.end());
+    std::string            message = "PipelineGraph contains a cycle blocking";
+    for (const auto& edge : edges_) {
+      if (!sorted.contains(edge.from_node) && !sorted.contains(edge.to_node)) {
+        message +=
+            " " + std::string{edge.to_node.Value()} + "/" + std::string{edge.to_port.Value()};
+      }
+    }
+    errors.push_back({GraphValidationCode::Cycle, std::move(message)});
   }
   return errors;
 }

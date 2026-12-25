@@ -3,7 +3,7 @@
 
 # Combine independent Color Grades with Parallel and Layer Mixers
 
-2026-12-25 · [Plan 2 of 3, #1736](https://github.com/zidage/AltRaw/issues/1736) · Design proposal, 0/6 implementation steps complete.
+2026-12-25 · [Plan 2 of 3, #1736](https://github.com/zidage/AltRaw/issues/1736) · 1/6 implementation steps complete.
 
 Base: [#1738 at 64dd83d74](https://github.com/zidage/AltRaw/commit/64dd83d7414c5d3ebd4c95a52910f0d2a2b892ae).
 [Scene graph compilation](scene_graph_compilation_plan.md) records CG1–CG6.
@@ -91,9 +91,9 @@ A product Mixer also needs a reference and contribution data. Measure its own pe
 
 ## Document and editing rules
 
-The proposed `MixerNodeModel` implements `INodeModel` for two distinct type IDs.
+`MixerNodeModel` implements `INodeModel` for two distinct type IDs.
 Keep one ordered list of input descriptors on the model. Use the existing edge array for connections.
-The following node payload is a proposal for review before any persistent write.
+The approved Layer Mixer payload has four fields.
 
 ```json
 {
@@ -115,12 +115,12 @@ The following node payload is a proposal for review before any persistent write.
   Undo restores the exact previous mode. A fresh conversion is a new edit.
   Remove an input and its edge together. Reject fewer than two inputs.
   Remove the whole group only with explicit replacement edges and a valid final graph.
-- Propose an additive extension of [document 7 and batch 4](../../../../altraw/src/include/edit/history/pipeline_history_format.hpp).
+- Keep [document 7 and batch 4](../../../../altraw/src/include/edit/history/pipeline_history_format.hpp).
   Keep existing serial JSON, hashes, checkpoints and journal bytes unchanged.
-  Prove that the base reader rejects both unknown node types and history changes before publication.
-  Test project reopen and recovery for data loss with that reader. A decoder exception alone is insufficient.
-  Obtain approval for the payload and compatibility policy before MX1 writes it.
-  If an old reader silently drops work, stop and revise the format proposal.
+  Before the first persistent Mixer write, atomically mark the project as 0.19.0.
+  Stop the write if the metadata update fails. Retain the version on save and package capture.
+  The base reader must reject the project before journal recovery. See the
+  [MX1 compatibility experiment](#mx1-completion-record-2026-12-25).
 - Preserve the explicit rejection of unsupported transfer and preset operations on either side.
   Test this before ID allocation, asset writes or destination edits. Never flatten branches.
   Persist complete documents and version history. Changing the serial transfer format needs a separate decision.
@@ -248,7 +248,7 @@ Revise this plan if an owner changes or an assumption fails. Record the reason i
 
 | Step | Result and reason for separation | Depends on | Changed lines | Status |
 | --- | --- | --- | ---: | --- |
-| MX1 | Validate models and persisted data before commands | CG6 and payload approval | 800–1,150 | Proposed |
+| MX1 | Validate models and persisted data before commands | CG6 and payload approval | 800–1,150 | Complete |
 | MX2 | Prove atomic editing and replay apart from rendering | MX1 | 1,050–1,500 | Proposed |
 | MX3 | Define contribution math and compile typed values before allocating them | MX2 | 950–1,400 | Proposed |
 | MX4 | Verify frame reads, reuse and invalidation independently of device code | MX3 | 850–1,300 | Proposed |
@@ -261,13 +261,13 @@ Keep the draft open until all six records have evidence. Never expose incomplete
 ### MX1 · Models and codecs
 
 From CG6, add both type IDs in `include/edit/operators/models/builtin_type_ids.hpp`.
-Add the proposed `edit/graph/mixer_node_model.cpp` and defining header under `include/edit/graph/`.
+Add `edit/graph/mixer_node_model.cpp` and its defining header under `include/edit/graph/`.
 Register the source with EditGraph.
 
 1. Implement clone, type, display name and stable port spans. Keep old frozen nodes immutable.
 2. Add a strict node reader shared by the document and graph edits. Accept only the fields above.
    Keep the existing Grade-only readers for Grade-specific operations.
-3. Extend `edit/graph/scene_topology.cpp`. Proposed `ResolveMixerSplit(const PipelineGraph&, NodeId)`
+3. Extend `edit/graph/scene_topology.cpp`. `ResolveMixerSplit(const PipelineGraph&, const NodeId&)`
    returns one output endpoint or a graph diagnostic. Read the graph without mutation.
    Resolve inner groups first. Use local traversal indices. Discard them after validation.
 4. Update `edit/graph/pipeline_document.cpp` and test checkpoints, default Grade lookup and legacy rejection.
@@ -283,7 +283,111 @@ Failure returns the offending field or endpoint. Keep the live document and chec
 
 Run `Test-SceneMixer 1`. Exit when valid inputs round-trip and all invalid reads leave the owner intact.
 
-**Completion record** — Pending.
+##### MX1 completion record (2026-12-25)
+
+**Complete** on `feature/scene-mixers` above `0189d006c` (production base `64dd83d74`).
+The maintainer approved the node fields, document 7, batch 4 and project metadata 0.19.0.
+
+**Manual compatibility experiment and decision**
+
+A temporary Windows Debug test linked against the base reader opened two disposable DuckDB
+projects, one for each Mixer type. Each contained a Mixer root (image 42), a serial root
+with a committed insertion and matching checkpoint (43), and a serial root with only a
+pending journal insertion (44). No user project was opened.
+
+- Root decoding reported `Unknown node type: alcedo.node.parallel_mixer at nodes[3]`
+  and the equivalent `alcedo.node.layer_mixer` error. Acquiring image 42 failed with
+  `immutable root state is invalid for image 42`.
+- Both batch reads reported `NodeGraphTopologyChange inserted node: ColorGrade FromJson: display_name must be non-empty`.
+  The editor refused image 43 with `EditCommit: stored payload is invalid`.
+  Root and checkpoint JSON and commit counts stayed unchanged. The new reader reopened both histories with matching checkpoints.
+- Direct journal load failed without changing the bytes. Startup recovery returned an error
+  and moved each journal to an isolated file. The files still contained the complete edits
+  (1,317 and 1,329 bytes). A second open found no journal at the active path and could
+  acquire the earlier serial state. This failed the original compatibility requirement.
+- The revised format stops the base reader at project open. With 0.19.0 metadata set on each test copy, the reader
+  reported `project file version '0.19.0' is not supported (supported 0.10.0 to 0.18.0)`.
+  The database, metadata and journal file hashes stayed unchanged.
+
+**Implementation and call paths**
+
+- Document or topology JSON → `ReadSceneNode` → Grade or immutable Mixer.
+  The model owns the ordered port descriptors. Parallel has no mode. Layer requires one of
+  eight modes. The fixed output is `image`. Inputs reserve `image` and the old Mask port `mask`.
+- Document → graph validation → reachability and inner-first split resolution → default
+  Grade check → freeze. A reduced path jumps over each resolved group. A second walk through
+  the original edges detects shared work in sibling branches, including inner branch reuse.
+  A bad field or edge stops the read before the caller replaces its document or checkpoint.
+- First Mixer root, checkpoint, stored topology edit or journal append → project metadata
+  writer → atomic file replacement → database transaction or journal write.
+  The editor creates project metadata before enabling editing. Missing metadata stops the
+  write and leaves the head and journal unchanged. The writer keeps 0.19.0 for subsequent
+  saves and package captures, including after undo. A failed data write after the metadata
+  replacement can leave the project at 0.19.0. This prevents an unsafe downgrade.
+  Serial projects retain their previous version and bytes.
+- The typed topology codec accepts both node types. Grade operations still require a Grade.
+  Same-ID replacement, application replay, editor commands and projection belong to MX2.
+  The default compiler still reports an unsupported operation until product lowering exists.
+
+**Automated verification**
+
+Windows Debug with Brush enabled. The following commands ran from the repository root.
+Each build used four jobs and `_LINK_=/CGTHREADS:2`. Builds and discovery returned 0.
+
+```powershell
+Test-SceneMixer 1
+$targets = 'ProjectServiceTest CommitGraphTest EditorMiniGitJournalRecoveryTest EditorSessionHistoryPortTest PipelineGraphTopologyDeltaTest PipelineHistoryApplierTest BrushHistoryTest'.Split(' ')
+foreach ($target in $targets) {
+    cmd /c scripts\msvc_env.cmd --build --preset win_debug --parallel 4 --target $target
+}
+$pattern = '^(' + ($targets -join '|') + ')\.'
+ctest --test-dir build/debug -N -R $pattern
+ctest --test-dir build/debug -j 1 -R $pattern --no-tests=error --output-on-failure
+```
+
+| Target | Passed / discovered | Checks |
+| --- | ---: | --- |
+| `GpuDagModelGraphTest` | 288/288 | Graph validation, immutable ports, all eight modes and split selection |
+| `PipelineDocumentCheckpointTest` | 33/33 | Serial bytes, nested round trips, invalid inputs, project and journal recovery |
+| `PipelineEditBatchTest` | 29/29 | Typed graph edits, Grade restrictions and canonical payloads |
+| `ProjectServiceTest` | 11/11 | Workspace and package version checks |
+| `CommitGraphTest` | 52/52 | Roots, checkpoints, commit identity and journal integrity |
+| `EditorMiniGitJournalRecoveryTest` | 11/11 | Recovery and isolation of invalid logs |
+| `EditorSessionHistoryPortTest` | 149/150 | Editing, checkout, paste and rollback |
+| `PipelineGraphTopologyDeltaTest` | 7/7 | Graph changes and validation |
+| `PipelineHistoryApplierTest` | 18/18 | Existing history replay |
+| `BrushHistoryTest` | 10/10 | Brush history with the shared editor ports |
+
+The MX1 command passed 350/350 in 22.40 s (exit 0), including all 12 new cases.
+The additional tests passed 258/259 in 55.27 s (exit 8). Neither run skipped or disabled a test.
+The only failure, `CheckoutAndPasteHashesAreUnchanged`, returned paste head
+`c609b37491b4f7a2af7d146f7d0694c7` and chain `6066b2afb0170a803d22c19dca59cfa2`.
+Both match the [pre-existing failure in CG6](scene_graph_compilation_plan.md#cg6-optimization-and-evidence)
+tracked in [#555](https://github.com/zidage/AltRaw/issues/555). The expected hashes remain unchanged.
+
+- `ReopenPreservesPortIdentityAndOrder` and `InvalidMixerCannotReplaceDocument` checked
+  nested groups, shuffled edges, the name counter, invalid connections and unchanged owners.
+  `SerialDocumentsKeepCanonicalBytes` reproduced base root `1b587aee33d01c2daf191a77973ef635`
+  and checkpoint hash `1c8cfb1ac7a03ac51952fe830c6f4629`. Existing serialized document,
+  commit and journal checks passed.
+- `MixerRootRequiresNewReaderThroughWorkspaceAndPackageReopen` checked a serial Grade named
+  like a Mixer, the first real Mixer root and the unpacked document and root identity.
+  `JournalRequiresNewReaderBeforeFirstByteAndSurvivesRecovery` verified the version before
+  file creation, then recovered the original batch. `MissingMetadataStopsRootCommitAndJournalWithoutMovingHead`
+  checked missing metadata, a JSON null value, rollback and retry after repair.
+- The compatibility experiment above ran separately. In both protected trials the old
+  test process exited 1 on the expected exception. SHA-256 comparisons of all three files
+  passed for each project. The temporary test programs and disposable projects were removed.
+
+All four items and the MX1 exit checks are complete. The version protection adds storage,
+journal and package work to the original estimate. The 41 code and build files add 1,238 lines
+and remove 127. New files have 34–204 lines. Three existing files exceed 1,000 lines.
+The package backend (1,263) checks the version, working history (1,001) calls the write
+check and the commit graph tests (1,541) check the supported version. Separate files own
+metadata replacement, Mixer detection and the new tests.
+`python scripts/check_std_jthread.py` and `python scripts/check_storage_boundary.py` returned 0.
+Windows Debug was the only configuration tested. No full suite, QML input, Linux, macOS,
+Brush-disabled build or Mixer render was run.
 
 ### MX2 · Commands, history and consumers
 
