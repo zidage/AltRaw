@@ -18,9 +18,6 @@
 #include <variant>
 
 #include "edit/operators/models/json_read.hpp"
-#ifdef ALCEDO_ENABLE_BRUSH_MASK
-#include "edit/mask/brush_stroke.hpp"
-#endif
 
 namespace altraw {
 namespace {
@@ -83,7 +80,7 @@ auto TranslationToJson(Vector2 translation) -> nlohmann::json {
 }
 
 auto TranslationFromJson(const nlohmann::json& json, std::string_view owner) -> Vector2 {
-  if (!json.is_array() || json.size() < 2) {
+  if (!json.is_array() || json.size() != 2 || !json[0].is_number() || !json[1].is_number()) {
     Fail(std::string{owner} + " placement_translation must be an array of two numbers");
   }
   Vector2 translation;
@@ -103,29 +100,19 @@ auto ReadRequiredFloat(const nlohmann::json& json, const char* key, std::string_
   return value;
 }
 
+auto IsLowercaseHex128(std::string_view text) -> bool {
+  return text.size() == kHex128Digits && std::all_of(text.begin(), text.end(), [](char ch) {
+           return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
+         });
+}
+
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
 void ValidateBrush(const BrushMaskSource& brush) {
   RequireNonNegative(brush.feather_radius, "feather_radius");
   RequireFinite(brush.placement_translation.x, "placement_translation.x");
   RequireFinite(brush.placement_translation.y, "placement_translation.y");
-  if (brush.source_format_version != kBrushSourceFormatVersion) {
-    Fail("brush source_format_version must be 1");
-  }
-  if (brush.raster_algorithm_version != kBrushRasterAlgorithmVersion) {
-    Fail("brush raster_algorithm_version must be 1");
-  }
-  ValidateBrushStrokeList(brush.strokes);
-  RequireFinite(brush.descriptor.reference_bounds.x, "reference_bounds.x");
-  RequireFinite(brush.descriptor.reference_bounds.y, "reference_bounds.y");
-  RequireFinite(brush.descriptor.reference_bounds.w, "reference_bounds.w");
-  RequireFinite(brush.descriptor.reference_bounds.h, "reference_bounds.h");
-  if (!brush.asset_key.has_value() || brush.asset_key->Empty()) {
-    return;
-  }
-  const auto extent = brush.descriptor.extent;
-  if (extent.Empty() || extent.width > kMaximumRasterMaskAxis ||
-      extent.height > kMaximumRasterMaskAxis) {
-    Fail("Brush raster axes must be in [1, 4096] when an asset key is present");
+  if (!IsLowercaseHex128(brush.state_key)) {
+    Fail("Invalid Brush state key");
   }
 }
 #endif
@@ -152,12 +139,6 @@ void ValidateLinearGradient(const LinearGradientMaskSource& gradient) {
   if (!(length > kMinLinearGradientNormalLength)) {
     Fail("Linear Gradient normal must have a valid direction");
   }
-}
-
-auto IsLowercaseHex128(std::string_view text) -> bool {
-  return text.size() == kHex128Digits && std::all_of(text.begin(), text.end(), [](char ch) {
-           return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
-         });
 }
 
 void RequireAxis(std::uint32_t value, std::string_view name) {
@@ -201,11 +182,10 @@ void ValidateAiSegmentation(const AiSegmentationMaskSource& ai) {
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
 auto BrushToJson(const BrushMaskSource& brush) -> nlohmann::json {
   return {{"kind", "brush"},
-          {"source_format_version", brush.source_format_version},
-          {"raster_algorithm_version", brush.raster_algorithm_version},
+          {"source_format_version", kBrushSourceFormatVersion},
+          {"state_key", brush.state_key},
           {"placement_translation", TranslationToJson(brush.placement_translation)},
-          {"feather_radius", brush.feather_radius},
-          {"strokes", BrushStrokeListToJson(brush.strokes)}};
+          {"feather_radius", brush.feather_radius}};
 }
 #endif
 
@@ -251,29 +231,16 @@ auto AiSegmentationToJson(const AiSegmentationMaskSource& ai) -> nlohmann::json 
 
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
 auto BrushFromJson(const nlohmann::json& json) -> BrushMaskSource {
-  if (json.contains("asset_key") || json.contains("width") || json.contains("height") ||
-      json.contains("reference_bounds")) {
-    Fail("brush raster-only asset_key encoding is not supported");
-  }
   BrushMaskSource brush;
   brush.feather_radius = ReadRequiredFloat(json, "feather_radius", "brush");
-  brush.source_format_version = ReadRequiredUint32(json, "source_format_version", "brush");
-  brush.raster_algorithm_version =
-      ReadRequiredUint32(json, "raster_algorithm_version", "brush");
-  if (brush.source_format_version != kBrushSourceFormatVersion) {
-    Fail("brush source_format_version must be 1");
+  if (json.size() != 5 ||
+      ReadRequiredUint32(json, "source_format_version", "brush") != kBrushSourceFormatVersion ||
+      !json.contains("placement_translation") || !json.contains("state_key") ||
+      !json["state_key"].is_string()) {
+    Fail("Unsupported Brush source encoding");
   }
-  if (brush.raster_algorithm_version != kBrushRasterAlgorithmVersion) {
-    Fail("brush raster_algorithm_version must be 1");
-  }
-  if (!json.contains("placement_translation")) {
-    Fail("brush is missing placement_translation");
-  }
-  if (!json.contains("strokes")) {
-    Fail("brush is missing strokes");
-  }
+  brush.state_key             = json["state_key"].get<std::string>();
   brush.placement_translation = TranslationFromJson(json["placement_translation"], "brush");
-  brush.strokes               = BrushStrokeListFromJson(json["strokes"]);
   return brush;
 }
 #endif
@@ -453,13 +420,6 @@ void RequireUnitInterval(float value, std::string_view name) {
 }
 
 }  // namespace
-
-#ifdef ALCEDO_ENABLE_BRUSH_MASK
-auto BrushSourceHasParameterizedPayload(const BrushMaskSource& brush) -> bool {
-  return !brush.strokes.empty() || brush.placement_translation.x != 0.0f ||
-         brush.placement_translation.y != 0.0f;
-}
-#endif
 
 void ValidateAiSegmentationMaskSource(const AiSegmentationMaskSource& source) {
   ValidateAiSegmentation(source);

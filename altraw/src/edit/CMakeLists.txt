@@ -60,6 +60,7 @@ if(ALCEDO_ENABLE_BRUSH_MASK)
     def_library(EditMaskBrush
         SOURCES
             ${ALCEDO_SRC_ROOT}/edit/mask/brush_stroke.cpp
+            ${ALCEDO_SRC_ROOT}/edit/mask/brush_state.cpp
             ${ALCEDO_SRC_ROOT}/edit/mask/brush_raster_encoding.cpp
             ${ALCEDO_SRC_ROOT}/edit/mask/brush_canonical_sampler.cpp
             ${ALCEDO_SRC_ROOT}/edit/mask/brush_source_geometry.cpp

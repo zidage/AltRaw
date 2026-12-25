@@ -187,7 +187,7 @@ class CommitGraphStore {
    *        @p text.
    *
    * The values are every EditCommit payload, every ImageEditState serialized pipeline state, and
-   * every PipelineRoot serialized pipeline state of the project. SQL applies the text filter, so
+   * every PipelineRoot and PipelineParam state of the project. SQL applies the text filter, so
    * rows without @p text are not parsed. Reads only.
    *
    * @throws std::runtime_error when the query fails; nlohmann::json::parse_error for a stored

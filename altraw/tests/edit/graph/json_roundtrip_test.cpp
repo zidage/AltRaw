@@ -25,22 +25,14 @@
 namespace altraw {
 
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
-TEST(GpuDagModelGraph, BrushMaskRoundTripPreservesStrokeBodiesWithoutAssetKey) {
+TEST(GpuDagModelGraph, BrushMaskRoundTripPreservesStateReference) {
   auto document = CreateDefaultPipelineDocument();
-  grade_mask_test::AddParameterizedBrushMask(
-      document, MaskId{"mask.persisted"},
-      {grade_mask_test::MakePaintStroke("stroke.1", 8.0f, 12.0f, 4.0f)});
+  const std::string key(32, 'c');
+  grade_mask_test::AddBrushMask(document, MaskId{"mask.persisted"}, key);
   const auto  restored = PipelineDocument::FromJson(document.ToJson());
-  const auto* restored_mask = restored.PrimaryGrade()->FindMask(MaskId{"mask.persisted"});
-  ASSERT_NE(restored_mask, nullptr);
-  const auto* brush = std::get_if<BrushMaskSource>(&restored_mask->source);
-  ASSERT_NE(brush, nullptr);
-  EXPECT_FALSE(brush->asset_key.has_value());
-  ASSERT_EQ(brush->strokes.size(), 1u);
-  EXPECT_EQ(brush->strokes[0].id, StrokeId{"stroke.1"});
-  ASSERT_EQ(BrushStrokeSamples(brush->strokes[0]).size(), 1u);
-  EXPECT_EQ(BrushStrokeSamples(brush->strokes[0])[0].local_x, 8.0f);
-  EXPECT_EQ(document.ToJson().dump().find("asset_key"), std::string::npos);
+  const auto* mask     = restored.PrimaryGrade()->FindMask(MaskId{"mask.persisted"});
+  ASSERT_NE(mask, nullptr);
+  EXPECT_EQ(std::get<BrushMaskSource>(mask->source).state_key, key);
 }
 #endif
 

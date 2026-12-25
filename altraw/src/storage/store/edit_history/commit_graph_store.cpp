@@ -665,7 +665,7 @@ auto CommitGraphStore::DeleteUnreachableCommitsForProject() -> std::size_t {
 
 void CommitGraphStore::VisitStoredHistoryJsonContaining(
     std::string_view text, const std::function<void(const nlohmann::json&)>& visit) {
-  // `$1` appears three times and takes the one bound value.
+  // `$1` appears four times and takes the one bound value.
   const duckorm::SqlFragment query{
       "SELECT edit_payload::VARCHAR FROM EditCommit "
       "WHERE contains(edit_payload::VARCHAR, $1) "
@@ -673,7 +673,9 @@ void CommitGraphStore::VisitStoredHistoryJsonContaining(
       "WHERE serialized_pipeline_state IS NOT NULL "
       "AND contains(serialized_pipeline_state::VARCHAR, $1) "
       "UNION ALL SELECT serialized_pipeline_state::VARCHAR FROM PipelineRoot "
-      "WHERE contains(serialized_pipeline_state::VARCHAR, $1);",
+      "WHERE contains(serialized_pipeline_state::VARCHAR, $1) "
+      "UNION ALL SELECT param_json::VARCHAR FROM PipelineParam "
+      "WHERE contains(param_json::VARCHAR, $1);",
       {duckorm::BindValue{std::string(text)}}};
   for (const auto& row : duckorm::query<StoredHistoryJsonRow>(conn_, query)) {
     visit(nlohmann::json::parse(row.json));

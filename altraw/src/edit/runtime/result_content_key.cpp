@@ -14,9 +14,6 @@
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/graph/develop_node_model.hpp"
 #include "edit/graph/drt_node_model.hpp"
-#ifdef ALCEDO_ENABLE_BRUSH_MASK
-#include "edit/mask/brush_stroke.hpp"
-#endif
 #include "edit/mask/mask_model.hpp"
 #include "edit/operators/models/builtin_type_ids.hpp"
 #include "edit/runtime/compiled_mask_stack.hpp"
@@ -258,31 +255,10 @@ auto MixMaskSourceModel(ContentHash& hash, const MaskModel& model,
   }
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
   if (const auto* brush = std::get_if<BrushMaskSource>(&model.source)) {
-    if (brush->asset_key.has_value()) {
-      hash.MixText(brush->asset_key->Value());
-    }
-    hash.MixU32(brush->descriptor.extent.width);
-    hash.MixU32(brush->descriptor.extent.height);
-    MixNormalizedRect(hash, brush->descriptor.reference_bounds);
+    hash.MixText(brush->state_key);
     hash.MixF32(brush->feather_radius);
-    hash.MixU32(brush->source_format_version);
-    hash.MixU32(brush->raster_algorithm_version);
     hash.MixF32(brush->placement_translation.x);
     hash.MixF32(brush->placement_translation.y);
-    hash.MixU32(static_cast<std::uint32_t>(brush->strokes.size()));
-    for (const auto& stroke : brush->strokes) {
-      hash.MixText(stroke.id.Value());
-      hash.MixU32(static_cast<std::uint32_t>(stroke.mode));
-      const auto samples = BrushStrokeSamples(stroke);
-      hash.MixU32(static_cast<std::uint32_t>(samples.size()));
-      for (const auto& sample : samples) {
-        hash.MixF32(sample.local_x);
-        hash.MixF32(sample.local_y);
-        hash.MixF32(sample.radius);
-        hash.MixF32(sample.strength);
-        hash.MixF32(sample.hardness);
-      }
-    }
     return;
   }
 #endif

@@ -362,13 +362,20 @@ auto ProjectMetadata(const std::filesystem::path& db_path,
                      sl_element_id_t element_id, image_id_t image_id,
                      const std::vector<StorageTableSummary>& table_summary)
     -> nlohmann::json {
+  const auto version = std::ranges::any_of(table_summary,
+                                           [](const auto& table) {
+                                             return table.table == "BrushObject" && table.rows > 0;
+                                           })
+                           ? kBrushProjectFileVersion
+                           : project_pack::kProjectFileVersion;
   return {
       {"db_path", conv::ToBytes(db_path.wstring())},
       {"meta_path", conv::ToBytes(meta_path.wstring())},
       {"project_uuid", project_uuid},
-      {"project_file_version", std::string(project_pack::kProjectFileVersion)},
-      {"project_file_min_supported_version", std::string(project_pack::kMinSupportedProjectFileVersion)},
-      {"project_file_max_supported_version", std::string(project_pack::kMaxSupportedProjectFileVersion)},
+      {"project_file_version", std::string(version)},
+      {"project_file_min_supported_version",
+       std::string(project_pack::kMinSupportedProjectFileVersion)},
+      {"project_file_max_supported_version", std::string(version)},
       {"start_id", element_id},
       {"image_pool_start_id", image_id},
       {"data_summary", ComputeProjectDataSummary(table_summary)},

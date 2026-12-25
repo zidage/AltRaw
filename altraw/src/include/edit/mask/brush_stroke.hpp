@@ -12,7 +12,6 @@
 #include <vector>
 
 #include "edit/mask/brush_raster_encoding.hpp"
-#include "json.hpp"
 
 namespace altraw {
 
@@ -113,38 +112,5 @@ void ValidateBrushStrokeList(std::span<const BrushStroke> strokes);
  */
 [[nodiscard]] auto MakeBrushStroke(StrokeId id, BrushStrokeMode mode,
                                    std::vector<BrushCanonicalSample> samples) -> BrushStroke;
-
-/**
- * @brief Index of @p stroke_id in @p strokes, or @p strokes.size() when absent.
- */
-[[nodiscard]] auto FindBrushStrokeIndex(std::span<const BrushStroke> strokes,
-                                        const StrokeId& stroke_id) -> std::size_t;
-
-/**
- * @brief Serialize one stroke as canonical JSON.
- *
- * Keys: `id`, `mode` (0 paint / 1 erase), `samples` (objects with local_x,
- * local_y, radius, strength, hardness).
- */
-[[nodiscard]] auto BrushStrokeToJson(const BrushStroke& stroke) -> nlohmann::json;
-
-/**
- * @brief Read one stroke object. Requires id, mode, and a non-empty samples array.
- *
- * @throws std::runtime_error on missing fields or invalid values.
- */
-[[nodiscard]] auto BrushStrokeFromJson(const nlohmann::json& json) -> BrushStroke;
-
-/**
- * @brief Serialize ordered strokes as a JSON array.
- */
-[[nodiscard]] auto BrushStrokeListToJson(std::span<const BrushStroke> strokes) -> nlohmann::json;
-
-/**
- * @brief Read an ordered stroke array. Duplicate StrokeIds are rejected.
- *
- * @throws std::runtime_error when the value is not an array or a stroke is invalid.
- */
-[[nodiscard]] auto BrushStrokeListFromJson(const nlohmann::json& json) -> std::vector<BrushStroke>;
 
 }  // namespace altraw

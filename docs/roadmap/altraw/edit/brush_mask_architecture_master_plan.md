@@ -1,8 +1,8 @@
 # Brush masks, stroke history and incremental rendering
 
-Updated 2026-12-24. Planned. [Tracking issue #1698](https://github.com/zidage/AltRaw/issues/1698).
+Updated 2026-12-24. In progress. [Tracking issue #1698](https://github.com/zidage/AltRaw/issues/1698).
 Source audit at [1dcd00955](https://github.com/zidage/AltRaw/tree/1dcd00955f8b62666eb12075222e2ac91bd67225).
-The product presets still disable Brush. No implementation step has run.
+B1 storage is complete. The product presets still disable Brush.
 
 ## Goal
 
@@ -231,7 +231,7 @@ Recheck the branch and callers. All new APIs, files and tests below are proposal
 
 | Step | Result | Requires | Estimated lines per review | Status |
 | --- | --- | --- | --- | --- |
-| [B1](https://github.com/zidage/AltRaw/issues/1699) | Save changed tiles and reopen the selected result | Source audit | Encoding 1100–1650, storage 1100–1650 | Proposed |
+| [B1](https://github.com/zidage/AltRaw/issues/1699) | Save changed tiles and reopen the selected result | Source audit | Encoding 1100–1650, storage 1100–1650 | Complete |
 | [B2](https://github.com/zidage/AltRaw/issues/1700) | Paint on Vulkan and render with the shared Gaussian Feather | B1 | Stamps 1000–1600, shared coverage and display 1250–1750 | Proposed |
 | [B3](https://github.com/zidage/AltRaw/issues/1701) | Publish one reversible edit per effective release | B1, B2 | History 1000–1550, input 1100–1650 | Proposed |
 | [B4](https://github.com/zidage/AltRaw/issues/1702) | Draw, erase and move with the editor controls | B3 | Controls 1050–1650 | Proposed |
@@ -244,6 +244,35 @@ The verification commands below name the targets for each step. Record each resu
 
 ### B1. Store only the changed tiles
 
+#### Storage format and compatibility
+
+Saves with Brush objects use project metadata 0.18.0. Brush-free saves keep 0.17.0. Readers through 0.17.0 reject it.
+Keep 0.10.0–0.17.0 Brush-free projects readable and add the empty object table on open.
+Product presets stay off and use 0.17.0. Keep document 7, batch 4 and WAL 7.
+Brush source 2 has exactly kind, source_format_version, state_key, placement_translation
+(two finite reference coordinates) and feather_radius (finite, nonnegative).
+Reject earlier inline strokes, single assets and unknown fields. Reject Brush transfer in v7
+until a package can carry its objects. No existing root or commit needs rehashing.
+
+Each BrushObject holds a lowercase 32-digit XXH3-128 key and its exact bytes.
+All records start with a one-byte kind and version byte 1. Keys inside records use 16 bytes
+in display order. Numbers use little-endian 32-bit integers or binary32. Reject trailing data.
+
+- S stores mode (byte 0 or 1), previous-tip flag (byte 0 or 1), optional tip key, ID byte
+  count and ID (1–255 bytes), dab count (1–1048576), then left, top, right and bottom in local
+  reference pixels including radii. Each run stores count, radius, strength, hardness and
+  count pairs of x and y. Compare parameter bits exactly. Validate the entire stream before
+  allocating samples. Bound each object at 25 MiB.
+- C stores a nonempty row of columns. R stores a raster index of rows, possibly empty.
+  Each has a count up to 4096 and strictly increasing signed coordinates with one key each.
+  Store full square R8 tiles with unit bounds. Absent slots are zero. Local coordinates can
+  extend outside the initial raster. Only the display clips to the image.
+- B stores reference width and height, canonical raster width and height, tile side (128,
+  256 or 512), raster algorithm 1, stroke tip and raster index keys. Recompute the canonical
+  extent with the 4096 limit. The renderer reads the index independently of stroke history.
+
+#### Storage work
+
 1. Capture clicks, winding paths and rapid strokes from a mouse and pen. Use the existing sampler tests to compare lossless encodings.
 2. Measure 128, 256 and 512 tiles in a disposable project. Count pixel, index and stroke bytes. Record hash time and row counts.
 3. Specify the byte layout, limits and compatibility rules before writing project data. Replace the experimental vector in `mask_model.hpp`.
@@ -254,9 +283,122 @@ The verification commands below name the targets for each step. Record each resu
    Trace checkpoints, retained commits, versions, redo, both change sides and journal-only references.
 
 A short transaction stores immutable objects before it returns a root. Roll back failed writes. Abort cleanup on a bad live key.
-- [ ] `EventBatchesPreserveEndpoints` reproduces identical dabs. Record the format and actual input measurements.
-- [ ] `DocumentSizeIgnoresDabCount` checks 1 and 1000 strokes. `InvalidCountRejectsBeforeAllocation` checks oversized input.
-- [ ] `CleanupKeepsJournalOnlyBrushAndAiTiles` keeps shared data. `FailedLastTilePublishesNoRoot` leaves the parent readable.
+- [x] `EventBatchesPreserveEndpoints` reproduces identical dabs. Record the format and actual input measurements.
+- [x] `DocumentSizeIgnoresDabCount` checks 1 and 1000 strokes. `InvalidCountRejectsBeforeAllocation` checks oversized input.
+- [x] `CleanupKeepsJournalOnlyBrushAndAiTiles` keeps shared data. `FailedLastTilePublishesNoRoot` leaves the parent readable.
+
+#### B1 completion record (2026-12-24)
+
+Implemented on the plan revision 151c146c1. The user confirmed that no projects need the
+experimental Brush format. Removed its readers, writers, list commands and stroke-ID remapping.
+No conversion runs. Transfer v7 rejects a project-local Brush. The product presets still disable it.
+
+```text
+Storage::OpenSession -> Brushes().PutStroke -> read selected parent and affected rows
+  -> write changed rows, linked stroke, missing MaskAsset rows, raster index and state
+  -> commit -> state key for AddMask or ReplaceMaskSource
+ReadRaster -> verify state, raster index, rows and batched tiles -> selected coverage without replay
+Failed write -> DuckORM transaction rollback -> exception, parent still readable
+Clean close -> Version heads -> retained commits, root, checkpoint, PipelineParam and editor journals
+  -> MaskReferences -> verify AI pixels and trace Brush objects -> delete unused rows atomically
+Bad live key -> stop before deletion. Active editor -> retain redo and unpublished objects.
+```
+
+**Input.** Replayed the 65 press-to-release sequences (209 events, including clicks) in
+[Balabit user12 session 0032069206](https://github.com/balabit/Mouse-Dynamics-Challenge/blob/master/test_files/user12/session_0032069206)
+and 40 pen paths (3269 points) from the [Washington $1 XML logs](https://depts.washington.edu/acelab/proj/dollar/index.html)
+([pen study](https://faculty.washington.edu/wobbrock/pubs/uist-07.01.pdf)).
+Use Pressed, Drag and Released in file order, then s02 fast and medium pigtail and star XML in
+lexical order. Preserve every point. Offset sequence i, starting at 0, by
+`(300 + (317*i)%2200, 200 + (569*i)%1400)`. The test used recorded trajectories, without
+a local pen, pressure, timing simulation or an interactive viewport.
+
+| Source | Canonical dabs | Five floats | Parameter runs with float pairs | Runs with XOR deltas |
+| --- | ---: | ---: | ---: | ---: |
+| Mouse | 560 | 11200 | 5520 | 4407 |
+| Pen | 4429 | 88580 | 36072 | 25812 |
+
+Byte counts exclude common stroke headers. For the delta estimate, XOR each coordinate's
+binary32 bits with its previous bits, initially zero per axis per stroke. Count unsigned
+base-128 bytes. Keep the fixed float pairs in each run. The extra 11373 bytes over 105
+releases allow direct indexing inside each run and exact length checks. The codec tests
+round-trip changed parameters and signed zeros.
+
+**Project cost.** Windows x64 MSVC Debug. Replay through BrushCanonicalSampler with radius 16,
+strength 1 and hardness 0.5. For the measurement only, compute Paint on a 4096 by 2731
+R8 array with BrushDabCoverage, round to R8 and keep the maximum. Pad edge tiles with zero.
+Write changed slots through PutStroke to a fresh, checkpointed project for each side.
+All 105 releases changed pixels. Each run stored 105 stroke records (46401 bytes),
+105 raster indexes and 105 states (6090 bytes). The table counts stored BLOB bytes,
+the WAL before CHECKPOINT and the database growth after CHECKPOINT.
+
+| Side | Changed slots / new assets | Raw bytes | zlib bytes | Column rows / bytes | Raster index bytes | Tile hash ms | Write ms | WAL bytes | Growth bytes |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 128 | 272 | 4456448 | 326052 | 166 / 28016 | 31310 | 7.809 | 1406 | 510832 | 1835008 |
+| 256 | 172 | 11272192 | 443738 | 131 / 19346 | 16410 | 12.705 | 1713 | 596143 | 1310720 |
+| 512 | 138 | 36175872 | 924670 | 120 / 13160 | 10670 | 21.612 | 1728 | 1062064 | 2097152 |
+
+Hash time covers initial tile key generation. Write time includes session setup and verification.
+The timed build checked that the parent stroke existed. The final build also verifies its bytes
+before linking a new stroke. This additional check is outside the reported times.
+These single-run totals describe this workload. They exclude rendering and journal publication.
+Use 256 by default. It had the smallest checkpoint growth and needed 100 fewer assets than 128.
+128 minimized pixel bytes, WAL bytes and write time. DuckDB page allocation affects these short runs.
+
+
+**Verification.** Changes are based on d133de0f3 (format) and df43d7e6a (document).
+Run from the repository root with the Windows environment below. Configuration, build and
+discovery returned 0. The combined CTest run returned 8.
+
+```powershell
+cmd /c scripts\msvc_env.cmd --preset win_debug -DALCEDO_BUILD_TESTS=ON -DALCEDO_ENABLE_BRUSH_MASK=ON
+$env:PATH = "$PWD\build\debug\vcpkg_installed\x64-windows\debug\bin;$env:PATH"
+$names = @(
+  'BrushStoreTest',
+  'MaskAssetStoreTest',
+  'ProjectMaintenanceStorageTest',
+  'PipelineMapperTest',
+  'ProjectServiceTest',
+  'PipelineDocumentCheckpointTest',
+  'CommitGraphTest',
+  'PipelineEditBatchTest',
+  'BrushSourceFormatBoundaryTest',
+  'BrushParameterizedSourceTest',
+  'BrushSpatialIndexTest',
+  'BrushCanonicalSamplerTest',
+  'GpuDagModelGraphTest',
+  'DocumentTransferTest',
+  'MaskOverlayControlTest',
+  'PipelineDocumentCopyCostTest'
+)
+$filter = '^(' + ($names -join '|') + ')\.'
+cmd /c scripts\msvc_env.cmd --build build\debug --parallel 4 --target $names
+ctest --test-dir build/debug -N -R $filter
+ctest --test-dir build/debug -j 1 -R $filter --no-tests=error --output-on-failure
+cmd /c scripts\msvc_env.cmd --preset win_debug
+```
+
+| Required check | Target | Result |
+| --- | --- | --- |
+| EventBatchesPreserveEndpoints, InvalidCountRejectsBeforeAllocation | BrushCanonicalSamplerTest | Passed |
+| DocumentSizeIgnoresDabCount, FailedLastTilePublishesNoRoot | BrushStoreTest | Passed |
+| CleanupKeepsJournalOnlyBrushAndAiTiles, ActiveEditorKeepsRedoUntilTheLeaseEnds | PipelineMapperTest | Passed |
+| BrushProjectReopensWithVersionAndRetainedBranch, MissingLiveBrushStatePreventsDeletion | PipelineMapperTest | Passed |
+
+All 79 tests in the eight B1 targets passed. The combined run discovered 552 tests,
+passed 547, failed 5 and skipped none. Four checkpoint comparisons match
+[#553](https://github.com/zidage/AltRaw/issues/553) (saturation and film print defaults).
+One transfer assertion rejects the color wheel version field as described in
+[#554](https://github.com/zidage/AltRaw/issues/554). No expected bytes changed.
+The storage boundary and thread checks passed. Temporary logs and replay inputs used
+`build/tmp/brush_mask/`. The tables above retain the results.
+
+All changed production C++ files stay below 1000 lines. The cleanup tests now have their
+own file. Three existing test files still exceed 1000 lines. The pipeline service tests
+have 1558 lines, the commit graph tests 1540 and the transfer tests 1212.
+No full suite, physical pen, viewport, release timing or disabled-build test ran.
+The product preset remains unchanged. This step verifies storage and project reopen.
+The later steps own Vulkan painting, editor publication, controls and transfer.
 
 ### B2. Render incremental strokes with shared Feather
 
@@ -370,7 +512,7 @@ Record discovered, passed, failed, skipped and unavailable checks separately. In
 
 | Phase | Implementation record | Verification record |
 | --- | --- | --- |
-| B1 | | |
+| B1 | [Immutable strokes and shared tiles](#b1-completion-record-2026-12-24) | 79 of 79 planned tests passed. See the record for caller results. |
 | B2 | | |
 | B3 | | |
 | B4 | | |

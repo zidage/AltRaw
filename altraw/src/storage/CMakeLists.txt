@@ -80,6 +80,10 @@ set(STORAGE_SRCS
     "${ALCEDO_SRC_ROOT}/storage/store/storage_maintenance.cpp"
 )
 
+if(ALCEDO_ENABLE_BRUSH_MASK)
+    list(APPEND STORAGE_SRCS "${ALCEDO_SRC_ROOT}/storage/store/brush/brush_store.cpp")
+endif()
+
 def_library(Storage
     SOURCES ${STORAGE_SRCS}
     PUBLIC_DEPS Ai DuckDB DuckORM SleeveMapper StorageQuery StrConv PipelineScheduler

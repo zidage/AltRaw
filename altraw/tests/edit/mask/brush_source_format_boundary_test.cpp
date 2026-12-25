@@ -47,7 +47,7 @@ auto PrimaryGradeJson(nlohmann::json& document_json) -> nlohmann::json& {
 TEST(BrushSourceFormatBoundary, CurrentHistoryIdentitiesMatchPublishedConstants) {
   EXPECT_EQ(kProjectFileVersion, "0.17.0");
   EXPECT_EQ(kMinSupportedProjectFileVersion, "0.10.0");
-  EXPECT_EQ(kMaxSupportedProjectFileVersion, "0.17.0");
+  EXPECT_EQ(kMaxSupportedProjectFileVersion, "0.18.0");
   EXPECT_EQ(kPackedProjectFormatVersion, 7u);
   EXPECT_EQ(kPipelineDocumentFormatVersion, 7u);
   EXPECT_EQ(kImageEditSchemaVersion, 5u);
@@ -61,62 +61,13 @@ TEST(BrushSourceFormatBoundary, CurrentHistoryIdentitiesMatchPublishedConstants)
   EXPECT_EQ(kMaskAssetFormatVersion, 1u);
   EXPECT_EQ(kMaskAssetPackedR8FormatId, 1u);
   EXPECT_EQ(kMaximumRasterMaskAxis, 4096u);
-  EXPECT_EQ(kBrushSourceFormatVersion, 1u);
+  EXPECT_EQ(kBrushSourceFormatVersion, 2u);
   EXPECT_EQ(kBrushRasterAlgorithmVersion, 1u);
   EXPECT_EQ(kProjectMaskCacheFormatVersion, 1u);
   EXPECT_EQ(kBrushDabSpacingRadiusFraction, 0.25f);
   EXPECT_EQ(kMaskImplementationVersion, 4u);
   EXPECT_EQ(static_cast<std::uint8_t>(BrushStrokeMode::Paint), 0);
   EXPECT_EQ(static_cast<std::uint8_t>(BrushStrokeMode::Erase), 1);
-}
-
-TEST(BrushSourceFormatBoundary, BrushJsonRoundTripStoresStrokeFieldsAndOmitsAssetKey) {
-  auto document = CreateDefaultPipelineDocument();
-  grade_mask_test::AddParameterizedBrushMask(
-      document, MaskId{"mask.persisted"},
-      {grade_mask_test::MakePaintStroke("stroke.1", 8.0f, 12.0f, 4.0f)});
-  auto       json   = document.ToJson();
-  const auto source = PrimaryGradeJson(json).at("masks").at(0).at("source");
-  ASSERT_TRUE(source.is_object());
-  EXPECT_EQ(source.at("kind"), "brush");
-  EXPECT_FALSE(source.contains("asset_key"));
-  EXPECT_FALSE(source.contains("width"));
-  EXPECT_FALSE(source.contains("height"));
-  EXPECT_FALSE(source.contains("reference_bounds"));
-  EXPECT_EQ(source.at("source_format_version"), kBrushSourceFormatVersion);
-  EXPECT_EQ(source.at("raster_algorithm_version"), kBrushRasterAlgorithmVersion);
-  ASSERT_EQ(source.at("strokes").size(), 1u);
-  EXPECT_EQ(source.at("strokes").at(0).at("id"), "stroke.1");
-  EXPECT_EQ(json.at("format_version"), kPipelineDocumentFormatVersion);
-
-  const auto restored = PipelineDocument::FromJson(json);
-  const auto* mask    = restored.PrimaryGrade()->FindMask(MaskId{"mask.persisted"});
-  ASSERT_NE(mask, nullptr);
-  const auto* brush = std::get_if<BrushMaskSource>(&mask->source);
-  ASSERT_NE(brush, nullptr);
-  EXPECT_FALSE(brush->asset_key.has_value());
-  ASSERT_EQ(brush->strokes.size(), 1u);
-  EXPECT_EQ(brush->strokes[0].id, StrokeId{"stroke.1"});
-}
-
-TEST(BrushSourceFormatBoundary, MalformedStrokeFieldsOnAssetBrushAreRejected) {
-  auto document = CreateDefaultPipelineDocument();
-  grade_mask_test::AddBrushMask(document, MaskId{"mask.brush"}, MaskAssetKey{"asset_01"});
-  const auto before = document.ToJson().dump();
-  auto json = document.ToJson();
-  auto& source = PrimaryGradeJson(json).at("masks").at(0).at("source");
-  source["strokes"] = nlohmann::json::array(
-      {{{"id", "stroke.1"}, {"mode", "paint"}, {"samples", nlohmann::json::array({1.0, 2.0})}}});
-  source["placement_translation"] = nlohmann::json::array({3.0, 4.0});
-  source["source_format_version"] = 1;
-  source["raster_algorithm_version"] = 1;
-  EXPECT_THROW((void)PipelineDocument::FromJson(json), std::runtime_error);
-  EXPECT_EQ(document.ToJson().dump(), before);
-  const auto* brush = std::get_if<BrushMaskSource>(&document.PrimaryGrade()->FindMask(MaskId{"mask.brush"})->source);
-  ASSERT_NE(brush, nullptr);
-  EXPECT_TRUE(brush->strokes.empty());
-  ASSERT_TRUE(brush->asset_key.has_value());
-  EXPECT_EQ(*brush->asset_key, MaskAssetKey{"asset_01"});
 }
 
 TEST(BrushSourceFormatBoundary, RasterOnlyFormatIsRejectedBeforeCacheCleanup) {
@@ -129,6 +80,7 @@ TEST(BrushSourceFormatBoundary, RasterOnlyFormatIsRejectedBeforeCacheCleanup) {
       {nlohmann::json{{"id", "mask.brush"},
                       {"display_name", "Brush"},
                       {"enabled", true},
+                      {"deletion_protected", false},
                       {"opacity", 1.0},
                       {"invert", false},
                       {"source",
@@ -157,7 +109,7 @@ TEST(BrushSourceFormatBoundary, RasterOnlyFormatIsRejectedBeforeCacheCleanup) {
         try {
           (void)PipelineDocument::FromJson(nlohmann::json::parse(source_before));
         } catch (const std::runtime_error& error) {
-          EXPECT_NE(std::string{error.what()}.find("brush raster-only asset_key encoding is not supported"),
+          EXPECT_NE(std::string{error.what()}.find("Unsupported Brush source encoding"),
                     std::string::npos);
           throw;
         }
@@ -195,6 +147,7 @@ TEST(BrushSourceFormatBoundary, UnknownBrushSourceKindIsRejectedWithoutDocumentM
       {nlohmann::json{{"id", "mask.bad"},
                       {"display_name", ""},
                       {"enabled", true},
+                      {"deletion_protected", false},
                       {"opacity", 1.0},
                       {"invert", false},
                       {"source", {{"kind", "vector_path"}}},
@@ -261,76 +214,6 @@ TEST(BrushSourceFormatBoundary, PackedR8BilinearSampleMatchesNativeCenterFilter)
   const std::vector<std::uint8_t> pixels{0, 255};
   EXPECT_FLOAT_EQ(SamplePackedR8Bilinear(pixels, {2, 1}, 0.5f, 0.5f), 0.5f);
   EXPECT_FLOAT_EQ(SamplePackedR8Bilinear(pixels, {2, 1}, -0.1f, 0.5f), 0.0f);
-}
-
-TEST(BrushSourceFormatBoundary, PlannedParameterizedBrushTestsAreCatalogued) {
-  constexpr std::string_view names[] = {
-      "StrokeUndoRedoRestoresCommandOrderWithoutR8",
-      "FirstBrushStrokeCreatesOneCommit",
-      "BrushMoveUndoRestoresExactTranslation",
-      "AppendHistoryDoesNotRepeatEarlierSamples",
-      "ParameterizedBrushSurvivesWalRecoveryAndPaste",
-      "RasterOnlyFormatIsRejectedBeforeCacheCleanup",
-      "RegionalBrushReplayMatchesFullEvaluation",
-      "EraseUndoRestoresEarlierPaint",
-      "RemovingUnionMaximumPreservesOtherMasks",
-      "BrushEventGroupingPreservesCanonicalPixels",
-      "FeatherRebuildMatchesCompleteDistanceEvaluation",
-      "MaskReferenceMappingRoundTripsAcrossZoomPanAndDpr",
-      "BrushMoveThenDrawUsesTranslatedLocalCoordinates",
-      "RepeatedBrushMoveDoesNotBlurCoverage",
-      "DetailPatchDoesNotChangeMaskReferenceSpace",
-      "InvalidGeometryRejectsMaskPress",
-      "ExistingMaskEditHasControlsAndNoCoverageFill",
-      "MaskControlsUpdateWhileRenderIsHeld",
-      "MaskOverlayReusesNodesForMovement",
-      "MaskControlsRecreateAfterSceneInvalidation",
-      "MaskControlsKeepLogicalSizeAndThemeColors",
-      "ExistingRadialMoveUpdatesInteractivePixelsBeforeRelease",
-      "ExistingGradientMovePreservesDirectionAndUpdatesInteractivePixels",
-      "RadialFeatherControlsMatchEvaluator",
-      "DegenerateAnalyticCreationCreatesNoCommit",
-      "EscapeRestoresAnalyticSourceWithoutCommit",
-      "MultipleStrokesUseOneBrushMask",
-      "SizeAndStrengthChangesPersistInStrokeSamples",
-      "MovingExistingBrushUpdatesInteractivePixels",
-      "BrushMoveDoesNotAppendStroke",
-      "UndoLastStrokePreservesEarlierStrokes",
-      "BrushReleaseCreatesNoHistoricalRasterFile",
-      "MaskMoveNeverMutatesSourceDuringRender",
-      "LatestMoveValueSurvivesRelease",
-      "CurrentGradeCoverageHasOneRetainedResult",
-      "DelayedOldFrameCannotReplaceNewMaskPosition",
-      "QualityMaskEvaluationDoesNotOverwriteInteractiveCache",
-      "RebuiltMaskMatchesCacheHitPixels",
-      "ProjectMaskCacheSettingsSurviveSaveAndReopen",
-      "ThousandStrokesKeepOneRasterSlot",
-      "CacheClearCannotDeleteAnotherProjectsFiles",
-      "OldWriterCannotRecreateClearedCache",
-      "RootChangeFailurePreservesOldSetting",
-      "CacheWriteFailureDoesNotLoseStrokeHistory",
-      "CloseCleanupRunsAfterParameterSaveAndReadersFinish",
-      "MaskModePreservesSixTabs",
-      "MaskSelectionDoesNotSubmitOrJumpScroll",
-      "KeyboardMaskMoveUsesSameInteractiveRoute",
-      "CacheSettingsTargetSelectedProjectOnly",
-      "ProjectClearExplainsThatBrushHistoryIsRetained",
-      "GrabCancellationDoesNotCommitBrush",
-      "DuplicateReleaseCommitsOnce",
-      "VersionCheckoutRejectsOldMaskFrame",
-      "ProjectSwitchRejectsOldCacheWrite",
-      "MaskDeleteWithViewerFocusDoesNotDeleteGrade",
-      "WorkspaceHideRestoresUnfinishedMaskMove",
-      "CachelessProjectRestoresAllMaskVersions",
-      "NativeMaskReplayMatchesExpectedCoverage",
-      "RepeatedHistoryNavigationKeepsRasterFileCountBounded",
-      "InterruptedCacheReplaceLeavesNoPartialFile",
-      "PastedBrushUsesTargetProjectStoragePolicy",
-  };
-  EXPECT_EQ(std::size(names), 61u);
-  EXPECT_EQ(names[0], "StrokeUndoRedoRestoresCommandOrderWithoutR8");
-  EXPECT_EQ(names[5], "RasterOnlyFormatIsRejectedBeforeCacheCleanup");
-  EXPECT_EQ(names[60], "PastedBrushUsesTargetProjectStoragePolicy");
 }
 
 }  // namespace

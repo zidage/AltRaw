@@ -19,46 +19,6 @@
 
 namespace altraw::grade_mask_test {
 
-#ifdef ALCEDO_ENABLE_BRUSH_MASK
-inline auto MakePaintStroke(std::string_view id, float local_x = 8.0f, float local_y = 12.0f,
-                            float radius = 4.0f) -> BrushStroke {
-  return MakeBrushStroke(StrokeId{std::string{id}}, BrushStrokeMode::Paint,
-                         {{local_x, local_y, radius, 1.0f, 1.0f}});
-}
-
-inline auto MakeParameterizedBrushMask(MaskId id, std::vector<BrushStroke> strokes = {},
-                                       Vector2 translation = {}) -> MaskModel {
-  MaskModel mask;
-  mask.id = std::move(id);
-  BrushMaskSource brush;
-  brush.strokes               = std::move(strokes);
-  brush.placement_translation = translation;
-  mask.source                 = std::move(brush);
-  return mask;
-}
-
-inline auto MakeBrushMask(MaskId id, MaskAssetKey key, MaskAssetDescriptor descriptor = {},
-                          float feather = 0.0f, bool invert = false) -> MaskModel {
-  MaskModel mask;
-  mask.id     = std::move(id);
-  mask.invert = invert;
-  BrushMaskSource brush;
-  if (!key.Empty() && descriptor.extent.Empty()) {
-    descriptor.extent = {1, 1};
-  }
-  brush.asset_key      = std::move(key);
-  brush.descriptor     = descriptor;
-  brush.feather_radius = feather;
-  mask.source          = std::move(brush);
-  return mask;
-}
-
-inline auto MakeBrushMask(MaskId id, const MaskAsset& asset, float feather = 0.0f,
-                          bool invert = false) -> MaskModel {
-  return MakeBrushMask(std::move(id), asset.key, asset.descriptor, feather, invert);
-}
-#endif
-
 inline auto MakeRadialMask(MaskId id, RadialMaskSource source = {}, bool invert = false)
     -> MaskModel {
   MaskModel mask;
@@ -135,22 +95,14 @@ inline auto AddMask(ColorGradeNodeModel& grade, MaskModel mask) -> const MaskMod
 }
 
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
-inline auto AddParameterizedBrushMask(PipelineDocument& document, MaskId id,
-                                      std::vector<BrushStroke> strokes = {},
-                                      Vector2 translation = {}) -> const MaskModel& {
-  const auto& mask = AddMask(*document.PrimaryGrade(), MakeParameterizedBrushMask(
-                                                     std::move(id), std::move(strokes), translation));
+inline auto AddBrushMask(PipelineDocument& document, MaskId id, std::string key)
+    -> const MaskModel& {
+  MaskModel mask;
+  mask.id           = std::move(id);
+  mask.source       = BrushMaskSource{std::move(key)};
+  const auto& added = AddMask(*document.PrimaryGrade(), std::move(mask));
   document.MarkTopologyChanged();
-  return mask;
-}
-
-inline auto AddBrushMask(PipelineDocument& document, MaskId id, MaskAssetKey key,
-                         MaskAssetDescriptor descriptor = {}, float feather = 0.0f,
-                         bool invert = false) -> const MaskModel& {
-  const auto& mask = AddMask(*document.PrimaryGrade(),
-                       MakeBrushMask(std::move(id), std::move(key), descriptor, feather, invert));
-  document.MarkTopologyChanged();
-  return mask;
+  return added;
 }
 #endif
 

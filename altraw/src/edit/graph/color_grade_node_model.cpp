@@ -551,50 +551,6 @@ auto ColorGradeNodeModel::RequireBrushMaskIndex(const NodeId& node_id, const Mas
   return index;
 }
 
-void ColorGradeNodeModel::AppendBrushStroke(AppendBrushStrokeCommand command) {
-  const auto index =
-      RequireBrushMaskIndex(command.node_id, command.mask_id, command.expected_revision);
-  auto  candidate = MaskAt(index);
-  auto& brush     = std::get<BrushMaskSource>(candidate.source);
-  ValidateBrushStroke(command.stroke);
-  if (FindBrushStrokeIndex(brush.strokes, command.stroke.id) != brush.strokes.size()) {
-    FailMask("Duplicate StrokeId: " + std::string{command.stroke.id.Value()});
-  }
-  brush.strokes.push_back(std::move(command.stroke));
-  StoreMask(index, std::move(candidate), MaskWriteKind::Content);
-}
-
-void ColorGradeNodeModel::RemoveBrushStroke(const RemoveBrushStrokeCommand& command) {
-  const auto index =
-      RequireBrushMaskIndex(command.node_id, command.mask_id, command.expected_revision);
-  auto       candidate    = MaskAt(index);
-  auto&      brush        = std::get<BrushMaskSource>(candidate.source);
-  const auto stroke_index = FindBrushStrokeIndex(brush.strokes, command.stroke_id);
-  if (stroke_index == brush.strokes.size()) {
-    FailMask("Unknown StrokeId: " + std::string{command.stroke_id.Value()});
-  }
-  brush.strokes.erase(brush.strokes.begin() + static_cast<std::ptrdiff_t>(stroke_index));
-  StoreMask(index, std::move(candidate), MaskWriteKind::Content);
-}
-
-void ColorGradeNodeModel::InsertBrushStroke(InsertBrushStrokeCommand command) {
-  const auto index =
-      RequireBrushMaskIndex(command.node_id, command.mask_id, command.expected_revision);
-  auto  candidate = MaskAt(index);
-  auto& brush     = std::get<BrushMaskSource>(candidate.source);
-  ValidateBrushStroke(command.stroke);
-  if (FindBrushStrokeIndex(brush.strokes, command.stroke.id) != brush.strokes.size()) {
-    FailMask("Duplicate StrokeId: " + std::string{command.stroke.id.Value()});
-  }
-  auto stroke_index = command.index;
-  if (stroke_index > brush.strokes.size()) {
-    stroke_index = brush.strokes.size();
-  }
-  brush.strokes.insert(brush.strokes.begin() + static_cast<std::ptrdiff_t>(stroke_index),
-                       std::move(command.stroke));
-  StoreMask(index, std::move(candidate), MaskWriteKind::Content);
-}
-
 void ColorGradeNodeModel::SetBrushTranslation(const SetBrushTranslationCommand& command) {
   if (!std::isfinite(command.before.x) || !std::isfinite(command.before.y) ||
       !std::isfinite(command.after.x) || !std::isfinite(command.after.y)) {
@@ -612,19 +568,6 @@ void ColorGradeNodeModel::SetBrushTranslation(const SetBrushTranslationCommand& 
   auto candidate = MaskAt(index);
   std::get<BrushMaskSource>(candidate.source).placement_translation = command.after;
   StoreMask(index, std::move(candidate), MaskWriteKind::Content);
-}
-
-auto ColorGradeNodeModel::BrushStrokes(const MaskId& mask_id) const
-    -> std::span<const BrushStroke> {
-  const auto* mask = FindMask(mask_id);
-  if (mask == nullptr) {
-    FailMask("Unknown MaskId: " + std::string{mask_id.Value()});
-  }
-  const auto* brush = std::get_if<BrushMaskSource>(&mask->source);
-  if (brush == nullptr) {
-    FailMask("Mask is not a Brush source: " + std::string{mask_id.Value()});
-  }
-  return brush->strokes;
 }
 
 auto ColorGradeNodeModel::BrushPlacementTranslation(const MaskId& mask_id) const -> Vector2 {

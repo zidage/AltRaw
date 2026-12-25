@@ -47,13 +47,6 @@ auto OccupiedIdentities(const PipelineDocument& document) -> std::set<std::strin
       }
       for (const auto& mask : grade->Masks()) {
         occupied.insert(std::string{mask.id.Value()});
-#ifdef ALCEDO_ENABLE_BRUSH_MASK
-        if (const auto* brush = std::get_if<BrushMaskSource>(&mask.source)) {
-          for (const auto& stroke : brush->strokes) {
-            occupied.insert(std::string{stroke.id.Value()});
-          }
-        }
-#endif
       }
     }
     if (const auto* drt = dynamic_cast<const DrtNodeModel*>(node.get())) {
@@ -75,13 +68,6 @@ void CollectSourceIdentities(const AdjustmentTransferPackage& package,
     if (grade.masks.has_value()) {
       for (const auto& mask : *grade.masks) {
         occupied->insert(std::string{mask.id.Value()});
-#ifdef ALCEDO_ENABLE_BRUSH_MASK
-        if (const auto* brush = std::get_if<BrushMaskSource>(&mask.source)) {
-          for (const auto& stroke : brush->strokes) {
-            occupied->insert(std::string{stroke.id.Value()});
-          }
-        }
-#endif
       }
     }
   }
@@ -225,13 +211,8 @@ auto RemapGradeEntry(const TransferColorGradeValue& grade, TransferIdentitySourc
       ids.emplace(mask.id, new_mask);
       mask.id = new_mask;
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
-      if (auto* brush = std::get_if<BrushMaskSource>(&mask.source)) {
-        for (auto& stroke : brush->strokes) {
-          const auto new_stroke = identity.NextStrokeId();
-          RejectCollision(std::string{new_stroke.Value()}, *occupied, "StrokeId");
-          occupied->insert(std::string{new_stroke.Value()});
-          stroke.id = new_stroke;
-        }
+      if (std::holds_alternative<BrushMaskSource>(mask.source)) {
+        throw std::runtime_error("Transfer package lacks Brush objects");
       }
 #endif
       clean->AddMask(mask, index++);

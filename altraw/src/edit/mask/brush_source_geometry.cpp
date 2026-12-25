@@ -130,17 +130,6 @@ auto BrushStrokeOutputTexelSupport(const BrushStroke& stroke, Vector2 translatio
   return support;
 }
 
-auto BrushSourceOutputTexelSupport(const BrushMaskSource& source, Extent2D raster,
-                                   Extent2D full_reference) -> RectI {
-  RectI support{};
-  for (const auto& stroke : source.strokes) {
-    support = UnionTexelRect(
-        support, BrushStrokeOutputTexelSupport(stroke, source.placement_translation, raster,
-                                               full_reference));
-  }
-  return support;
-}
-
 auto BrushOutputTexelsToLocal(RectI output_texels, Vector2 translation, Extent2D raster,
                               Extent2D full_reference) -> RectI {
   RequirePositiveExtent(raster, "raster");
@@ -183,11 +172,9 @@ auto EffectiveMaskTexelSupport(const MaskModel& mask, Extent2D raster, Extent2D 
   if (mask.invert) {
     return FullTexelRect(raster);
   }
-  if (const auto* brush = std::get_if<BrushMaskSource>(&mask.source)) {
-    if (brush->feather_radius > 0.0f) {
-      return FullTexelRect(raster);
-    }
-    return BrushSourceOutputTexelSupport(*brush, raster, full_reference);
+  if (std::holds_alternative<BrushMaskSource>(mask.source)) {
+    // The document key alone cannot narrow the support of a stored raster.
+    return FullTexelRect(raster);
   }
   if (std::holds_alternative<LinearGradientMaskSource>(mask.source)) {
     return FullTexelRect(raster);

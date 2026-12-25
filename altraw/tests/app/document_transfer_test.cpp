@@ -61,13 +61,6 @@ auto CollectIds(const TransferColorGradeValue& grade) -> std::set<std::string> {
   if (grade.masks.has_value()) {
     for (const auto& mask : *grade.masks) {
       ids.insert(std::string{mask.id.Value()});
-#ifdef ALCEDO_ENABLE_BRUSH_MASK
-      if (const auto* brush = std::get_if<BrushMaskSource>(&mask.source)) {
-        for (const auto& stroke : brush->strokes) {
-          ids.insert(std::string{stroke.id.Value()});
-        }
-      }
-#endif
     }
   }
   return ids;

@@ -11,8 +11,8 @@
 
 namespace altraw {
 
-/// First parameterized Brush source JSON identity. Loaders accept only this value.
-inline constexpr std::uint32_t kBrushSourceFormatVersion = 1;
+/// Project-backed Brush source JSON identity. Loaders accept only this value.
+inline constexpr std::uint32_t kBrushSourceFormatVersion      = 2;
 /// Host dab/paint/erase algorithm identity. Replay must reject any other value.
 inline constexpr std::uint32_t kBrushRasterAlgorithmVersion = 1;
 /// Project Mix-cache container identity. Distinct from @ref kMaskAssetFormatVersion.

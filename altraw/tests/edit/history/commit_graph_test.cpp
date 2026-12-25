@@ -1068,7 +1068,12 @@ TEST_F(ProjectSchemaBoundaryTests, CurrentProjectFileVersionIsSupported) {
   EXPECT_TRUE(project_pack::ProjectVersionIsSupported("0.13.0"));
   EXPECT_TRUE(project_pack::ProjectVersionIsSupported("0.15.0"));
   EXPECT_TRUE(project_pack::ProjectVersionIsSupported("0.16.0"));
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  EXPECT_TRUE(project_pack::ProjectVersionIsSupported("0.18.0"));
+#else
   EXPECT_FALSE(project_pack::ProjectVersionIsSupported("0.18.0"));
+#endif
+  EXPECT_FALSE(project_pack::ProjectVersionIsSupported("0.19.0"));
   EXPECT_FALSE(project_pack::ProjectVersionIsSupported("0.9.0"));
   EXPECT_FALSE(project_pack::ProjectVersionIsSupported("0.8.0"));
   EXPECT_FALSE(project_pack::ProjectVersionIsSupported("0.7.0"));

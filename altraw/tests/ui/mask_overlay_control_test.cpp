@@ -723,16 +723,7 @@ TEST(MaskOverlayControlTest, MoveFrameEnclosesTranslatedPaintSupportWithFeather)
   BrushMaskSource source;
   source.placement_translation = {40.0f, 20.0f};
   source.feather_radius        = 6.0f;
-  source.strokes.push_back(MakeBrushStroke(
-      StrokeId{"paint.a"}, BrushStrokeMode::Paint,
-      {{100.0f, 100.0f, 10.0f, 1.0f, 1.0f}, {140.0f, 110.0f, 10.0f, 0.8f, 0.5f}}));
-  // Zero-strength and Erase samples must not widen the conservative frame.
-  source.strokes.push_back(MakeBrushStroke(StrokeId{"faint"}, BrushStrokeMode::Paint,
-                                           {{300.0f, 200.0f, 30.0f, 0.0f, 1.0f}}));
-  source.strokes.push_back(MakeBrushStroke(StrokeId{"erase.b"}, BrushStrokeMode::Erase,
-                                           {{500.0f, 250.0f, 40.0f, 1.0f, 1.0f}}));
-
-  const auto display = MakeBrushMoveOverlayDisplay(mapping, source, {});
+  const auto display = MakeBrushMoveOverlayDisplay(mapping, source, QRectF(90, 90, 60, 30), {});
   EXPECT_EQ(display.mode, MaskOverlayMode::Existing);
   EXPECT_EQ(display.source_kind, MaskOverlaySourceKind::Brush);
   EXPECT_TRUE(display.move_frame_visible);
@@ -772,9 +763,7 @@ TEST(MaskOverlayControlTest, MoveFrameWithoutPaintedCoverageKeepsSingleMoveAncho
   const auto      mapping = MakeMapping(400, 300, 400, 300, 1.0f, QVector2D(0, 0), 1.0f);
   BrushMaskSource source;
   source.placement_translation = {120.0f, 80.0f};
-  source.strokes.push_back(MakeBrushStroke(StrokeId{"erase"}, BrushStrokeMode::Erase,
-                                           {{120.0f, 80.0f, 10.0f, 1.0f, 1.0f}}));
-  const auto display = MakeBrushMoveOverlayDisplay(mapping, source, {});
+  const auto display           = MakeBrushMoveOverlayDisplay(mapping, source, {}, {});
   EXPECT_EQ(display.mode, MaskOverlayMode::Existing);
   EXPECT_FALSE(display.move_frame_visible);
   ASSERT_EQ(display.handles.size(), 1u);

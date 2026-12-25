@@ -178,15 +178,14 @@ auto ProjectMaintenanceStore::Inspect(sl_element_id_t id) -> MaintenanceEntryEvi
     if (checkpoint.document.ToJson() != root_document || *pipeline != root_document) {
       result.protection_reasons.emplace_back("Pipeline differs from immutable import root");
     }
-    std::set<MaskAssetKey> assets;
-    CollectAiMaskAssetKeys(*root_json, assets);
-    CollectAiMaskAssetKeys(*state.serialized_pipeline_state, assets);
-    CollectAiMaskAssetKeys(*pipeline, assets);
+    MaskReferences assets;
+    assets.Collect(*root_json);
+    assets.Collect(*state.serialized_pipeline_state);
+    assets.Collect(*pipeline);
     for (const auto& [hash, commit] : graph->GetAllCommits()) {
-      CollectAiMaskAssetKeys(commit.GetPayloadJSON(), assets);
+      assets.Collect(commit.GetPayloadJSON());
     }
-    MaskAssetStore asset_store(guard.conn_);
-    for (const auto& key : assets) (void)asset_store.Read(key);
+    MaskAssetStore(guard.conn_).CheckReferences(assets, false);
   } catch (const std::exception& error) {
     result.valid_references = false;
     result.protection_reasons.emplace_back(std::string("Invalid project evidence: ") +

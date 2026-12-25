@@ -4,11 +4,20 @@
 #pragma once
 
 #include <set>
+#include <string>
 
 #include "edit/mask/mask_asset.hpp"
 #include "json.hpp"
 
 namespace altraw {
+
+/// Project-owned data reachable from serialized documents and edits.
+struct MaskReferences {
+  std::set<MaskAssetKey> ai;
+  std::set<std::string>  brush;
+  /// Collect both sides of nested edits. Malformed live references stop collection.
+  void                   Collect(const nlohmann::json& value);
+};
 
 /**
  * @brief Add the asset key of every AI Segmentation Mask source in @p value to @p keys.

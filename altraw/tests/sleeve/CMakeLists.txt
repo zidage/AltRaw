@@ -97,6 +97,14 @@ gtest_discover_tests(MaskAssetStoreTest TEST_PREFIX "MaskAssetStoreTest."
   PROPERTIES LABELS "storage;ai_mask")
 alcedo_register_test_target(MaskAssetStoreTest storage)
 
+if(ALCEDO_ENABLE_BRUSH_MASK)
+  add_executable(BrushStoreTest ${ALCEDO_TEST_ROOT}/storage/brush_store_test.cpp)
+  target_include_directories(BrushStoreTest PRIVATE ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR})
+  target_link_libraries(BrushStoreTest PRIVATE GTest::gtest_main Storage EditMaskBrush)
+  gtest_discover_tests(BrushStoreTest TEST_PREFIX "BrushStoreTest." PROPERTIES LABELS "storage")
+  alcedo_register_test_target(BrushStoreTest storage)
+endif()
+
 # Storage::OpenSession: the database lock for the session lifetime and the image root write.
 add_executable(StorageSessionTest ${ALCEDO_TEST_ROOT}/storage/storage_session_test.cpp)
 target_include_directories(StorageSessionTest PUBLIC ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR})

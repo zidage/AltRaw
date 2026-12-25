@@ -416,7 +416,8 @@ class PipelineMgmtService final {
    * after CollectUnreachableEditCommits, so the assets of deleted commits are also deleted.
    *
    * @param journal_directory Editor journal directory; a missing directory has no journals.
-   * @return Number of deleted asset rows.
+   * The scan includes PipelineParam and follows Brush state, tip, index and tile keys.
+   * @return Number of deleted asset rows. An active editor defers cleanup and returns zero.
    * @throws std::runtime_error when a query, a journal read, or the delete fails; then no row is
    *         deleted.
    */
