@@ -5,6 +5,7 @@
 
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/history/pipeline_edit_batch.hpp"
@@ -56,6 +57,38 @@ TEST(SceneMixer, TopologyBatchesPreserveBothKindsAndRejectMalformedStoredNodes) 
     removal.removed_default_grade_id = NodeId{"face"};
     EXPECT_THROW((void)GraphBatch(removal), std::runtime_error);
   }
+}
+
+TEST(SceneMixer, ReplacementRequiresTwoDifferentMixerValuesAtTheSameIndex) {
+  const nlohmann::json parallel{
+      {"id", "face"}, {"type", "alcedo.node.parallel_mixer"}, {"inputs", {"left", "right"}}};
+  const nlohmann::json    layer{{"id", "face"},
+                                {"type", "alcedo.node.layer_mixer"},
+                                {"inputs", {"left", "right"}},
+                                {"mode", "normal"}};
+  NodeGraphTopologyChange change;
+  change.removed_nodes.push_back({parallel, 3});
+  change.inserted_nodes.push_back({layer, 3});
+  auto       encoded = GraphBatch(change).CanonicalJSON();
+  const auto decoded = PipelineEditBatch::FromJSON(encoded);
+  EXPECT_EQ(std::get<NodeGraphTopologyChange>(decoded.changes.front()), change);
+  auto& item               = encoded["changes"][0]["inserted_nodes"][0];
+  item["final_node_index"] = 4;
+  EXPECT_THROW((void)PipelineEditBatch::FromJSON(encoded), std::runtime_error);
+  item["final_node_index"] = 3;
+  item["node"]             = parallel;
+  EXPECT_THROW((void)PipelineEditBatch::FromJSON(encoded), std::runtime_error);
+  auto  grade  = CreateDefaultPipelineDocument().PrimaryGrade()->ToJson();
+  auto& before = change.removed_nodes.front().node;
+  auto& after  = change.inserted_nodes.front().node;
+  before       = grade;
+  after["id"]  = grade.at("id");
+  EXPECT_THROW((void)GraphBatch(change), std::runtime_error);
+  std::swap(before, after);
+  EXPECT_THROW((void)GraphBatch(change), std::runtime_error);
+  before                = grade;
+  after["display_name"] = "Another name";
+  EXPECT_THROW((void)GraphBatch(change), std::runtime_error);
 }
 
 TEST(SceneMixer, GradeOnlyOperationsRejectMixerBeforeReadingGradeFields) {

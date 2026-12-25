@@ -3,7 +3,7 @@
 
 # Combine independent Color Grades with Parallel and Layer Mixers
 
-2026-12-25 · [Plan 2 of 3, #1736](https://github.com/zidage/AltRaw/issues/1736) · 1/6 implementation steps complete.
+2026-12-25 · [Plan 2 of 3, #1736](https://github.com/zidage/AltRaw/issues/1736) · 2/6 implementation steps complete.
 
 Base: [#1738 at 64dd83d74](https://github.com/zidage/AltRaw/commit/64dd83d7414c5d3ebd4c95a52910f0d2a2b892ae).
 [Scene graph compilation](scene_graph_compilation_plan.md) records CG1–CG6.
@@ -77,7 +77,7 @@ These observations apply to the base commit.
 | [Document](../../../../altraw/src/edit/graph/pipeline_document.cpp) | The validator, reader and writer accept Develop, Color Grade and DRT. | Register both Mixer types at all three sites. |
 | [Graph](../../../../altraw/src/edit/graph/pipeline_graph.cpp) and [history validator](../../../../altraw/src/edit/history/pipeline_edit_change_validate.cpp) | The graph can replace a removed ID. The history validator rejects reuse. | Permit a checked Mixer replacement in one graph edit. Preserve Grade checks. |
 | [History replay](../../../../altraw/src/app/pipeline_document_history.cpp) | Both directions of InsertedFromStored call ColorGradeNodeModel::FromJson. | Decode the actual node type on replay. |
-| [Transfer](../../../../altraw/src/app/transfer_scene_path.hpp) and [projection](../../../../altraw/src/app/editor_node_graph_projection.cpp) | Transfer accepts one serial Grade list. KindOf rejects unknown nodes. | Preserve explicit transfer errors. Expose Mixer kinds to C++ callers. |
+| [Transfer](../../../../altraw/src/include/app/transfer_scene_path.hpp) and [projection](../../../../altraw/src/app/editor_node_graph_projection.cpp) | Transfer accepts one serial Grade list. KindOf rejects unknown nodes. | Preserve explicit transfer errors. Expose Mixer kinds to C++ callers. |
 | [Scene lowering](../../../../altraw/src/edit/runtime/compiler/scene_lowering.cpp) | Resolves disabled Grades to the input. Only supplied operations can produce SceneJoin. | Keep participation separate from scene aliases. Register product operations. |
 | [Pass checks](../../../../altraw/src/edit/runtime/execution_plan.cpp) and [executor](../../../../altraw/src/include/edit/runtime/plan_executor.hpp) | SceneJoin accepts scene values only. The executor requires a caller's encoder. | Add typed contribution reads and production dispatch. Preserve test isolation. |
 | [Grade executor](../../../../altraw/src/include/edit/runtime/grade_executor.hpp) and [last write](../../../../altraw/src/edit/runtime/vulkan/shader/primary_grade.slang) | The final write applies Mix and the mask in ACEScc AP1. It preserves the fourth channel. | Supply the adjustment before this mix when a contribution needs it. |
@@ -249,7 +249,7 @@ Revise this plan if an owner changes or an assumption fails. Record the reason i
 | Step | Result and reason for separation | Depends on | Changed lines | Status |
 | --- | --- | --- | ---: | --- |
 | MX1 | Validate models and persisted data before commands | CG6 and payload approval | 800–1,150 | Complete |
-| MX2 | Prove atomic editing and replay apart from rendering | MX1 | 1,050–1,500 | Proposed |
+| MX2 | Prove atomic editing and replay apart from rendering | MX1 | 1,050–1,500 | Complete |
 | MX3 | Define contribution math and compile typed values before allocating them | MX2 | 950–1,400 | Proposed |
 | MX4 | Verify frame reads, reuse and invalidation independently of device code | MX3 | 850–1,300 | Proposed |
 | MX5 | Execute production Mixer operations on Vulkan | MX4 | 1,300–1,700 | Proposed |
@@ -415,7 +415,130 @@ On failure restore removed nodes and indexed edges. Keep selection, counters, un
 
 Run `Test-SceneMixer 2`. Exit when each edit survives replay and each injected failure leaves identical state.
 
-**Completion record** — Pending.
+##### MX2 completion record (2026-12-25)
+
+**Complete** on `feature/scene-mixers` above `70bed18c1`. All four items and the replay
+and rollback exit checks are complete. The document, batch and project versions are unchanged.
+
+**Decisions and call paths**
+
+- `EditorSessionService::EditMixer` queues the typed request as a graph command.
+  On the owner thread, `MakeMixerEdit` assigns fresh input IDs and records the changed
+  node values and indexed edges. The graph checks the proposed indices and connections
+  in private vectors that share the immutable nodes. No Grade or Mask data is cloned for
+  this check. A reconnect changes only edges. A mode change, reorder or conversion
+  preserves the edges. Deletion requires a replacement for every consumer.
+- `EditNodeGraph` → history port → `ApplyPipelineEditBatch` → `ApplyNodeGraphTopologyChange`
+  → `PipelineGraph::ApplyTopologyDelta` → journal append → preview and panel publication
+  → one history revision, change notification and topology render request. Both replay
+  directions read the stored node type. Only a changed Mixer can reuse an ID at the same
+  index. Undo restores the prior mode. A new conversion to Layer starts at Normal.
+- An invalid request stops before publication. A mismatched stored value fails before removal.
+  On an exception or invalid final graph the graph restores the retained nodes and edges at
+  their original indices. The history owner restores the counter. A rejected command leaves
+  the head, redo position and previous render reason intact.
+- The C++ projection carries the two kinds, declared port order and optional Layer mode.
+  Mixer selections have no Grade fields or Mask rows. A selected Mixer cannot redirect
+  a Grade write to the default Grade.
+- Paste and preset previews start at the import root. A serial root can have a Mixer on
+  the active Version. The live paths now check the current document too. Batch Paste reads
+  the net Mixer count on the active first-parent chain before remapping. A replacement
+  contributes zero and a removal cancels an insertion. The root check still runs in the
+  planner. Copy and preset creation use the same serial-path check.
+
+**Verification**
+
+Windows Debug with Brush and Vulkan enabled. Build one target at a time from the repository
+root. The first projection build found a duplicate test definition. Removing the duplicate
+fixed compilation. The first focused run passed 9/10. The existing checkpoint fixture
+constructed a store without the project metadata callback and received
+`Mixer requires project metadata`. It now materializes through the project's
+`Storage::OpenSession()`, with the version check active.
+
+The focused rerun passed 14/14 in 5.39 s (exit 0), including the twelve new cases.
+The required and additional suites below include these cases. The focused counts are
+separate and do not increase the suite totals.
+
+```powershell
+$env:_LINK_ = '/CGTHREADS:2'
+Test-SceneMixer 2
+$targets = 'EditorSessionHistoryPortTest EditorSessionNodeCommandTest PresetPreviewImageTest AdjustmentTransferServiceMiniGitTest AdjustmentTransferServiceTest AdjustmentTransferCatalogTest EditorAdjustmentContextTest EditorPanelProjectionTest EditorNodeGraphDraftTest GpuDagModelGraphTest PipelineDocumentCheckpointTest'.Split(' ')
+foreach ($target in $targets) {
+    cmd /c scripts\msvc_env.cmd --build --preset win_debug --parallel 4 --target $target
+    if ($LASTEXITCODE) { throw "Build failed for $target" }
+}
+$pattern = '^(' + ($targets -join '|') + ')\.'
+ctest --test-dir build/debug -N -R $pattern
+ctest --test-dir build/debug -j 1 -R $pattern --no-tests=error --output-on-failure
+```
+
+The focused command used the same Debug build and runtime path.
+
+```powershell
+ctest --test-dir build/debug -j 1 -R '^(EditorSessionHistoryPortTest|PipelineEditBatchTest|PipelineGraphTopologyDeltaTest|EditorSessionNodeCommandTest|EditorNodeGraphProjectionTest|PresetPreviewImageTest|PresetFileTest|DocumentTransferTest)\..*(SceneMixer|Mixer|ConversionAndUndo)' --no-tests=error --output-on-failure
+```
+
+| Required target | Passed / discovered |
+| --- | ---: |
+| `EditorMiniGitJournalRecoveryTest` | 11/11 |
+| `PipelineEditBatchTest` | 30/30 |
+| `EditorPipelineCommandServiceTest` | 25/25 |
+| `PipelineHistoryApplierTest` | 18/18 |
+| `EditorNodeGraphProjectionTest` | 19/19 |
+| `PipelineGraphTopologyDeltaTest` | 12/12 |
+| `DocumentTransferTest` | 42/42 |
+| `PresetFileTest` | 26/27 |
+
+`Test-SceneMixer 2` returned 0 in 118.03 s of test time. Of 184 cases, 183 passed,
+one skipped, none failed and none were disabled. Windows denied symbolic link creation
+in `SymbolicLinkPresetIsRefused`. The junction test passed. The 10,000 preset mutations
+completed in 101.31 s.
+
+| Additional target | Passed / discovered |
+| --- | ---: |
+| `EditorSessionHistoryPortTest` | 150/151 |
+| `PipelineDocumentCheckpointTest` | 33/33 |
+| `GpuDagModelGraphTest` | 288/288 |
+| `EditorPanelProjectionTest` | 16/16 |
+| `EditorAdjustmentContextTest` | 20/20 |
+| `EditorNodeGraphDraftTest` | 25/25 |
+| `PresetPreviewImageTest` | 5/5 |
+| `AdjustmentTransferCatalogTest` | 13/13 |
+| `AdjustmentTransferServiceMiniGitTest` | 10/10 |
+| `AdjustmentTransferServiceTest` | 10/10 |
+| `EditorSessionNodeCommandTest` | 16/16 |
+
+All builds and discovery commands returned 0. The additional run passed 586/587 in
+66.55 s (exit 8). No cases skipped or were disabled. Only
+`CheckoutAndPasteHashesAreUnchanged` failed. Its paste head
+`c609b37491b4f7a2af7d146f7d0694c7` and chain `6066b2afb0170a803d22c19dca59cfa2`
+match MX1 and [CG6](scene_graph_compilation_plan.md#cg6-optimization-and-evidence).
+[#555](https://github.com/zidage/AltRaw/issues/555) tracks this failure. Expected hashes did not change.
+
+| New case | Evidence |
+| --- | --- |
+| `ReplacementRequiresTwoDifferentMixerValuesAtTheSameIndex` | Only changed Mixer values can reuse a node ID and index. |
+| `EveryGroupAndPortEditReplaysWithoutChangingTheDefaultGrade` | Each edit survives encoding, forward replay, undo and redo. All eight modes retain their values. |
+| `IndependentGradesAndNestedMixerRestoreTheSerialConnectionsOnRemoval` | Removing nested groups restores the original serial graph. |
+| `InvalidBindingsOrUnchangedOperationsCannotProduceABatch` | Invalid and unchanged requests leave the document and its revision intact. |
+| `FailedMixerEditRestoresEveryIndex` | Exceptions at each step in both directions restore object identity and every edge position. |
+| `StaleReplacementOrInvalidFinalEdgeLeavesTheCurrentMixerIntact` | A mismatched value or bad final port preserves the live graph. |
+| `ConversionAndUndoRetainConnectionsAndMode` | The editor restores Difference, input order and connections after journal recovery, Version checkout and checkpoint reopen. |
+| `MixerCommandPublishesOneChangeAndNoRenderOnFailure` | One accepted command publishes one change and one topology render request. Rejection preserves the revision and render count. |
+| `MixerProjectionKeepsPortOrderWithoutGradeControls` | Both kinds expose ordered inputs. Grade adjustments and masks stay unavailable. |
+| `MixerTransferFailsBeforeAssetWrites` | Copy and Paste reject Mixer graphs before ID allocation or a Version change. Paste works after removal. |
+| `MixerCannotWriteAPresetOrReceiveOneFromDisk` | No preset file appears on rejection. A preset from disk cannot change a Mixer document. |
+| `ActiveMixerRejectsPreviewBeforeRemappingTheSerialRoot` | A Mixer in the current document stops preset preview before the planner allocates IDs. |
+
+The 32 code, test and build files add 1,027 lines and remove 32. The new command builder
+(202 lines) owns request validation and change construction. The existing session source
+(4,781) and header (1,693) only route the command through the existing queue and history
+port. The application test registration (1,286) adds a source and test dependencies.
+The new command tests occupy 247 lines. No new persistent state or dependency on QML.
+
+`python scripts/check_std_jthread.py` and `python scripts/check_storage_boundary.py`
+returned 0. Tests checked render requests only. No Mixer rendering, manual UI or QML input
+test, full suite, Brush-disabled build, Linux or macOS run.
 
 ### MX3 · Typed contributions and reduction order
 

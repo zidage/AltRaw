@@ -219,6 +219,7 @@ auto PipelineDocument::ValidateUserDeletion(const NodeId& node_id,
                                             std::optional<MaskId> mask_id) const
     -> std::vector<GraphValidationError> {
   const auto* node = graph_.FindNode(node_id);
+  if (!mask_id && dynamic_cast<const MixerNodeModel*>(node)) return {};
   const auto* grade = dynamic_cast<const ColorGradeNodeModel*>(node);
   if (grade == nullptr) {
     return {{node == nullptr ? GraphValidationCode::UnknownNode

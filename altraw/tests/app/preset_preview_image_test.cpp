@@ -28,6 +28,7 @@
 #include "json.hpp"
 #include "support/document_transfer_test_support.hpp"
 #include "support/editor_history_port_test_reads.hpp"
+#include "support/mixer_edit_support.hpp"
 
 namespace altraw {
 namespace {
@@ -116,6 +117,18 @@ class PresetPreviewImageTest : public ::testing::Test {
   LoadedRootState        root_{test::WorkingSpaceBoundDefaultDocument(), std::nullopt};
   CommitGraph            graph_ = CommitGraph::CreateEmpty(kElementId);
 };
+
+TEST_F(PresetPreviewImageTest, ActiveMixerRejectsPreviewBeforeRemappingTheSerialRoot) {
+  const auto package = PresetWithSensorAndLook();
+  for (auto kind : {MixerKind::Parallel, MixerKind::Layer}) {
+    const auto current =
+        Current([&](PipelineDocument* doc) { test::EditGroup(*doc, test::CreateGroup(kind)); });
+    const auto before = current->Document().ToJson();
+    EXPECT_THROW((void)Preview(current, package), std::runtime_error);
+    EXPECT_EQ(identity_.NextNodeId(), NodeId{"preset.grade.1"});
+    EXPECT_EQ(current->Document().ToJson(), before);
+  }
+}
 
 TEST_F(PresetPreviewImageTest, PreviewDocumentEqualsPasteResultExceptSensorSettings) {
   const auto current        = Current([](PipelineDocument* document) {

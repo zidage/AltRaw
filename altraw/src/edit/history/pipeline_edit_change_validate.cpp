@@ -5,11 +5,13 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <set>
 #include <string>
 #include <string_view>
 #include <type_traits>
 
+#include "edit/graph/mixer_node_model.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/history/pipeline_edit_change.hpp"
 #include "edit/history/pipeline_edit_json.hpp"
@@ -158,12 +160,12 @@ void ValidateNodeGraphTopology(const NodeGraphTopologyChange& change) {
     Fail("NodeGraphTopologyChange: net delta must not be empty");
   }
 
-  std::set<std::string>   inserted_ids;
+  std::map<std::string, const NodeGraphInsertedNode*> inserted_ids;
   std::set<std::uint32_t> inserted_indexes;
   for (const auto& item : change.inserted_nodes) {
     const auto node = CanonicalSceneNodeJson(item.node, "NodeGraphTopologyChange inserted node");
     const auto id = node.at("id").get<std::string>();
-    if (!inserted_ids.insert(id).second) {
+    if (!inserted_ids.emplace(id, &item).second) {
       Fail("NodeGraphTopologyChange: duplicate inserted NodeId");
     }
     if (!inserted_indexes.insert(item.final_node_index).second) {
@@ -182,8 +184,14 @@ void ValidateNodeGraphTopology(const NodeGraphTopologyChange& change) {
     if (!removed_ids.insert(id).second) {
       Fail("NodeGraphTopologyChange: duplicate removed NodeId");
     }
-    if (inserted_ids.contains(id)) {
-      Fail("NodeGraphTopologyChange: NodeId is both inserted and removed");
+    if (const auto it = inserted_ids.find(id); it != inserted_ids.end()) {
+      const auto& replacement = *it->second;
+      if (!MixerNodeModel::IsMixer(node.at("type").get_ref<const std::string&>()) ||
+          !MixerNodeModel::IsMixer(replacement.node.at("type").get_ref<const std::string&>()) ||
+          replacement.final_node_index != item.original_node_index || replacement.node == node) {
+        Fail("NodeGraphTopologyChange: only a changed Mixer can replace " + id +
+             " at its original index");
+      }
     }
     if (!removed_indexes.insert(item.original_node_index).second) {
       Fail("NodeGraphTopologyChange: duplicate removed node index");

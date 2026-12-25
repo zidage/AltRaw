@@ -307,7 +307,7 @@ add_executable(EditorNodeGraphProjectionTest
     ${ALCEDO_TEST_ROOT}/app/editor_node_graph_projection_test.cpp)
 target_include_directories(EditorNodeGraphProjectionTest PUBLIC ${ALCEDO_INCLUDE_DIR})
 target_link_libraries(EditorNodeGraphProjectionTest
-    PRIVATE GTest::gtest_main EditorNodeGraphProjection EditGraph)
+    PRIVATE GTest::gtest_main EditorNodeGraphProjection EditorPanelProjection PipelineHistoryApplier EditGraph)
 gtest_discover_tests(EditorNodeGraphProjectionTest
     TEST_PREFIX "EditorNodeGraphProjectionTest."
     PROPERTIES LABELS "ci_core_flow;edit;nodes")
@@ -324,6 +324,7 @@ gtest_discover_tests(EditorNodeGraphDraftTest
 alcedo_register_test_target(EditorNodeGraphDraftTest app)
 
 add_executable(PipelineGraphTopologyDeltaTest
+    ${ALCEDO_TEST_ROOT}/app/mixer_edit_test.cpp
     ${ALCEDO_TEST_ROOT}/edit/graph/pipeline_graph_topology_delta_test.cpp)
 target_include_directories(PipelineGraphTopologyDeltaTest
     PUBLIC ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR})

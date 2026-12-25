@@ -24,6 +24,7 @@
 #include "app/editor_session_lifecycle.hpp"
 #include "app/editor_session_navigation_controller.hpp"
 #include "app/editor_session_render_controller.hpp"
+#include "app/mixer_edit.hpp"
 #include "app/preset_preview_image.hpp"
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/graph/develop_node_model.hpp"
@@ -2402,6 +2403,27 @@ auto EditorSessionService::SetColorGradeEnabled(const NodeId& node_id, bool enab
     return result;
   }
   return PublishTypedNodeHistorySuccess(enabled ? "Color Grade shown" : "Color Grade hidden");
+}
+
+auto EditorSessionService::EditMixer(MixerEdit edit) -> EditorSessionResult {
+  EditorSessionCommand command;
+  command.kind = EditorSessionCommandKind::EditNodeGraph;
+  return SubmitCommand(std::move(command), [this,
+                                            edit = std::move(edit)](const EditorSessionCommand&) {
+    if (lifecycle_.state() != EditorSessionState::Interactive || !dependencies_.pipeline) {
+      return Reject("Mixer editing requires an interactive session");
+    }
+    const auto current = dependencies_.pipeline->CurrentPreview(lifecycle_.identity().element_id);
+    if (!current) return Reject("The working document is unavailable");
+    NodeGraphTopologyChange change;
+    try {
+      auto batch = MakeMixerEdit(current->Document(), edit);
+      change     = std::get<NodeGraphTopologyChange>(std::move(batch.changes.front()));
+    } catch (const std::exception& ex) {
+      return Reject(ex.what());
+    }
+    return EditNodeGraph(std::move(change));
+  });
 }
 
 auto EditorSessionService::EditNodeGraph(NodeGraphTopologyChange change) -> EditorSessionResult {

@@ -509,8 +509,10 @@ auto DecodePipelineEditChange(const nlohmann::json& json) -> PipelineEditChange 
         connected.edge = EdgeFromJson(item.at("edge"), "NodeGraphTopologyChange connected edge");
         change.connected_edges.push_back(std::move(connected));
       }
-      ValidatePipelineEditChange(change);
-      return change;
+      // Validate both indexed lists together. A replacement needs its inverse payload.
+      PipelineEditChange result{std::move(change)};
+      ValidatePipelineEditChange(result);
+      return result;
     }
   }
   Fail("PipelineEditChange: unhandled kind");

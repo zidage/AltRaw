@@ -4,14 +4,42 @@
 #include "app/adjustment_transfer_service.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <stdexcept>
 #include <utility>
 
 #include "app/document_transfer.hpp"
+#include "edit/graph/mixer_node_model.hpp"
 #include "edit/history/edit_commit.hpp"
+#include "edit/history/pipeline_edit_batch.hpp"
 
 namespace altraw {
 namespace {
+
+/// Batch Paste has the import root and history, without a live document. A serial root has
+/// zero Mixers. Only indexed topology edits can change the count on the selected parent chain.
+/// Replacements cancel and a removed group no longer prevents Paste.
+void CheckActiveVersion(const CommitGraph& graph) {
+  const auto count = [](const nlohmann::json& list) {
+    return std::count_if(list.begin(), list.end(), [](const auto& item) {
+      return MixerNodeModel::IsMixer(
+          item.at("node").at("type").template get_ref<const std::string&>());
+    });
+  };
+  const auto topology = PipelineEditChangeKindText(PipelineEditChangeKind::NodeGraphTopologyChange);
+  std::ptrdiff_t mixers = 0;
+  for (const auto& hash : graph.FirstParentChain(graph.GetActiveVersionRef().head_commit_hash)) {
+    const auto& commit = graph.GetCommit(hash);
+    // Leave unrelated parameter edits in their lazy storage representation.
+    if (commit.GetPayloadText().find(topology) == std::string::npos) continue;
+    for (const auto& change : commit.GetPayloadJSON().at("changes")) {
+      if (!change.contains("inserted_nodes")) continue;
+      mixers += count(change.at("inserted_nodes")) - count(change.at("removed_nodes"));
+    }
+  }
+  if (mixers != 0)
+    throw std::runtime_error("Transfer requires a serial path in the active Version");
+}
 
 auto UniqueVersionDisplayNameForGraph(const CommitGraph& graph, std::string requested,
                                       std::string fallback) -> std::string {
@@ -76,6 +104,7 @@ auto AdjustmentTransferService::PasteAsRootRelativeVersion(
   result.prior_version_id = graph.GetActiveVersionId();
   PreparedDocumentPaste prepared;
   try {
+    CheckActiveVersion(graph);
     prepared = DocumentTransferPlanner::Plan(package, root_document, options);
   } catch (const std::exception& ex) {
     result.error = ex.what();

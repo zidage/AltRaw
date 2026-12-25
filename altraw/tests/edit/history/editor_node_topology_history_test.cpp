@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "app/document_transfer.hpp"
 #include "app/editor_mini_git_materializer.hpp"
 #include "app/editor_node_graph_draft.hpp"
 #include "app/editor_node_graph_projection.hpp"
@@ -30,10 +31,11 @@
 #include "edit/mask/mask_model.hpp"
 #include "grade_owned_mask_support.hpp"
 #include "storage/store/edit_history/commit_graph_store.hpp"
+#include "storage/store/storage_session.hpp"
 #include "support/editor_history_port_test_reads.hpp"
 #include "support/editor_lease_test_support.hpp"
+#include "support/mixer_edit_support.hpp"
 #include "ui/alcedo_main/album_backend/editor_session_history_port.hpp"
-#include "../../support/storage_test_access.hpp"
 
 namespace altraw::ui {
 namespace {
@@ -130,12 +132,7 @@ class PersistentEditor final {
     if (!capture || !capture->last_journal_sequence.has_value()) {
       return false;
     }
-    {
-      auto db_guard = StorageTestAccess::GetDatabase(*project_.GetStorage()).GetConnectionGuard();
-      auto             db_lock  = db_guard.Lock();
-      CommitGraphStore graph_service(db_guard.conn_);
-      graph_service.Materialize(capture->materialization);
-    }
+    project_.GetStorage()->OpenSession().CommitGraph().Materialize(capture->materialization);
     if (!history_.DiscardMaterializedJournalThrough(handle_, *capture->last_journal_sequence,
                                                     error)) {
       return false;
@@ -166,6 +163,102 @@ class PersistentEditor final {
   EditorHistoryGuardHandle                   handle_{};
   sl_element_id_t                            element_id_ = 0;
 };
+
+TEST(NodeGraphTopologyHistory, ConversionAndUndoRetainConnectionsAndMode) {
+  TemporaryProject   project;
+  const auto&        paths = project.paths();
+  std::string        error;
+  const NodeId       id{"mix"};
+  head_commit_hash_t head;
+  nlohmann::json     layered, parallel;
+  version_ref_id_t   version{};
+  {
+    PersistentEditor editor(paths, ProjectOpenMode::kCreateNew, kElementId);
+    editor.ReleaseAndSaveMetadata();
+    ASSERT_TRUE(editor.Open(&error)) << error;
+    version            = editor.Graph()->GetActiveVersionId();
+    const auto package = CaptureDocumentTransfer(editor.Working()->Document());
+    const auto submit  = [&](const MixerEdit& edit) {
+      auto batch = MakeMixerEdit(editor.Working()->Document(), edit);
+      return editor.history().EditNodeGraph(
+          editor.handle(), std::get<NodeGraphTopologyChange>(std::move(batch.changes.front())),
+          &error);
+    };
+    ASSERT_TRUE(submit(test::CreateGroup(MixerKind::Layer))) << error;
+    auto order = test::MixerPorts(editor.Working()->Document());
+    ASSERT_EQ(order.size(), 2u);
+    std::swap(order[0], order[1]);
+    ASSERT_TRUE(submit({id, ReorderMixerInputs{order}})) << error;
+    ASSERT_TRUE(submit({id, SetLayerMode{LayerMode::Difference}})) << error;
+    const auto frozen = editor.Working();
+    layered           = frozen->Document().ToJson();
+    ASSERT_EQ(layered.at("nodes").at(3).at("mode"), "difference");
+    ASSERT_TRUE(submit({id, ConvertMixer{MixerKind::Parallel}})) << error;
+    parallel = editor.Working()->Document().ToJson();
+    EXPECT_FALSE(parallel.at("nodes").at(3).contains("mode"));
+    EXPECT_EQ(test::MixerPorts(editor.Working()->Document()), order);
+    EXPECT_EQ(parallel.at("edges"), layered.at("edges"));
+    EXPECT_EQ(frozen->Document().ToJson(), layered);
+    EXPECT_EQ(editor.Graph()->CommitCount(), 4u);
+    EXPECT_EQ(editor.history().LastPublishedRenderReason(),
+              EditorRenderReason::GraphTopologyChanged);
+    head = editor.Head();
+    ASSERT_TRUE(editor.history().Undo(editor.handle(), &error)) << error;
+    EXPECT_EQ(editor.Working()->Document().ToJson(), layered);
+    const auto            prior  = editor.Head();
+    const auto            reason = editor.history().LastPublishedRenderReason();
+    const auto            bytes  = std::filesystem::file_size(paths.journal);
+    AdjustmentPasteResult paste;
+    EXPECT_FALSE(editor.history().PasteLiveRootRelativeVersion(editor.handle(), package, "Preset",
+                                                               &paste, &error));
+    EXPECT_NE(error.find("serial path"), std::string::npos) << error;
+    auto stale =
+        MakeMixerEdit(editor.Working()->Document(), {id, SetLayerMode{LayerMode::Multiply}});
+    auto& delta = std::get<NodeGraphTopologyChange>(stale.changes.front());
+    delta.removed_nodes.front().node["mode"] = "normal";
+    EXPECT_FALSE(editor.history().EditNodeGraph(editor.handle(), delta, &error));
+    EXPECT_NE(error.find("live graph"), std::string::npos) << error;
+    auto mask = grade_mask_test::MakeRadialMask(MaskId{"invalid"});
+    EXPECT_FALSE(editor.history().AddMask(editor.handle(), id, mask, 0, &error));
+    EXPECT_EQ(editor.history().LastPublishedRenderReason(), reason);
+    EXPECT_EQ(editor.Working()->Document().ToJson(), layered);
+    EXPECT_EQ(editor.Graph()->GetActiveVersionId(), version);
+    EXPECT_EQ(editor.Graph()->GetAllVersionRefs().size(), 1u);
+    EXPECT_EQ(editor.Head(), prior);
+    EXPECT_EQ(std::filesystem::file_size(paths.journal), bytes);
+    ASSERT_TRUE(editor.history().Redo(editor.handle(), &error)) << error;
+    EXPECT_EQ(editor.Head(), head);
+    EXPECT_EQ(editor.Working()->Document().ToJson(), parallel);
+    editor.ReleaseAndSaveMetadata();
+  }
+  {
+    PersistentEditor editor(paths, ProjectOpenMode::kLoadExisting, kElementId);
+    ASSERT_TRUE(editor.Open(&error)) << error;
+    ASSERT_EQ(editor.Head(), head);
+    EXPECT_EQ(editor.Working()->Document().ToJson(), parallel);
+    ASSERT_TRUE(editor.history().Undo(editor.handle(), &error)) << error;
+    EXPECT_EQ(editor.Working()->Document().ToJson(), layered);
+    ASSERT_TRUE(editor.history().Redo(editor.handle(), &error)) << error;
+    version_ref_id_t clean{};
+    ASSERT_TRUE(
+        editor.history().CreateRootVersionAndCheckout(editor.handle(), "Clean", &clean, &error))
+        << error;
+    EXPECT_EQ(editor.Working()->Document().Graph().FindNode(id), nullptr);
+    ASSERT_TRUE(editor.history().CheckoutVersion(editor.handle(), version, &error)) << error;
+    EXPECT_EQ(editor.Working()->Document().ToJson(), parallel);
+    ASSERT_TRUE(editor.MaterializeCheckpoint(&error)) << error;
+    editor.ReleaseAndSaveMetadata();
+  }
+  {
+    PersistentEditor editor(paths, ProjectOpenMode::kLoadExisting, kElementId);
+    ASSERT_TRUE(editor.Open(&error)) << error;
+    EXPECT_EQ(editor.Head(), head);
+    EXPECT_EQ(editor.Working()->Document().ToJson(), parallel);
+    ASSERT_TRUE(editor.history().Undo(editor.handle(), &error)) << error;
+    EXPECT_EQ(editor.Working()->Document().ToJson(), layered);
+    editor.ReleaseHistory();
+  }
+}
 
 struct TopologyEditExpectation {
   NodeGraphTopologyChange        change;

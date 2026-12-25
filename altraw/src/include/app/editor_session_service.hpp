@@ -39,6 +39,7 @@
 #include "app/editor_session_render_controller.hpp"
 #include "app/editor_session_request_ids.hpp"
 #include "app/editor_session_types.hpp"
+#include "app/mixer_edit.hpp"
 #include "edit/graph/develop_color_transform.hpp"
 #include "edit/graph/graph_ids.hpp"
 #include "edit/input/ai_denoise_error.hpp"
@@ -601,6 +602,15 @@ class IEditorSessionBackend {
     result.state    = state();
     result.identity = identity();
     result.message  = "Color Grade visibility is not supported by this backend";
+    return result;
+  }
+  /// Submit one Mixer operation for validation and publication on the session owner thread.
+  virtual auto EditMixer(MixerEdit) -> EditorSessionResult {
+    EditorSessionResult result;
+    result.kind     = EditorSessionResultKind::Rejected;
+    result.state    = state();
+    result.identity = identity();
+    result.message  = "Mixer editing is not supported by this backend";
     return result;
   }
   /// Apply one net node-graph topology delta as one history commit. Default rejects.
@@ -1262,6 +1272,7 @@ class EditorSessionService final : public IEditorSessionBackend {
       -> EditorSessionResult override;
   /// Queue a show/hide command against the active history session; a change renders.
   auto SetColorGradeEnabled(const NodeId& node_id, bool enabled) -> EditorSessionResult override;
+  auto EditMixer(MixerEdit edit) -> EditorSessionResult override;
   auto EditNodeGraph(NodeGraphTopologyChange change) -> EditorSessionResult override;
   auto InsertColorGradeAtTop(const NodeId& new_id, const NodeId& expected_predecessor_id)
       -> EditorSessionResult override;

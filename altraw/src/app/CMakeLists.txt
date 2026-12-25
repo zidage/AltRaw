@@ -741,6 +741,8 @@ def_library(EditorNodeGraphDraft
 def_library(PipelineHistoryApplier
     SOURCES
         "${ALCEDO_APP_ROOT}/pipeline_history_applier.cpp"
+        "${ALCEDO_APP_ROOT}/mixer_edit.cpp"
+        "${ALCEDO_INCLUDE_ROOT}/app/mixer_edit.hpp"
         "${ALCEDO_APP_ROOT}/pipeline_document_history.cpp"
         "${ALCEDO_INCLUDE_ROOT}/app/pipeline_history_applier.hpp"
         "${ALCEDO_INCLUDE_ROOT}/app/pipeline_document_history.hpp"
@@ -811,7 +813,7 @@ def_library(EditorSessionService
         "${ALCEDO_INCLUDE_ROOT}/edit/frame_presentation_types.hpp"
     # The session facade is application-only; no Widgets dependency belongs
     # on this target or on its public link interface.
-    PRIVATE_DEPS EditorPendingInput xxHash JSON ${ALCEDO_OPENCV_CORE_DEPS} AppDiagnostics
+    PRIVATE_DEPS PipelineHistoryApplier EditorPendingInput xxHash JSON ${ALCEDO_OPENCV_CORE_DEPS} AppDiagnostics
                  PipelineHistory EditorMiniGitMaterializer EditorSaveCheckpointService EditorSessionLifecycle
                  EditorSessionNavigationController EditorSessionRenderController
                  EditorSessionEditController EditorSessionCommandQueue EditorActionPolicy

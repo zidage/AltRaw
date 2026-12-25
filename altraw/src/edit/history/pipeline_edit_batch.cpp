@@ -382,11 +382,20 @@ auto ProjectPipelineEditHistory(const PipelineEditBatch& batch) -> PipelineEditH
         } else if constexpr (std::is_same_v<Typed, NodeGraphTopologyChange>) {
           if (!typed.inserted_nodes.empty()) {
             row.node_id             = StringArg(typed.inserted_nodes.front().node, "id");
-            row.node_display_name   = StringArg(typed.inserted_nodes.front().node, "display_name");
-            row.after_display_value = typed.inserted_nodes.front().node;
+            const auto& node        = typed.inserted_nodes.front().node;
+            if (node.contains("display_name"))
+              row.node_display_name = StringArg(node, "display_name");
+            row.after_display_value = node;
+            for (const auto& removed : typed.removed_nodes) {
+              if (removed.node.at("id") == row.node_id) {
+                row.before_display_value = removed.node;
+                break;
+              }
+            }
           } else if (!typed.removed_nodes.empty()) {
             row.node_id              = StringArg(typed.removed_nodes.front().node, "id");
-            row.node_display_name    = StringArg(typed.removed_nodes.front().node, "display_name");
+            if (typed.removed_nodes.front().node.contains("display_name"))
+              row.node_display_name = StringArg(typed.removed_nodes.front().node, "display_name");
             row.before_display_value = typed.removed_nodes.front().node;
           }
         }

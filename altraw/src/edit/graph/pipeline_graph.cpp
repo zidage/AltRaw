@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "edit/graph/copy_on_write.hpp"
+#include "edit/graph/mixer_node_model.hpp"
 #include "edit/graph/scene_topology.hpp"
 #include "edit/operators/models/builtin_type_ids.hpp"
 
@@ -141,6 +142,15 @@ auto PipelineGraph::ApplyBackboneEdit(const std::vector<GraphEdge>& disconnected
   }
 }
 
+auto PipelineGraph::CheckTopologyDelta(const std::vector<TopologyNodeRemoval>&   removed,
+                                       std::vector<TopologyNodeInsertion>        inserted,
+                                       const std::vector<TopologyEdgeRemoval>&   disconnected,
+                                       const std::vector<TopologyEdgeInsertion>& connected) const
+    -> std::vector<GraphValidationError> {
+  PipelineGraph candidate(*this);
+  return candidate.ApplyTopologyDelta(removed, std::move(inserted), disconnected, connected);
+}
+
 auto PipelineGraph::ApplyTopologyDelta(const std::vector<TopologyNodeRemoval>&   removed_nodes,
                                        std::vector<TopologyNodeInsertion>        inserted_nodes,
                                        const std::vector<TopologyEdgeRemoval>&   disconnected_edges,
@@ -188,6 +198,13 @@ auto PipelineGraph::ApplyTopologyDelta(const std::vector<TopologyNodeRemoval>&  
     bool        replacing_removed = false;
     for (const auto& removal : removed_nodes) {
       if (removal.id == id) {
+        const auto* before =
+            dynamic_cast<const MixerNodeModel*>(nodes_[removal.original_index].get());
+        const auto* after = dynamic_cast<const MixerNodeModel*>(insertion.node.get());
+        if (!before || !after || removal.original_index != insertion.final_index ||
+            before->ToJson() == after->ToJson()) {
+          return error("Only a changed Mixer can replace a node at its original index");
+        }
         replacing_removed = true;
         break;
       }

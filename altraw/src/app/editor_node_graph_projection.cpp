@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "edit/graph/color_grade_node_model.hpp"
+#include "edit/graph/mixer_node_model.hpp"
 #include "edit/graph/scene_topology.hpp"
 #include "edit/operators/models/builtin_type_ids.hpp"
 
@@ -31,6 +32,8 @@ auto EditorNodeGraphProjection::KindOf(const INodeModel& node) -> EditorNodeKind
   if (node.Type() == type_ids::DrtNode()) {
     return EditorNodeKind::Drt;
   }
+  if (node.Type() == type_ids::ParallelMixerNode()) return EditorNodeKind::ParallelMixer;
+  if (node.Type() == type_ids::LayerMixerNode()) return EditorNodeKind::LayerMixer;
   throw std::invalid_argument("Unsupported Nodes-page node type: " +
                               std::string{node.Type().Text()});
 }
@@ -40,6 +43,10 @@ auto EditorNodeGraphProjection::ProjectNode(const INodeModel& node) -> EditorNod
   projected.node_id      = node.Id();
   projected.node_kind    = KindOf(node);
   projected.display_name = std::string{node.DisplayName()};
+  if (const auto* mixer = dynamic_cast<const MixerNodeModel*>(&node)) {
+    for (const auto& port : mixer->InputPorts()) projected.mixer_inputs.push_back(port.id);
+    projected.layer_mode = mixer->Mode();
+  }
   if (projected.node_kind != EditorNodeKind::ColorGrade) {
     return projected;
   }
