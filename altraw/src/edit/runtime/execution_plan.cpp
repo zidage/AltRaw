@@ -7,6 +7,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -22,6 +23,184 @@ auto DescribePass(const GpuPassDesc& pass) -> std::string {
          " ordinal=" + std::to_string(pass.instance.ordinal);
 }
 
+/// Follow the reference and the corresponding ordinary scene independently of byte layout.
+/// A contribution from a different split cannot be used as a prefix, even at equal extent.
+class MixerBindings {
+ public:
+  /// Check one pass in producer order. All views expire with this validation call.
+  void Check(const ExecutionPlan& plan, const GpuPassDesc& pass) {
+    using K         = CompiledValueKind;
+    using P         = GpuPassKind;
+    const auto fail = [&](std::string_view port) {
+      throw std::runtime_error("ExecutionPlan: invalid binding at " + DescribePass(pass) +
+                               " port=" + std::string{port});
+    };
+    const auto read = [&](std::size_t index, std::string_view name, K kind) -> const GraphValueId& {
+      if (index >= pass.inputs.size() || pass.inputs[index].port.Value() != name ||
+          pass.inputs[index].expected_kind != kind)
+        fail(name);
+      return pass.inputs[index].source;
+    };
+    const auto shape = [&](std::size_t inputs, std::size_t outputs) {
+      if (pass.inputs.size() != inputs || pass.outputs.size() != outputs || pass.in_place_input ||
+          !pass.instance.mask_id.Empty() || pass.adjustment ||
+          (pass.kind != P::GradeAdjust && !pass.parameters.empty()))
+        fail("inputs/outputs");
+    };
+    const auto output = [&](std::size_t i, std::string_view port, K kind) {
+      const auto& out = pass.outputs.at(i);
+      if (out.kind != kind || out.value.output_port.Value() != port) fail(port);
+    };
+    const auto change = [&](std::size_t index, std::string_view name,
+                            const GraphValueId& reference) -> const Origin& {
+      const auto& value = read(index, name, K::Contribution);
+      const auto  it    = origins_.find(value);
+      if (it == origins_.end() || it->second.reference != reference) fail(name);
+      return it->second;
+    };
+    const auto define = [&](const GraphValueId& reference, const GraphValueId& scene,
+                            const NodeId& split_owner) {
+      const auto& out = pass.outputs.back();
+      if (out.kind != K::Contribution) fail(out.value.output_port.Value());
+      origins_.emplace(out.value, Origin{reference, scene, split_owner, pass.kind});
+    };
+    const auto prefix = [&](std::size_t index, const GraphValueId& reference,
+                            const GraphValueId& scene) -> const NodeId& {
+      const auto& prior = change(index, "prior", reference);
+      if (prior.scene != scene || prior.kind == P::DirectContribution) fail("prior");
+      return prior.split_owner;
+    };
+
+    switch (pass.kind) {
+      case P::GradeAdjust:
+      case P::GradeMix:
+      case P::GradeContribution: {
+        const auto* grade = plan.FindGrade(pass.owner);
+        if (!grade || read(0, "image", K::SceneImage) != grade->scene_input) fail("image");
+        if (pass.kind == P::GradeAdjust) {
+          shape(1, 1);
+          output(0, "runtime.adjusted", K::AdjustedGrade);
+          if (pass.parameters.size() != grade->adjustments.size()) fail("parameters");
+          for (std::size_t i = 0; i < pass.parameters.size(); ++i) {
+            if (pass.parameters[i] != grade->adjustments[i].instance_id) fail("parameters");
+          }
+          return;
+        }
+        const auto& u = read(1, "adjusted", K::AdjustedGrade);
+        if (u.producer != pass.owner || u.output_port.Value() != "runtime.adjusted")
+          fail("adjusted");
+        const auto& reference = read(2, "reference", K::SceneImage);
+        const auto& owner     = prefix(3, reference, grade->scene_input);
+        if (grade->mask_stack && read(4, "mask", K::Mask) != grade->mask_output) fail("mask");
+        const bool mix = pass.kind == P::GradeMix;
+        shape(grade->mask_stack ? 5 : 4, mix ? 2 : 1);
+        if (mix) output(0, "image", K::SceneImage);
+        output(mix ? 1 : 0, "runtime.change." + std::string{owner.Value()}, K::Contribution);
+        define(reference, grade->scene_output, owner);
+        return;
+      }
+      case P::EmptyContribution:
+      case P::DirectContribution: {
+        const auto& reference = read(0, "reference", K::SceneImage);
+        shape(1, 1);
+        output(0, pass.kind == P::DirectContribution ? "runtime.direct" : "runtime.empty",
+               K::Contribution);
+        define(reference, reference, pass.owner);
+        return;
+      }
+      case P::RebaseContribution: {
+        const auto& reference = read(0, "reference", K::SceneImage);
+        const auto& split     = read(1, "split", K::SceneImage);
+        const auto& owner     = prefix(2, reference, split);
+        const auto& inner     = change(3, "inner", split);
+        const auto  it        = reductions_.find(pass.owner);
+        if (it == reductions_.end() || !it->second.finished ||
+            pass.inputs[3].source != it->second.last)
+          fail("inner");
+        shape(4, 1);
+        output(0, "runtime.change." + std::string{owner.Value()}, K::Contribution);
+        define(reference, inner.scene, owner);
+        return;
+      }
+      case P::ParallelMix:
+      case P::LayerMix: {
+        const auto& reference = read(0, "reference", K::SceneImage);
+        shape(3, 1);
+        auto&      reduction = reductions_[pass.owner];
+        const auto branch    = [&](std::size_t i) -> const NodeId& {
+          auto port = pass.inputs[i].port.Value();
+          if (!port.starts_with("branch.") || port.size() == 7) fail(port);
+          const auto& source = change(i, port, reference);
+          if (pass.kind == P::ParallelMix && port <= reduction.previous) fail(port);
+          if (!reduction.ports.insert(port).second) fail(port);
+          reduction.previous = port;
+          return source.split_owner;
+        };
+        const bool  first = reduction.ports.empty();
+        const auto& owner = first ? branch(1) : change(1, "accumulator", reference).split_owner;
+        if (first) {
+          reduction.kind = pass.kind;
+        } else {
+          if (reduction.finished || reduction.kind != pass.kind ||
+              pass.inputs[1].source != reduction.last)
+            fail("accumulator");
+        }
+        if (branch(2) != owner) fail(pass.inputs[2].port.Value());
+        output(0, "runtime.step." + std::string{reduction.previous.substr(7)}, K::Contribution);
+        reduction.last = pass.outputs[0].value;
+        define(reference, {pass.owner, PortId{"image"}}, owner);
+        return;
+      }
+      case P::MixerScene: {
+        const auto& reference = read(0, "reference", K::SceneImage);
+        change(1, "accumulator", reference);
+        const auto it = reductions_.find(pass.owner);
+        if (it == reductions_.end() || it->second.last != pass.inputs[1].source)
+          fail("accumulator");
+        shape(2, 1);
+        output(0, "image", K::SceneImage);
+        it->second.finished = true;
+        return;
+      }
+      default:
+        for (const auto& input : pass.inputs) {
+          if (input.expected_kind == K::AdjustedGrade || input.expected_kind == K::Contribution)
+            fail(input.port.Value());
+        }
+        for (const auto& out : pass.outputs) {
+          if (out.kind == K::AdjustedGrade || out.kind == K::Contribution)
+            fail(out.value.output_port.Value());
+        }
+    }
+  }
+
+  /// Every reduction must end in a public scene, even if only its change has readers.
+  void CheckFinalWrites() const {
+    for (const auto& [owner, reduction] : reductions_) {
+      if (!reduction.finished)
+        throw std::runtime_error("ExecutionPlan: missing MixerScene " + std::string{owner.Value()} +
+                                 "/image");
+    }
+  }
+
+ private:
+  struct Origin {
+    GraphValueId reference;
+    GraphValueId scene;
+    NodeId       split_owner;
+    GpuPassKind  kind;
+  };
+  struct Reduction {
+    GpuPassKind                kind = GpuPassKind::ParallelMix;
+    GraphValueId               last;
+    std::set<std::string_view> ports;
+    std::string_view           previous;
+    bool                       finished = false;
+  };
+  std::map<GraphValueId, Origin> origins_;
+  std::map<NodeId, Reduction>    reductions_;
+};
+
 }  // namespace
 
 void ValidateExecutionPlan(const ExecutionPlan& plan) {
@@ -29,6 +208,7 @@ void ValidateExecutionPlan(const ExecutionPlan& plan) {
     const GpuPassDesc* pass;
     CompiledValueKind  kind;
   };
+  MixerBindings                      mixers;
   std::set<PassInstanceId> seen_instances;
   std::map<GraphValueId, Definition> defined;
   for (const auto& pass : plan.passes) {
@@ -65,6 +245,7 @@ void ValidateExecutionPlan(const ExecutionPlan& plan) {
          pass.outputs.front().kind != CompiledValueKind::SceneImage)) {
       throw std::runtime_error("ExecutionPlan: invalid scene join for " + DescribePass(pass));
     }
+    mixers.Check(plan, pass);
     if (pass.outputs.empty())
       throw std::runtime_error("ExecutionPlan: no output for " + DescribePass(pass));
     for (const auto& output : pass.outputs) {
@@ -76,6 +257,7 @@ void ValidateExecutionPlan(const ExecutionPlan& plan) {
     }
   }
 
+  mixers.CheckFinalWrites();
   const auto producer = [&](const GraphValueId& value, GpuPassKind kind,
                             CompiledValueKind type) -> const GpuPassDesc& {
     const auto it = defined.find(value);
@@ -106,10 +288,15 @@ void ValidateExecutionPlan(const ExecutionPlan& plan) {
                              DescribeValue(plan.display_output));
   }
   for (const auto& grade : plan.grade_nodes) {
-    const auto& pass =
-        producer(grade.scene_output, GpuPassKind::PrimaryColorGrade, CompiledValueKind::SceneImage);
+    const auto definition = defined.find(grade.scene_output);
+    const bool separate =
+        definition != defined.end() && definition->second.pass->kind == GpuPassKind::GradeMix;
+    const auto& pass = producer(grade.scene_output,
+                                separate ? GpuPassKind::GradeMix : GpuPassKind::PrimaryColorGrade,
+                                CompiledValueKind::SceneImage);
     require_read(pass, image, grade.scene_input, CompiledValueKind::SceneImage);
-    if (pass.owner != grade.node_id || pass.inputs.size() != (grade.mask_stack ? 2U : 1U)) {
+    if (pass.owner != grade.node_id ||
+        pass.inputs.size() != (separate ? 4U : 1U) + (grade.mask_stack ? 1U : 0U)) {
       throw std::runtime_error("ExecutionPlan: invalid Grade bindings for " +
                                DescribeValue(grade.scene_output));
     }

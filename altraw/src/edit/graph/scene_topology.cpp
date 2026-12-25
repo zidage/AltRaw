@@ -191,14 +191,21 @@ auto ResolveMixerSplit(const PipelineGraph& graph, const NodeId& mixer)
 }
 
 auto ConnectedSceneNodeIds(const PipelineGraph& graph) -> std::vector<NodeId> {
-  if (!graph.Validate().empty() || !ValidateSceneTopology(graph).empty()) return {};
+  return TraverseScene(graph).order;
+}
+
+auto TraverseScene(const PipelineGraph& graph) -> SceneTraversal {
+  SceneTraversal scene;
+  if (!graph.Validate().empty() || !CheckReachability(graph).empty() ||
+      ResolveGroups(graph, scene.previous))
+    return {};
   // Postorder gives a stable upstream-first order even when two inputs share a producer.
   std::vector<std::pair<const INodeModel*, bool>> stack;
   for (const auto& node : graph.Nodes()) {
     if (node->Type() == type_ids::DrtNode()) stack.emplace_back(node.get(), false);
   }
   std::set<NodeId>    seen;
-  std::vector<NodeId> order;
+  auto&               order = scene.order;
   while (!stack.empty()) {
     const auto [node, expanded] = stack.back();
     stack.pop_back();
@@ -214,7 +221,7 @@ auto ConnectedSceneNodeIds(const PipelineGraph& graph) -> std::vector<NodeId> {
     });
     std::reverse(stack.begin() + first, stack.end());
   }
-  return order;
+  return scene;
 }
 
 }  // namespace altraw

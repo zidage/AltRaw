@@ -3,7 +3,7 @@
 
 # Combine independent Color Grades with Parallel and Layer Mixers
 
-2026-12-25 · [Plan 2 of 3, #1736](https://github.com/zidage/AltRaw/issues/1736) · 2/6 implementation steps complete.
+2026-12-25 · [Plan 2 of 3, #1736](https://github.com/zidage/AltRaw/issues/1736) · 3/6 implementation steps complete.
 
 Base: [#1738 at 64dd83d74](https://github.com/zidage/AltRaw/commit/64dd83d7414c5d3ebd4c95a52910f0d2a2b892ae).
 [Scene graph compilation](scene_graph_compilation_plan.md) records CG1–CG6.
@@ -250,7 +250,7 @@ Revise this plan if an owner changes or an assumption fails. Record the reason i
 | --- | --- | --- | ---: | --- |
 | MX1 | Validate models and persisted data before commands | CG6 and payload approval | 800–1,150 | Complete |
 | MX2 | Prove atomic editing and replay apart from rendering | MX1 | 1,050–1,500 | Complete |
-| MX3 | Define contribution math and compile typed values before allocating them | MX2 | 950–1,400 | Proposed |
+| MX3 | Define contribution math and compile typed values before allocating them | MX2 | 950–1,400 | Complete |
 | MX4 | Verify frame reads, reuse and invalidation independently of device code | MX3 | 850–1,300 | Proposed |
 | MX5 | Execute production Mixer operations on Vulkan | MX4 | 1,300–1,700 | Proposed |
 | MX6 | Verify clients, numerical limits and resource use on actual renders | MX5 | 850–1,300 | Proposed |
@@ -577,7 +577,110 @@ A failure identifies the node, port and operation. Retain the previous cache ent
 
 Run `Test-SceneMixer 3`. Exit when all examples hold and the default compiler needs no test registration.
 
-**Completion record** — Pending.
+##### MX3 completion record (2026-12-25)
+
+**Complete** on `feature/scene-mixers` above `f5060c19b`. The default compiler accepts both
+Mixer types. Only the two-reference test supplies an extra observer. It reads two groups
+that share work. Combining those groups in another product Mixer would count that work twice.
+
+**Equations and portrait comparison**
+
+The four scalar tests passed before the compiler changes. Substitution gives
+`R + D' = R + (1-t)D + t(U-R) = (1-t)(R+D) + tU`. In Normal, the overlap term
+`ac(F-R)` equals `ad` for positive coverage. Thus `(1-a)d + ad = d`. Zero foreground
+coverage leaves the background unchanged. For a nested split, `S+d = (R+D)+d`.
+The uncovered fraction is `(1-a)(1-c)`, so the combined coverage is `a+(1-a)c`.
+
+These are analytic samples of a portrait in the log region. The balanced input is
+0.18 in linear AP1. The samples use the shared ACEScc transfer functions.
+
+| Location | Parallel | Normal | Intent |
+| --- | ---: | ---: | --- |
+| Outside both masks | 0.18 | 0.18 | Keep the balanced value. |
+| Skin or eye only, one +1 stop adjustment | 0.36 | 0.36 | Keep the local correction at full strength. |
+| Cheek inside two +1 stop skin adjustments | 0.72 | 0.36 | Add both changes in Parallel. Give the upper adjustment priority in Normal. |
+
+Keep addition for Parallel. It preserves the strength of independent corrections.
+For a single one-stop lift in the overlap, use Normal or separate the masks.
+The portrait check uses numerical samples only. It makes no claim about rendered photos.
+
+**Call paths and decisions**
+
+- `Freeze` → `CompileStatic` or a cache miss → `CompilePlan` → `TraverseScene` →
+  `LowerScene` → `ValidateExecutionPlan` → return the plan or insert it into the static cache.
+  The traversal returns the predecessors it already computes. This avoids a full graph
+  validation for each Mixer. Resolve each original split before forwarding hidden scenes.
+- `LowerGrade` keeps the serial path. A participating Grade writes U once in `GradeAdjust`.
+  `GradeMix` reads U, the previous scene, the reference, the prior change and any mask.
+  It writes one scene and one change. An extra reference needs only `GradeContribution`.
+  The separate operation keeps the number of outputs fixed. Zero Mix stays a parameter.
+- `MixerLowering::LowerMixer` uses stable PortId order for Parallel and saved order for Layer.
+  It binds the first pair, then each next branch to the previous result. One `MixerScene`
+  feeds the next Grade or DRT. An outer reader can use the inner change directly or
+  read `RebaseContribution` with its own prefix. The frozen node owns the Layer mode.
+- A missing edge fails traversal. An invalid type, reference, parameter or write fails
+  validation before publication. A failed cache miss throws and leaves the old entry available
+  only for its own key. The direct-input test initially exposed two accepted errors (exit 8).
+  Validation now tracks the original split and the operation that produced each change.
+  Both the invalid initial coverage and the renamed change fail. The rerun passed 9/9.
+- Frame binding reports the Mixer and output until MX4 supplies the required reads.
+  This prevents an executor from skipping an unsupported operation.
+
+**Verification**
+
+macOS 27.0.1 arm64, Debug, Brush and Vulkan enabled. The following commands implement
+the macOS equivalent of `Test-SceneMixer 3` and two additional suites. Run them from the
+repository root with the installed Vulkan tools on the search path.
+
+```bash
+source ~/Projects/vulkan_tools/env.sh
+cmake --preset macos_debug -DALCEDO_BUILD_TESTS=ON
+for target in GpuDagModelGraphTest GpuDagRawInputTest GpuDagGeometryTest PipelineEditBatchTest
+do
+  cmake --build --preset macos_debug --parallel 4 --target "$target" || exit 1
+done
+pattern='^GpuDag(ModelGraph|RawInput)Test\.'
+ctest --test-dir build/macos-debug -N -R "$pattern"
+ctest --test-dir build/macos-debug -j 1 -R '^GpuDag(ModelGraphTest\.MixerMath|RawInputTest\.MixerPlan)\.' --no-tests=error --output-on-failure
+ctest --test-dir build/macos-debug -j 1 -R "$pattern" --no-tests=error --output-on-failure
+ctest --test-dir build/macos-debug -j 1 -R '^(GpuDagGeometryTest|PipelineEditBatchTest)\.' --no-tests=error --output-on-failure
+python3 scripts/check_std_jthread.py
+python3 scripts/check_storage_boundary.py
+```
+
+All final commands returned 0. The focused run passed 13/13 in 0.61 s.
+The required run passed 633/641 in 29.85 s. Eight tests skipped. The additional
+run passed 58/58 in 3.25 s. No tests failed or were disabled. The focused tests
+are part of the required totals.
+
+| Target | Passed / discovered | Skips |
+| --- | ---: | --- |
+| `GpuDagModelGraphTest` | 292/292 | None |
+| `GpuDagRawInputTest` | 341/349 | Five RAW loader and two profile tests lacked camera samples. The grain test lacked lab data. |
+| `GpuDagGeometryTest` | 28/28 | None |
+| `PipelineEditBatchTest` | 30/30 | None |
+
+| New test | Result |
+| --- | --- |
+| `TwoHalfStrengthCorrectionsDoNotSquareCoverage` | Pass. Half coverage gives 0.45 in Parallel and 0.40 or 0.475 in Normal. |
+| `SerialAndNormalAgreeWithWeightedColorsIncludingTinyCoverage` | Pass. The recurrence matches two interpolations and the expanded Normal equation down to weights of 1e-8. |
+| `NestedGroupCountsSharedPrefixOnce` | Pass. The shared prefix contributes once to the final color and coverage. |
+| `DisjointPortraitMasksStayLocalAndOverlappingSkinCorrectionsAdd` | Pass. Two one-stop corrections give two stops in Parallel and one in Normal where they overlap. |
+| `StablePortOrderForParallelAndSavedOrderForLayerFeedTheConnectedGrade` | Pass. Three inputs reduce in the required order and feed the next Grade. |
+| `HiddenAndUnchangedInputsKeepDistinctParticipation` | Pass. Direct, hidden, zero Mix and unchanged inputs retain their own bindings even with a hidden split. |
+| `SerialChangesUseThePriorContributionAndTheSameRangeInputAsTheMask` | Pass. A hidden tip forwards its prefix and the mask reads the adjusted Grade’s input. |
+| `InnerGroupChangesReferenceOnlyWhenItsSplitDiffers` | Pass. A nested group reuses its result at the same split and combines it with a different outer prefix once. |
+| `TwoReferencesShareTheAdjustmentAndWriteOnlyOneOrdinaryScene` | Pass. Two groups use one adjustment, one ordinary scene and separate changes. |
+| `ModeValuesStayOnTheFrozenOwnerWhileOrderKindAndEdgesChangeTheKey` | Pass. All eight Layer modes share a static plan. Reordering, conversion and reconnection each change the key. |
+| `ADirectInputCannotInitializeASerialBranchOrRenameItsReference` | Pass. A direct input cannot supply a zero-coverage prefix. The change must name its original split. |
+| `InvalidContributionCannotReplaceCompiledPlan` | Pass. Validation rejects a scene and change swap. A graph with a missing input leaves the previous cache entry intact. |
+| `RejectsMissingReadsWrongReferencesRepeatedOutputsAndCrossGradeAdjustments` | Pass. Invalid reads, parameter IDs, outputs and reduction steps fail validation. |
+
+The 17 code, test and build files add 915 lines and remove 28. The Mixer compiler
+uses 133 source lines and a 46-line header. The plan validator file has 403 lines.
+The math and compiler tests have 92 and 349 lines. No changed file exceeds 1,000 lines.
+The static plan allocates no device images. Frame costs and device results belong to
+MX4–MX6. No full suite, QML input, Mixer render, Windows or Linux run in this step.
 
 ### MX4 · Frame reads, regions and storage
 

@@ -4,6 +4,7 @@
 #pragma once
 
 #include <functional>
+#include <map>
 #include <variant>
 #include <vector>
 
@@ -26,6 +27,16 @@ void               VisitSceneInputs(const PipelineGraph& graph, const INodeModel
 /// diagnostic for invalid edges, unreachable nodes, ambiguous joins or overlapping branches.
 [[nodiscard]] auto ResolveMixerSplit(const PipelineGraph& graph, const NodeId& mixer)
     -> std::variant<GraphValueId, GraphValidationError>;
+
+/// Producer order and, for graphs with Mixers, the original input of each Grade and split
+/// of each Mixer. The compiler needs both before it resolves hidden scene outputs.
+struct SceneTraversal {
+  std::vector<NodeId>            order;
+  std::map<NodeId, GraphValueId> previous;
+};
+
+/// Return an empty traversal on invalid topology. Resolve all groups in one walk.
+[[nodiscard]] auto TraverseScene(const PipelineGraph& graph) -> SceneTraversal;
 
 /// Walk upstream from DRT. Return each producer once before its readers, or empty for an invalid
 /// graph.

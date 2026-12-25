@@ -95,6 +95,10 @@ auto compiler::ResolveReads(const ExecutionPlan& plan, const PipelineDocument& d
   // Definitions precede all readers. One backwards walk collects the union of required inputs.
   for (auto i = plan.passes.size(); i > 0; --i) {
     const auto& pass     = plan.passes[i - 1];
+    // Stop before scheduling a device operation without frame bindings.
+    if (pass.kind == GpuPassKind::MixerScene)
+      throw std::runtime_error("MixerScene " + std::string{pass.owner.Value()} +
+                               "/image: Mixer frame binding is unavailable");
     bool        required = false;
     std::uint32_t margin   = 0;
     for (const auto& output : pass.outputs) {

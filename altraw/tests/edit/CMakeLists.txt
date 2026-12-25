@@ -618,6 +618,7 @@ alcedo_register_test_target(PipelineEditBatchTest edit)
 # GPU DAG Phase G1: Model, DTO, PipelineGraph, format v2 JSON; DRT runtime resolution and ACES math.
 add_executable(GpuDagModelGraphTest
   ${ALCEDO_TEST_ROOT}/edit/graph/mixer_node_model_test.cpp
+  ${ALCEDO_TEST_ROOT}/edit/runtime/mixer_math_test.cpp
   ${ALCEDO_TEST_ROOT}/edit/graph/default_pipeline_test.cpp
   ${ALCEDO_TEST_ROOT}/edit/graph/adjustment_ownership_test.cpp
   ${ALCEDO_TEST_ROOT}/edit/graph/graph_validation_test.cpp
@@ -849,6 +850,7 @@ add_executable(GpuDagRawInputTest
   ${ALCEDO_TEST_ROOT}/edit/runtime/runtime_invalidation_test.cpp
   ${ALCEDO_TEST_ROOT}/edit/runtime/cached_versus_fresh_pixel_fixture_test.cpp
   ${ALCEDO_TEST_ROOT}/edit/runtime/branch_join_plan_test.cpp
+  ${ALCEDO_TEST_ROOT}/edit/runtime/mixer_plan_test.cpp
   ${ALCEDO_TEST_ROOT}/edit/runtime/frame_work_test.cpp
   ${ALCEDO_TEST_ROOT}/edit/runtime/grade_lut_cache_test.cpp
   ${ALCEDO_TEST_ROOT}/edit/runtime/static_execution_plan_cache_test.cpp
