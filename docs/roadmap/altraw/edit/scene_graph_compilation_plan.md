@@ -1,0 +1,552 @@
+<!-- Copyright 2026 Yurun Zi -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# Compile branched scene graphs and reuse Vulkan work images
+
+Planned on 2026-12-25. Source audit at [61b59ba48](https://github.com/zidage/AltRaw/commit/61b59ba48).
+[Plan 1 of 3, #1724](https://github.com/zidage/AltRaw/issues/1724) owns all six implementation commits.
+Use one branch and one pull request for this work. Keep each commit buildable.
+Record evidence below. Keep the issue open until the implementation passes the acceptance checks.
+
+## Decisions and scope
+
+A colorist can correct skin and eyes independently from the same balanced image.
+Each branch reads the specified producer, even when another branch runs first.
+Use one deterministic schedule on the existing Vulkan queue.
+Keep the same precision, render resolution, sampling coordinates and output transform.
+The same execution path must serve a single chain, a split, a join and nested branches.
+
+- Extend [NM1](node_mask_editor/phase_nm1_pipeline_document_editing_plan.md) for document operations.
+- Implement the graph and resource work from [NM2 section 5](node_mask_editor/phase_nm2_multi_grade_runtime_plan.md#5-extension-boundary-for-parallel-nodes).
+- Extend [detail inspection](node_detail_and_inspection_plan.md) for region requests on branches.
+- Keep the [Vulkan backend](vulkan_only_backend_plan.md) and its existing error policy.
+- [Plan 2, #1736](https://github.com/zidage/AltRaw/issues/1736) owns Parallel and Layer Mixer models, math, codecs and shaders.
+  It must define coverage, neutral inputs, color space and reduction order. A Mixer owns no mask.
+- [Plan 3, #1737](https://github.com/zidage/AltRaw/issues/1737) owns Nodes, Layers and the contextual Mixer card.
+  It consumes the same document. Canvas positions never select a producer or a layer priority.
+
+CG1–CG6 deliver the graph infrastructure and real Vulkan branch execution.
+Use a test node with typed inputs to exercise a join before #1736.
+Keep it out of the product registry, saved projects and menus.
+Do not give an unknown Mixer a default operation. Reject unsupported node types explicitly.
+No new queue, worker, device backend, persistent render plan or project format is necessary here.
+
+## What the source does now
+
+Paths below start at `altraw/src/`. Headers start at `include/` there.
+The file names in this table exist at the audited revision.
+
+| Owner | Current behavior and limitation |
+| --- | --- |
+| [PipelineGraph](../../../../altraw/src/edit/graph/pipeline_graph.cpp) | GraphEdge identifies both ports. TopologicalOrder checks validity first. ValidateImageBackbone requires a single scene path. Detached Grades have no edges. |
+| [PipelineDocument](../../../../altraw/src/edit/graph/pipeline_document.cpp) | JSON stores nodes and endpoint pairs. PrimaryGrade can search the backbone. Freeze shares nodes until a write. |
+| [Document history](../../../../altraw/src/app/pipeline_document_history.cpp) | Edits use indexed topology changes. Some operations assume a single successor. Checkpoints validate the graph. |
+| [GraphCompiler](../../../../altraw/src/edit/runtime/graph_compiler.cpp) | CompileStatic carries one scene through visible Grades. BindFrameGeometry sums neighborhood radii across Grades. |
+| [ExecutionPlan](../../../../altraw/src/include/edit/runtime/execution_plan.hpp) | Pass inputs have ports and typed values. SceneInputForDrt infers the last Grade. RemainingValueConsumers counts reads. |
+| [PlanExecutor](../../../../altraw/src/include/edit/runtime/plan_executor.hpp) | One loop supplies the previous scene to mask ranges and Grades. Some release paths free Develop after the first work write. |
+| [GradeExecutor](../../../../altraw/src/include/edit/runtime/grade_executor.hpp) | DestinationWorkMember selects the peer. Two readers of the same input would write the same destination. A zero Mix can return the input. |
+| [VulkanSceneView](../../../../altraw/src/include/edit/runtime/vulkan/vulkan_scene_view.hpp) | Cached RGBA32F images and row-major work buffers use different bindings. A mask uses R8. |
+| [Result keys](../../../../altraw/src/edit/runtime/result_content_key.cpp) and [invalidation](../../../../altraw/src/edit/runtime/runtime_invalidation.cpp) | Some keys follow one running scene. Invalidation already reads pass edges and adds special dependencies. |
+| [Branch tests](../../../../altraw/tests/edit/runtime/branch_join_plan_test.cpp) | A hand-built plan uses a DRT pass as a join. It checks counts and hashes. It does not dispatch the branches. |
+
+The Grade chain carries ACEScc AP1. The display path can decode it to linear AP1.
+Do not reinterpret a scene value as linear RGB because it uses floats.
+The Grade can apply its mask and Mix in its last write. Preserve this fact through lowering.
+
+## Ownership and design
+
+Keep PipelineDocument as the only editable graph. Keep ExecutionPlan as the compiled representation.
+A graph value identifies a producer and output port. A slot identifies reusable storage during one render.
+A pass reads named values and defines results. A dispatch is a device command inside a pass.
+A dependency orders operations. A port defines their meaning.
+
+```text
+PipelineDocument.Freeze
+  -> GraphCompiler.CompileStatic -> typed passes and root bindings -> static plan cache
+  -> BindFrameGeometry -> required reads and active aliases -> schedule -> slot assignments
+  -> PlanExecutor -> workspace leases -> Vulkan encoders -> display or export
+```
+
+### Module boundaries
+
+Use GraphCompiler as a facade. Compose small algorithms with explicit inputs.
+Keep model validation, operation selection, scheduling and resource management in separate translation units.
+The following names are proposals. Use public headers under `altraw/src/include/` only for cross-module use.
+Register sources in [edit CMake](../../../../altraw/src/edit/CMakeLists.txt).
+Use EditGraph, EditRuntime and EditRuntimeVulkan in that dependency order.
+
+| Proposed module under edit/ | Operation and result | Limits and failure |
+| --- | --- | --- |
+| `graph/scene_topology.cpp` | ValidateSceneTopology(const PipelineGraph&) returns graph diagnostics. VisitSceneInputs visits edges in declared port order. | Read the owner directly. Report the node and port. Keep temporary adjacency indices local. |
+| `runtime/compiler/scene_lowering.cpp` | LowerScene(const PipelineDocument&, ExecutionPlan&) appends typed passes and records the actual DRT input. | Write only the plan under construction. Reject an unsupported operation before publication. |
+| `runtime/compiler/grade_lowering.cpp` | Move Grade and mask lowering here. Consume a resolved scene value and the Grade model. | Preserve current stage ordering. Keep algorithm selection with the adjustment catalog. |
+| `runtime/compiler/region_requirements.cpp` | ResolveRegion(plan, request, document) computes margins and alignment from output to input. | Read current parameters. Reject overflow and invalid extents. |
+| `runtime/compiler/pass_schedule.cpp` | SchedulePasses(pass span, required roots, costs) returns indices in legal order. | Own ready counts for this invocation. Report blocked inputs on failure. |
+| `runtime/compiler/value_lifetime.cpp` | AnalyzeUses(schedule, bindings) returns intervals for distinct storage owners. | Collect alias reads before release. Reject unbound reads. |
+| `runtime/compiler/work_slot_allocator.cpp` | AssignSlots(intervals, access rules) returns slot indices and compatible resource descriptions. | No GPU allocation. Reject conflicting writes and byte overflow. |
+| `runtime/scene_work_image_pool.hpp` | BasicRenderWorkspace owns the work pool. Acquire and release compatible slots for a frame. | Only the workspace owns allocations. Respect completion and outstanding leases. |
+| `runtime/vulkan/vulkan_scene_schedule.cpp` | Encode the bound scene steps with existing Grade, mask and display encoders. | Stop on the first encoding error. Report the pass and resource. |
+
+Use a small dispatch table or functions per operation family for lowering.
+Each family declares required reads, outputs, access restrictions and scratch estimates.
+A scheduler consumes those facts. It must never switch on portrait tools or blend modes.
+The encoder validates the actual resource class. It must never infer a peer from a predecessor.
+Keep each method subject to the existing module boundaries. Avoid a class hierarchy per adjustment.
+
+Store operation parameters in their existing models.
+Reference compiled Grade details by index or owner ID from the pass.
+Keep one authoritative list of dependencies in the pass bindings.
+Do not build a second mutable graph, a duplicate parameter list or another schedule on the GPU.
+Use frame-local indices for request-dependent reads, bindings and storage assignments.
+Discard them after the frame. Keep cached static passes immutable.
+A failed compile leaves the previous published plan intact. Never render the failed request with it.
+
+## Document model
+
+Use a directed acyclic graph (DAG) of typed ports.
+Keep the existing node, edge, mask and adjustment identities.
+The node declares its ports. Each edge binds an output to one input.
+Allow many readers per output. Allow one producer per required input and at most one per optional input.
+Enforce a single Develop and DRT. Require each connected scene node to lie on a path between them.
+Retain fully detached Color Grades for editing. Reject partially connected islands and cycles anywhere.
+
+1. Resolve a node by NodeId. Resolve a connector by PortId within its node.
+2. Visit ordered inputs by their declaration. Never infer priority from insertion order, labels or coordinates.
+3. Preserve port identity across a reorder. An ordered node owns its order independently of edge storage.
+4. Preserve the default Grade ID and name counter. Resolve the named primary Grade first.
+   For an unnamed choice, use stable upstream traversal from the DRT and skip detached nodes.
+5. Resolve a disabled unary Grade to its incoming value for ordinary serial reads.
+   Keep branch participation separate from pixel identity. A visible unchanged layer can still cover a lower layer.
+6. Keep a range selection bound to its owning Grade input. Keep coverage separate from color when a consumer requires it.
+   Represent a required coverage read with a typed pass input. Apply fractional coverage exactly once.
+   Reject a consumer that requests unavailable coverage or a different scene encoding.
+
+Keep [document format 7](../../../../altraw/src/include/edit/history/pipeline_history_format.hpp).
+Preserve the current JSON fields and the ordered node and edge arrays.
+For example, an existing edge remains `{"from":["grade.primary","image"],"to":["drt","image"]}`.
+Never serialize schedule order, physical slots, workspace addresses, cost hints or cache keys.
+Maintain existing project, checkpoint and transfer identifiers. Leave old serial files unchanged on read.
+A future node with ordered inputs must encode their identities and order in its own model.
+Plan 2 must check older readers and approve any new persisted format before it writes new node payloads.
+Reject unknown versions, types and missing required fields before mutating live state.
+
+## Compilation and memory rules
+
+### Required work
+
+Validate the whole document before removing unused work.
+Start from the display or export request. Include selected histograms, point samples, mask probes and requested thumbnails as extra roots.
+Walk input bindings backwards. A root inside a Grade also keeps the required intermediate stage.
+Retain incidental writes only when the request requires them.
+Use the same bindings for scheduling, content keys and invalidation.
+Keep a structural key for topology, ordered ports, source layout and capabilities.
+Keep parameter values and viewport changes out of that key.
+Recompute the affected frame decisions when a radius, Mix, observable output or cache binding changes.
+
+Compute a result key from the actual input keys, their semantic port identities, the operation and its parameters.
+For ordered inputs include the declared priority. A permutation of the edge container changes nothing.
+Use the existing HashBoundInputs helper for port associations. Hash declared order separately when necessary.
+A scheduler permutation must leave every key unchanged.
+A valid key permits reuse only if a compatible result still has storage and a valid lease.
+Turn each confirmed cache hit into a bound read. Prune producers only if no other root needs them.
+Hold the lease through the last reader. Never assume a previous frame still owns a work slot.
+
+### Scheduling
+
+Use a ready set with one outstanding count per unsatisfied input edge.
+Count repeated reads through distinct ports correctly.
+Keep semantic ordering as an explicit dependency where the operation requires it.
+Use a fixed reduction order for floating-point accumulation.
+A scheduler may change when a layer runs. It must preserve which layer covers another.
+
+1. Compute the live bytes before each candidate. Include retained inputs and in-progress accumulators.
+2. Estimate its additional output bytes and simultaneous scratch. Do not subtract dying inputs before the read.
+3. Prefer the lowest predicted peak including this step. Then prefer the lowest live bytes after the step.
+4. Prefer finishing an active branch on a tie. Use stable node ID, port ID and local pass order last.
+5. Release the inputs with no remaining reader. Update all newly ready consumers.
+6. Fail compilation if required passes remain and no pass is ready.
+
+For independent tree branches, evaluate a Sethi–Ullman ordering as an additional candidate.
+Compute peak subtree demand and retained result size. Try larger excess demand first.
+Count a shared producer once. Do not sum independent tree estimates across a shared subgraph.
+Compare the predicted peaks of legal schedules with the same cost function. Keep ties deterministic.
+This heuristic gives no global minimum for a general DAG.
+Keep the search bounded. Exhaustive order enumeration belongs only in small tests.
+If a scratch estimate is unavailable, report it as unknown. Never rank it as zero.
+
+### Allocation by linear scan
+
+For each materialized value, compute an inclusive interval from its first write through its last read.
+A positional read includes diagnostics, mask ranges and export consumers.
+Extend the interval for an externally held result. Reserve imported and cached resources outside the writable free list.
+Unify actual aliases before counting last uses. When a Grade returns its input, keep all readers of either name.
+Represent repeated writes as distinct logical definitions or as private steps inside one encoder.
+Never overwrite a value that a later branch can still observe.
+
+1. Partition resources by kind, format, extent, usage, alignment and compatible access requirements.
+2. Scan definitions by scheduled position. Expire an interval only if its last read precedes this write.
+3. Reuse a compatible free slot in stable index order. Allocate a new slot when none is available.
+4. Allow equal endpoints only for a declared in-place input whose last reader runs now.
+5. Validate every read and write against the assignments before command recording.
+6. Keep a device dependency across reuse. Wait for actual completion before returning memory outside the recording.
+
+For fixed order, identical slots and distinct outputs, peak interval overlap is the minimum slot count.
+The scan attains it because it adds a slot only when all compatible slots remain live.
+Pinned resources, unequal sizes and destructive writes change these assumptions.
+Do not promise the same optimum across those cases.
+
+Report logical live bytes, reserved slot capacity, leases and simultaneous scratch separately.
+Compute peak demand over time. Do not add maxima from disjoint stages.
+Use checked byte arithmetic and include alignment. Record actual device allocation separately from estimated demand.
+A memory shortage follows the existing single out-of-device-memory retry in #1301.
+Do not change resolution, precision, algorithm or backend. Propagate a second failure.
+
+### Worked example
+
+```text
+      +-- A1 --> A2 --+
+X ----+-- B ----------+--> M --> DRT
+      +-- C ----------+
+```
+
+X is the shared Grade output. A2 is the base. B and C are foregrounds in that order.
+This example counts equal full-size scene slots from X through M.
+It excludes Develop, display, masks, private scratch and cross-frame leases.
+Assume each Grade needs a distinct destination.
+The following schedule requires a pointwise join that can replace its last-use accumulator.
+
+| Step | Read | Write | Slot 0 | Slot 1 | Slot 2 |
+| --- | --- | --- | --- | --- | --- |
+| X | external | 0 | X | free | free |
+| A1 | X | 1 | X | A1 | free |
+| A2 | A1 | 2 | X | free | A2 |
+| B | X | 1 | X | B | A2 |
+| M1 | A2, B | 2 | X | free | M1 |
+| C | X | 1 | free | C | M1 |
+| M2 | M1, C | 2 | free | free | M2 |
+
+The table shows contents after each step. A distinct three-input join needs four simultaneous slots.
+Two distinct binary outputs still need four at M1 because C needs X.
+A legal in-place accumulator needs three. Fusing each foreground write with composition can also use three.
+The proof applies only to this fixture. At 45 million pixels, one RGBA32F slot uses 720,000,000 bytes.
+Saving a slot avoids about 687 MiB of working capacity. This is arithmetic, not a device measurement.
+The allocator must derive the count for each graph.
+
+## Optimization decisions
+
+Require dependency pruning, alias accounting, deterministic scheduling and linear scan.
+Keep existing Grade fusion. Treat the following additional rewrites as hypotheses.
+CG6 must record a decision for every row. Ship a rewrite only with a demonstrated legal domain and benefit.
+Keep a single compiler and executor. A rejected optimization leaves the original operations in the same plan.
+
+| Candidate | Required proof and transformation | Counterexample or limit | Measure |
+| --- | --- | --- | --- |
+| Identity removal | Route an unchanged unary result to its source. Preserve observed intermediate reads and all alias users. | A visible identity layer can cover another input. A disabled layer can have zero contribution. | Copies, dispatches, lifetime extension |
+| Early accumulation | Require a declared, ordered reduction with an exact initial value and finalization rule. Consume each finished branch at its legal position. | Pairwise averages change weights. A later consumer may still require the individual result. Reserve actual Mixer math for #1736. | Peak live bytes by branch count |
+| In-place reuse | Require one writer per pixel, same coordinates, last use of the whole alias set and explicit encoder support. Read before writing. | A neighborhood read, retained lease, probe or later reader forbids reuse. Check Vulkan alias and visibility rules. | Slots and validation messages |
+| Cross-Grade fusion | Compose compatible pointwise command ranges in order. Preserve each original input, mask, Mix, encoding and rounding requirement. | Stop at a required intermediate, neighborhood read, incompatible LUT binding or unrepresentable selection. | Dispatches, bytes, GPU time, shader register pressure when available |
+| Fuse branch write and join | Feed the pointwise result directly into the specified reduction step. Preserve each coverage application exactly once. | Never discard an independently observed branch. Never approximate a blend to make it associative. | Output writes and read traffic |
+| Common subexpressions | Share only pure operations with identical semantic inputs, parameters, grid, encoding and resources. Retain distinct observation identities. | A hash match alone proves nothing. Unstable external resources and coordinate-dependent differences invalidate sharing. | Saved work versus extra lifetime |
+| Rematerialization | Model repeating cheap, deterministic pointwise work when it removes a long-lived result. Account for newly retained inputs. | Exclude expensive reconstruction, nonrepeatable reads and side effects. Never use it to hide allocation failure. | Peak reduction versus added GPU time |
+| Cache retention | Compare reuse of an expensive unchanged branch with ordinary frame-local reuse. Charge the full lease and eviction cost. | Retaining every Grade defeats the allocation plan. A matching key alone supplies no pixels. | Cold and warm drag latency, hits and resident bytes |
+
+Do not add host spills or GPU queue concurrency to this plan.
+Report theoretical image traffic as an estimate. A fused dispatch can increase register pressure and reduce occupancy.
+Test candidate schedules on a chain, a wide split, nested splits and a shared expensive ancestor.
+A candidate that changes operator semantics fails, regardless of the speed improvement.
+
+## Six commits in one pull request
+
+Estimates count all changed lines, including tests, documentation and build registration.
+The implementation estimates total 5,950–8,650 lines. Reserve space for corrections within the 10,000-line PR limit.
+Check the cumulative diff before each commit. Keep each commit below 2,000 changed lines.
+Keep these six review units together. Do not create per-commit branches or issues.
+Reread AGENTS.md, applicable local instructions and implementation skills before starting.
+Recheck the source revision, build targets and any changed ownership rules.
+
+| Commit | Result | Boundary | Requires | Lines | Status |
+| --- | --- | --- | --- | ---: | --- |
+| [CG1](#cg1-document-and-history) | Preserve typed connections through edits, history and transfer | One reversible edit | Audited main | 1,150–1,600 | Planned |
+| [CG2](#cg2-pass-compilation) | Compile required outputs from actual ports and validate the resulting passes | Typed plan only | CG1 | 900–1,300 | Planned |
+| [CG3](#cg3-frame-dependencies) | Derive cache identity, invalidation and region requests from actual inputs | Per-frame inputs | CG2 | 750–1,150 | Planned |
+| [CG4](#cg4-scheduling-and-allocation) | Schedule ready passes and assign compatible slots by live interval | Device-independent planning | CG3 | 1,100–1,550 | Planned |
+| [CG5](#cg5-vulkan-execution) | Bind the work pool and execute the schedule on one queue | One resource owner | CG4 | 1,200–1,700 | Planned |
+| [CG6](#cg6-optimization-and-evidence) | Evaluate candidate rewrites and verify real render clients | Client evidence | CG5 | 850–1,350 | Planned |
+
+Each commit uses the [verification commands](#verification-commands) with its listed targets.
+The next commit requires the previous exit evidence.
+Test names below describe proposed cases unless the audit identifies an existing test.
+
+### CG1 Document and history
+
+Preserve typed connections through edits, history and transfer. Estimate 1,150–1,600 lines.
+
+1. Add the typed traversal and diagnostics in the proposed scene topology module.
+   Separate basic port and cycle checks from product reachability. Avoid recursion between Validate and TopologicalOrder.
+2. Use these checks in pipeline_graph.cpp, pipeline_document.cpp and pipeline_graph_commands.cpp.
+   Keep unary commands explicit about the affected edge. Reject ambiguous moves before the first mutation.
+3. Use the existing topology delta and MakeEditNodeGraphBatch in app/pipeline_document_history.cpp.
+   Restore the original indices, default Grade, connections and selection on failure.
+   Keep Freeze and copy-on-write ownership. Check edit/history/pipeline_document_checkpoint.cpp on reload.
+4. Audit all uses of ImageBackboneNodeIds and ColorGradesOnImageBackbone.
+   Cover app/pipeline_root_state.cpp, sleeve_service.cpp, editor_pipeline_command_service.cpp and editor_node_graph_projection.cpp.
+   Also inspect automation/commands/node_commands.cpp under ui/alcedo_main.
+   Separate operations on all connected nodes from operations on a specified path.
+5. Preserve endpoint mappings in document_transfer_planner.cpp, adjustment_transfer_catalog.cpp and adjustment_transfer_package_builder.cpp under app/.
+   Remap IDs once per paste. Reject incomplete branch transfers before writing assets.
+   Keep existing serial transfers and preset reads. Do not flatten a branch into a list of edits.
+
+**Success.** Command → validate affected edges → apply one delta → publish history → reopen the same connections.
+**Failure.** Inject a failure after each mutation step → invert the applied changes → keep the original history head.
+
+**Tests.** Add `SharedOutputAcceptsDistinctReaders` and `InvalidPortLeavesGraphUnchanged` to GpuDagModelGraphTest.
+Test a cycle, a disconnected island, duplicate input, unknown type and detached Grade.
+Use a test-only join for topology tests. Exercise the real codec on supported serial and detached documents.
+Add `UndoRestoresEndpointOrder` and `IncompleteTransferLeavesDestinationUnchanged` to the history and transfer suites.
+Verify redo, frozen reads, checkpoint identity, default Grade and no extra history rows.
+
+**Build and run** with `Test-SceneGraphCommit 1` below.
+
+- [ ] Reopen and undo preserve identities, port associations and supported files.
+
+**CG1 completion record** — Pending. Use the [record format](#completion-record).
+
+### CG2 Pass compilation
+
+Compile required outputs from actual ports and validate the resulting passes. Estimate 900–1,300 lines.
+
+1. Extract Grade lowering from graph_compiler.cpp. Keep CompileStatic as the entry point.
+   Resolve each input through its edge. Memoize each producer by graph value during this compilation.
+2. Bind mask ranges and Grade input from the same resolved value.
+   Preserve the stage order, parameter slot IDs, existing LUT reads and final Mix.
+3. Compile the DRT from its actual edge. Make SceneInputForDrt return that binding.
+   Audit FirstGrade, LastGrade and grade_nodes callers. Use Grade indices for lookup only.
+4. Validate typed definitions and reads in execution_plan.cpp. Reject duplicate definitions and illegal overwrites.
+   Keep private encoder writes separate from logical definitions.
+5. Traverse required roots using the procedure above. Keep request-dependent pruning within frame binding.
+   Preserve per-owner diagnostics. Register a test-only multi-input node through the same lowering interface.
+
+**Success.** Frozen graph → resolve ports → emit passes → validate → publish a complete static plan.
+**Failure.** Missing producer or illegal read → identify owner and port → reject compilation before cache insertion.
+
+**Tests.** Extend graph_compiler_test.cpp and branch_join_plan_test.cpp in GpuDagRawInputTest.
+Split GraphCompilerRejectsSceneImageBranch into rejection of an open branch and acceptance of a complete join.
+`BothBranchesReadTheSameProducer` checks the mask ranges and both image inputs.
+`DrtReadsTheJoinPort` changes container order and checks the exact final producer.
+`ProbeKeepsAnOtherwiseUnusedResult` checks root selection and preservation of a sampled stage.
+
+**Build and run** with `Test-SceneGraphCommit 2` below.
+
+- [ ] The final producer and all observed inputs follow the actual edges.
+
+**CG2 completion record** — Pending. Use the [record format](#completion-record).
+
+### CG3 Frame dependencies
+
+Derive cache identity, invalidation and region requests from actual inputs. Estimate 750–1,150 lines.
+
+1. Use each pass input in result_content_key.cpp and runtime_invalidation.cpp.
+   Include associated auxiliary reads for local tone, diffusion and Film Print.
+   Remove any dependency that exists only because two Grades were adjacent in storage.
+2. Update static_execution_plan_cache.cpp and MakeStaticPlanKey for topology changes.
+   Preserve static reuse on parameter edits. Bind request-specific aliases before resource assignment.
+3. Extract region_requirements.cpp from BindFrameGeometry. Walk backwards from each requested rectangle.
+   Expand along serial paths. Union rectangles at a shared input. Intersect with the source extent.
+   Preserve pyramid alignment and existing margin rounding. Keep output_region relative to the enlarged render.
+4. Compute costs from the actual bound extent. Keep display, export and detail request coordinates distinct.
+
+**Success.** Frame request → resolve regions → compute keys → bind held results → select required reads.
+**Failure.** Unavailable binding or invalid extent → abort the frame → preserve valid leases and published pixels.
+
+**Tests.** Extend result_content_key_test.cpp, runtime_invalidation_test.cpp and static_execution_plan_cache_test.cpp.
+`SiblingKeySurvivesGradeEdit` changes A and checks B, the join and display keys.
+`PortPriorityChangesCompositionKey` distinguishes semantic reorder from container reorder.
+`SharedRegionTakesTheUnion` checks radii 8 and 32. Expect 32 in parallel and 40 in series before rounding.
+Check grid alignment, source borders, a crop, a radius drag and a cache hit with another requested consumer.
+
+**Build and run** with `Test-SceneGraphCommit 3` below.
+
+- [ ] Changing one branch preserves sibling keys and correct region boundaries.
+
+**CG3 completion record** — Pending. Use the [record format](#completion-record).
+
+### CG4 Scheduling and allocation
+
+Schedule ready passes and assign compatible slots by live interval. Estimate 1,100–1,550 lines.
+
+1. Implement the proposed pass_schedule, value_lifetime and work_slot_allocator modules.
+   Keep all three independent of Vulkan. Use the cost and access declarations from CG2 and CG3.
+2. Emit indices into the existing pass list. Make traversal repeatable under storage permutations.
+   Keep a serial chain on the same scheduling path. Check all roots finish.
+3. Compute alias lifetimes and compatible slots. Reserve outstanding cache leases and forbid read-only destinations.
+   Validate the plan with a test reader that flags a read after replacement.
+4. Add a diagnostic report of step, owner, read values, write value, assigned slot and last use.
+   Distinguish scratch, retained storage and peak active bytes.
+
+**Success.** Required reads → ready order → last uses → allocation → verified slot assignments.
+**Failure.** Impossible order, incompatible write or integer overflow → reject before acquiring device memory.
+
+**Tests.** Add schedule and slot cases to GpuDagRawInputTest.
+`LinearScanMatchesPeakOverlap` enumerates small fixed-order intervals and compares counts with a direct overlap sweep.
+`OrderedJoinRespectsLastUse` enumerates all legal orders of the worked example.
+Check 12 orders for a three-input join and 15 for the ordered binary expansion.
+Check four distinct slots and the three-slot in-place minimum under their stated assumptions.
+`AliasKeepsSharedInputAlive` adds a delayed reader, a repeated port and a disabled Grade.
+Verify nested joins, equal endpoints, mixed resource kinds, a retained result and a serial two-slot chain.
+
+**Build and run** with `Test-SceneGraphCommit 4` below.
+
+- [ ] The interval checker finds no conflicts. The worked example meets its bounds.
+
+**CG4 completion record** — Pending. Use the [record format](#completion-record).
+
+### CG5 Vulkan execution
+
+Bind the work pool and execute the schedule on one queue. Estimate 1,200–1,700 lines.
+
+1. Generalize scene_work_image_pair.hpp and frame_scene_binding.hpp to indexed slots.
+   Keep allocation in basic_render_workspace.hpp and resolution in vulkan_scene_view.hpp.
+   Use the existing lease and completion rules. Allocate on demand for the bound extent.
+2. Make grade_executor.hpp accept a destination. Audit neighbor, local tone, diffusion and drt_post_executor.hpp for peer assumptions.
+   Keep local scratch private. Only declared pointwise operations may reuse a dying input.
+   Resolve the alias decision from BindAndScheduleGrade before final slot assignment.
+   Use the same bound Grade schedule for encoding. Preserve reads requested by a histogram or sample.
+   If an encoder can decide only during recording, reserve both lifetimes until their last possible use.
+   Never change an output binding after its readers have received slots.
+3. Replace the single scene loop in plan_executor.hpp with schedule dispatch.
+   Keep Develop and display owners. Bind each mask, probe, histogram and point sample to its exact input.
+   Retain the existing progress and diagnostic owners. Keep cached and skipped passes consistent with the frame schedule.
+4. Release Develop and other images after their actual final use. Cover exact-release and ordinary recordings.
+   Apply read-after-write, write-after-read and write-after-write synchronization for the actual buffers and images.
+   Do not wait on the CPU after each branch.
+5. Run two real Grade encoders from one work input on Vulkan.
+   Use a tests-only two-input pointwise operation with a known channel selection to observe both results.
+   Register its shader only for tests. Never use this operation as a product Mixer.
+
+**Success.** Workspace → bind inputs → encode the ordered steps → submit → publish the requested result → retire leases.
+**Failure.** Inject allocation or recording failure → release unsubmitted resources safely → retain outstanding GPU leases → report the original failure.
+Check that no failed result enters the cache.
+
+**Tests.** Extend GpuDagVulkanWorkspaceTest and VulkanPrimaryGradeTest.
+`SecondBranchKeepsFirstResult` reads distinct channels from two Grades and verifies the channel relationships.
+`DelayedRangeReadsSharedInput` checks that an earlier Grade cannot shift its sibling selection.
+`AbortedFrameReleasesOnlySafeSlots` checks failure after partial allocation and after recording.
+Exercise a no-op alias, an extra probe, DRT without Grades and an export release path.
+
+**Build and run** with `Test-SceneGraphCommit 5` below.
+
+- [ ] The Vulkan branch fixture and existing serial callers pass without lifetime errors.
+
+**CG5 completion record** — Pending. Use the [record format](#completion-record).
+
+### CG6 Optimization and evidence
+
+Evaluate candidate rewrites and verify real render clients. Estimate 850–1,350 lines.
+
+1. Run the optimization decisions against the same inputs and requested outputs.
+   Exercise each candidate in the compiler or in a bounded test experiment.
+   Record one result per candidate with applicable graphs, counterexamples, costs and disposition.
+   Keep unproved rewrites disabled by construction. Keep all mandatory CG1–CG5 behavior.
+2. Verify the editor render port, thumbnails and export through their existing service owners.
+   Run a serial product document and a branched test graph through the production schedule and encoders.
+   Use the test-only registration for branch integration. Record the boundary between those two results.
+3. Capture the measurement matrix below. Investigate any extra serial dispatch or additional full-size serial work slot.
+   Check the submitted schedule against the recorded bindings and peak allocations.
+4. Review the combined diff against main. Record each commit and the complete verification results in this plan.
+   Use one closing line for #1724 in the implementation PR. Leave #1736 and #1737 open.
+
+**Success.** Repeated client requests → stable dependencies → correct pixels and observations → measured resource report.
+**Failure.** A changed selection, unsafe reuse or unexplained regression blocks acceptance. Remove the offending rewrite and repeat the affected checks.
+
+**Tests.** Add `FusedGradesKeepObservedInputs`, `BranchCountDoesNotPinEveryResult` and `ChangedRequestRebindsAliasedInput`.
+Check observation boundaries, a legal streaming reduction and transitions between zero and nonzero Mix.
+Use VulkanExportTest, ThumbnailCommittedRenderTest and ExportServiceTest to check real callers and error propagation.
+
+**Build and run** with `Test-SceneGraphCommit 6` below.
+
+- [ ] All mandatory checks pass. Each optional rewrite has a recorded decision and evidence.
+
+**CG6 completion record** — Pending. Use the [record format](#completion-record).
+
+## Verification commands
+
+Use the repository MSVC wrapper from PowerShell. Configure only when the cache requires it.
+Use the normal Windows debug preset with tests and Vulkan enabled.
+The test groups come from [edit tests](../../../../altraw/tests/edit/CMakeLists.txt) and [app tests](../../../../altraw/tests/app/CMakeLists.txt).
+Check target registration again after changing CMake. Include additional direct callers of changed code.
+Do not run the full suite without an explicit user request.
+
+```powershell
+cmd /c scripts\msvc_env.cmd --preset win_debug -DALCEDO_BUILD_TESTS=ON -DALCEDO_ENABLE_VULKAN=ON
+$env:PATH = "$PWD\build\debug\vcpkg_installed\x64-windows\debug\bin;$env:PATH"
+$sceneGraphTargets = @{
+    1 = 'GpuDagModelGraphTest PipelineDocumentCheckpointTest PipelineGraphTopologyDeltaTest PipelineHistoryApplierTest DocumentTransferTest PresetFileTest AdjustmentTransferCatalogTest EditorPipelineCommandServiceTest EditorNodeGraphProjectionTest EditorNodeGraphDraftTest'
+    2 = 'GpuDagModelGraphTest GpuDagRawInputTest'
+    3 = 'GpuDagRawInputTest GpuDagGeometryTest GraphImageCacheRetentionTest'
+    4 = 'GpuDagRawInputTest'
+    5 = 'GpuDagVulkanWorkspaceTest VulkanPrimaryGradeTest VulkanMaskTest VulkanPipelinePointSampleTest VulkanGradeDetailTest VulkanDrtTest'
+    6 = 'GpuDagRawInputTest GpuDagVulkanWorkspaceTest VulkanPrimaryGradeTest VulkanGradeDetailTest VulkanExportTest ThumbnailCommittedRenderTest ExportServiceTest'
+}
+function Test-SceneGraphCommit([ValidateRange(1,6)][int]$Number) {
+    $targets = $sceneGraphTargets[$Number].Split(' ')
+    $pattern = '^(' + ($targets -join '|') + ')\.'
+    cmd /c scripts\msvc_env.cmd --build --preset win_debug --parallel 4 --target @targets
+    if ($LASTEXITCODE) { throw 'Target build failed' }
+    ctest --test-dir build/debug -N -R $pattern
+    if ($LASTEXITCODE) { throw 'Discovery failed' }
+    ctest --test-dir build/debug -j 1 -R $pattern --no-tests=error --output-on-failure
+    if ($LASTEXITCODE) { throw 'Targeted tests failed' }
+}
+```
+
+Confirm each target and new test appears in discovery. Investigate missing tests before recording a pass.
+Run the groups affected by the combined change again before submission.
+Keep one build active at a time. Run GPU tests serially.
+Use win_release for timings. Use the same wrapper and four build jobs.
+Record native Windows Vulkan results separately from Linux Vulkan and macOS MoltenVK.
+Use the matching platform build instructions in [build and test](../../../dev/build_and_test.md).
+Do not report unavailable hardware or skipped tests as successful.
+
+## Acceptance and measurements
+
+| Case | Required evidence |
+| --- | --- |
+| Serial document, zero Grades, detached node | Existing behavior and direct DRT binding. No allocation per Grade. |
+| Shared Develop and shared Grade | Both readers retain the intended input. A branch-local mask cannot affect its sibling. |
+| Nested join and reordered ports | Stable association and semantic priority. Document array order and canvas positions have no effect. |
+| Disabled Grade, zero Mix, fractional coverage | Observe aliases and independent branch participation. No second attenuation. |
+| Reopen, undo, redo, version switch and transfer | Preserve serial data and valid identities. A rejected edit cannot change the active version. |
+| Cache hit, eviction and retained read | Validate actual leases. A reused slot cannot supply a previous value. |
+| ROI and full frame | Verify requested dimensions, alignment, edge support, finite values and the same-operation crop invariant. |
+| Failures | Check invalid graph, missing input, interrupted allocation and device error. No partial history, plan or result. |
+
+Use production Vulkan and full-quality inputs. Check size, finite values, valid ranges and operation invariants.
+Do not compare Vulkan with another backend or stored pixel arrays.
+Use the existing default document transform and a Film Print case for direct display callers.
+Include interactive changes, 100% inspection, thumbnails and full export.
+Keep any unimplemented Mixer behavior explicitly assigned to #1736.
+
+Measure 24 MP and 45 MP inputs on the same device and driver.
+Include a serial chain, 2, 4 and 8 branches, a nested join and an expensive neighborhood branch.
+Use the same source, crop, parameters and output extent for each comparison.
+Record a cold request separately. Run five warm-up frames and 30 measured changes per case.
+Report median and p95 frame time, compile time, dispatch count, peak slot bytes and total allocated bytes.
+Record cache hits, scratch peaks, retained leases and any retry.
+List requested and actual extents. Compare serial costs with audited main on the same hardware.
+Compare candidate schedules with the same unoptimized operations in the test harness.
+Explain measured regressions. Reject unsafe optimizations even if they reduce memory.
+
+## Completion record
+
+Fill the record for each commit in its section. Keep earlier failures and the reason for any design change.
+Keep temporary logs in `build/tmp/scene_graph_compilation/`. Remove temporary artifacts after recording the evidence.
+
+```text
+Commit, date, revision and branch
+Changed owners, actual diff and implemented behavior
+Success path and failure recovery
+Commands, exit codes and discovered, passed, failed and skipped counts
+GPU, driver, platform, measured costs and observation limits
+Optimization decisions, deviations and evidence references
+Unverified behavior, unavailable platforms and related issues
+```
