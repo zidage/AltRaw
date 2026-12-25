@@ -159,6 +159,8 @@ struct CompiledGradeNode {
   NodeId                           node_id;
   GraphValueId                     scene_input{NodeId{""}, PortId{"image"}};
   GraphValueId                     scene_output{NodeId{""}, PortId{"image"}};
+  /// Separate pre-Mix output shared by all references of a participating Grade.
+  std::optional<GraphValueId>      adjusted_output;
   std::vector<CompiledAdjustment>  adjustments;
   std::vector<CompiledGradeStage>  stages;
   std::optional<CompiledMaskStack> mask_stack;

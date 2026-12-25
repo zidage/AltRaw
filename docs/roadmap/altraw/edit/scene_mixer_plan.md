@@ -3,7 +3,7 @@
 
 # Combine independent Color Grades with Parallel and Layer Mixers
 
-2026-12-25 · [Plan 2 of 3, #1736](https://github.com/zidage/AltRaw/issues/1736) · 3/6 implementation steps complete.
+2026-12-25 · [Plan 2 of 3, #1736](https://github.com/zidage/AltRaw/issues/1736) · 4/6 implementation steps complete.
 
 Base: [#1738 at 64dd83d74](https://github.com/zidage/AltRaw/commit/64dd83d7414c5d3ebd4c95a52910f0d2a2b892ae).
 [Scene graph compilation](scene_graph_compilation_plan.md) records CG1–CG6.
@@ -251,7 +251,7 @@ Revise this plan if an owner changes or an assumption fails. Record the reason i
 | MX1 | Validate models and persisted data before commands | CG6 and payload approval | 800–1,150 | Complete |
 | MX2 | Prove atomic editing and replay apart from rendering | MX1 | 1,050–1,500 | Complete |
 | MX3 | Define contribution math and compile typed values before allocating them | MX2 | 950–1,400 | Complete |
-| MX4 | Verify frame reads, reuse and invalidation independently of device code | MX3 | 850–1,300 | Proposed |
+| MX4 | Verify frame reads, reuse and invalidation independently of device code | MX3 | 850–1,300 | Complete |
 | MX5 | Execute production Mixer operations on Vulkan | MX4 | 1,300–1,700 | Proposed |
 | MX6 | Verify clients, numerical limits and resource use on actual renders | MX5 | 850–1,300 | Proposed |
 
@@ -709,7 +709,102 @@ Reject invalid storage, missing reads and byte overflow before any device alloca
 
 Run `Test-SceneMixer 4`. Exit when each read has a valid owner and planned bytes include all intermediates.
 
-**Completion record** — Pending.
+##### MX4 completion record (2026-12-25)
+
+**Complete** on `feature/scene-mixers` above `aaed2a43a`. All four items and the exit
+checks passed. Each read resolves to a live owner. Both outputs of a Grade mix count
+toward the peak, including an ordinary scene with no later reader.
+
+**Call paths and decisions**
+
+- `BindFrameGeometry` → `ResolveReads` → `ExpandRegion` adds neighborhood support at
+  the adjustment. The split takes the largest path sum. Masks read the Grade input.
+- `BoundScene` → `BindFrameReads` → `ScheduleFrameWork` → `BindWork` → `SchedulePasses`
+  → `AnalyzeUses` → `AssignSlots` binds each output through its final read.
+  An inactive adjustment can use its scene input for U. The separate mix still writes
+  the contribution. A cached scene cannot replace that write. Internal buffers stay local
+  to the frame. The document and static plan store no physical bindings.
+- `BuildFrameResultContentKeys` hashes the compiled port order, producer identities,
+  input keys, participation, operation, Mix and active mode. `CollectAndPropagate`
+  reads the frozen Layer mode every frame. A change starts at the first reduction.
+  A Mix edit invalidates all changes of that Grade and keeps its adjusted result.
+- Missing producers fail during read selection. Invalid storage, destructive writes
+  and byte overflow fail during work planning. Grade selection needs packed host
+  parameters, so the arena now reserves device space only after binding succeeds.
+  Cache lookup borrows the published lease. Rejection leaves no extra lease.
+- `PlanExecutor::Execute` rejects an unsupported Mixer before device preparation.
+  The error path publishes nothing. A separate serial request succeeds on the same
+  device. MX5 supplies the Mixer encoders and replaces this rejection test.
+
+**Executed checks**
+
+| Test | Result |
+| --- | --- |
+| `ModeChangeKeepsSiblingKeys` | A warm mode edit reuses one static plan. Layer order and conversion change the display key. Parallel order preserves all keys. |
+| `MixMaskAndAdjustmentInvalidateOnlyTheirReaders` | Mix and mask edits preserve U. Exposure changes U and its consumers. The sibling remains current. |
+| `NestedLayerInvalidatesOuterChangeWithoutAnInnerSceneWrite` | A mode edit reaches the outer group through a change of reference. Hidden and direct inputs have distinct keys. The earlier frozen document keeps its keys. |
+| `TwoReferencesShareTheAdjustmentAndWriteOnlyOneOrdinaryScene` | Both readers keep U live. A Mix edit changes both group results. |
+| `ProbeExtendsOnlyItsBranchLifetime` | A leaf preview survives a cached union. Histogram and HLS observe the selected input even on a display hit. An input sample retains only its branch. |
+| `UnequalBranchesRequestTheUnionAtTheSplit` | The common 8 pixels plus the larger of 8 and 32 gives 40 pixels at all four crop corners. Zero Mix reduces this to 16. |
+| `MixerScratchNeverOverwritesALiveRead` | A replay of slot contents checks every read, both writes, last use, the delayed sample and simultaneous bytes. |
+| `InvalidStorageReadsAndOverflowFailBeforeDeviceAllocation` | An image binding for a change, an in-place reduction, a missing reference and byte overflow fail. No device allocation occurs before a valid request. |
+| `RejectedMixerKeepsPublishedInputWithoutAnExtraLease` | The split stays leased across failure. Clearing the cache makes its handle reusable. |
+| `MissingMixerEncoderPublishesNothingAndLeavesDeviceReady` | MoltenVK reports the missing encoder. No work bytes or writes remain. The next serial image has the expected extent, finite values and range. |
+
+The 8 × 8 test uses RGBA32F, one delayed sample of the split and direct decode in DRT.
+These counts cover planned frame values. They exclude encoder-private scratch and
+device allocation overhead. They do not measure a Mixer render.
+
+| Inputs | Peak live bytes | Reserved bytes | Retained bytes |
+| ---: | ---: | ---: | ---: |
+| 2 | 6,144 | 8,192 | 2,048 |
+| 4 | 7,168 | 8,192 | 2,048 |
+| 8 | 7,168 | 8,192 | 2,048 |
+| 32 | 7,168 | 8,192 | 2,048 |
+
+**Verification** on macOS 27.0.1 arm64 Debug with Brush and MoltenVK.
+The first four targets implement the macOS equivalent of `Test-SceneMixer 4`.
+The fifth checks the executor and existing Grade clients.
+
+```bash
+source ~/Projects/vulkan_tools/env.sh
+cmake --preset macos_debug -DALCEDO_BUILD_TESTS=ON
+for target in GpuDagRawInputTest GpuDagGeometryTest GraphImageCacheRetentionTest GpuDagVulkanWorkspaceTest VulkanPrimaryGradeTest
+do
+  cmake --build --preset macos_debug --parallel 4 --target "$target" || exit 1
+done
+for pattern in '^(GpuDagRawInputTest\.Mixer(Frame|Plan)\.|GraphImageCacheRetentionTest\..*RejectedMixer|VulkanPrimaryGradeTest\..*MissingMixerEncoder)' '^(GpuDagRawInputTest|GpuDagGeometryTest|GraphImageCacheRetentionTest|GpuDagVulkanWorkspaceTest)\.' '^VulkanPrimaryGradeTest\.'
+do
+  ctest --test-dir build/macos-debug -N -R "$pattern" || exit 1
+  ctest --test-dir build/macos-debug -j 1 -R "$pattern" --no-tests=error --output-on-failure || exit 1
+done
+mkdir -p build/tmp/scene_mixers
+build/macos-debug/altraw/tests/edit/GpuDagRawInputTest --gtest_filter='MixerFrame.*' --gtest_output=xml:build/tmp/scene_mixers/frame.xml
+python3 scripts/check_std_jthread.py
+python3 scripts/check_storage_boundary.py
+python3 scripts/relicense_headers.py --check
+```
+
+All commands returned 0. The focused run passed 18/18 in 1.05 s. These cases also
+appear in the suite totals. The four required suites passed 436/444 in 21.99 s.
+The additional suite passed all 23 enabled cases in 3.35 s. No tests failed.
+
+| Target | Discovered | Passed | Skipped | Disabled |
+| --- | ---: | ---: | ---: | ---: |
+| `GpuDagRawInputTest` | 356 | 348 | 8 | 0 |
+| `GpuDagGeometryTest` | 28 | 28 | 0 | 0 |
+| `GraphImageCacheRetentionTest` | 22 | 22 | 0 | 0 |
+| `GpuDagVulkanWorkspaceTest` | 38 | 38 | 0 | 0 |
+| `VulkanPrimaryGradeTest` | 25 | 23 | 0 | 2 |
+
+Five loader and two profile tests lacked camera samples. One grain test lacked lab data.
+Two existing cost measurements are disabled. The linker warned that some Homebrew
+libraries target newer systems than macOS 13.3. This run checks the installed OS only.
+No Windows, Linux, full suite, QML input or Mixer pixel test ran.
+
+**Size review** — The source, test and build changes add 800 lines and remove 89.
+The frame tests have 431 lines. The shared graph builder has 81. The largest changed
+runtime file has 676 lines. No changed file exceeds 1,000 lines.
 
 ### MX5 · Vulkan execution
 

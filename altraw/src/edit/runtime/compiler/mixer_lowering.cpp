@@ -72,7 +72,7 @@ void MixerLowering::MixGrade(const CompiledGradeNode& grade) {
     output = ChangeId(grade.node_id, reference);
     std::vector<CompiledPassInput> reads{
         {PortId{"image"}, grade.scene_input, Kind::SceneImage},
-        {PortId{"adjusted"}, {grade.node_id, PortId{"runtime.adjusted"}}, Kind::AdjustedGrade},
+        {PortId{"adjusted"}, grade.adjusted_output.value(), Kind::AdjustedGrade},
         {PortId{"reference"}, resolved_.at(reference), Kind::SceneImage},
         {PortId{"prior"}, Prior(grade.node_id, reference), Kind::Contribution}};
     if (grade.mask_stack) reads.push_back({PortId{"mask"}, grade.mask_output, Kind::Mask});

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "edit/graph/color_grade_node_model.hpp"
+#include "edit/graph/mixer_node_model.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/graph/scene_topology.hpp"
 #include "edit/runtime/execution_plan.hpp"
@@ -17,6 +18,9 @@ namespace altraw::compiler {
 /// Compile and validate the document with the key already computed for this lookup.
 auto CompilePlan(const PipelineDocument& document, const StaticPlanKey& key,
                  std::span<const SceneOperation> operations) -> ExecutionPlan;
+
+/// Read the mode from this frame's immutable Layer owner. Reject a missing or converted node.
+auto ActiveLayerMode(const PipelineDocument& document, const NodeId& owner) -> LayerMode;
 
 /// Return the image port of a Grade or display operation. Throw if its binding is absent.
 auto ImageInput(const GpuPassDesc& pass) -> const GraphValueId&;

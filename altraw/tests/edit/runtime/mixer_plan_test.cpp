@@ -19,59 +19,19 @@
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/graph/mixer_node_model.hpp"
 #include "edit/graph/pipeline_document.hpp"
+#include "edit/input/prepared_raw_input.hpp"
 #include "edit/runtime/execution_plan.hpp"
+#include "edit/runtime/frame_work.hpp"
 #include "edit/runtime/graph_compiler.hpp"
+#include "edit/runtime/result_content_key.hpp"
+#include "edit/runtime/runtime_invalidation.hpp"
 #include "edit/runtime/static_execution_plan_cache.hpp"
+#include "mixer_test_support.hpp"
 
 namespace altraw {
 namespace {
 
-using Pass = GpuPassKind;
-using Kind = CompiledValueKind;
-constexpr DevelopCompileSource kSource{DevelopInputKind::DirectRgb, {8, 8}, {8, 8}, {8, 8}};
-
-auto Image(const char* id) -> GraphValueId { return {NodeId{id}, PortId{"image"}}; }
-
-/// Construct the exact edges used by each test. Connect Mixer inputs in reverse storage order.
-struct Branches {
-  PipelineDocument doc = CreateDefaultPipelineDocument();
-
-  Branches() {
-    doc.Graph().Disconnect(NodeId{"grade.primary"}, PortId{"image"}, NodeId{"drt"},
-                           PortId{"image"});
-  }
-
-  void Connect(const char* source, const char* target, const char* port = "image") {
-    doc.Graph().Connect(NodeId{source}, PortId{"image"}, NodeId{target}, PortId{port});
-  }
-
-  auto Grade(const char* id, const char* source = "grade.primary") -> ColorGradeNodeModel& {
-    doc.Graph().AddNode(CreateCleanColorGradeNode(NodeId{id}));
-    Connect(source, id);
-    return dynamic_cast<ColorGradeNodeModel&>(*doc.Graph().FindNode(id));
-  }
-
-  using Inputs = std::initializer_list<std::pair<const char*, const char*>>;
-  void Mixer(const char* id, Inputs ports, std::optional<LayerMode> mode = {}) {
-    std::vector<PortId> ids;
-    for (const auto& port : ports) ids.emplace_back(port.first);
-    doc.Graph().AddNode(std::make_unique<MixerNodeModel>(NodeId{id}, std::move(ids), mode));
-    for (auto it = std::rbegin(ports); it != std::rend(ports); ++it)
-      Connect(it->second, id, it->first);
-  }
-
-  auto Compile(const char* result) -> ExecutionPlan {
-    Connect(result, "drt");
-    return GraphCompiler::CompileStatic(*doc.Freeze(), kSource);
-  }
-};
-
-auto Find(const ExecutionPlan& plan, Pass kind, const char* owner) -> const GpuPassDesc& {
-  for (const auto& pass : plan.passes) {
-    if (pass.kind == kind && pass.owner.Value() == owner) return pass;
-  }
-  throw std::runtime_error(std::string{GpuPassKindName(kind)} + " missing on " + owner);
-}
+using namespace mixer_test;
 
 TEST(MixerPlan, StablePortOrderForParallelAndSavedOrderForLayerFeedTheConnectedGrade) {
   for (const bool layer : {false, true}) {
@@ -126,7 +86,9 @@ TEST(MixerPlan, HiddenAndUnchangedInputsKeepDistinctParticipation) {
   EXPECT_EQ(plan.PassesOfKind(Pass::GradeAdjust).size(), 2U);
   dynamic_cast<ColorGradeNodeModel&>(*b.doc.Graph().FindNode("zero")).SetMix(1.f);
   EXPECT_FALSE(GraphCompiler::NeedsRecompile(plan, b.doc, kSource));
-  EXPECT_THROW((void)GraphCompiler::BindFrameReads(plan, b.doc), std::runtime_error);
+  const auto reads = GraphCompiler::BindFrameReads(plan, b.doc);
+  EXPECT_NE(std::ranges::find(reads.required_passes, plan.IndexOf(Pass::MixerScene)),
+            reads.required_passes.end());
 }
 
 TEST(MixerPlan, SerialChangesUseThePriorContributionAndTheSameRangeInputAsTheMask) {
@@ -206,7 +168,8 @@ TEST(MixerPlan, TwoReferencesShareTheAdjustmentAndWriteOnlyOneOrdinaryScene) {
   b.Connect("wide", "join", "layer");
   b.doc.Graph().Connect(NodeId{"join"}, PortId{"result"}, NodeId{"drt"}, PortId{"image"});
   const std::array observers{SceneOperation{OperatorTypeId{"test.join"}, Pass::SceneJoin}};
-  const auto       plan   = GraphCompiler::CompileStatic(*b.doc.Freeze(), kSource, 0, observers);
+  auto             plan = GraphCompiler::CompileStatic(*b.doc.Freeze(), kSource, 0, observers);
+  GraphCompiler::BindFrameGeometry(plan, b.doc, {});
   const auto&      adjust = Find(plan, Pass::GradeAdjust, "shared");
   const auto&      mix    = Find(plan, Pass::GradeMix, "shared");
   const auto&      extra  = Find(plan, Pass::GradeContribution, "shared");
@@ -219,18 +182,33 @@ TEST(MixerPlan, TwoReferencesShareTheAdjustmentAndWriteOnlyOneOrdinaryScene) {
   ASSERT_EQ(extra.outputs.size(), 1U);
   EXPECT_EQ(Find(plan, Pass::ParallelMix, "local").inputs.at(1).source, extra.outputs.at(0).value);
   EXPECT_EQ(Find(plan, Pass::ParallelMix, "wide").inputs.at(1).source, mix.outputs.at(1).value);
-}
-
-auto Pair(std::optional<LayerMode> mode, bool reverse = false) -> PipelineDocument {
-  Branches b;
-  b.Grade("a");
-  b.Grade("b");
-  if (reverse)
-    b.Mixer("group", {{"y", "b"}, {"x", "a"}}, mode);
-  else
-    b.Mixer("group", {{"x", "a"}, {"y", "b"}}, mode);
-  b.Connect("group", "drt");
-  return std::move(b.doc);
+  const auto  work     = ScheduleFrameWork(plan, plan.frame_reads);
+  const auto& adjusted = adjust.outputs.front().value;
+  const auto  it       = std::ranges::find(work.values, adjusted, &WorkValue::id);
+  ASSERT_NE(it, work.values.end());
+  std::size_t readers = 0;
+  for (std::size_t i = 0; i < work.steps.size(); ++i) {
+    for (const auto read : work.steps[i].reads) {
+      if (work.values.at(read.value).id != adjusted) continue;
+      EXPECT_LE(i, it->last);
+      if (++readers == 2) EXPECT_EQ(i, it->last);
+    }
+  }
+  EXPECT_EQ(readers, 2U);
+  const PreparedRawInput   input{};
+  RuntimeInvalidationState state;
+  state.CollectAndPropagate(plan, b.doc, input);
+  const auto before   = BuildFrameResultContentKeys(plan, input, b.doc);
+  const auto revision = state.RequiredRevision(adjusted);
+  dynamic_cast<ColorGradeNodeModel&>(*b.doc.Graph().FindNode("shared")).SetMix(0.25f);
+  state.CollectAndPropagate(plan, b.doc, input);
+  const auto after = BuildFrameResultContentKeys(plan, input, b.doc);
+  EXPECT_EQ(state.RequiredRevision(adjusted), revision);
+  for (const auto& id :
+       {mix.outputs.back().value, extra.outputs.back().value, Image("wide"), Image("local")}) {
+    EXPECT_NE(before.values.at(id), after.values.at(id));
+    EXPECT_GT(state.RequiredRevision(id), revision);
+  }
 }
 
 TEST(MixerPlan, ModeValuesStayOnTheFrozenOwnerWhileOrderKindAndEdgesChangeTheKey) {

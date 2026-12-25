@@ -47,6 +47,11 @@ enum class GpuPassKind : std::uint8_t {
   MixerScene,
 };
 
+/// Operations that require typed intermediate bindings and distinct destinations.
+[[nodiscard]] constexpr bool IsMixerPass(GpuPassKind kind) {
+  return kind >= GpuPassKind::GradeAdjust && kind <= GpuPassKind::MixerScene;
+}
+
 [[nodiscard]] inline auto GpuPassKindName(GpuPassKind kind) -> const char* {
   switch (kind) {
     case GpuPassKind::UploadRaw:

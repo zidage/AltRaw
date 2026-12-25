@@ -79,6 +79,7 @@ class MixerBindings {
         if (!grade || read(0, "image", K::SceneImage) != grade->scene_input) fail("image");
         if (pass.kind == P::GradeAdjust) {
           shape(1, 1);
+          if (grade->adjusted_output != pass.outputs.front().value) fail("runtime.adjusted");
           output(0, "runtime.adjusted", K::AdjustedGrade);
           if (pass.parameters.size() != grade->adjustments.size()) fail("parameters");
           for (std::size_t i = 0; i < pass.parameters.size(); ++i) {

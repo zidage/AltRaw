@@ -131,8 +131,9 @@ auto LowerGrade(const ColorGradeNodeModel& grade, const GraphValueId& scene_inpu
       {PortId{"image"}, compiled.scene_input, CompiledValueKind::SceneImage}};
   if (separate_mix) {
     // Range selection still reads the Grade input. Only the mix consumes its mask.
+    compiled.adjusted_output = GraphValueId{grade.Id(), PortId{"runtime.adjusted"}};
     PushPass(plan, GpuPassKind::GradeAdjust, grade.Id(), std::move(inputs),
-             {{{grade.Id(), PortId{"runtime.adjusted"}}, CompiledValueKind::AdjustedGrade}},
+             {{*compiled.adjusted_output, CompiledValueKind::AdjustedGrade}},
              std::move(parameters));
     return compiled;
   }

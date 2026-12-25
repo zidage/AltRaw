@@ -93,6 +93,12 @@ class PlanExecutor {
       const std::function<void(Device&, const GpuPassDesc&, std::span<const FrameSceneBinding>,
                                const FrameSceneBinding&)>& join         = {}) -> GraphValueId {
     try {
+      // Reject unsupported dispatch before device preparation or cache lookup.
+      for (const auto& pass : plan.passes) {
+        if (IsMixerPass(pass.kind))
+          throw std::runtime_error(std::string{GpuPassKindName(pass.kind)} + " on " +
+                                   std::string{pass.owner.Value()} + ": missing Mixer encoder");
+      }
       const int  grade_count = static_cast<int>(plan.grade_nodes.size());
       const int  group_count = DevelopGroupCount(grade_count);
       const auto report_group = [&](DevelopGroup group, int index, int grade_index = 0) {

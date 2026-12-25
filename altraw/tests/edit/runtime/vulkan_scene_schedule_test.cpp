@@ -29,6 +29,7 @@
 #include "edit/runtime/vulkan/vulkan_primary_grade_pass.hpp"
 #include "edit/runtime/vulkan/vulkan_scene_view.hpp"
 #include "mask_range_test_support.hpp"
+#include "mixer_test_support.hpp"
 #include "multi_grade_runtime_test_support.hpp"
 #include "scene_cost_support.hpp"
 #include "vulkan/vulkan_compute_pipeline_cache.hpp"
@@ -664,6 +665,32 @@ TEST_F(VulkanSceneSchedule, DirectDrtAndAnIdentityGradeReadTheSameDevelopImage) 
   graph.RemoveNode(id);
   graph.Connect(NodeId{"develop"}, PortId{"image"}, NodeId{"drt"}, PortId{"image"});
   EXPECT_EQ(render(), with_grade);
+}
+
+TEST_F(VulkanSceneSchedule, MissingMixerEncoderPublishesNothingAndLeavesDeviceReady) {
+  const auto input = Input();
+  auto       doc   = mixer_test::Pair(LayerMode::Normal);
+  gpu_dag_test::EnsureTestCameraProfile(doc);
+  const auto         plan = GraphCompiler::Compile(doc, input.CompileSource(), {});
+  VulkanRenderDevice device;
+  try {
+    (void)device.Execute(plan, input, doc);
+    FAIL() << "Accepted an operation without an encoder";
+  } catch (const std::runtime_error& e) {
+    EXPECT_NE(std::string{e.what()}.find("missing Mixer encoder"), std::string::npos);
+  }
+  EXPECT_FALSE(device.Workspace().IsRendering());
+  EXPECT_EQ(device.Workspace().Images().PublishedCount(), 0U);
+  EXPECT_EQ(device.Workspace().Images().UnpublishedCount(), 0U);
+  EXPECT_EQ(device.Workspace().SceneWork().CurrentBytes(), 0U);
+  auto serial = CreateDefaultPipelineDocument();
+  gpu_dag_test::EnsureTestCameraProfile(serial);
+  const auto next    = GraphCompiler::Compile(serial, input.CompileSource(), {});
+  const auto display = device.Execute(next, input, serial);
+  device.WaitIdle();
+  const auto pixels = DownloadImage(device, display);
+  ExpectFiniteImage("serial after rejected Mixer", pixels, kWidth, kHeight);
+  ExpectInRange("serial after rejected Mixer", pixels, -0.1f, 1.1f);
 }
 
 TEST_F(VulkanSceneSchedule, ExactReleaseKeepsDevelopThroughBothBranchReads) {
