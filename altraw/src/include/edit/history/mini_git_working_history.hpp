@@ -5,11 +5,13 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "edit/history/commit_graph.hpp"
@@ -75,7 +77,10 @@ class IMiniGitJournalAppender {
 class MiniGitJournal final : public IMiniGitJournalAppender {
  public:
   MiniGitJournal() = default;
-  explicit MiniGitJournal(std::filesystem::path path) : path_(std::move(path)) {}
+  /// A durable Mixer append requires a successful metadata update before opening the log.
+  explicit MiniGitJournal(std::filesystem::path path,
+                          std::function<void()> require_mixer_version = {})
+      : path_(std::move(path)), require_mixer_version_(std::move(require_mixer_version)) {}
 
   auto Append(const MiniGitJournalRecord& record, std::string* error) -> bool override;
 
@@ -127,6 +132,7 @@ class MiniGitJournal final : public IMiniGitJournalAppender {
 
   mutable std::mutex                mutex_;
   std::filesystem::path             path_;
+  std::function<void()>             require_mixer_version_;
   std::vector<MiniGitJournalRecord> records_;
   std::uint64_t                     next_sequence_ = 1;
 };

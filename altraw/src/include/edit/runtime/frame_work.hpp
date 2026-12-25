@@ -37,6 +37,7 @@ struct WorkResource {
 struct WorkValue {
   GraphValueId id;
   WorkResource resource;
+  CompiledValueKind          kind;
   std::size_t  bytes    = 0;
   bool         leased   = false;
   bool         retained = false;

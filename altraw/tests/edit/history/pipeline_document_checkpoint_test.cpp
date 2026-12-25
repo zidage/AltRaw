@@ -214,11 +214,7 @@ auto FilmGrainHistoryChainHash(const root_id_t& root_id, const std::vector<EditC
 TEST(PipelineHistoryFormatTable, PublishedConstantsIdentifyTheDocumentHistoryCutover) {
   EXPECT_EQ(kProjectFileVersion, "0.17.0");
   EXPECT_EQ(kMinSupportedProjectFileVersion, "0.10.0");
-#ifdef ALCEDO_ENABLE_BRUSH_MASK
-  EXPECT_EQ(kMaxSupportedProjectFileVersion, kBrushProjectFileVersion);
-#else
-  EXPECT_EQ(kMaxSupportedProjectFileVersion, kProjectFileVersion);
-#endif
+  EXPECT_EQ(kMaxSupportedProjectFileVersion, "0.19.0");
   EXPECT_EQ(kPackedProjectFormatVersion, 7u);
   EXPECT_EQ(kPipelineDocumentFormatVersion, 7u);
   EXPECT_EQ(kImageEditSchemaVersion, 5u);

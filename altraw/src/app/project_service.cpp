@@ -9,7 +9,6 @@
 #include <QSettings>
 #include <QThread>
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <cmath>
 #include <fstream>
@@ -258,47 +257,6 @@ class ProjectSemanticSearchProvider final : public SemanticSearchProvider {
   SemanticQueryEmbeddingCache                               cache_;
 };
 
-auto ParseSemVer(std::string_view version, std::array<int, 3>* out) -> bool {
-  std::array<int, 3> parts{};
-  size_t             begin = 0;
-  for (size_t index = 0; index < parts.size(); ++index) {
-    const size_t end = version.find('.', begin);
-    const auto   token =
-        version.substr(begin, end == std::string_view::npos ? version.size() - begin : end - begin);
-    if (token.empty()) {
-      return false;
-    }
-    int value = 0;
-    for (const char ch : token) {
-      if (ch < '0' || ch > '9') {
-        return false;
-      }
-      value = value * 10 + (ch - '0');
-    }
-    parts[index] = value;
-    if (index + 1 < parts.size()) {
-      if (end == std::string_view::npos) {
-        return false;
-      }
-      begin = end + 1;
-    } else if (end != std::string_view::npos) {
-      return false;
-    }
-  }
-  *out = parts;
-  return true;
-}
-
-auto IsSupportedProjectVersion(std::string_view version) -> bool {
-  std::array<int, 3> parsed{};
-  std::array<int, 3> min_supported{};
-  std::array<int, 3> max_supported{};
-  return ParseSemVer(version, &parsed) &&
-         ParseSemVer(project_pack::kMinSupportedProjectFileVersion, &min_supported) &&
-         ParseSemVer(project_pack::kMaxSupportedProjectFileVersion, &max_supported) &&
-         parsed >= min_supported && parsed <= max_supported;
-}
-
 auto GenerateProjectUUID() -> std::string {
   std::random_device random_device;
   std::seed_seq      seed{random_device(), random_device(), random_device(), random_device()};
@@ -382,25 +340,15 @@ auto ProjectMetadata(const std::filesystem::path& db_path,
   };
 }
 
-void WriteProjectMetadata(const std::filesystem::path& path, const nlohmann::json& metadata) {
-  std::ofstream file(path);
-  if (!file.is_open()) {
-    throw std::runtime_error("Failed to open meta file for writing");
-  }
-  file << metadata.dump(4);
-  file.close();
-  if (!file) {
-    throw std::runtime_error("Failed to write project metadata");
-  }
-}
-
 }  // namespace
 
 ProjectService::ProjectService(const std::filesystem::path& db_path,
                                const std::filesystem::path& meta_path, ProjectOpenMode open_mode)
     : db_path_(db_path), meta_path_(meta_path) {
   const auto create_new_project = [this]() {
-    storage_ = std::make_shared<Storage>(db_path_);
+    metadata_writer_ = std::make_shared<ProjectMetadataWriter>(meta_path_, false);
+    storage_         = std::make_shared<Storage>(db_path_,
+                                                 [writer = metadata_writer_] { writer->RequireMixer(); });
     pool_service_ = std::make_shared<ImagePoolService>(storage_, 0);
     RecreateSleeveService(0);
     filter_service_ = std::make_shared<SleeveFilterService>(storage_);
@@ -466,12 +414,12 @@ void ProjectService::SaveProject(const std::filesystem::path& meta_path) {
   }
 
   std::lock_guard lock(save_project_mutex_);
+  metadata_writer_->Write(
+      meta_path,
+      ProjectMetadata(db_path_, meta_path, project_uuid_, sleeve_service_->GetCurrentID(),
+                      pool_service_->GetCurrentID(), storage_->Maintenance().ReadDataSummary()),
+      true);
   meta_path_ = meta_path;
-
-  WriteProjectMetadata(
-      meta_path_,
-      ProjectMetadata(db_path_, meta_path_, project_uuid_, sleeve_service_->GetCurrentID(),
-                      pool_service_->GetCurrentID(), storage_->Maintenance().ReadDataSummary()));
 }
 
 void ProjectService::WritePackageMetadata(const std::filesystem::path& metadata_path,
@@ -480,10 +428,11 @@ void ProjectService::WritePackageMetadata(const std::filesystem::path& metadata_
   // Allocation can continue after capture. A higher next ID is safe, and LoadProject also
   // checks stored ID bounds before allocating anything.
   std::lock_guard lock(save_project_mutex_);
-  WriteProjectMetadata(
-      metadata_path, ProjectMetadata(db_path_, meta_path_, project_uuid_,
-                                     sleeve_service_->GetCurrentID(), pool_service_->GetCurrentID(),
-                                     table_summary));
+  metadata_writer_->Write(
+      metadata_path,
+      ProjectMetadata(db_path_, meta_path_, project_uuid_, sleeve_service_->GetCurrentID(),
+                      pool_service_->GetCurrentID(), table_summary),
+      false);
 }
 
 void ProjectService::RefreshPackageDataSummary(const std::filesystem::path& meta_path,
@@ -526,7 +475,7 @@ void ProjectService::LoadProject(const std::filesystem::path& meta_path) {
   }
   {
     const auto file_version = metadata.at("project_file_version").get<std::string>();
-    if (!project_pack::ProjectVersionIsSupported(file_version)) {
+    if (!project_pack::ProjectMetadataIsSupported(metadata)) {
       throw std::runtime_error(
           "Incompatible project format: project file version '" + file_version +
           "' is not supported (supported " +
@@ -580,7 +529,11 @@ void ProjectService::LoadProject(const std::filesystem::path& meta_path) {
           ? static_cast<sl_element_id_t>(metadata.at("image_pool_start_id"))
           : 0;
 
-  storage_ = std::make_shared<Storage>(db_path_);
+  metadata_writer_ = std::make_shared<ProjectMetadataWriter>(
+      meta_path,
+      metadata.at("project_file_version").get<std::string>() == kMixerProjectFileVersion);
+  storage_ =
+      std::make_shared<Storage>(db_path_, [writer = metadata_writer_] { writer->RequireMixer(); });
 
   // #1535: a damaged photo stack does not stop the open. Library reads show its members as
   // ordinary photos; ProjectModule reports the stacks in the project_rows_skipped record.

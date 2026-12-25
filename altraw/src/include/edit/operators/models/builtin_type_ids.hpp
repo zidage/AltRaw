@@ -98,6 +98,14 @@ inline auto ColorGradeNode() -> const OperatorTypeId& {
   static const OperatorTypeId id{"alcedo.node.color_grade"};
   return id;
 }
+inline auto ParallelMixerNode() -> const OperatorTypeId& {
+  static const OperatorTypeId id{"alcedo.node.parallel_mixer"};
+  return id;
+}
+inline auto LayerMixerNode() -> const OperatorTypeId& {
+  static const OperatorTypeId id{"alcedo.node.layer_mixer"};
+  return id;
+}
 inline auto DrtNode() -> const OperatorTypeId& {
   static const OperatorTypeId id{"alcedo.node.drt"};
   return id;

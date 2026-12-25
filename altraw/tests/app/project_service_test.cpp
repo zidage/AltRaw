@@ -262,23 +262,23 @@ TEST_F(ProjectServiceUUIDTests, Version012ProjectOpensAndTheNextSaveWritesVersio
   EXPECT_EQ(metadata.at("project_file_version").get<std::string>(), "0.17.0");
 }
 
-/// #983: a project of a newer file version than this build writes (0.19.0) is refused on open,
+/// #983: a project of a newer file version than this build writes (0.20.0) is refused on open,
 /// from the workspace and from a packed `.alcd`, and its files stay unchanged.
 TEST_F(ProjectServiceUUIDTests, ProjectFileVersionAboveTheSupportedRangeIsRefusedOnOpen) {
   {
     ProjectService project(db_path_, meta_path_, ProjectOpenMode::kCreateNew);
     project.SaveProject(meta_path_);
   }
-  RewriteProjectFileVersion(meta_path_, "0.19.0");
+  RewriteProjectFileVersion(meta_path_, "0.20.0");
   std::string meta_before;
   ASSERT_TRUE(project_pack::ReadFileBytes(meta_path_, &meta_before));
 
   try {
     ProjectService project(db_path_, meta_path_);
-    FAIL() << "a 0.19.0 project opened";
+    FAIL() << "a 0.20.0 project opened";
   } catch (const std::runtime_error& error) {
     EXPECT_NE(std::string(error.what())
-                  .find("'0.19.0' is not supported (supported 0.10.0 to " +
+                  .find("'0.20.0' is not supported (supported 0.10.0 to " +
                         std::string(kMaxSupportedProjectFileVersion) + ")"),
               std::string::npos)
         << error.what();
@@ -287,8 +287,8 @@ TEST_F(ProjectServiceUUIDTests, ProjectFileVersionAboveTheSupportedRangeIsRefuse
   ASSERT_TRUE(project_pack::ReadFileBytes(meta_path_, &meta_after));
   EXPECT_EQ(meta_after, meta_before);
 
-  const auto      packed    = temp_dir_ / "project_version_0180.alcd";
-  const auto      workspace = temp_dir_ / "project_version_0180_workspace";
+  const auto      packed    = temp_dir_ / "project_version_0200.alcd";
+  const auto      workspace = temp_dir_ / "project_version_0200_workspace";
   std::error_code ec;
   std::filesystem::remove(packed, ec);
   std::filesystem::remove_all(workspace, ec);

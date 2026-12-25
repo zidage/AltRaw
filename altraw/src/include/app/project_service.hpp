@@ -13,6 +13,7 @@
 #include "app/album_browse_service.hpp"
 #include "app/mount_service.hpp"
 #include "app/photo_stack_service.hpp"
+#include "app/project_metadata_writer.hpp"
 #include "app/sleeve_filter_service.hpp"
 #include "app/sleeve_service.hpp"
 #include "image_pool_service.hpp"
@@ -96,6 +97,7 @@ class ProjectService {
   std::filesystem::path                 db_path_;
   std::filesystem::path                 meta_path_;
   std::string                           project_uuid_;
+  std::shared_ptr<ProjectMetadataWriter>           metadata_writer_;
   std::shared_ptr<Storage>       storage_;
   std::shared_ptr<SleeveServiceImpl>    sleeve_service_;
   // TODO: Add ImagePoolService and store its start_id into the metadata

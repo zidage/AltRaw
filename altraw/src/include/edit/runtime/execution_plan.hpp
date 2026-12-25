@@ -60,8 +60,10 @@ enum class CompiledValueKind : std::uint8_t {
   Mask         = 1,
   DisplayImage = 2,
   DevelopIntermediate,
-  SourceRgb,  ///< Before the Develop color transform.
-  LinearAp1,  ///< After diffusion decodes the ACEScc scene.
+  SourceRgb,      ///< Before the Develop color transform.
+  LinearAp1,      ///< After diffusion decodes the ACEScc scene.
+  AdjustedGrade,  ///< ACEScc AP1 after adjustments and before Mix or mask coverage.
+  Contribution,   ///< Weighted change relative to a split in RGB, coverage in the fourth channel.
 };
 
 /** @brief One consumer input port bound to a producer value. */
@@ -157,6 +159,8 @@ struct CompiledGradeNode {
   NodeId                           node_id;
   GraphValueId                     scene_input{NodeId{""}, PortId{"image"}};
   GraphValueId                     scene_output{NodeId{""}, PortId{"image"}};
+  /// Separate pre-Mix output shared by all references of a participating Grade.
+  std::optional<GraphValueId>      adjusted_output;
   std::vector<CompiledAdjustment>  adjustments;
   std::vector<CompiledGradeStage>  stages;
   std::optional<CompiledMaskStack> mask_stack;
@@ -202,7 +206,8 @@ struct CompiledDrtNode {
  * plan compiled under earlier rules never matches a new lookup. Version 1 compiled
  * Basic Tone + Color as one Pointwise stage before the Local Laplacian stage. Version 2
  * compiles Basic Tone as a Pointwise stage, then the Local Laplacian stage, then Color as
- * a second Pointwise stage (issue #900). Mix remains the implicit final write.
+ * a second Pointwise stage (issue #900). Serial Grades keep Mix in their final write.
+ * A Grade on a Mixer branch exposes its adjustment once and mixes it separately.
  */
 inline constexpr std::uint32_t kGradeCompileAlgorithmVersion = 2;
 

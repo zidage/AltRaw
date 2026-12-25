@@ -15,6 +15,7 @@
 #include "app/pipeline_document_history.hpp"
 #include "app/pipeline_history_applier.hpp"
 #include "app/pipeline_service.hpp"
+#include "app/transfer_scene_path.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/history/commit_graph.hpp"
 #include "edit/history/mini_git_working_history.hpp"
@@ -81,6 +82,7 @@ auto EditorHistoryTransfer::PasteLiveRootRelativeVersion(
 
   altraw::PreparedDocumentPaste prepared;
   try {
+    altraw::RequireSerialTransferPath(state->document->Document());
     prepared = altraw::DocumentTransferPlanner::Plan(package, state->root->document, options);
   } catch (const std::exception& ex) {
     return SetError(error, ex.what());

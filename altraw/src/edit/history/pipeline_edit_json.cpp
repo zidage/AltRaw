@@ -10,8 +10,9 @@
 #include <string>
 #include <string_view>
 
-#include "edit/graph/color_grade_node_model.hpp"
+#include "edit/graph/pipeline_document.hpp"
 #include "edit/mask/mask_model.hpp"
+#include "edit/operators/models/builtin_type_ids.hpp"
 
 namespace altraw::pipeline_edit_json {
 
@@ -246,10 +247,19 @@ void RequireEdgeEndpoints(const PipelineSceneEdge& edge, const NodeId& from, con
 
 auto CanonicalColorGradeNodeJson(const nlohmann::json& node, std::string_view context)
     -> nlohmann::json {
+  if (!node.contains("type") || !node.at("type").is_string() ||
+      node.at("type").get_ref<const std::string&>() != type_ids::ColorGradeNode().Text()) {
+    Fail(std::string{context} + ": expected Color Grade type");
+  }
+  return CanonicalSceneNodeJson(node, context);
+}
+
+auto CanonicalSceneNodeJson(const nlohmann::json& node, std::string_view context)
+    -> nlohmann::json {
   RequireObject(node, context);
   RejectNonFiniteNumbers(node, context);
   try {
-    const auto parsed    = ColorGradeNodeModel::FromJson(node);
+    const auto parsed    = ReadSceneNode(node);
     const auto canonical = parsed->ToJson();
     RequireCanonicalDump(node, canonical, context);
     return canonical;

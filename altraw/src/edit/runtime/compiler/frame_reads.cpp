@@ -64,6 +64,13 @@ void AddObservations(const ExecutionPlan& plan, FrameObservations observations,
 
 }  // namespace
 
+auto compiler::ActiveLayerMode(const PipelineDocument& document, const NodeId& owner) -> LayerMode {
+  const auto* mixer = dynamic_cast<const MixerNodeModel*>(document.Graph().FindNode(owner));
+  if (!mixer || !mixer->Mode())
+    throw std::runtime_error("Missing Layer mode on " + std::string{owner.Value()});
+  return *mixer->Mode();
+}
+
 auto GraphCompiler::BindFrameReads(const ExecutionPlan& plan, const PipelineDocument& document,
                                    FrameObservations observations,
                                    const std::function<bool(const CompiledPassOutput&)>& bind)
@@ -94,8 +101,8 @@ auto compiler::ResolveReads(const ExecutionPlan& plan, const PipelineDocument& d
 
   // Definitions precede all readers. One backwards walk collects the union of required inputs.
   for (auto i = plan.passes.size(); i > 0; --i) {
-    const auto& pass     = plan.passes[i - 1];
-    bool        required = false;
+    const auto&   pass     = plan.passes[i - 1];
+    bool          required = false;
     std::uint32_t margin   = 0;
     for (const auto& output : pass.outputs) {
       const auto it = needed.find(output.value);
@@ -104,7 +111,13 @@ auto compiler::ResolveReads(const ExecutionPlan& plan, const PipelineDocument& d
       const bool relation =
           observations.probe && observations.probe->target == MaskCoverageTarget::Relation &&
           pass.kind == GpuPassKind::MaskUnion && observations.probe->grade_id == pass.owner;
-      if (bind && !relation && bind(output)) {
+      // The adjustment and contribution buffers belong to this frame. A dual write
+      // needs a fresh scene destination whenever the contribution is required.
+      const bool local =
+          output.kind == CompiledValueKind::AdjustedGrade ||
+          output.kind == CompiledValueKind::Contribution ||
+          (pass.kind == GpuPassKind::GradeMix && needed.contains(pass.outputs.back().value));
+      if (bind && !relation && !local && bind(output)) {
         frame.held.push_back(output.value);
       } else {
         required = true;
@@ -113,7 +126,7 @@ auto compiler::ResolveReads(const ExecutionPlan& plan, const PipelineDocument& d
       needed.erase(it);
     }
     bool reads_mask = true;
-    if (pass.kind == GpuPassKind::PrimaryColorGrade) {
+    if (pass.kind == GpuPassKind::PrimaryColorGrade || pass.kind == GpuPassKind::GradeAdjust) {
       // These reads occur inside the encoder, before the final mix.
       const bool observed =
           (observations.histogram && observations.histogram->grade_id == pass.owner) ||

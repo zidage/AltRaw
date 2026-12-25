@@ -99,6 +99,13 @@ alcedo_add_slang_kernels(AlcedoVulkanKernels
     INCLUDE_DIRS "${ALCEDO_INCLUDE_ROOT}" "${ALCEDO_SRC_ROOT}"
 )
 
+alcedo_add_slang_kernels(AlcedoVulkanKernels
+    GROUP mixer
+    SOURCE "${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/shader/mixer.slang"
+    KERNELS mixer_initial mixer_grade mixer_combine mixer_scene
+    INCLUDE_DIRS "${ALCEDO_INCLUDE_ROOT}" "${ALCEDO_SRC_ROOT}"
+)
+
 # Phase VK8: the point kernels of the Color Grade (OpenCL program opencl_dag_primary_grade).
 alcedo_add_slang_kernels(AlcedoVulkanKernels
     GROUP primary_grade

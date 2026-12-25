@@ -15,6 +15,7 @@
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/graph/develop_node_model.hpp"
 #include "edit/graph/drt_node_model.hpp"
+#include "edit/graph/i_node_model.hpp"
 #include "edit/graph/image_geometry_model.hpp"
 #include "edit/graph/pipeline_graph.hpp"
 #include "edit/history/pipeline_history_format.hpp"
@@ -23,6 +24,10 @@
 #include "json.hpp"
 
 namespace altraw {
+
+/// Read a Grade or Mixer from a document or topology edit. Reject endpoints and unknown types
+/// before interpreting any type-specific fields. The caller owns the new, unconnected node.
+[[nodiscard]] auto ReadSceneNode(const nlohmann::json& node) -> std::unique_ptr<INodeModel>;
 
 /// First value reserved for the next automatically named Color Grade.
 inline constexpr std::uint64_t kInitialNextColorGradeNameNumber = 2;

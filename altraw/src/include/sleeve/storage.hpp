@@ -4,6 +4,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 
 #include "storage/store/ai/ai_store.hpp"
 #include "storage/store/database.hpp"
@@ -33,6 +34,7 @@ namespace altraw {
  */
 class Storage {
  private:
+  std::function<void()>                                                 require_mixer_version_;
   Database                                                              database_;
   ElementStore                                                         element_store_;
   FolderEntryStore                                                     folder_entry_store_;
@@ -53,7 +55,11 @@ class Storage {
   friend struct StorageTestAccess;
 
  public:
-  Storage(std::filesystem::path db_path);
+  /// ProjectService supplies the metadata update. A standalone database cannot store Mixers.
+  Storage(std::filesystem::path db_path, std::function<void()> require_mixer_version = {});
+
+  /// Synchronously protect a journal before its first Mixer record. Throws on metadata failure.
+  void RequireMixerVersion() const;
 
   /**
    * @brief Open a connection under the database lock with the commit graph and mask asset

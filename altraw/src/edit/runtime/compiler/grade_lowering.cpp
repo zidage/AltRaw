@@ -95,7 +95,7 @@ auto CompileGradeOwnedMaskStack(const ColorGradeNodeModel& grade, GraphValueId s
 }  // namespace
 
 auto LowerGrade(const ColorGradeNodeModel& grade, const GraphValueId& scene_input,
-                ExecutionPlan& plan) -> CompiledGradeNode {
+                ExecutionPlan& plan, bool separate_mix) -> CompiledGradeNode {
   CompiledGradeNode compiled;
   compiled.node_id      = grade.Id();
   compiled.scene_input  = scene_input;
@@ -129,6 +129,14 @@ auto LowerGrade(const ColorGradeNodeModel& grade, const GraphValueId& scene_inpu
 
   std::vector<CompiledPassInput> inputs{
       {PortId{"image"}, compiled.scene_input, CompiledValueKind::SceneImage}};
+  if (separate_mix) {
+    // Range selection still reads the Grade input. Only the mix consumes its mask.
+    compiled.adjusted_output = GraphValueId{grade.Id(), PortId{"runtime.adjusted"}};
+    PushPass(plan, GpuPassKind::GradeAdjust, grade.Id(), std::move(inputs),
+             {{*compiled.adjusted_output, CompiledValueKind::AdjustedGrade}},
+             std::move(parameters));
+    return compiled;
+  }
   if (compiled.mask_stack.has_value()) {
     inputs.push_back({PortId{"mask"}, compiled.mask_output, CompiledValueKind::Mask});
   }

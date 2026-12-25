@@ -19,10 +19,12 @@
 #include "edit/runtime/content_key.hpp"
 #include "edit/runtime/grade_executor.hpp"
 #include "edit/runtime/grade_lut.hpp"
+#include "edit/runtime/mixer_dispatch.hpp"
 #include "edit/runtime/neighbor_executor.hpp"
 #include "edit/runtime/texture_format.hpp"
 #include "edit/runtime/vulkan/vulkan_kernel_dispatch.hpp"
 #include "edit/runtime/vulkan/vulkan_local_tone_pass.hpp"
+#include "edit/runtime/vulkan/vulkan_mixer_pass.hpp"
 #include "edit/runtime/vulkan/vulkan_neighbor_dispatch.hpp"
 #include "edit/runtime/vulkan/vulkan_scene_view.hpp"
 #include "vulkan/vulkan_primary_grade_kernels.hpp"
@@ -308,7 +310,7 @@ auto ExecuteVulkanPrimaryGrade(VulkanRenderDevice& device, const ExecutionPlan& 
                                CurveInputHistogramRecord* histogram,
                                PipelinePointSampleRecord* point_sample)
     -> VulkanPrimaryGradeResult {
-  if (plan.grade_nodes.empty()) {
+  if (plan.grade_nodes.empty() && !plan.Contains(GpuPassKind::MixerScene)) {
     throw std::runtime_error("ExecuteVulkanPrimaryGrade: plan has no Color Grade");
   }
   if (!device.Workspace().IsRendering()) {
@@ -323,6 +325,7 @@ auto ExecuteVulkanPrimaryGrade(VulkanRenderDevice& device, const ExecutionPlan& 
                                   output.kind == CompiledValueKind::Mask;
                          });
   VulkanPrimaryGradeResult last{};
+  MixerDispatch<VulkanBackend> mixers;
   for (const auto& step : bound.Work().steps) {
     const auto& pass = plan.passes[step.pass];
     if (pass.kind == GpuPassKind::SceneJoin) throw std::runtime_error("Missing scene join encoder");
@@ -330,7 +333,10 @@ auto ExecuteVulkanPrimaryGrade(VulkanRenderDevice& device, const ExecutionPlan& 
       last.output_binding = bound.Input(pass, step);
       last.output         = plan.drt.scene_input;
     }
-    if (pass.kind != GpuPassKind::PrimaryColorGrade) continue;
+    if (pass.kind != GpuPassKind::PrimaryColorGrade && pass.kind != GpuPassKind::GradeAdjust) {
+      if (IsMixerPass(pass.kind)) mixers.Encode(device, plan, document, bound, step);
+      continue;
+    }
     const auto& compiled_grade = *plan.FindGrade(pass.owner);
     const auto  scene          = bound.Input(pass, step);
     last                       = ExecuteVulkanPrimaryGrade(
@@ -344,6 +350,7 @@ auto ExecuteVulkanPrimaryGrade(VulkanRenderDevice& device, const ExecutionPlan& 
   }
   if (bound.Sample())
     RecordPipelinePointSample(device, bound.Scene(*bound.Sample()), {}, *point_sample);
+  mixers.Complete(device, plan);
   return last;
 }
 

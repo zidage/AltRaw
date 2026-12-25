@@ -33,10 +33,10 @@ struct ImportedFileLocationRow {
 
 }  // namespace
 
-StorageSession::StorageSession(Database& database)
+StorageSession::StorageSession(Database& database, std::function<void()> require_mixer_version)
     : guard_(database.GetConnectionGuard()),
       lock_(guard_.Lock()),
-      commit_graph_(guard_.conn_),
+      commit_graph_(guard_.conn_, std::move(require_mixer_version)),
       mask_assets_(guard_.conn_) {}
 
 auto StorageSession::CommitGraph() -> CommitGraphStore& { return commit_graph_; }

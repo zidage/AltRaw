@@ -63,6 +63,9 @@ void RequireModelObject(const nlohmann::json& value, std::string_view context);
 void RequireEdgeEndpoints(const PipelineSceneEdge& edge, const NodeId& from, const NodeId& to,
                           std::string_view context);
 
+/// Check the complete nested Grade or Mixer and require its canonical representation.
+[[nodiscard]] auto CanonicalSceneNodeJson(const nlohmann::json& node, std::string_view context)
+    -> nlohmann::json;
 [[nodiscard]] auto CanonicalColorGradeNodeJson(const nlohmann::json& node, std::string_view context)
     -> nlohmann::json;
 [[nodiscard]] auto CanonicalMaskJson(const nlohmann::json& mask, std::string_view context)

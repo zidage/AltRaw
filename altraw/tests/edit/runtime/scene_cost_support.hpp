@@ -55,7 +55,9 @@ inline void Report(const char* label, std::vector<double>& samples) {
 /// Read back the final image separately, after all device and allocation measurements.
 template <class Compile, class Render>
 void Measure(const std::string& name, Extent2D size, PipelineDocument& doc, bool full,
-             Compile compile, Render render) {
+             Compile compile, Render render,
+             void (*inspect)(VulkanRenderDevice&, const ExecutionPlan&, const PipelineDocument&,
+                             std::uint64_t, std::size_t) = nullptr) {
   SCOPED_TRACE(name);
   VulkanRenderDevice device;
   auto&              workspace = device.Workspace();
@@ -69,7 +71,9 @@ void Measure(const std::string& name, Extent2D size, PipelineDocument& doc, bool
   const double        compile_ms = Milliseconds(start);
   std::vector<double> times, bindings, gpu;
   std::uint64_t       dispatches = 0, hits = 0, allocated = 0;
+  std::uint64_t       warm_allocations = 0, warm_buffers = 0, warm_images = 0;
   std::size_t         peak            = 0;
+  std::size_t         cold_slots      = 0;
   double              cold            = 0;
   std::uint64_t       cold_dispatches = 0;
   std::cout << "scene " << name << " input=" << size.width << 'x' << size.height << " full=" << full
@@ -95,7 +99,15 @@ void Measure(const std::string& name, Extent2D size, PipelineDocument& doc, bool
     if (frame == 0) {
       cold            = elapsed;
       cold_dispatches = delta.dispatches;
+      cold_slots      = workspace.SceneWork().MemberCount();
     } else if (frame >= 6) {
+      warm_allocations += delta.memory_allocations;
+      warm_buffers += delta.buffer_creations;
+      warm_images += delta.image_creations;
+      if (inspect) {
+        ASSERT_GT(command.PreviewTimings().pipeline_batches, 0U);
+        ASSERT_GT(command.PreviewTimings().pipeline_ms, 0.0);
+      }
       times.push_back(elapsed);
       bindings.push_back(bind_ms);
       gpu.push_back(command.PreviewTimings().pipeline_ms);
@@ -126,7 +138,9 @@ void Measure(const std::string& name, Extent2D size, PipelineDocument& doc, bool
             << " work=" << resources.scene_work_peak_used_bytes << " peak=" << peak
             << " allocated=" << allocated
             << " scratch=" << workspace.TransientBuffers().peak_capacity_bytes()
+            << " warm_allocations=" << warm_allocations << '/' << warm_buffers << '/' << warm_images
             << " leases=" << resources.texture_leased_bytes << " hits=" << hits << std::endl;
+  if (inspect) inspect(device, plan, doc, dispatches, cold_slots);
   const auto pixels = vulkan_pass_test::DownloadImage(device, plan.display_output);
   vulkan_pass_test::ExpectFiniteImage(name, pixels, extent.width, extent.height);
   vulkan_pass_test::ExpectInRange(name, pixels, -0.1f, 1.1f);

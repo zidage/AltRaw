@@ -64,7 +64,7 @@ using TopologyDeltaStepHook = std::function<void(std::string_view step, std::siz
  * Nodes are held as `shared_ptr<const INodeModel>` so that @ref PipelineDocument::Freeze can
  * share them with an immutable frozen document. A non-const @ref FindNode copies the one node
  * it returns when a frozen document shares it (@ref UnshareForWrite); other nodes stay shared.
- * Only @ref PipelineDocument copies a graph.
+ * A topology check also shares the nodes while it tests proposed connections.
  */
 class PipelineGraph {
  public:
@@ -73,6 +73,15 @@ class PipelineGraph {
   PipelineGraph& operator=(PipelineGraph&&) noexcept = default;
   PipelineGraph& operator=(const PipelineGraph&)     = delete;
   ~PipelineGraph()                                   = default;
+
+  /// Validate a proposed edit without access to a writable document. The candidate needs
+  /// independent edge and node indices while the caller can still read the original graph.
+  /// It shares the immutable node objects and is discarded before this call returns.
+  [[nodiscard]] auto CheckTopologyDelta(const std::vector<TopologyNodeRemoval>&   removed,
+                                        std::vector<TopologyNodeInsertion>        inserted,
+                                        const std::vector<TopologyEdgeRemoval>&   disconnected,
+                                        const std::vector<TopologyEdgeInsertion>& connected) const
+      -> std::vector<GraphValidationError>;
 
   void AddNode(std::unique_ptr<INodeModel> node);
   void Connect(NodeId from_node, PortId from_port, NodeId to_node, PortId to_port);
@@ -175,7 +184,7 @@ class PipelineGraph {
  private:
   friend class PipelineDocument;
 
-  /// Shares every node with @p other. Only @ref PipelineDocument::Freeze calls this.
+  /// Share the nodes for a frozen document or a private topology check.
   PipelineGraph(const PipelineGraph& other) = default;
 
   [[nodiscard]] auto NodeIndex(const NodeId& id) const -> std::size_t;
