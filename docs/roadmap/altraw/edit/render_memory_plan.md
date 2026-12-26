@@ -3,7 +3,7 @@
 
 # Plan GPU memory and bounded RAM swap for rendering
 
-2026-12-25 · [#1741](https://github.com/zidage/AltRaw/issues/1741) · In progress · 7 of 9 steps complete.
+2026-12-25 · [#1741](https://github.com/zidage/AltRaw/issues/1741) · In progress · 8 of 9 steps complete.
 
 Schedule this work after [#1736](https://github.com/zidage/AltRaw/issues/1736) and before [#1737](https://github.com/zidage/AltRaw/issues/1737).
 The [Mixer plan](scene_mixer_plan.md) records MX1–MX6. Audit revision `7442c4e6c` on `feature/scene-mixers`.
@@ -257,7 +257,7 @@ Check cumulative additions against the 10,000-line PR limit after each step. Reu
 | RM5 | Offline placement and refusal proofs before device transfers | RM4 | 1,050–1,600 | Complete |
 | RM6 | Vulkan transfers, binding repair and cleanup | RM5 | 1,150–1,750 | Complete |
 | RM7 | Cross-client reservations, model lifetimes and pipeline errors | RM6 | 1,150–1,750 | Complete |
-| RM8 | Current interactive usage and full-resolution estimates for the editor | RM7 | 1,100–1,650 | Planned |
+| RM8 | Current interactive usage and full-resolution estimates for the editor | RM7 | 1,100–1,650 | Complete |
 | RM9 | Stress simulations and measured resource checks across clients | RM8 | 850–1,350 | Planned |
 
 Use the matching command in [Verification](#verification) for each step.
@@ -1180,9 +1180,153 @@ Run `Test-RenderMemory 8`. Register the new `RenderMemoryServiceTest` in `altraw
 - `ForecastDoesNotAuthorizeOrPreventExport` changes the budget in both directions before a real request.
 - `SwitchingPhotosDoesNotReuseThePreviousReport` exercises the existing image selection and completion path.
 
-- [ ] A caller can query both values without an export. Export success and failure never depend on that query.
+- [x] A caller can query both values without an export. Export success and failure never depend on that query.
 
-**RM8 record** — Pending.
+##### RM8 completion record (2026-12-25)
+
+Tested the working tree above `e869ea4df` on `feature/render-client-memory` for
+[draft #1743](https://github.com/zidage/AltRaw/pull/1743). All seven required checks passed.
+
+**Execution paths**
+
+- `EditorSessionRenderSchedulerPort::ScheduleMemoryInspection` reads the held preview and
+  schedules work on the editor worker. The port owns the executor, image context and pending
+  request. Use it directly for the callback, in place of a second route through the controller.
+  Keep the prepared Brush graph with its source preview in the session. A new preview, image
+  replacement or close invalidates a queued result. Shutdown waits for accepted callbacks.
+- `InspectEditorMemory` reads the renderer under the render lock. The result owns only IDs,
+  measurements, labels and estimates. Frame completion records peak bytes separately from
+  the session high water mark. One-shot images do not replace viewport measurements.
+  Report idle textures, scene buffers, transient slabs and kept blocks as retained capacity.
+  Completed transfers hold no current swap. Projected pool release gives no extra headroom
+  until the allocator returns the memory.
+- Borrow the original prepared source without a lease or a cache touch. `DescribeInputMemory`
+  compiles the live preview for a cold batch with full decode, document crop, rotation and
+  output transform. Include Film Print, Post and host download. Ignore viewport and recipe
+  overrides. Resolve inference on its own adapter and share the host limit.
+  `PlanVulkanSceneAtLimits` replays against the reported heaps. Collect per-stage contributors
+  only for inspection. Use the operation's node ID when the compiler supplies it.
+- A missing source gives `Unresolved` with no peak. Keep the last successful measurement.
+  A proven refusal includes the limiting owner, reason, deficit and no-swap contributors.
+  Do not publish planned bytes for a failed placement. A later full-size request uses current
+  claims and the normal pipeline. No forecast creates a task, admits work or changes export.
+
+**Verification**
+
+Windows Debug, Brush enabled, Vulkan validation on. Ran `Test-RenderMemory 8` from the
+verification section with `ALCEDO_VULKAN_DEVICE=RTX`. Built each target with four jobs and
+limited the linker to two threads. Ran GPU cases one at a time.
+
+| Test in `RenderMemoryServiceTest` | Assertion | Result |
+| --- | --- | --- |
+| `QueryDoesNotAllocateEvictOrSubmit` | Device counters, cache, document, model and queue identity stay unchanged. Contributors sum to each peak. | Pass |
+| `UncommittedGradeChangesBothReports` | A live mask changes both costs. Undo and Redo restore the corresponding forecasts. | Pass |
+| `ZoomChangesOnlyInteractiveGeometry` | Zoom leaves the 320 × 240 crop of a 640 × 480 input unchanged. | Pass |
+| `MeasuredUsageDiffersFromPeakAndRetainedBytes` | A smaller warm frame separates retained, current and peak bytes. | Pass |
+| `FailedForecastLeavesInteractiveUsageAvailable` | Removing the source before inspection preserves the measurement. A new frame restores the estimate. | Pass |
+| `ForecastDoesNotAuthorizeOrPreventExport` | A claim leaves 1 MiB. A real request returns Busy. After release it returns finite, in-range 640 × 480 pixels. | Pass |
+| `SwitchingPhotosDoesNotReuseThePreviousReport` | Identify a pending request, discard a queued result and wait for the new photo's first frame. | Pass |
+| `LiveFilmPrintAndPostUseTheDocumentOutputWithoutAnotherFrame` | Identify the older frame and forecast FP1, FP6, Sharpen and download for the changed preview. | Pass |
+| `DenoiseUsesItsOwnAdapterBudget` | Simulated provider placement distinguishes a one-byte shortage, a fit and a missing adapter. | Pass |
+
+`RenderMemoryPlanTest` checks ownership during transfer and on refusal.
+`DownloadStillHoldsTheSourceAtStageEntry` counts the 1,024 MiB source through the copy.
+`WholeBranchNeedsMoreSwapThanTheDeviceDeficit` identifies the scratch and the original branch
+at the no-swap peak. These are simulations.
+
+The five targets discovered 128 cases. All 125 enabled cases passed in 53.43 s.
+No failures or skips. Export had three disabled tests for HDR JPEG, limited batch count
+and keeping exported files. Build, discovery and CTest exited 0.
+
+- `RenderMemoryPlanTest` passed 45 cases. `RenderMemoryServiceTest` passed nine.
+  `EditorSessionRenderSchedulerPortTest` passed 33. `EditorPipelineCommandServiceTest`
+  passed 25. `ExportServiceTest` passed 13, including error forwarding without inspection.
+- Ran `ctest --test-dir build/debug -j 1 -V -R '^RenderMemoryServiceTest\.' --no-tests=error --output-on-failure`
+  with `ALCEDO_VULKAN_DEVICE=Iris`. All nine passed in 13.01 s. Repeated the RTX measurement
+  with `-R '^RenderMemoryServiceTest\..*MeasuredUsageDiffersFromPeakAndRetainedBytes$'`.
+  One pass in 1.27 s. Both exited 0 with no skips, failures or disabled cases.
+
+**Live device observations**
+
+A 640 × 480 image followed by a frame with a 128-pixel long edge. All counts are bytes.
+The full-size column estimates cold demand at ACES. The other peaks measure interactive
+allocator usage. Retained capacity is a subset of live bytes. Headroom varies with other clients.
+
+| Windows adapter and driver | Cold peak | Smaller frame peak | Live | Retained | Full-size estimate | Local headroom | Effective swap |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| RTX 3080 Laptop 32.0.16.1062 | 15,436,064 | 15,424,528 | 10,181,648 | 4,915,200 | 16,669,008 | 7,026,003,968 | 4,256,129,024 |
+| Iris Xe 32.0.101.7092 | 14,792,128 | 14,780,544 | 9,865,344 | 4,915,200 | 16,025,152 | 15,579,918,336 | 0 |
+
+**Review and limits**
+
+The first fixture could not encode PNG with the installed OpenCV build. Qt now encodes
+the same in-memory input. Qt headers follow Vulkan to avoid a macro collision. The first
+Film Print assertion expected a generic Post label. The compiler names the operation.
+The test now checks Sharpen and its DRT node. Review also found that the source remains
+resident during a download. Record contributors before applying its release.
+
+No manual UI, full suite, Release, Linux or macOS run. The service tests used raster input
+and simulated the separate provider heap. They did not run physical cross-adapter inference.
+#1737 owns presentation. RM9 covers the stress runs and comparisons with measured exports.
+
+**Direct callers and build portability**
+
+Before changing dependency visibility, built `GpuDagVulkanWorkspaceTest`, `VulkanPrimaryGradeTest`,
+`VulkanBackendErrorTest` and `VulkanFilmPrintTest` one at a time with
+`cmd /c scripts\msvc_env.cmd --build --preset win_debug --parallel 4 --target <target>`.
+Used `ctest --test-dir build/debug -N -R $pattern` followed by
+`ctest --test-dir build/debug -j 1 -R $pattern --no-tests=error --output-on-failure` with
+`$pattern = '^(GpuDagVulkanWorkspaceTest|VulkanPrimaryGradeTest|VulkanBackendErrorTest|VulkanFilmPrintTest)\.'`.
+All commands exited 0 on RTX. Of 127 discovered cases, 123 passed, none failed,
+one Mixer measurement required Release and three timing cases were disabled (123.67 s).
+
+The [macOS build of the RM7 revision](https://github.com/zidage/AltRaw/actions/runs/51888419098/job/160423905678)
+could not find `vma/vk_mem_alloc.h` when compiling `PipelineScheduler`. The public executor
+header exposes denoise session types from `EditInput`. Make that dependency public so its
+Vulkan headers reach callers. Repeated `Test-RenderMemory 8` on Windows after this change.
+All builds, discovery and tests exited 0. The same 125 passed in 51.88 s with no failures,
+no skips and the same three disabled cases. The macOS result needs a new runner.
+
+**Code review and size**
+
+27 files, 1192 additions and 35 deletions. The existing backend updates one frame
+counter alongside its session counters. The scheduler owns selection, the worker and shutdown.
+Keep measurement and simulation in the new app service. The two large CMake files only
+register the service dependency and the test. This plan retains the earlier records
+(1423 lines, +148 -4).
+
+<details><summary>Changed code and tests under altraw, with total lines and additions/deletions</summary>
+
+~~~text
+src/app/CMakeLists.txt                                                              910  +8 -0
+src/app/render_memory_service.cpp                                                   202  +202 -0
+src/edit/CMakeLists.txt                                                             333  +2 -1
+src/edit/runtime/compiler/input_memory.cpp                                          463  +20 -7
+src/edit/runtime/compiler/render_memory_replay.cpp                                  272  +28 -8
+src/edit/runtime/compiler/scene_memory.cpp                                          613  +1 -1
+src/edit/runtime/vulkan/vulkan_backend.cpp                                         1488  +1 -0
+src/edit/runtime/vulkan/vulkan_memory_transfer.cpp                                  369  +18 -3
+src/include/app/render_memory_service.hpp                                            93  +93 -0
+src/include/edit/input/prepared_source_cache.hpp                                    179  +9 -0
+src/include/edit/pipeline/pipeline_executor.hpp                                     254  +4 -0
+src/include/edit/runtime/basic_render_workspace.hpp                                 613  +4 -0
+src/include/edit/runtime/detail/renderer.inl.hpp                                    717  +21 -0
+src/include/edit/runtime/input_memory.hpp                                           144  +16 -9
+src/include/edit/runtime/render_memory_plan.hpp                                     105  +3 -0
+src/include/edit/runtime/renderer.hpp                                               449  +14 -0
+src/include/edit/runtime/vulkan/vulkan_backend.hpp                                  800  +11 -0
+src/include/edit/runtime/vulkan/vulkan_memory_transfer.hpp                           76  +9 -0
+src/include/ui/alcedo_main/album_backend/editor_session_render_scheduler_port.hpp   364  +13 -0
+src/include/vulkan/render_memory_manager.hpp                                        162  +3 -0
+src/ui/alcedo_main/CMakeLists.txt                                                  1651  +1 -0
+src/ui/alcedo_main/album_backend/editor_session_render_scheduler_port.cpp          1368  +81 -2
+src/vulkan/render_memory_manager.cpp                                                509  +2 -0
+tests/app/CMakeLists.txt                                                           1307  +17 -0
+tests/app/render_memory_service_test.cpp                                            442  +442 -0
+tests/edit/runtime/render_memory_placement_test.cpp                                 466  +21 -0
+~~~
+
+</details>
 
 ### RM9 — Test the limits and measure the difference
 

@@ -346,6 +346,7 @@ void VulkanBackend::CheckMemoryLimit(const char* operation, std::size_t bytes) c
 }
 
 void VulkanBackend::NotePeakBytes() noexcept {
+  frame_peak_      = (std::max)(frame_peak_, live_bytes_);
   peak_live_bytes_ = (std::max)(peak_live_bytes_, live_bytes_);
   peak_used_bytes_ =
       (std::max)(peak_used_bytes_, live_bytes_ - (std::min)(live_bytes_, kept_bytes_));

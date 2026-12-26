@@ -385,6 +385,8 @@ auto RenderMemoryManager::Inspect(uint32_t heap) const -> RenderMemoryUsage {
       result.headroom   = capacity->headroom;
     }
   }
+  result.configured_swap = host.swap_cap;
+  result.swap_policy     = limits.unified ? 0 : host.SwapCapacity(limits) + host.swap.held;
   result.unified      = limits.unified;
   result.held_host    = host.ram.held;
   result.pending_host = host.ram.pending;

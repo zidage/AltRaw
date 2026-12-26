@@ -9,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 
 #include "edit/runtime/basic_render_workspace.hpp"
 #include "edit/runtime/bound_scene.hpp"
@@ -22,6 +23,14 @@ namespace altraw {
 [[nodiscard]] auto PlanVulkanScene(const InputMemoryPlan&       trace,
                                    std::optional<std::uint64_t> growth,
                                    const VulkanBackend* device = nullptr) -> RenderMemoryPlan;
+
+/// Inspect against the exact limits returned to the editor. Never reads a second budget.
+[[nodiscard]] auto PlanVulkanSceneAtLimits(const InputMemoryPlan&                     trace,
+                                           std::span<const vulkan::RenderMemoryUsage> heaps,
+                                           std::optional<std::uint64_t>               growth,
+                                           const VulkanBackend*         device        = nullptr,
+                                           std::optional<std::uint32_t> provider_heap = {},
+                                           bool collect_stage_ranges = false) -> RenderMemoryPlan;
 
 /// Single render-thread execution of a replayed placement. The workspace, recording, bound
 /// scene and cancellation callback outlive the moves. Advance before each encoder and once

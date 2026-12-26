@@ -579,6 +579,15 @@ class VulkanBackend {
   }
   /// Bytes of the kept memory.
   [[nodiscard]] auto KeptMemoryBytes() const -> std::size_t { return kept_bytes_; }
+  /// Start an independent frame measurement without resetting the session diagnostics.
+  void               BeginFrameMeasurement() noexcept {
+    frame_peak_ = live_bytes_;
+    frame_swap_ = 0;
+  }
+  /// The transfer owner reports its approved simultaneous allocation before execution.
+  void               SetFrameSwapPeak(std::uint64_t bytes) noexcept { frame_swap_ = bytes; }
+  [[nodiscard]] auto FramePeak() const noexcept -> std::size_t { return frame_peak_; }
+  [[nodiscard]] auto FrameSwapPeak() const noexcept -> std::uint64_t { return frame_swap_; }
   /// The largest live bytes since the last @ref ResetPeakBytes; the kept memory counts.
   [[nodiscard]] auto PeakLiveBytes() const -> std::size_t { return peak_live_bytes_; }
   /// The largest live bytes without the kept memory since the last @ref ResetPeakBytes: the
@@ -748,6 +757,8 @@ class VulkanBackend {
   // Not cleared by ResetCounters: they describe the device memory, not a measurement window.
   std::size_t                       live_bytes_              = 0;
   std::uint64_t                     live_allocations_        = 0;
+  std::size_t                              frame_peak_              = 0;
+  std::uint64_t                            frame_swap_              = 0;
   std::size_t                       peak_live_bytes_         = 0;
   std::size_t                       peak_used_bytes_         = 0;
   bool                              first_allocation_logged_ = false;

@@ -290,7 +290,7 @@ class SceneTrace {
           Coverage("draft/" + brush->state_key,
                    MakeAiMaskCoverageWork(AiMaskCandidateDescriptor(*extent), *extent,
                                           {brush->feather_radius, 0}),
-                   true);
+                   !exact_);
           return;
         }
       }

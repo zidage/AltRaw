@@ -101,6 +101,14 @@ auto PlanVulkanScene(const InputMemoryPlan& trace, std::optional<std::uint64_t> 
   std::vector<vulkan::RenderMemoryUsage> heaps;
   for (std::uint32_t i = 0; i < memory->memoryHeapCount; ++i)
     heaps.push_back(context.RenderMemory().Inspect(i));
+  return PlanVulkanSceneAtLimits(trace, heaps, growth, device);
+}
+
+auto PlanVulkanSceneAtLimits(const InputMemoryPlan&                     trace,
+                             std::span<const vulkan::RenderMemoryUsage> heaps,
+                             std::optional<std::uint64_t> growth, const VulkanBackend* device,
+                             std::optional<std::uint32_t> provider_heap, bool collect_stage_ranges)
+    -> RenderMemoryPlan {
   std::vector<bool> movable(trace.ranges.size());
   for (const auto& e : trace.events)
     if (e.movable && e.range) movable.at(*e.range) = true;
@@ -124,18 +132,24 @@ auto PlanVulkanScene(const InputMemoryPlan& trace, std::optional<std::uint64_t> 
   }
   const auto resolve = [&](const InputRange& r) {
     const auto    kind      = r.allocation.storage;
+    if (kind == InputStorage::Provider) {
+      return RenderBacking{provider_heap, r.capacity};
+    }
     const auto    staging   = kind == InputStorage::Upload || kind == InputStorage::Download;
     const auto    placement = VulkanPlacementFor(r.requirements.memory_types, staging);
     const auto    index     = static_cast<std::size_t>(&r - trace.ranges.data());
     RenderBacking backing{placement.heap, reused[r.backing] ? 0 : r.capacity, movable[index]};
-    if (backing.releasable && !heaps.at(placement.heap).unified) {
+    if (backing.releasable && placement.heap < heaps.size() && !heaps[placement.heap].unified) {
       if (const auto layout = SwapLayout(r.allocation))
         backing.copy = RenderCopyLayout{layout->capacity, 0, layout->heap};
     }
     return backing;
   };
-  return PlanRenderMemory(
-      {.trace = trace, .heaps = heaps, .resolve = resolve, .device_growth_limit = growth});
+  return PlanRenderMemory({.trace                = trace,
+                           .heaps                = heaps,
+                           .resolve              = resolve,
+                           .device_growth_limit  = growth,
+                           .collect_stage_ranges = collect_stage_ranges});
 }
 
 VulkanMemoryTransfer::VulkanMemoryTransfer(Workspace& workspace, VulkanCommandContext& command,
@@ -176,6 +190,7 @@ VulkanMemoryTransfer::VulkanMemoryTransfer(Workspace& workspace, VulkanCommandCo
                              (placement_.holder.empty() ? "" : " held by " + placement_.holder));
   }
   const auto& peak = placement_.peak;
+  workspace.Device().SetFrameSwapPeak(peak.swap.bytes);
   vulkan::VulkanBlockRequest::ReserveFrame(peak.additional.bytes, peak.host.bytes, peak.swap.bytes);
   if (placement_.actions.empty()) return;
   for (const auto& a : placement_.actions) {

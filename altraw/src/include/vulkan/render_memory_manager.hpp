@@ -68,6 +68,9 @@ struct RenderMemoryUsage {
   std::optional<uint64_t> headroom;
   std::optional<uint64_t> heap_without_pending;
   uint64_t                external     = 0;  ///< Other processes, outside Vulkan process usage.
+  /// The configured cap is absent in automatic mode. Policy includes already held swap.
+  std::optional<uint64_t> configured_swap;
+  uint64_t                swap_policy  = 0;
   bool                    unified      = false;
   uint64_t                held_host    = 0;
   uint64_t                pending_host = 0;

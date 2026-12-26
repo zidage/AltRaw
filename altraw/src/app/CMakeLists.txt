@@ -622,6 +622,14 @@ def_library(EditorSessionNavigationController
                  EditorMiniGitMaterializer
 )
 
+def_library(RenderMemoryService
+    SOURCES
+        "${ALCEDO_APP_ROOT}/render_memory_service.cpp"
+        "${ALCEDO_INCLUDE_ROOT}/app/render_memory_service.hpp"
+    PUBLIC_DEPS EditPipeline EditRuntime VulkanContext
+    PRIVATE_DEPS EditRuntimeVulkanPasses
+)
+
 def_library(EditorSessionRenderController
     SOURCES
         "${ALCEDO_APP_ROOT}/editor_session_render_controller.cpp"

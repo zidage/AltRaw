@@ -45,6 +45,7 @@ struct RenderMemoryRequest {
   std::function<RenderBacking(const InputRange&)> resolve;
   std::size_t                                     search_limit = 50000;
   std::optional<std::uint64_t>                    device_growth_limit;
+  bool collect_stage_ranges = false;  ///< Only for reports, never needed to execute a frame.
 };
 
 enum class RenderMove { Download, Restore, ReleaseIdle, Reacquire };
@@ -72,6 +73,8 @@ struct RenderStageMemory {
   std::string_view stage;
   RenderMemoryPeak without_swap, mandatory, planned, additional, host, swap, staging;
   std::uint64_t    bytes_out = 0, bytes_in = 0;
+  /// Physical ranges at the planned peak, or the no-swap peak when placement fails.
+  std::vector<std::size_t> peak_ranges;
 };
 
 struct RenderMemoryPlan {

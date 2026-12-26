@@ -328,5 +328,6 @@ endif()
 
 if(ALCEDO_VULKAN_ENABLED)
     # The Vulkan renderer of PipelineExecutor (#1036, phase VK17).
-    target_link_libraries(EditPipeline PRIVATE EditRuntimeVulkanPasses EditInput EditGraph)
+    # The public executor header includes the denoise session and its Vulkan memory types.
+    target_link_libraries(EditPipeline PUBLIC EditInput PRIVATE EditRuntimeVulkanPasses EditGraph)
 endif()
