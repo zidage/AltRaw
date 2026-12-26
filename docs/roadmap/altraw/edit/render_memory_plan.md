@@ -43,7 +43,7 @@ Exclude disk swap, implicit driver paging as a strategy, extra renders, replay o
   Count normal host demand separately. Include it in the check of available RAM.
 - Proposed initial setting on discrete GPUs is Auto, capped at the smaller of 4 GiB and one eighth of physical RAM.
   Accept a policy limit in bytes, including zero. Leave settings and their presentation to #1737.
-  Leave at least 2 GiB of available RAM for other work. Treat these defaults as proposals for measurement.
+  Reserve 512 MiB of available RAM for other work on all platforms.
   With shared physical memory, charge both sides to the shared limit. Allow a transfer only if it frees constrained capacity.
   Report zero effective swap for a copy that cannot relieve pressure. Identify unified memory in the report.
 - Use the existing 512 MiB device reserve once. Retain stricter application limits.
@@ -302,7 +302,8 @@ cumulative warnings and the device error path.
 - Failure follows the same check → busy with the holder, a limit with its deficit, or missing evidence →
   no partial reservation. Failed acquisition drops the uncommitted reservation.
 - Integrated GPUs share RAM. Count their backing once in each applicable limit and allow zero swap.
-  The default discrete cap is the smaller of 4 GiB and one eighth of RAM. Keep 2 GiB free.
+  The default discrete cap is the smaller of 4 GiB and one eighth of RAM.
+  RM1 used a 2 GiB RAM reserve. RM9 changed the default to 512 MiB.
   A manager can also take an explicit cap, including zero.
 - A reverse-order simulation initially reported zero free bytes instead of 16. The older claim
   restored a base of 40 after an unrelated release reduced it to 8. Commit now accounts for
@@ -1487,7 +1488,7 @@ The managed export checks below use the actual request and a separate estimate.
 
 Use the Vulkan memory budget extension on Windows. The RTX 3080 Laptop (32.0.16.1062,
 Vulkan 1.4.341) reported a 7,600,078,848-byte budget. The Iris Xe (32.0.101.7092,
-Vulkan 1.4.323) reported 16,219,209,728. Keep the 512 MiB device and 2 GiB RAM reserves.
+Vulkan 1.4.323) reported 16,219,209,728. These runs used 512 MiB for the device reserve and 2 GiB for RAM.
 For the 769 × 385 masked Mixer, set the tight limit one byte below the no-swap requirement.
 The following peaks matched the plan exactly. Times are single observations in ms. The first
 Film Print run includes cold setup. These pairs do not isolate the cost of a transfer.
@@ -1575,7 +1576,7 @@ also reported RAM refusals and the same catalog failure.
   pages](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/kern/host.c)
   and [counts them in file-backed pages](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/vm/vm_resident.c).
   These counters bound an estimate. They do not identify the exact set of clean inactive pages.
-  Keep the 2 GiB reserve and check both limits on unified devices. Invalid samples remain unknown.
+  This revision kept the 2 GiB reserve and checked both limits on unified devices. Invalid samples remain unknown.
 - Share the four Mixer descriptors and their push constants between dispatch and the kernel
   catalog. `EachCatalogKernelHasAPipeline` failed locally before registration and passed after it.
 - On Windows Debug, build each target with the command in [Verification](#verification).
@@ -1606,8 +1607,8 @@ describes the first refused request. Neither run recorded the host sample.
   and can [move active pages to the inactive queue](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/vm/vm_pageout.c).
   Estimate available pages as free minus speculative plus pageable external plus
   [purgeable](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/vm/vm_object.c).
-  The estimate includes file pages that may need writeback. Keep the 2 GiB RAM reserve,
-  device limit, full-size inputs and output checks.
+  The estimate includes file pages that may need writeback. This measurement change kept the
+  original RAM reserve, device limit, full-size inputs and output checks.
 - Report demand and headroom at the failed plan event and at a refused Vulkan block.
   Enable `ALCEDO_TRACE_HOST_MEMORY=1` for the macOS test step. Record the same sample that
   the manager used, including page counts, reserve, reconciled usage and outstanding claims.
@@ -1625,6 +1626,23 @@ describes the first refused request. Neither run recorded the host sample.
     reserve and the current charges for both RAW workflows.
 - The console output and thread checks passed. No local macOS, Linux, automation end-to-end
   or full suite run. The hosted macOS job must confirm whether the new estimate is sufficient.
+
+##### RM9 default RAM reserve (2026-12-26)
+
+Reserve 512 MiB of system RAM on all platforms. The previous 2 GiB reserve left too little
+room for some RAW and Film Print requests on the macOS runner. The device reserve remains
+512 MiB. Keep the swap limits and full-resolution rendering unchanged.
+
+- With 3 GiB available, a unified allocation of 2.5 GiB fits. One extra byte fails.
+  With 512 MiB available, a 4 KiB request fails. With 4 KiB more, it fits.
+  With 8 GiB available on a 64 GiB discrete system, normal capacity is 7.5 GiB.
+  The automatic swap limit remains 4 GiB.
+- Repeat the preceding Windows Debug commands with tracing. Add `RenderMemoryServiceTest`
+  to the RTX build and test filter. RTX passed 83 of 84 cases. Windows skipped the
+  macOS display test (71.85 s, exit 0). All eight Iris Xe cases passed (10.69 s, exit 0).
+  The Iris trace reported `reserve=536870912`. Both devices passed both RAW workflows.
+- No local macOS, Linux, automation end-to-end or full suite run. Use macOS CI to verify
+  the new reserve under runner memory pressure.
 
 ## Verification
 

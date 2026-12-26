@@ -28,17 +28,20 @@ TEST(RenderMemory, MacFileCacheAllowsUnifiedGrowthOnlyAboveTheHostReserve) {
   // 1 GiB free includes 0.5 GiB of the 2.25 GiB file cache. Another 0.25 GiB is volatile.
   host.available = MacAvailableBytes(host.physical, page, unit, unit / 2, 9 * unit / 4, unit / 4);
   ASSERT_EQ(host.available, 3 * gib);
-  EXPECT_EQ(gpu.manager.InspectDeviceLocal().host_headroom, gib);
-  auto claim = gpu.Reserve("Mixer", {{0, gib}});
+  constexpr uint64_t headroom = 5 * gib / 2;
+  EXPECT_EQ(gpu.manager.InspectDeviceLocal().host_headroom, headroom);
+  auto claim = gpu.Reserve("Mixer", {{0, headroom}});
   ASSERT_TRUE(claim.reservation);
   EXPECT_EQ(gpu.manager.InspectDeviceLocal().host_headroom, 0U);
   claim.reservation = {};
-  const auto denied = gpu.Reserve("Mixer", {{0, gib + 1}});
+  const auto denied = gpu.Reserve("Mixer", {{0, headroom + 1}});
   EXPECT_EQ(denied.status, MemoryStatus::HostLimit);
   EXPECT_EQ(denied.deficit, 1U);
-  host.available = MacAvailableBytes(host.physical, page, unit, 0, unit, 0);
-  EXPECT_EQ(host.available, 2 * gib);
+  host.available = MacAvailableBytes(host.physical, page, unit / 2, 0, 0, 0);
+  ASSERT_EQ(host.available, 512ULL << 20);
   EXPECT_EQ(gpu.Reserve("Parameter arena", {{0, 4096}}).status, MemoryStatus::HostLimit);
+  *host.available += 4096;
+  EXPECT_EQ(gpu.Reserve("Parameter arena", {{0, 4096}}).status, MemoryStatus::Fits);
 }
 
 TEST(RenderMemory, ExportAndMaskCannotSpendTheSameHeadroom) {
@@ -305,7 +308,7 @@ TEST(RenderMemory, AutomaticAndZeroSwapCapsPreserveTheHostReserve) {
   automatic.limits.host.available = 512;
   automatic.ExpectHost(0, 0, 0, 0, 480, 128);
   automatic.limits.host = {.physical = uint64_t{64} << 30, .available = uint64_t{8} << 30};
-  automatic.ExpectHost(0, 0, 0, 0, uint64_t{6} << 30, uint64_t{4} << 30);
+  automatic.ExpectHost(0, 0, 0, 0, (8ULL << 30) - (512ULL << 20), 4ULL << 30);
   automatic.limits.host.available = 1;
   automatic.ExpectHost(0, 0, 0, 0, 0, 0);
   SimulatedAdapter disabled(RenderMemoryManager::CreateHost(0));

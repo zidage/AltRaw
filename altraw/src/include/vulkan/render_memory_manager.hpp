@@ -37,7 +37,7 @@ struct RenderHeapBudget {
 struct RenderHostBudget {
   uint64_t                physical = 0;
   std::optional<uint64_t> available;
-  uint64_t                reserve = uint64_t{2} << 30;
+  uint64_t                reserve = uint64_t{512} << 20;
 };
 
 struct RenderMemoryBudget {
