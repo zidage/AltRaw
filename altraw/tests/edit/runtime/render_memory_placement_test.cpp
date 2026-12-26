@@ -5,6 +5,7 @@
 
 #include <array>
 #include <limits>
+#include <string>
 #include <vector>
 
 #include "edit/runtime/render_memory_plan.hpp"
@@ -178,7 +179,11 @@ TEST(RenderPlacementTest, RepeatedCopiesReuseHostCapacity) {
 TEST(RenderPlacementTest, SharedMemoryCopyCannotCreateHeadroom) {
   auto o = Branch();
   EXPECT_EQ(o.Plan(6144 * mib, 8192 * mib, 50000, true).status, DeviceLimit);
-  EXPECT_EQ(o.Plan(6912 * mib, 8192 * mib, 50000, true, 6912 * mib - 1).status, HostLimit);
+  const auto refused = o.Plan(6912 * mib, 8192 * mib, 50000, true, 6912 * mib - 1);
+  ASSERT_EQ(refused.status, HostLimit);
+  EXPECT_EQ(refused.deficit, 1U);
+  EXPECT_NE(refused.reason.find(std::to_string(6912 * mib)), std::string::npos);
+  EXPECT_NE(refused.reason.find(std::to_string(6912 * mib - 1)), std::string::npos);
   o.staging_heap = 0;
   o.staging      = 5120 * mib + 1;
   EXPECT_EQ(o.Plan(6144 * mib, 8192 * mib).status, DeviceLimit);

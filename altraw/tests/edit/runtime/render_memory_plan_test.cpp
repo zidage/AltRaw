@@ -25,8 +25,8 @@ TEST(RenderMemory, MacFileCacheAllowsUnifiedGrowthOnlyAboveTheHostReserve) {
   gpu.limits.heaps[0] = {8 * gib, 5 * gib, 0, kDeviceReserveBytes, true};
   auto& host          = gpu.limits.host;
   host                = {.physical = 8 * gib};
-  // 1 GiB free includes 0.5 GiB speculative. Only 2 GiB more are file-backed.
-  host.available = MacAvailableBytes(host.physical, page, unit, unit / 2, 4 * unit, 5 * unit / 2);
+  // 1 GiB free includes 0.5 GiB of the 2.25 GiB file cache. Another 0.25 GiB is volatile.
+  host.available = MacAvailableBytes(host.physical, page, unit, unit / 2, 9 * unit / 4, unit / 4);
   ASSERT_EQ(host.available, 3 * gib);
   EXPECT_EQ(gpu.manager.InspectDeviceLocal().host_headroom, gib);
   auto claim = gpu.Reserve("Mixer", {{0, gib}});
@@ -36,7 +36,7 @@ TEST(RenderMemory, MacFileCacheAllowsUnifiedGrowthOnlyAboveTheHostReserve) {
   const auto denied = gpu.Reserve("Mixer", {{0, gib + 1}});
   EXPECT_EQ(denied.status, MemoryStatus::HostLimit);
   EXPECT_EQ(denied.deficit, 1U);
-  host.available = MacAvailableBytes(host.physical, page, unit, 0, unit, 4 * unit);
+  host.available = MacAvailableBytes(host.physical, page, unit, 0, unit, 0);
   EXPECT_EQ(host.available, 2 * gib);
   EXPECT_EQ(gpu.Reserve("Parameter arena", {{0, 4096}}).status, MemoryStatus::HostLimit);
 }

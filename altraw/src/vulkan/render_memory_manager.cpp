@@ -6,11 +6,15 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cstdlib>
 #include <limits>
 #include <mutex>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 #include <vector>
+
+#include "utils/logging/log.hpp"
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -41,9 +45,17 @@ auto Add(uint64_t& total, uint64_t bytes) -> bool {
   return true;
 }
 
+/// Keep the kernel counters with this measurement so a refusal never samples RAM twice.
+struct LiveBudget {
+  RenderMemoryBudget limits;
+#if defined(__APPLE__)
+  vm_statistics64_data_t pages{};
+#endif
+};
+
 /// Available physical memory excludes the page file.
-auto ReadHost() -> RenderHostBudget {
-  RenderHostBudget host;
+void ReadHost(LiveBudget& sample) {
+  auto& host = sample.limits.host;
 #if defined(_WIN32)
   MEMORYSTATUSEX status{};
   status.dwLength = sizeof(status);
@@ -53,7 +65,7 @@ auto ReadHost() -> RenderHostBudget {
   }
 #elif defined(__APPLE__)
   size_t                 size = sizeof(host.physical);
-  vm_statistics64_data_t stats{};
+  auto&                  stats = sample.pages;
   mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
   const auto             port  = mach_host_self();
   const auto             result =
@@ -63,7 +75,7 @@ auto ReadHost() -> RenderHostBudget {
       sysctlbyname("hw.memsize", &host.physical, &size, nullptr, 0) == 0) {
     host.available =
         MacAvailableBytes(host.physical, vm_page_size, stats.free_count, stats.speculative_count,
-                          stats.inactive_count, stats.external_page_count);
+                          stats.external_page_count, stats.purgeable_count);
   }
 #else
   std::ifstream info("/proc/meminfo");
@@ -78,19 +90,19 @@ auto ReadHost() -> RenderHostBudget {
     }
   }
 #endif
-  return host;
 }
 
 /// VMA can substitute a percentage for a missing driver budget. Admission needs raw evidence.
-auto ReadDevice(VkPhysicalDevice device, bool unified) -> RenderMemoryBudget {
+auto ReadDevice(VkPhysicalDevice device, bool unified) -> LiveBudget {
   VkPhysicalDeviceMemoryBudgetPropertiesEXT budget{
       VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
   VkPhysicalDeviceMemoryProperties2 properties{
       VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2, &budget};
   vkGetPhysicalDeviceMemoryProperties2(device, &properties);
-  RenderMemoryBudget result;
+  LiveBudget sample;
+  ReadHost(sample);
+  auto& result       = sample.limits;
   result.unified     = unified;
-  result.host        = ReadHost();
   const auto& memory = properties.memoryProperties;
   for (uint32_t i = 0; i < memory.memoryHeapCount; ++i) {
     const auto& heap = memory.memoryHeaps[i];
@@ -100,7 +112,7 @@ auto ReadDevice(VkPhysicalDevice device, bool unified) -> RenderMemoryBudget {
     out.usage      = budget.heapUsage[i];
     out.shares_ram = unified || !(heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT);
   }
-  return result;
+  return sample;
 }
 
 /// A claim keeps the usage outside already covered blocks at admission. A new block protects
@@ -154,6 +166,33 @@ struct Capacity {
   uint64_t free     = 0;
   uint64_t headroom = 0;
 };
+
+void TraceHost(const LiveBudget& sample, const Capacity& ram, uint64_t held, uint64_t pending,
+               uint64_t requested) {
+  static const bool enabled = [] {
+#if defined(_WIN32)
+    wchar_t value[2]{};
+    return GetEnvironmentVariableW(L"ALCEDO_TRACE_HOST_MEMORY", value, 2) == 1 && value[0] == L'1';
+#else
+    const auto* value = std::getenv("ALCEDO_TRACE_HOST_MEMORY");
+    return value && std::string_view(value) == "1";
+#endif
+  }();
+  if (!enabled) return;
+  const auto& host = sample.limits.host;
+  ALCEDO_LOG_INFO(Gpu) << "RAM " << (requested ? "refusal" : "inspection")
+                       << " physical=" << host.physical << " available=" << *host.available
+                       << " reserve=" << host.reserve << " usage=" << ram.usage << " held=" << held
+                       << " pending=" << pending
+#if defined(__APPLE__)
+                       << " page_size=" << vm_page_size << " free=" << sample.pages.free_count
+                       << " speculative=" << sample.pages.speculative_count
+                       << " inactive=" << sample.pages.inactive_count
+                       << " external=" << sample.pages.external_page_count
+                       << " purgeable=" << sample.pages.purgeable_count
+#endif
+                       << " requested=" << requested << " headroom=" << ram.headroom;
+}
 
 auto Measure(Commitments& charges, uint64_t limit, uint64_t reported) -> Capacity {
   const auto usage = charges.Reconcile(reported);
@@ -296,7 +335,7 @@ RenderMemoryManager::RenderMemoryManager(std::shared_ptr<Host>     host,
 auto RenderMemoryManager::DeviceLocalBudget() const noexcept -> RenderHeapBudget {
   auto& a = *adapter_;
   if (a.simulation) return a.simulation->heaps[a.local_heap];
-  if (!a.allocator) return ReadDevice(a.device, a.unified).heaps[a.local_heap];
+  if (!a.allocator) return ReadDevice(a.device, a.unified).limits.heaps[a.local_heap];
   vmaSetCurrentFrameIndex(a.allocator, a.frame.fetch_add(1, std::memory_order_relaxed) + 1);
   std::array<VmaBudget, VK_MAX_MEMORY_HEAPS> budgets{};
   vmaGetHeapBudgets(a.allocator, budgets.data());
@@ -373,10 +412,10 @@ auto RenderMemoryManager::InspectDeviceLocal() const -> RenderMemoryUsage {
 auto RenderMemoryManager::Inspect(uint32_t heap) const -> RenderMemoryUsage {
   auto&              a    = *adapter_;
   auto&              host = *a.host;
-  std::lock_guard    lock(host.mutex);
-  RenderMemoryBudget live;
+  std::unique_lock   lock(host.mutex);
+  LiveBudget         live;
   if (!a.simulation) live = ReadDevice(a.device, a.unified);
-  const auto&       limits = a.simulation ? *a.simulation : live;
+  const auto&       limits = a.simulation ? *a.simulation : live.limits;
   RenderMemoryUsage result;
   if (heap < a.heaps.size()) {
     result.heap      = limits.heaps[heap];
@@ -396,7 +435,8 @@ auto RenderMemoryManager::Inspect(uint32_t heap) const -> RenderMemoryUsage {
   result.pending_host = host.ram.pending;
   result.held_swap    = host.swap.held;
   result.pending_swap = host.swap.pending;
-  if (const auto ram = host.MeasureRam(limits.host)) {
+  const auto ram         = host.MeasureRam(limits.host);
+  if (ram) {
     result.host_without_pending = ram->free;
     result.swap_without_pending = (std::min)(ram->free, host.SwapCapacity(limits));
     result.host_headroom = ram->headroom;
@@ -410,6 +450,8 @@ auto RenderMemoryManager::Inspect(uint32_t heap) const -> RenderMemoryUsage {
     if (result.host_holder.empty() && block->ram.bytes) result.host_holder = block->owner;
     if (result.swap_holder.empty() && block->swap.bytes) result.swap_holder = block->owner;
   }
+  lock.unlock();
+  if (!a.simulation && ram) TraceHost(live, *ram, result.held_host, result.pending_host, 0);
   return result;
 }
 
@@ -422,10 +464,10 @@ auto RenderMemoryManager::TryReserve(std::string owner, std::span<const RenderMe
   block->owner            = result.owner;
   auto&              a    = *adapter_;
   auto&              host = *a.host;
-  std::lock_guard    lock(host.mutex);
-  RenderMemoryBudget live;
+  std::unique_lock   lock(host.mutex);
+  LiveBudget         live;
   if (!a.simulation) live = ReadDevice(a.device, a.unified);
-  const auto& limits = a.simulation ? *a.simulation : live;
+  const auto& limits = a.simulation ? *a.simulation : live.limits;
   for (const auto& range : demand) {
     if (!block->Include(range, limits)) {
       result.heap = range.heap;
@@ -485,7 +527,15 @@ auto RenderMemoryManager::TryReserve(std::string owner, std::span<const RenderMe
            .headroom = Remaining(free, host.swap.pending - (draws ? allowance->swap.bytes : 0))},
           MemoryStatus::SwapLimit);
   }
-  if (result.status != MemoryStatus::Fits) return result;
+  if (result.status != MemoryStatus::Fits) {
+    if (!a.simulation && result.status == MemoryStatus::HostLimit) {
+      const auto held    = host.ram.held;
+      const auto pending = host.ram.pending;
+      lock.unlock();
+      TraceHost(live, *ram, held, pending, block->ram.bytes);
+    }
+    return result;
+  }
 
   // All potentially throwing operations finish before publishing the first counter.
   host.pending.push_back(block.get());

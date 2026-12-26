@@ -1592,6 +1592,40 @@ also reported RAM refusals and the same catalog failure.
   the four Mixer entries and completed Bayer Develop (exit 0). No local macOS, automation
   end-to-end or full suite run. The next macOS job must verify actual memory availability.
 
+##### RM9 macOS host memory (2026-12-26)
+
+The [macOS job at a341f90](https://github.com/zidage/AltRaw/actions/runs/51898828539/job/160457241764)
+passed the Mixer inventory. Two RAW workflows and 12 automation cases reported `HostLimit`.
+The [same code with the Mixer editor plan](https://github.com/zidage/AltRaw/actions/runs/51903572949/job/160472430902)
+failed eight of those cases. The Display shortfall varied from 122,283,180 to 177,906,860 bytes.
+The texture allocation shortfall varied from 35,061,760 to 38,371,328 bytes. Each number
+describes the first refused request. Neither run recorded the host sample.
+
+- Replace the inactive page cap from the previous revision. XNU tracks file-backed pages on
+  [both queues](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/vm/vm_resident.c)
+  and can [move active pages to the inactive queue](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/vm/vm_pageout.c).
+  Estimate available pages as free minus speculative plus pageable external plus
+  [purgeable](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/vm/vm_object.c).
+  The estimate includes file pages that may need writeback. Keep the 2 GiB RAM reserve,
+  device limit, full-size inputs and output checks.
+- Report demand and headroom at the failed plan event and at a refused Vulkan block.
+  Enable `ALCEDO_TRACE_HOST_MEMORY=1` for the macOS test step. Record the same sample that
+  the manager used, including page counts, reserve, reconciled usage and outstanding claims.
+  Write the log after releasing the manager lock.
+- Build the five targets separately with the Windows Debug command below. Set
+  `ALCEDO_TRACE_HOST_MEMORY=1`. Discover with `ctest --test-dir build/debug -N -R` and run
+  with `ctest --test-dir build/debug -j 1 --no-tests=error --output-on-failure -R`.
+  Use these filters with `ALCEDO_VULKAN_DEVICE` set to RTX and then Iris.
+  - RTX 3080 Laptop used
+    `^((VulkanContextTest|RenderMemoryPlanTest|VulkanBackendErrorTest|CiRawWorkflowTest)\.|VulkanExportTest\..*(ManagedPeakStaysWithinTheEstimate|TransferredRenderPreservesMixerAndFilmInvariants))`.
+    74 passed and the macOS display test skipped (55.79 s, exit 0).
+  - Iris Xe used
+    `^(VulkanContextTest\..*(MacHostMemory|ClientsShareReservations|FrameClaimPays)|CiRawWorkflowTest\..*(DefaultPipeline|SchedulerProduces)|VulkanExportTest\..*(ManagedPeakStaysWithinTheEstimate|TransferredRenderPreservesMixerAndFilmInvariants))`.
+    All eight passed (14.17 s, exit 0). Verbose output confirmed the 2,147,483,648-byte
+    reserve and the current charges for both RAW workflows.
+- The console output and thread checks passed. No local macOS, Linux, automation end-to-end
+  or full suite run. The hosted macOS job must confirm whether the new estimate is sufficient.
+
 ## Verification
 
 Run from the repository root. Use the [Mixer build prerequisites](scene_mixer_plan.md#verification).

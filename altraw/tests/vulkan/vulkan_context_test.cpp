@@ -234,16 +234,23 @@ TEST_F(VulkanContextTest, CreateOnLocalGpuReportsVulkan13AndAComputeQueue) {
   EXPECT_EQ(context.PipelineDeviceFunctions().vkQueueWaitIdle(queue.queue), VK_SUCCESS);
 }
 
-TEST(MacHostMemory, FileCacheEstimateCountsSpeculativePagesOnceAndExcludesAnonymousGrowth) {
+TEST(MacHostMemory, FileCacheCountsSpeculativePagesOnceAndIncludesPurgeableMemory) {
   constexpr uint64_t page = 16384;
   constexpr uint64_t ram  = 512 * page;
-  EXPECT_EQ(MacAvailableBytes(ram, page, 64, 32, 256, 160), 192 * page);
-  EXPECT_EQ(MacAvailableBytes(ram, page, 64, 32, 16, 160), 80 * page);
-  EXPECT_EQ(MacAvailableBytes(ram, page, 64, 0, 256, 0), 64 * page);
-  EXPECT_EQ(MacAvailableBytes(ram, page, 64, 0, 0, 256), 64 * page);
+  EXPECT_EQ(MacAvailableBytes(ram, page, 64, 32, 160, 0), 192 * page);
+  EXPECT_EQ(MacAvailableBytes(ram, page, 64, 32, 160, 16), 208 * page);
+  EXPECT_EQ(MacAvailableBytes(ram, page, 64, 64, 64, 0), 64 * page);
+  EXPECT_EQ(MacAvailableBytes(ram, page, 0, 0, 256, 0), 256 * page);
+  EXPECT_EQ(MacAvailableBytes(ram, page, 64, 0, 0, 0), 64 * page);
+}
+
+TEST(MacHostMemory, InconsistentCountersCannotAuthorizeGrowth) {
+  constexpr uint64_t page = 16384;
+  constexpr uint64_t ram  = 512 * page;
   EXPECT_FALSE(MacAvailableBytes(ram, page, 64, 65, 128, 128));
-  EXPECT_FALSE(MacAvailableBytes(ram, page, 64, 32, 128, 16));
-  EXPECT_FALSE(MacAvailableBytes(ram, page, 512, 0, 1, 1));
+  EXPECT_FALSE(MacAvailableBytes(ram, page, 64, 32, 16, 128));
+  EXPECT_FALSE(MacAvailableBytes(ram, page, 64, 32, 480, 1));
+  EXPECT_FALSE(MacAvailableBytes(ram, page, UINT32_MAX, 0, 1, 1));
   EXPECT_FALSE(MacAvailableBytes(ram, 0, 64, 0, 16, 16));
 }
 

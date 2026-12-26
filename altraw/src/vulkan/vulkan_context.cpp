@@ -892,6 +892,11 @@ VKAPI_ATTR VkResult VKAPI_CALL VulkanContext::AllocateBlock(VkDevice            
     auto                     claim = context.RenderMemory().TryReserve(
         request ? request->operation : "Vulkan block", std::span(&demand, 1),
         request && request->Parent() ? request->Parent()->frame.Pending() : nullptr);
+    if (claim.status == MemoryStatus::HostLimit) {
+      throw std::runtime_error(claim.Diagnostic() + ", block " +
+                               std::to_string(info->allocationSize) + " bytes, headroom " +
+                               std::to_string(info->allocationSize - claim.deficit) + " bytes");
+    }
     if (!claim.reservation) throw std::runtime_error(claim.Diagnostic());
     if (request) request->error = nullptr;
     const auto result = functions.vkAllocateMemory(device, info, callbacks, memory);

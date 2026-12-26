@@ -5,6 +5,7 @@
 #include <iterator>
 #include <map>
 #include <queue>
+#include <string>
 #include <tuple>
 #include <unordered_map>
 #include <utility>
@@ -237,6 +238,12 @@ void Schedule::Fail(Id index, Failure f, std::optional<Id> range) {
   result.status  = f.status;
   result.event   = index;
   result.reason  = f.reason;
+  if (f.status == HostLimit) {
+    const auto& h    = request.heaps.front();
+    const auto  room = (ignore_pending ? h.host_without_pending : h.host_headroom).value();
+    result.reason += ", need " + std::to_string(room + f.deficit) + " bytes, headroom " +
+                     std::to_string(room) + " bytes";
+  }
   result.deficit = f.deficit;
   result.holder  = f.holder;
   if (index >= request.trace.events.size()) return;
