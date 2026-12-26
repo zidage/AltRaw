@@ -604,7 +604,8 @@ class IEditorSessionBackend {
     result.message  = "Color Grade visibility is not supported by this backend";
     return result;
   }
-  /// Submit one Mixer operation for validation and publication on the session owner thread.
+  /// Submit a connected insertion or Mixer edit on the owner thread. The published result
+  /// identifies the last new Grade only after history accepts the complete change.
   virtual auto EditMixer(MixerEdit) -> EditorSessionResult {
     EditorSessionResult result;
     result.kind     = EditorSessionResultKind::Rejected;
@@ -1526,9 +1527,15 @@ class EditorSessionService final : public IEditorSessionBackend {
    * interactive-history checks stay in the calling command.
    *
    * @param message User-visible success message stored on the result.
+   * @param inserted_grade Selection target of a connected insertion, empty for other edits.
    * @pre Called on the session owner thread after a successful history mutation.
    */
-  auto PublishTypedNodeHistorySuccess(std::string message) -> EditorSessionResult;
+  auto PublishTypedNodeHistorySuccess(std::string message, NodeId inserted_grade = {})
+      -> EditorSessionResult;
+
+  /// Commit one validated change on the owner thread. Publish its selection only after the write.
+  auto CommitNodeGraph(NodeGraphTopologyChange change, NodeId inserted_grade)
+      -> EditorSessionResult;
 
   void RequestPendingInputConsume();
   /// Serial consume body: wraps TryConsumePendingInput in the publication

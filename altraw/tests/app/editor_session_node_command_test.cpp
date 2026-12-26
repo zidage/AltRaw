@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -288,6 +289,97 @@ TEST_F(EditorSessionNodeCommandTest, VisibilityRejectsANonInteractiveSession) {
             EditorSessionResultKind::Rejected);
   EXPECT_EQ(service_->history_revision(), revision_before);
   EXPECT_EQ(scheduler_->requests.size(), renders_before);
+}
+
+TEST_F(EditorSessionNodeCommandTest, RefusedHistoryWriteKeepsTheSourceGraph) {
+  auto doc = std::make_shared<PipelineDocument>(CreateDefaultPipelineDocument());
+  doc->PrimaryGrade()->SetDisplayName("Foreground");
+  doc->PrimaryGrade()->SetMix(0.4f);
+  pipeline_->working_document   = std::make_shared<EditorWorkingDocument>(10, doc);
+  const auto before             = doc->ToJson();
+  const auto preview            = pipeline_->CurrentPreview(10);
+  const auto revision           = service_->history_revision();
+  const auto renders            = scheduler_->requests.size();
+  const auto projection_changes = history_->set_panel_projection_node_count;
+  const auto request =
+      MixerEdit::Insert(ConnectedNodeAction::Layer, test::ImageEdge("develop", "grade.primary"));
+  std::vector<EditorSessionResult> results;
+  service_->SetResultObserver(
+      [&](const EditorSessionResult& result) { results.push_back(result); });
+  history_->fail_node_command = true;
+  const auto failed           = service_->EditMixer(request);
+  service_->SetResultObserver({});
+  ASSERT_EQ(failed.kind, EditorSessionResultKind::Rejected);
+  EXPECT_EQ(failed.message, "mini-Git journal append failed");
+  EXPECT_TRUE(failed.inserted_grade_id.Empty());
+  EXPECT_EQ(history_->edit_node_graph_count, 1);
+  EXPECT_EQ(history_->last_topology_change.inserted_nodes.size(), 3u);
+  EXPECT_EQ(doc->ToJson(), before);
+  EXPECT_EQ(pipeline_->CurrentPreview(10), preview);
+  EXPECT_EQ(service_->history_revision(), revision);
+  EXPECT_EQ(scheduler_->requests.size(), renders);
+  EXPECT_EQ(history_->set_panel_projection_node_count, projection_changes);
+  ASSERT_EQ(results.size(), 1u);
+  EXPECT_EQ(results.front().kind, EditorSessionResultKind::Rejected);
+  EXPECT_TRUE(results.front().inserted_grade_id.Empty());
+
+  history_->fail_node_command = false;
+  results.clear();
+  int changes = 0;
+  service_->SetChangeNotifier([&] { ++changes; });
+  service_->SetResultObserver(
+      [&](const EditorSessionResult& result) { results.push_back(result); });
+  const auto accepted = service_->EditMixer(request);
+  service_->SetResultObserver({});
+  service_->SetChangeNotifier({});
+  ASSERT_EQ(accepted.kind, EditorSessionResultKind::RenderRouted) << accepted.message;
+  EXPECT_EQ(changes, 1);
+  ASSERT_EQ(results.size(), 1u);
+  EXPECT_EQ(results.front().inserted_grade_id, accepted.inserted_grade_id);
+  EXPECT_FALSE(accepted.inserted_grade_id.Empty());
+  EXPECT_EQ(history_->edit_node_graph_count, 2);
+  const auto& change = history_->last_topology_change;
+  ASSERT_EQ(change.inserted_nodes.size(), 3u);
+  EXPECT_EQ(change.inserted_nodes[1].node.at("id").get<std::string>(),
+            accepted.inserted_grade_id.Value());
+  EXPECT_EQ(change.before_next_color_grade_name_number, 2u);
+  EXPECT_EQ(change.after_next_color_grade_name_number, 4u);
+  EXPECT_EQ(service_->history_revision(), revision + 1);
+  ASSERT_EQ(scheduler_->requests.size(), renders + 1);
+  EXPECT_EQ(scheduler_->requests.back().intent.reason, EditorRenderReason::GraphTopologyChanged);
+}
+
+TEST_F(EditorSessionNodeCommandTest, ChangedConsumerRejectsTheCapturedEdgeBeforeHistory) {
+  const auto request =
+      MixerEdit::Insert(ConnectedNodeAction::Parallel, test::ImageEdge("grade.primary", "drt"));
+  auto doc                    = std::make_shared<PipelineDocument>(CreateDefaultPipelineDocument());
+  pipeline_->working_document = std::make_shared<EditorWorkingDocument>(10, doc);
+  EditorSessionResult queued;
+  std::thread         caller([&] { queued = service_->EditMixer(request); });
+  caller.join();
+  ASSERT_EQ(queued.kind, EditorSessionResultKind::Accepted);
+  ASSERT_TRUE(queued.inserted_grade_id.Empty());
+  ASSERT_EQ(history_->edit_node_graph_count, 0);
+  // The owner publishes another connection before it drains the pending request.
+  test::EditGroup(*doc, test::CreateGroup());
+  (void)pipeline_->working_document->PublishPreview();
+  const auto          before   = doc->ToJson();
+  const auto          renders  = scheduler_->requests.size();
+  const auto          revision = service_->history_revision();
+  EditorSessionResult result;
+  service_->SetResultObserver([&](const EditorSessionResult& published) {
+    if (published.operation_id == queued.operation_id) result = published;
+  });
+  service_->DrainCommandQueueForTests();
+  service_->SetResultObserver({});
+  EXPECT_EQ(result.operation_id, queued.operation_id);
+  EXPECT_EQ(result.kind, EditorSessionResultKind::Rejected);
+  EXPECT_NE(result.message.find("connection changed at drt.image"), std::string::npos);
+  EXPECT_TRUE(result.inserted_grade_id.Empty());
+  EXPECT_EQ(history_->edit_node_graph_count, 0);
+  EXPECT_EQ(service_->history_revision(), revision);
+  EXPECT_EQ(scheduler_->requests.size(), renders);
+  EXPECT_EQ(doc->ToJson(), before);
 }
 
 TEST_F(EditorSessionNodeCommandTest, MixerCommandPublishesOneChangeAndNoRenderOnFailure) {

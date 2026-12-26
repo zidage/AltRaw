@@ -3,10 +3,10 @@
 
 # Edit parallel corrections in Nodes and Layers
 
-2026-12-25. **Planned.** [#1737](https://github.com/zidage/AltRaw/issues/1737), plan 3 of 3.
-Implementation progress **0/9**. Use `feature/mixer-editor` and one draft PR for all nine commits.
+2026-12-26. **In progress.** [#1737](https://github.com/zidage/AltRaw/issues/1737), plan 3 of 3.
+Implementation progress **1/9**. Use `feature/mixer-editor` and one draft PR for all nine commits.
 Audit revision [a341f9054](https://github.com/zidage/AltRaw/commit/a341f90549efdacd68185ace78299cf4494788d2) on [#1743](https://github.com/zidage/AltRaw/pull/1743).
-This plan records the design. It contains no product test results.
+ME1 is complete. Its record includes the Windows test results.
 
 ## Product decisions
 
@@ -371,9 +371,78 @@ Run `Test-MixerEditor 1`. Extend `PipelineGraphTopologyDeltaTest` and `EditorSes
 - `AddingAgainExtendsOnlyTheChosenGroup` checks a third input, a nested group and an unaffected second consumer.
 - `RefusedHistoryWriteKeepsTheSourceGraph` injects a write failure and checks the entire prior edit.
 
-- [ ] Forward and inverse replay preserve exact bindings. One action creates one history entry.
+- [x] Forward and inverse replay preserve exact bindings. One action creates one history entry.
 
-**Record ME1** — Planned. Use the [record format](#record-format).
+##### ME1 completion record (2026-12-26)
+
+**Complete** on `feature/mixer-editor` above `8e2594a7d`, based on `ffa345add` in #1743.
+[Draft PR #1744](https://github.com/zidage/AltRaw/pull/1744) tracks the nine steps.
+
+**Commands and ownership**
+
+- `MixerEdit::Insert` captures both endpoints and their ports. The session owner checks the photo
+  and the live binding before it assigns IDs. Serial replaces that edge with a clean Grade.
+  A Grade gets a sibling at its input. Develop and Mixer outputs get two new Grades.
+  A matching destination Mixer extends from its resolved split. A different kind creates a nested pair.
+  `AddCleanMixerInput` explicitly extends the selected Mixer. The last Layer input has priority.
+- The builder reserves names in the change. It stores the new IDs, both Mixer values on replacement,
+  and the original and final indices. The document, batch and project formats stay unchanged.
+  Each selected Mixer needs a bypass for every surviving consumer. An edge between two removed
+  Mixers needs no bypass. The builder counts the remaining readers before it detaches an exclusive
+  Grade chain. It rejects a protected exclusive Grade or a stranded Mixer. It never deletes a Grade.
+- Success runs through `EditorSessionService::EditMixer` → `MakeMixerChange` →
+  `CheckTopologyDelta` → `CommitNodeGraph` → history port `EditNodeGraph` → one journal entry
+  and preview → one history revision and render request. The result identifies the last new Grade.
+  The session passes the change directly to history so only the history owner builds the batch.
+- A changed binding or invalid graph stops before the write. A journal refusal restores the
+  document and leaves the head, name counter and previous preview intact. The session reports
+  the error without a new selection target or render.
+
+**Windows Debug verification**
+
+The [verification commands](#verification) configured Vulkan, Brush and tests with exit 0.
+`Test-MixerEditor 1` built each target and `alcedo_main` with four jobs and `/CGTHREADS:2`.
+The additional callers used the same build, discovery and serial CTest commands.
+The function stopped at the existing history failure (PowerShell exit 1). The isolated rerun returned CTest exit 8.
+The remaining targets ran with the same per-target commands. All builds and discovery
+commands returned 0. All other CTest calls returned 0.
+
+| Target | Discovered | Passed | Failed | Skipped |
+| --- | ---: | ---: | ---: | ---: |
+| PipelineGraphTopologyDeltaTest | 22 | 22 | 0 | 0 |
+| EditorSessionNodeCommandTest | 18 | 18 | 0 | 0 |
+| EditorSessionHistoryPortTest | 153 | 152 | 1 | 0 |
+| PipelineHistoryApplierTest | 18 | 18 | 0 | 0 |
+| PipelineEditBatchTest | 30 | 30 | 0 | 0 |
+| PipelineDocumentDefaultNameTest | 8 | 8 | 0 | 0 |
+| GpuDagModelGraphTest | 292 | 292 | 0 | 0 |
+| DocumentTransferTest | 42 | 42 | 0 | 0 |
+| EditorNodeGraphProjectionTest | 19 | 19 | 0 | 0 |
+| PresetFileTest | 27 | 26 | 0 | 1 |
+| PresetPreviewImageTest | 5 | 5 | 0 | 0 |
+| ExecutorSnapshotRenderTest | 13 | 13 | 0 | 0 |
+
+No disabled tests. All 14 new cases passed. The Paste head and chain in
+`CheckoutAndPasteHashesAreUnchanged` match the [earlier run](https://github.com/zidage/AltRaw/blob/8e2594a7d74d2f21f449becb5c5853dbc1552813/docs/roadmap/altraw/edit/scene_graph_compilation_plan.md#L1037-L1040)
+for [#555](https://github.com/zidage/AltRaw/issues/555). The expected values are unchanged.
+`SymbolicLinkPresetIsRefused` skipped because link creation failed. The Windows junction test passed.
+
+| Test | Evidence |
+| --- | --- |
+| `OneAddCreatesTwoInputsAndUndoesInOneStep` | Both kinds retain the primary Grade, IDs, node order, ports and name counter across stored replay. |
+| `AddingAgainExtendsOnlyTheChosenGroup` and `ExtendingADirectReferencePreservesItsOtherConsumer` | A third input uses the split. Nesting keeps the other readers and the Layer mode. |
+| `DevelopAndMixerOutputsSplitIntoTwoFreshGradesOnOneEdge` | Both Grades use consecutive names. The result identifies the second Grade. |
+| `ExplicitNestedRemovalRestoresBothMixerIndicesAndTheEdgeBetweenThem` | Undo restores both selected Mixers and their common edge. |
+| `RefusedHistoryWriteKeepsTheSourceGraph` and `ChangedConsumerRejectsTheCapturedEdgeBeforeHistory` | A failed write or a changed edge during queue delivery publishes no insertion. |
+| `ConnectedInsertionSurvivesAppendFailureUndoAndReopen` | A real journal refusal preserves the prior state. A successful write adds one commit. Undo and Redo work after checkpoint and reopen. |
+| `RemovingAGroupKeepsTheDetachedGradeAndItsLockedMask` | The detached owner keeps its mask and Undo restores the group. |
+
+The eight source and test files add 741 lines and remove 45. With the plan, this step adds 816 lines and removes 51.
+The PR adds 1,518 lines against its base.
+The existing session service and header exceed 1,000 lines. They retain queue and publication
+responsibilities. The builder owns graph decisions and the pending change. No other edited file
+exceeds 1,000 lines. No manual UI, macOS, Linux or full-suite run. ME2 owns draft and projection
+changes. ME4 connects the new commands to input and selection.
 
 ### ME2 — Preserve every reader and project the group structure
 
