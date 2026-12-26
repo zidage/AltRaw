@@ -495,6 +495,7 @@ TEST_F(EditorNodesPanelQmlTest, CtrlClickCannotCreateASecondProductSelection) {
 
 TEST_F(EditorNodesPanelQmlTest, GraphMovementAndDrawerFoldsDoNotStartPhotoRendering) {
   ASSERT_NE(window_, nullptr) << warnings_.join('\n').toStdString();
+  backend_.AddMaskToPrimaryGrade(MakeMask(MaskId{"mask.radial"}, RadialMaskSource{}));
   OpenNodesPage();
   QTRY_VERIFY_WITH_TIMEOUT(Adapter() != nullptr, 2000);
   const int  patches_before = backend_.patch_count();
@@ -521,6 +522,7 @@ TEST_F(EditorNodesPanelQmlTest, GraphMovementAndDrawerFoldsDoNotStartPhotoRender
 TEST_F(EditorNodesPanelQmlTest, ReduceMotionMakesRelatedFoldsImmediate) {
   ASSERT_NE(window_, nullptr) << warnings_.join('\n').toStdString();
   EXPECT_TRUE(AppTheme::Instance().reduceMotion());
+  backend_.AddMaskToPrimaryGrade(MakeMask(MaskId{"mask.radial"}, RadialMaskSource{}));
   OpenNodesPage();
   QTRY_VERIFY_WITH_TIMEOUT(Find(QStringLiteral("editorNodeMaskDrawer")) != nullptr, 2000);
   auto* drawer = Find(QStringLiteral("editorNodeMaskDrawer"));
@@ -762,6 +764,7 @@ TEST_F(EditorNodesPanelQmlTest, ConnectorMovePromotesPermanentEdgesFromAcceptedP
 
 TEST_F(EditorNodesPanelQmlTest, DrawerFoldDoesNotChangeReconnectNeighbors) {
   ASSERT_NE(window_, nullptr) << warnings_.join('\n').toStdString();
+  backend_.AddMaskToPrimaryGrade(MakeMask(MaskId{"mask.radial"}, RadialMaskSource{}));
   OpenNodesPage();
   auto* nodes   = Controller();
   auto* adapter = Adapter();
@@ -945,7 +948,7 @@ TEST_F(EditorNodesPanelQmlTest, MaskRowPressQueuesSelectMaskWhenNodeIdPropertyIs
   EXPECT_EQ(backend_.mask_commands().back().mask_id, MaskId{"mask.radial"});
 }
 
-TEST_F(EditorNodesPanelQmlTest, RightClickOnMaskRowOpensNodeMenuWithoutSelectingMask) {
+TEST_F(EditorNodesPanelQmlTest, RightClickOnMaskRowOpensOnlyItsDeleteMenuWithoutSelectingMask) {
   ASSERT_NE(window_, nullptr) << warnings_.join('\n').toStdString();
   backend_.AddMaskToPrimaryGrade(MakeMask(MaskId{"mask.radial"}, RadialMaskSource{}));
   OpenNodesPage();
@@ -957,26 +960,23 @@ TEST_F(EditorNodesPanelQmlTest, RightClickOnMaskRowOpensNodeMenuWithoutSelecting
   QTRY_VERIFY_WITH_TIMEOUT(
       grade_item->findChild<QQuickItem*>(QStringLiteral("editorNodeMaskTypeRow")) != nullptr, 2000);
   auto* row  = grade_item->findChild<QQuickItem*>(QStringLiteral("editorNodeMaskTypeRow"));
-  auto* menu = Find(QStringLiteral("editorNodesNodeMenu"));
+  auto* menu      = row->findChild<QObject*>(QStringLiteral("editorNodeMaskMenu"));
+  auto* node_menu = Find(QStringLiteral("editorNodesNodeMenu"));
   ASSERT_NE(menu, nullptr);
+  ASSERT_NE(node_menu, nullptr);
 
-  // The Mask row only owns left presses: a right click over it reaches the
-  // NodeItem, maintains the node selection, and opens the node context menu —
-  // the same Delete/Rename surface a mask-free node gets.
   QTest::mouseClick(window_, Qt::RightButton, Qt::NoModifier,
                     row->mapToScene(QPointF(row->width() / 4.0, row->height() / 2.0)).toPoint());
   ProcessEvents();
 
   ASSERT_NE(controller_.mask_creation(), nullptr);
   EXPECT_TRUE(controller_.mask_creation()->selected_mask_id().isEmpty());
-  EXPECT_TRUE(menu->property("opened").toBool() || menu->isVisible());
-  auto* nodes = Controller();
-  ASSERT_NE(nodes, nullptr);
-  EXPECT_EQ(nodes->selected_node_id(), NodeId{"grade.primary"});
+  EXPECT_TRUE(menu->property("visible").toBool());
+  EXPECT_FALSE(node_menu->property("visible").toBool());
+  EXPECT_FALSE(backend_.mask_creation_commands_pending());
 }
 
-TEST_F(EditorNodesPanelQmlTest,
-       MaskRowDeleteButtonQueuesExactOwnerAndDoesNotRestoreStaleSelection) {
+TEST_F(EditorNodesPanelQmlTest, MaskRowDeleteMenuQueuesExactOwnerAndDoesNotRestoreStaleSelection) {
   ASSERT_NE(window_, nullptr) << warnings_.join('\n').toStdString();
   backend_.AddMaskToPrimaryGrade(MakeMask(MaskId{"mask.radial"}, RadialMaskSource{}));
   OpenNodesPage();
@@ -995,9 +995,9 @@ TEST_F(EditorNodesPanelQmlTest,
 
   row = grade_item->findChild<QQuickItem*>(QStringLiteral("editorNodeMaskTypeRow"));
   ASSERT_NE(row, nullptr);
-  auto* delete_button = row->findChild<QQuickItem*>(QStringLiteral("editorNodeMaskTypeRowDelete"));
-  ASSERT_NE(delete_button, nullptr);
-  Click(window_, delete_button);
+  auto* remove = row->findChild<QObject*>(QStringLiteral("editorNodeMaskRemove"));
+  ASSERT_NE(remove, nullptr);
+  ASSERT_TRUE(QMetaObject::invokeMethod(remove, "triggered", Qt::DirectConnection));
 
   ASSERT_TRUE(backend_.mask_creation_commands_pending());
   ASSERT_EQ(backend_.mask_commands().size(), 2U);
@@ -1052,7 +1052,7 @@ TEST_F(EditorNodesPanelQmlTest, EscapeFinishesMaskEditAndReturnsToPriorAdjustmen
   EXPECT_EQ(backend_.mask_commands().back().kind, EditorMaskCreationCommandKind::FinishMode);
 }
 
-TEST_F(EditorNodesPanelQmlTest, MaskDeleteButtonAndLastRowStayInsideDrawerWithBottomInset) {
+TEST_F(EditorNodesPanelQmlTest, MaskOperationAndLastRowStayInsideDrawerWithBottomInset) {
   ASSERT_NE(window_, nullptr) << warnings_.join('\n').toStdString();
   backend_.AddMaskToPrimaryGrade(MakeMask(MaskId{"mask.radial"}, RadialMaskSource{}));
   OpenNodesPage();
@@ -1067,14 +1067,14 @@ TEST_F(EditorNodesPanelQmlTest, MaskDeleteButtonAndLastRowStayInsideDrawerWithBo
   auto* row    = grade_item->findChild<QQuickItem*>(QStringLiteral("editorNodeMaskTypeRow"));
   ASSERT_NE(drawer, nullptr);
   ASSERT_NE(row, nullptr);
-  auto* delete_button = row->findChild<QQuickItem*>(QStringLiteral("editorNodeMaskTypeRowDelete"));
-  ASSERT_NE(delete_button, nullptr);
+  auto* operation_icon = row->findChild<QQuickItem*>(QStringLiteral("editorNodeMaskOperationIcon"));
+  ASSERT_NE(operation_icon, nullptr);
 
-  const QPointF button_top_left = row->mapFromItem(delete_button, QPointF{});
+  const QPointF button_top_left = row->mapFromItem(operation_icon, QPointF{});
   EXPECT_GE(button_top_left.x(), 0.0);
   EXPECT_GE(button_top_left.y(), 0.0);
-  EXPECT_LE(button_top_left.x() + delete_button->width(), row->width());
-  EXPECT_LE(button_top_left.y() + delete_button->height(), row->height());
+  EXPECT_LE(button_top_left.x() + operation_icon->width(), row->width());
+  EXPECT_LE(button_top_left.y() + operation_icon->height(), row->height());
 
   const QPointF row_bottom = drawer->mapFromItem(row, QPointF(0.0, row->height()));
   EXPECT_GE(drawer->height() - row_bottom.y(), AppTheme::Instance().spaceXs());
@@ -1336,6 +1336,7 @@ TEST_F(EditorNodesPanelQmlTest, KeyboardSelectsFitConnectsAndCancelsWithoutApply
 
 TEST_F(EditorNodesPanelQmlTest, EnterAndSpaceToggleTheFocusedMaskDrawerHeader) {
   ASSERT_NE(window_, nullptr) << warnings_.join('\n').toStdString();
+  backend_.AddMaskToPrimaryGrade(MakeMask(MaskId{"mask.radial"}, RadialMaskSource{}));
   OpenNodesPage();
   auto* adapter = Adapter();
   auto* view    = Find(QStringLiteral("editorNodesGraphView"));
@@ -1371,6 +1372,7 @@ TEST_F(EditorNodesPanelQmlTest, EnterAndSpaceToggleTheFocusedMaskDrawerHeader) {
 
 TEST_F(EditorNodesPanelQmlTest, TabOrderWalksAddGraphAndMaskDrawerHeader) {
   ASSERT_NE(window_, nullptr) << warnings_.join('\n').toStdString();
+  backend_.AddMaskToPrimaryGrade(MakeMask(MaskId{"mask.radial"}, RadialMaskSource{}));
   OpenNodesPage();
   auto* adapter = Adapter();
   ASSERT_NE(adapter, nullptr);

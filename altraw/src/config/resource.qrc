@@ -28,6 +28,7 @@
     <file>fonts/main_Manrope.ttf</file>
     <file>panel_icons/language.svg</file>
     <file>panel_icons/adjustments.svg</file>
+    <file>panel_icons/columns-3.svg</file>
     <file>panel_icons/zero-config.svg</file>
     <file>panel_icons/histogram.svg</file>
     <file>panel_icons/fit-range.svg</file>

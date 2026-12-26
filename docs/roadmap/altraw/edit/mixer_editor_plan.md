@@ -4,9 +4,9 @@
 # Edit parallel corrections in Nodes and Layers
 
 2026-12-26. **In progress.** [#1737](https://github.com/zidage/AltRaw/issues/1737), plan 3 of 3.
-Implementation progress **2/9**. Use `feature/mixer-editor` and one draft PR for all nine commits.
+Implementation progress **3/9**. Use `feature/mixer-editor` and one draft PR for all nine commits.
 Audit revision [a341f9054](https://github.com/zidage/AltRaw/commit/a341f90549efdacd68185ace78299cf4494788d2) on [#1743](https://github.com/zidage/AltRaw/pull/1743).
-ME1 and ME2 are complete. Each record includes the Windows test results.
+ME1 through ME3 are complete. Each record includes the Windows test results.
 
 ## Product decisions
 
@@ -14,8 +14,8 @@ A photographer can adjust sky, mountain and water independently from one balance
 Show the same edits as connections in Nodes and as groups in Layers.
 Keep one document, one selection and one history. Moving a card changes only its position.
 
-- Keep the vertical canvas in the existing left rail. Use compact, nearly square cards and curved connections.
-- Show the final mask coverage on each masked Grade. Keep mask operations in Layers and the Mask controls.
+- Keep the vertical canvas in the existing left rail. Use compact name rows and curved connections.
+- Show a Mask drawer below each masked Grade. Keep operation changes in Layers and the Mask controls.
 - Offer three illustrated Add commands on right-click. Show the current shortcut on the right of each command.
   Use the same commands from the header and keyboard. Create complete, connected branches in one edit.
 - Show Mixer controls on the right only for the selected Mixer or its group.
@@ -68,19 +68,19 @@ Keep the canvas uniform. Omit grids, shadows, animation on wires and blue select
 
 | Element | Geometry and content |
 | --- | --- |
-| Grade | 80 × 72. Center a 44 × 32 monochrome coverage thumbnail above one name line. Use the sliders icon for an unmasked Grade. Keep a small passive lock in the corner. |
-| Mixer | 80 × 72 for up to four inputs. Center the type SVG and localized type name. Show each input above and the single output below. |
-| Develop and DRT/Post | 80 × 32. Keep their names and only the valid port. |
-| Dense row | Use 66 × 66 branch cards when the normal row exceeds the available width. Keep names legible. Elide on the right. Expose full names on hover and to assistive technology. |
+| Grade | Place the sliders before the name. Use a 36 px name row and a passive lock when protected. Only masked Grades have a drawer. |
+| Mixer | Place the three equal columns before Parallel Mixer. Use the stack before Layer Mixer. Center the icon and name together. |
+| Develop and DRT/Post | 96 × 32. Keep their names and only the valid port. |
+| Branches | Use widths from 66 to 122 px. Elide long names on the right. Expose full names on hover and to assistive technology. |
 | Ports | Keep the hollow green 8 px squares against the card. Keep at least 16 px between centers and a 16 px pointer target. Center the row. Widen a Mixer to at least 16 × input count plus 8 px. Never hide an input. |
 | Wires | Use the existing neutral 2 px stroke. Use the candidate ink for a proposed edge. Brighten the relevant path on hover or keyboard focus. Keep all other paths visible. |
 
 1. Compute rank from the longest incoming path. Place all readers below their producers.
    Place sibling branches in input order. Center a join below the occupied span. Allocate nested spans inside out.
    Reserve one position per shared producer. Put detached Grades outside the connected span.
-2. Measure the board after padding. Start with 16 px horizontal gaps and 56 px vertical gaps between branch rows.
-   Three normal cards need 272 px. Three dense cards with 8 px gaps need 214 px.
-   Use dense rows for four branches at 320 px. Keep four normal cards at 460 px when they fit.
+2. Measure the board after padding. Use 8 px between branches and 56 px between ranks.
+   Use the tallest card in each rank. Keep the next rank clear when a drawer opens or closes.
+   Fit three branches at 260 px and four at 320 px. Use the available width at 460 px.
    For wider graphs, preserve card sizes and allow panning. Fit changes the view on request.
 3. Keep user positions, pan and zoom by project, image and Version in `EditorNodeLayoutStore`.
    Place new nodes in free slots near the affected edge. Never rearrange manual positions on reorder, mode change or resize.
@@ -91,9 +91,12 @@ Keep the canvas uniform. Omit grids, shadows, animation on wires and blue select
    Keep aligned ports aligned. Use the same geometry for drawing, hover, right-click and the live connector.
    Recompute after drag, zoom, dock movement and port changes. Hit test in view pixels within 6 px of the curve.
    Prefer a port over its card, then a card over an edge. Resolve equal edge distances by stable edge identity.
-5. Reuse the group result from `thumbnailUrl(nodeId, "")`. A loading mask keeps its reserved space.
-   Show a thumbnail error on failure. Never represent missing coverage as a valid black image or an unmasked Grade.
-   Remove the expandable mask list from the card. Keep mask selection and removal in Layers.
+5. Show the name alone with its sliders when the Grade has no Masks. Start nonempty drawers open.
+   Keep the header when folded. Show each source type on the left and the Layers operation diagram on the right.
+   Use the Add diagram for the first operand. Keep group parentheses and the separate Invert icon.
+   Reverse the ink on selected rows. Show the operation name on hover and to assistive technology.
+   Click a Mask to select it. Move Delete into its context menu. Keep operation editing in Layers.
+   The Nodes header can expand or collapse all drawers. Do not render coverage on node cards.
    Clicking a card selects its owner. Dragging does not submit edits or start renders.
 
 ### Right-click menus and shortcuts
@@ -107,7 +110,7 @@ Use the following English layout for the default Windows bindings. The first col
 
 ```text
 sliders       Add Serial Node        Alt + S
-join          Add Parallel Node      Alt + P
+columns-3     Add Parallel Node      Alt + P
 stack         Add Layer Node         Alt + L
 ```
 
@@ -116,7 +119,7 @@ Place Fit or Rename and Delete below a separator where applicable. Do not create
 | Command and proposed ID | Approved SVG | Windows and Linux | macOS | Result for a selected connected Grade |
 | --- | --- | --- | --- | --- |
 | Add Serial Node, `nodes.addSerial` | [adjustments.svg](../../../../altraw/src/config/panel_icons/adjustments.svg) | Alt+S | Option+S | Insert a clean Grade after the selected node. |
-| Add Parallel Node, `nodes.addParallel` | [Tabler arrows-join-2](https://tabler.io/icons/icon/arrows-join-2) | Alt+P | Option+P | Add a sibling Grade with equal priority. Create or extend a Parallel Mixer. |
+| Add Parallel Node, `nodes.addParallel` | [Tabler columns-3](https://tabler.io/icons/icon/columns-3) | Alt+P | Option+P | Add a sibling Grade with equal priority. Create or extend a Parallel Mixer. |
 | Add Layer Node, `nodes.addLayer` | [Tabler stack-2](https://tabler.io/icons/icon/stack-2) | Alt+L | Option+L | Add a foreground Grade. Create or extend a Layer Mixer. |
 
 Blackmagic documents these Windows and macOS commands in *The Colorist Guide to DaVinci Resolve 20*,
@@ -256,7 +259,7 @@ Only the real request can fail. Keep the normal export error path. Add no memory
 
 ### Resources and localization
 
-Reuse the approved source geometry above. Use the same type icon in menus, unmasked cards, group rows and type selectors.
+Reuse the approved source geometry above. Use the same type icon in menus, cards, group rows and type selectors.
 Use 24 × 24 source coordinates and 1.5 px strokes for the menu set. Keep the GPU legible at 16 px.
 Use `ColorImage` and theme ink. Keep the exclamation distinct at native scale.
 Register new files in [resource.qrc](../../../../altraw/src/config/resource.qrc) under `panel_icons/`.
@@ -568,8 +571,8 @@ Add the proposed `EditorMixerNode.qml`. Update AppTheme, resources, DESIGN.md an
 1. Bind each input by PortId in declaration order. Keep inputs single and allow multiple output readers.
    Update initial construction, incremental changes, rollback and connector events. Keep all four fields of the edge key.
 2. Register the approved type assets. Use the Mixer component for both Mixer kinds.
-   Remove the obsolete canvas drawer and its registration after migrating its callers.
-   Keep the separate Layers controls and existing thumbnail cache. Request only visible coverage.
+   Keep the Grade drawer. Use the same operand order and operation icons as Layers.
+   Do not request a thumbnail for a node. Keep the Layers thumbnail cache.
 3. Implement the rank, span and compact metrics above. Preserve stored positions across component recreation.
    Keep all input hit targets disjoint at normal scale. Provide the ordered input list for precise keyboard targeting.
 4. Use a single cubic path definition for the edge item and connector preview.
@@ -585,11 +588,94 @@ Run `Test-MixerEditor 3`. Extend `AlcedoQanGraphTest`, `EditorNodeSelectionLayou
 
 - `ThreeBranchesFitBothPanelWidths` measures bounds at 260, 320 and 460 px. Check four and eight inputs too.
 - `CurveHitFollowsTheMovingDock` checks both endpoints, a return edge, empty chord space and the candidate stroke.
-- `CoverageAndLockDoNotChangeCardHeight` checks empty, multi-mask, AI and locked Grades.
+- `DrawerUsesExpressionOrderAndTheLayersOperationAreas` checks operand order, operation icons, inversion and selection.
+- `DrawerHeightFollowsMasksAndFoldOnly` checks empty, multi-mask, AI and locked Grades.
 
-- [ ] Every visible port reaches its correct edge. A drag changes no document, frame request or history entry.
+- [x] Every visible port reaches its correct edge. A drag changes no document, frame request or history entry.
 
-**Record ME3** — Planned. Use the [record format](#record-format).
+#### ME3 completion record (2026-12-26)
+
+**Branch and revision.** `feature/mixer-editor`, the ME3 commit after `3b4043d73` in
+[PR #1744](https://github.com/zidage/AltRaw/pull/1744). [Issue #1737](https://github.com/zidage/AltRaw/issues/1737)
+records the commit ID. Complete.
+
+**Implementation and decisions**
+
+- The approved design keeps the Grade name and a drawer only for Grades with masks.
+  The node projection uses the same expression order, grouping and inversion as Layers.
+  The drawer shows the existing Add, Intersect, Subtract and XOR diagrams in the row ink.
+  It uses no thumbnail. Layers retains the thumbnail service. A row menu deletes its own Mask.
+- The Grade uses sliders. Layer uses the stack. Parallel uses three equal columns.
+  The ports alone indicate the input count. The keyboard list follows the saved port order.
+- The layout store uses the available board width, the longest incoming path and the tallest
+  card in each rank. It reserves one position for a shared producer and keeps manual positions.
+  Centering the occupied span fixed a 2 px overflow with four branches at 320 px.
+  A manual connection keeps the endpoint positions so that a staged Grade cannot move DRT.
+- The Qan adapter binds each named input and lets several edges use one output.
+  The dock updates the endpoints when a drawer folds. The candidate and permanent edges use
+  one QML delegate. The adapter maps the same cubic segments into scene coordinates for picking.
+  A drop on the Mixer body has no input ID. The adapter rejects it before any document edit.
+  A failed insertion removes the partial item. A failed bind restores the previous connections.
+  The controller reverses the draft mutation and reports the error.
+
+**Windows Debug verification**
+
+The [verification commands](#verification) configured Vulkan and Brush and built the eight
+ME3 targets, `EditorNodeGraphProjectionTest`, `EditorNodeGraphDraftTest` and `alcedo_main`.
+Each build used four jobs and `/CGTHREADS:2`. Configure and all final builds returned 0.
+The panel tests ran together in their runtime directory. CTest ran the other suites and the
+application module check. Both commands used the Debug DLL path above.
+
+```powershell
+ctest --test-dir build/debug -j 1 -R '^((AlcedoQanGraphTest|EditorNodeDelegateQmlTest|EditorNodeSelectionLayoutTest|QanDelegateLibraryTest|EditorNodeGraphProjectionTest|EditorNodeGraphDraftTest|MaskThumbnailCoordinatorTest|MaskThumbnailServiceTest|QuickQanavaProductionIntegrationTest)\.|ProductionBinaryLoadsQuickQanavaModule$)' --no-tests=error --output-on-failure
+$env:QT_QPA_PLATFORM = 'offscreen'
+Push-Location build/debug/altraw/tests/ui/EditorNodesPanelQmlTest_runtime
+.\EditorNodesPanelQmlTest.exe '--gtest_filter=*'
+Pop-Location
+```
+
+CTest discovery (`-N` with the same expression plus `EditorNodesPanelQmlTest`) returned 0.
+It listed 329 tests. All 328 enabled tests passed. Both commands returned 0. No failures or skips.
+The existing `DeleteKeyRemovesSelectedGradeAndSelectsItsSuccessor` test remains disabled
+because offscreen key delivery is unreliable. Controller tests cover deletion directly.
+
+| Suite | Passed |
+| --- | ---: |
+| AlcedoQanGraphTest | 38 |
+| EditorNodeDelegateQmlTest | 26 |
+| EditorNodeSelectionLayoutTest | 95 |
+| QanDelegateLibraryTest | 2 |
+| EditorNodeGraphProjectionTest | 20 |
+| EditorNodeGraphDraftTest | 29 |
+| MaskThumbnailCoordinatorTest | 10 |
+| MaskThumbnailServiceTest | 12 |
+| QuickQanavaProductionIntegrationTest | 3 |
+| ProductionBinaryLoadsQuickQanavaModule | 1 |
+| EditorNodesPanelQmlTest | 92 |
+
+| Case | Evidence |
+| --- | --- |
+| `ThreeBranchesFitBothPanelWidths` | Three, four and eight branches at 260, 320 and 460 px preserve input order and manual positions. |
+| `MixerPortsFollowDeclarationOrderAndShareOneOutput` | Both Mixer kinds route by port ID, allow shared readers and reject drops on the body. |
+| `EightInputsRemainDisjointAfterReorderingWithoutRewiring` | The eight hit regions fit the card in both orders. |
+| `CurveHitFollowsTheMovingDock` | Both paths follow the dock. The stroke matches the preview and empty chord space misses. |
+| `DrawerUsesExpressionOrderAndTheLayersOperationAreas` | The four diagrams, operand inversion, expression order and selected ink match Layers. |
+| `DrawerHeightFollowsMasksAndFoldOnly` | Empty, protected, AI and multi-mask cards keep the intended height. |
+| `GraphMovementAndDrawerFoldsDoNotStartPhotoRendering` | Moving a card, closing a drawer and fitting the graph leave edits, history and frame requests unchanged. |
+| `ManualConnectKeepsEveryNodePosition` | A manual connection through a staged Grade preserves each position. |
+
+The first timing run during compilation took up to 280 ms for one selection.
+The final CTest run passed the unchanged 100 ms limit for each of 100 selections.
+The curve test now updates the unbound candidate as a pointer move does.
+The drawer keyboard tests use a Grade with a mask because empty Grades have no drawer.
+
+The 31 implementation, design, resource and test files add 1,091 lines and remove 471.
+With the plan, the 32 files add 1,201 lines and remove 495. The PR adds 3,672 lines against
+its immediate base. Existing files above 1,000 lines keep their current responsibilities.
+The Qan adapter owns visual identities. The controller applies the layout. AppTheme owns the
+metrics. The other large files are resource catalogs, design notes and existing test suites.
+No manual desktop input, display scaling, macOS, Linux, Release or full-suite run.
+ME4 owns the Add actions on the canvas and curves. ME5 owns the visible groups in Layers.
 
 ### ME4 — Add by menu or keyboard
 
@@ -599,7 +685,7 @@ and `editor_session_controller.cpp`. Extend UI `shortcut_registry.hpp`, `shortcu
 
 1. Implement one Add action table with command IDs, icons, translated labels and eligibility.
    Reuse it for the header, blank canvas, node and curve. Detect the hit before showing a popup.
-   Consume each right press once. Account for pan, zoom, menu bounds and right-click on thumbnail content.
+   Consume each right press once. Account for pan, zoom, menu bounds and right-click on Mask rows.
 2. Preserve existing Fit, Rename, Delete and detached creation. Add a keyboard-accessible destination list and pick mode.
    Keep no model pointers across a popup. Invalidate its context when its target changes.
 3. Register the chords from the shortcut table. Implement the narrow overlap check in the registry.
@@ -785,7 +871,7 @@ Check `ExecutorSnapshotRenderTest` and `ExportServiceTest` for real outputs and 
 | Reconnect one of several readers, then cancel a second reconnect | Only the specified port changes. Its ID survives. Cancel leaves no candidate. |
 | Cycle, duplicate tip, stale port, one remaining input or partial overlap | Identify the failed edit. Publish no incomplete change. Keep history and the visible graph consistent. |
 | Reorder Layer, move its card, switch to Parallel and Undo | Foreground follows the port order only. Parallel hides priority and mode. Undo restores the original mode. |
-| Masked Grade, hidden Grade, direct reference, locked Grade and visible identity input | Correct owner and coverage. No implicit mask creation, unlock, hide or deletion. |
+| Masked Grade, hidden Grade, direct reference, locked Grade and visible identity input | Correct owner and Mask operation. No implicit mask creation, unlock, hide or deletion. |
 | Mask edit, Compare, multi-selection, photo switch and Version checkout | Only the appropriate transient page appears. No controls write during loading. |
 | Failed save, recovery, reopen, copy and preset application | Preserve the project version rule, durable graph and explicit errors for unsupported transfers. |
 | 260, 320 and 460 px, 100% and 150% scaling, both languages | Readable names, icons and key caps. Keyboard reaches all menu rows, ports and group controls. No clipped popup. |

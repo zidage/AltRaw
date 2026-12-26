@@ -10,7 +10,9 @@
 #include <QDeadlineTimer>
 #include <QEvent>
 #include <QEventLoop>
+#include <QLineF>
 #include <QObject>
+#include <QPainterPath>
 #include <QPointer>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
@@ -24,6 +26,7 @@
 #include <QStringList>
 #include <QUrl>
 #include <QuickQanava>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <filesystem>
@@ -470,11 +473,128 @@ TEST_F(AlcedoQanGraph, InstallsFlushPortDockAndInvisibleSelectionDelegate) {
   ASSERT_NE(dock, nullptr);
   auto* node_item = adapter.NodeFor(NodeId{"develop"})->getItem();
   ASSERT_NE(node_item, nullptr);
+  auto* square = out_port->findChild<QQuickItem*>("editorNodePortSquare");
+  ASSERT_NE(square, nullptr);
   ASSERT_TRUE(WaitFor([&] {
     QCoreApplication::processEvents(QEventLoop::AllEvents);
-    return std::abs(dock->y() - node_item->height()) < 0.5;
-  })) << "output port dock must sit flush against the node bottom edge, dock y="
+    const auto bounds = square->mapRectToItem(node_item, square->boundingRect());
+    return std::abs(bounds.top() - node_item->height()) < 0.5 &&
+           std::abs(bounds.bottom() -
+                    out_port->mapRectToItem(node_item, out_port->boundingRect()).bottom()) < 0.5;
+  })) << "visible output port must sit flush against the node bottom edge, dock y="
       << dock->y() << " node height=" << node_item->height();
+}
+
+TEST_F(AlcedoQanGraph, MixerPortsFollowDeclarationOrderAndShareOneOutput) {
+  ui::AlcedoQanGraph adapter;
+  AttachAlcedoDelegates(adapter, harness_->Graph());
+  auto                 graph = EditorNodeGraphProjection::Build(CreateDefaultPipelineDocument(), 1);
+  const NodeId         id{"mix"};
+  EditorNodeProjection mixer;
+  mixer.node_id      = id;
+  mixer.node_kind    = EditorNodeKind::ParallelMixer;
+  mixer.mixer_inputs = {PortId{"second"}, PortId{"first"}};
+  graph.nodes.push_back(mixer);
+  graph.edges.pop_back();
+  graph.edges.push_back({NodeId{"develop"}, kImagePort(), id, PortId{"first"}});
+  graph.edges.push_back({NodeId{"grade.primary"}, kImagePort(), id, PortId{"second"}});
+  graph.edges.push_back({id, kImagePort(), NodeId{"drt"}, kImagePort()});
+  for (auto kind : {EditorNodeKind::ParallelMixer, EditorNodeKind::LayerMixer}) {
+    graph.nodes.back().node_kind = kind;
+    const auto result            = adapter.ApplySnapshot(graph);
+    ASSERT_TRUE(result.succeeded) << result.error.toStdString();
+    EXPECT_EQ(adapter.inputIds("mix"), QStringList({"second", "first"}));
+    auto* left  = adapter.InputPortFor(id, PortId{"second"});
+    auto* right = adapter.InputPortFor(id, PortId{"first"});
+    ASSERT_TRUE(left && right);
+    ASSERT_TRUE(WaitFor([&] { return right->x() - left->x() >= 16; }));
+    EXPECT_EQ(left->getMultiplicity(), qan::PortItem::Multiplicity::Single);
+    EXPECT_EQ(adapter.OutputPortFor(NodeId{"develop"}, kImagePort())->getMultiplicity(),
+              qan::PortItem::Multiplicity::Multiple);
+    EXPECT_EQ(adapter.EdgeFor(graph.edges.at(1))->getItem()->getDestinationItem(), right);
+    EXPECT_EQ(adapter.EdgeFor(graph.edges.at(2))->getItem()->getDestinationItem(), left);
+    auto* connector = harness_->Graph()->getConnector();
+    ASSERT_TRUE(connector);
+    adapter.ApplyProductSelection(NodeId{"grade.primary"});
+    QSignalSpy moved(&adapter, &ui::AlcedoQanGraph::ConnectorMoveRequested);
+    ASSERT_TRUE(QMetaObject::invokeMethod(connector, "connectorReleased", Qt::DirectConnection,
+                                          Q_ARG(QQuickItem*, right)));
+    ASSERT_EQ(moved.size(), 1);
+    EXPECT_EQ(moved.at(0).at(3).toString(), "first");
+    QSignalSpy rejected(&adapter, &ui::AlcedoQanGraph::ConnectorRequestRejected);
+    ASSERT_TRUE(QMetaObject::invokeMethod(connector, "connectorReleased", Qt::DirectConnection,
+                                          Q_ARG(QQuickItem*, adapter.NodeFor(id)->getItem())));
+    EXPECT_EQ(rejected.size(), 1);
+    EXPECT_EQ(moved.size(), 1);
+    EXPECT_EQ(connector->getEdgeItem()->objectName(), "editorNodeEdge");
+    EXPECT_TRUE(connector->getEdgeItem()->property("candidate").toBool());
+  }
+}
+
+TEST_F(AlcedoQanGraph, EightInputsRemainDisjointAfterReorderingWithoutRewiring) {
+  ui::AlcedoQanGraph adapter;
+  AttachAlcedoDelegates(adapter, harness_->Graph());
+  auto snapshot = EditorNodeGraphProjection::Build(CreateDefaultPipelineDocument(), 1);
+  EditorNodeProjection mixer;
+  mixer.node_kind = EditorNodeKind::LayerMixer;
+  mixer.node_id   = NodeId{"join"};
+  for (int i = 0; i < 8; ++i) mixer.mixer_inputs.emplace_back(std::to_string(i));
+  snapshot.nodes.push_back(mixer);
+  for (int pass = 0; pass < 2; ++pass) {
+    auto& ports = snapshot.nodes.back().mixer_inputs;
+    if (pass) std::reverse(ports.begin(), ports.end());
+    const auto result = adapter.ApplySnapshot(snapshot);
+    ASSERT_TRUE(result.succeeded) << result.error.toStdString();
+    auto* card = adapter.NodeFor(mixer.node_id)->getItem();
+    ASSERT_NE(card, nullptr);
+    ASSERT_TRUE(WaitFor([&] {
+      qreal right = 0;
+      for (const auto& port : ports) {
+        auto* input = adapter.InputPortFor(mixer.node_id, port);
+        if (!input) return false;
+        const auto bounds = input->mapRectToItem(card, input->boundingRect());
+        if (bounds.left() < right || bounds.width() < 16) return false;
+        right = bounds.right();
+      }
+      return right <= card->width();
+    }));
+  }
+}
+
+TEST_F(AlcedoQanGraph, CurveHitFollowsTheMovingDock) {
+  ui::AlcedoQanGraph adapter;
+  AttachAlcedoDelegates(adapter, harness_->Graph());
+  auto graph = EditorNodeGraphProjection::Build(CreateDefaultPipelineDocument(), 1);
+  ASSERT_TRUE(adapter.ApplySnapshot(graph).succeeded);
+  const auto& e         = graph.edges.front();
+  auto*       item      = adapter.EdgeFor(e)->getItem();
+  auto*       candidate = harness_->Graph()->getConnector()->getEdgeItem();
+  ASSERT_NE(candidate, nullptr);
+  candidate->setSourceItem(item->getSourceItem());
+  candidate->setDestinationItem(item->getDestinationItem());
+  adapter.SetNodeItemPosition(NodeId{"drt"}, {580, 550});
+  adapter.SetNodeItemPosition(e.source_node_id, {40, 80});
+  for (const auto y : {360, 20}) {
+    adapter.SetNodeItemPosition(e.destination_node_id, {360, qreal(y)});
+    const int count = y > 80 ? 4 : 7;
+    ASSERT_TRUE(
+        WaitFor([&] { return item->property("curve").value<QList<QPointF>>().size() == count; }));
+    const auto pts = item->property("curve").value<QList<QPointF>>();
+    EXPECT_EQ(pts.first(), item->getP1());
+    EXPECT_EQ(pts.last(), item->getP2());
+    // A live preview updates on pointer motion. It is absent from the dock's bound edge list.
+    candidate->updateItem();
+    EXPECT_EQ(candidate->property("curve").value<QList<QPointF>>(), pts);
+    QPainterPath path(pts.first());
+    for (int i = 1; i < count; i += 3) path.cubicTo(pts[i], pts[i + 1], pts[i + 2]);
+    const auto point = item->mapToScene(path.pointAtPercent(0.25));
+    const auto hit   = adapter.edgeAtScene(point);
+    EXPECT_EQ(hit.value("input").toString(), "image");
+    adapter.highlightEdge(hit);
+    EXPECT_TRUE(item->property("emphasized").toBool());
+    const auto chord = item->mapToScene(QLineF(pts.first(), pts.last()).pointAt(0.25));
+    EXPECT_TRUE(adapter.edgeAtScene(chord).isEmpty());
+  }
 }
 
 TEST_F(AlcedoQanGraph, RenameUpdatesOneNodeLabelWithoutReplacingQanPrimitives) {
@@ -1223,7 +1343,7 @@ TEST_F(AlcedoQanGraph, RawQanSelectionDoesNotReplaceControllerOwnedSelection) {
       NodeId{"grade.primary"});
   ASSERT_EQ(graph->getSelectedNodes().size(), 2u);
 
-  // Raw Qan selection calls are gated by the NoSelection policy: they cannot
+  // Raw Qan selection calls respect the NoSelection policy: they cannot
   // move the controller-owned visual selection in either direction.
   auto* develop = adapter.NodeFor(NodeId{"develop"});
   ASSERT_NE(develop, nullptr);

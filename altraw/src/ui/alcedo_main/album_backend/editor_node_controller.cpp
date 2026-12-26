@@ -65,20 +65,6 @@ auto SameProjectionContent(const EditorNodeGraphSnapshot& lhs, const EditorNodeG
          lhs.edges == rhs.edges;
 }
 
-/// True when a node of @p next has more Masks than the same node in @p previous: its card
-/// grows and may cover the card below it.
-auto AnyMaskCountGrew(const EditorNodeGraphSnapshot& previous, const EditorNodeGraphSnapshot& next)
-    -> bool {
-  for (const auto& node : next.nodes) {
-    const auto it = std::find_if(previous.nodes.begin(), previous.nodes.end(),
-                                 [&](const auto& old) { return old.node_id == node.node_id; });
-    if (it != previous.nodes.end() && node.masks.size() > it->masks.size()) {
-      return true;
-    }
-  }
-  return false;
-}
-
 /// QML-facing key for one Mask source category. Shared by the node-card Mask
 /// rows and the Mask Groups sub-rows.
 [[nodiscard]] auto MaskSourceKindKey(altraw::MaskSourceKind source_kind) -> QString {
@@ -561,9 +547,6 @@ auto EditorNodeController::PublishSnapshot(EditorNodeGraphSnapshot snapshot) -> 
   } else {
     ++projection_revision_;
   }
-  if (!generation_changed && AnyMaskCountGrew(snapshot_, snapshot)) {
-    restack_layout_on_next_apply_ = true;
-  }
   snapshot.session_generation = session_generation_;
   snapshot_                   = std::move(snapshot);
   has_snapshot_               = true;
@@ -655,21 +638,14 @@ void EditorNodeController::ApplyLayoutToAdapter() {
   }
   applying_layout_  = true;
   const auto finish = qScopeGuard([this] { applying_layout_ = false; });
-  const bool restack = std::exchange(restack_layout_on_next_apply_, false);
   if (draft_ != nullptr) {
-    const auto view = draft_->CurrentSnapshot();
-    layout->EnsureDefaultPositions(view);
-    if (restack) {
-      layout->ResolveVerticalOverlaps(view);
-    }
+    layout->EnsureDefaultPositions(draft_->CurrentSnapshot());
   } else {
     layout->EnsureDefaultPositions(snapshot_);
-    if (restack) {
-      layout->ResolveVerticalOverlaps(snapshot_);
-    }
   }
   for (const auto& node : ActiveNodes()) {
     const auto id = NodeIdToQString(node.node_id);
+    graph_adapter_->SetCardWidth(node.node_id, layout->CardWidth(node.node_id));
     if (layout->hasNodePosition(id)) {
       const auto pos = layout->nodePosition(id);
       graph_adapter_->setNodePosition(id, pos.x(), pos.y());
@@ -788,7 +764,6 @@ void EditorNodeController::set_layout_store(QObject* store) {
   if (layout_store_ != nullptr) {
     layout_store_connection_ =
         connect(layout_store_.data(), &EditorNodeLayoutStore::NodeHeightChanged, this, [this] {
-          restack_layout_on_next_apply_ = true;
           ApplyLayoutToAdapter();
         });
   }
@@ -1419,10 +1394,8 @@ bool EditorNodeController::insertMaskGroupAtTop() {
   const NodeId new_id{"grade." + uuid};
   SetCommandActive(true);
   const auto reset_active = qScopeGuard([this] { SetCommandActive(false); });
-  restack_layout_on_next_apply_ = true;
   const auto result             = session_->SubmitInsertColorGradeAtTop(new_id, predecessor);
   if (altraw::EditorSessionResultIsFailure(result.kind)) {
-    restack_layout_on_next_apply_ = false;
     SetLastError(QString::fromStdString(result.message));
     return false;
   }
@@ -1481,12 +1454,10 @@ bool EditorNodeController::removeMaskGroup(const QString& node_id) {
   if (mask_thumbnails_ != nullptr) {
     mask_thumbnails_->invalidateNode(node_id);
   }
-  restack_layout_on_next_apply_ = true;
   const auto result = detached_removal.has_value()
                           ? session_->SubmitNodeGraphTopologyEdit(std::move(*detached_removal))
                           : session_->SubmitRemoveColorGradeAndBridge(id);
   if (altraw::EditorSessionResultIsFailure(result.kind)) {
-    restack_layout_on_next_apply_ = false;
     SetLastError(QString::fromStdString(result.message));
     const auto document = session_->pipeline_document();
     if (document) {
@@ -1634,10 +1605,8 @@ bool EditorNodeController::moveMaskGroupToIndex(const QString& node_id, int targ
   SetCommandActive(true);
   const auto reset_active = qScopeGuard([this] { SetCommandActive(false); });
   // A layer reorder restacks the cards in the new chain order.
-  restack_layout_on_next_apply_ = true;
   const auto result = session_->SubmitNodeGraphTopologyEdit(move_draft.MakeChange());
   if (altraw::EditorSessionResultIsFailure(result.kind)) {
-    restack_layout_on_next_apply_ = false;
     SetLastError(QString::fromStdString(result.message));
     return false;
   }
@@ -1748,6 +1717,13 @@ bool EditorNodeController::requestConnect(const QString& source_node_id,
   if (!ApplyDraftMutationToAdapter(mutation)) {
     return false;
   }
+  // A manual wire preserves its two endpoints, even when it reverses their rank.
+  if (layout_store_) {
+    for (const auto& id : {source, destination}) {
+      if (const auto pos = layout_store_->NodePosition(id))
+        layout_store_->SetNodePosition(id, *pos);
+    }
+  }
   emit DraftStateChanged();
   emit ActionAvailabilityChanged();
   return MaybeSubmitDraft();
@@ -1768,7 +1744,12 @@ bool EditorNodeController::requestConnectorMove(const QString& source_node_id,
 
 void EditorNodeController::OnConnectorMoveRequested(const QString& source_node_id,
                                                     const QString& destination_node_id,
-                                                    bool           destination_is_output) {
+                                                    bool           destination_is_output,
+                                                    const QString& input) {
+  if (!input.isEmpty() && !destination_is_output) {
+    requestConnect(source_node_id, destination_node_id, input);
+    return;
+  }
   requestConnectorMove(source_node_id, destination_node_id, destination_is_output);
 }
 

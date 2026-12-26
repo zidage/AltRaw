@@ -1030,17 +1030,17 @@ auto AppTheme::graphMaskDrawerSurfaceColor() const -> QColor { return bgBaseColo
 
 auto AppTheme::graphSelectionOutlineColor() const -> QColor { return textColor(); }
 
-auto AppTheme::graphNodeWidth() const -> int { return 220; }
+auto AppTheme::graphNodeWidth() const -> int { return 122; }
 
-auto AppTheme::graphNodeVerticalGap() const -> int { return 48; }
+auto AppTheme::graphNodeVerticalGap() const -> int { return 56; }
 
 auto AppTheme::graphNodeOriginX() const -> int { return 48; }
 
-auto AppTheme::graphNodeOriginY() const -> int { return 48; }
+auto AppTheme::graphNodeOriginY() const -> int { return 24; }
 
-auto AppTheme::graphEndpointHeight() const -> int { return 40; }
+auto AppTheme::graphEndpointHeight() const -> int { return 32; }
 
-auto AppTheme::graphNameRowHeight() const -> int { return 32; }
+auto AppTheme::graphNameRowHeight() const -> int { return 36; }
 
 auto AppTheme::graphNameRowDividerHeight() const -> int { return 1; }
 

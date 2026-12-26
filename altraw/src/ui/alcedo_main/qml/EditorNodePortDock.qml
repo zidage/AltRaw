@@ -21,9 +21,15 @@ RowLayout {
     // Above the node card (z=2) and the invisible QuickQanava selection item (z=1).
     z: 3
 
+    onWidthChanged: if (hostNodeItem) hostNodeItem.updatePortsEdges()
+    onHeightChanged: if (hostNodeItem) hostNodeItem.updatePortsEdges()
     onXChanged: if (hostNodeItem) hostNodeItem.updatePortsEdges()
     onYChanged: if (hostNodeItem) hostNodeItem.updatePortsEdges()
 
+    // Overlap the card by the unused part of the pointer target.
+    readonly property real inset: appTheme.graphPortHitSize - appTheme.graphPortSize
+    anchors.bottomMargin: -inset
+    anchors.topMargin: -inset
     states: [
         State {
             name: "top"

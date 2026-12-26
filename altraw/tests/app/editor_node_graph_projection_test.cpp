@@ -201,8 +201,8 @@ TEST(EditorNodeGraphProjection, MaskProjectionPreservesDocumentDisplayOrderAndSo
   const auto& masks = snapshot.nodes[1].masks;
   ASSERT_EQ(masks.size(), 2u);
   EXPECT_EQ(masks[0], (EditorNodeMaskProjection{MaskId{"mask.radial"}, MaskSourceKind::Radial}));
-  EXPECT_EQ(masks[1],
-            (EditorNodeMaskProjection{MaskId{"mask.linear"}, MaskSourceKind::LinearGradient}));
+  EXPECT_EQ(masks[1], (EditorNodeMaskProjection{MaskId{"mask.linear"},
+                                                MaskSourceKind::LinearGradient, MaskOp::Add}));
 }
 
 TEST(EditorNodeGraphProjection, ParameterChangeDoesNotChangeSnapshotValues) {

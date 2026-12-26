@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 
 #include "app/editor_node_graph_projection.hpp"
 #include "edit/graph/graph_ids.hpp"
@@ -57,6 +58,10 @@ struct EditorNodeLayoutMetrics {
   int origin_x             = 0;
   int origin_y             = 0;
   int vertical_gap         = 0;
+  int compact_width        = 66;
+  int endpoint_width       = 96;
+  int port_spacing         = 16;
+  int row_gap              = 8;
   int node_width           = 0;
   int endpoint_height      = 0;
   int name_row_height      = 0;
@@ -82,6 +87,8 @@ struct EditorNodeLayoutValue {
   NodeId                    selected_node_id;
   std::map<NodeId, QPointF> node_positions;
   std::map<NodeId, bool>    drawer_open;
+  std::set<NodeId>          manual_positions;
+  std::map<NodeId, qreal>   card_widths;
 };
 
 /**
@@ -161,19 +168,13 @@ class EditorNodeLayoutStore : public QObject {
   void                SetNodePosition(const NodeId& node_id, QPointF position);
   void                SetDrawerOpen(const NodeId& node_id, bool open);
 
-  /**
-   * @brief Assign deterministic backbone positions for NodeIds that have none.
-   *
-   * Existing stored positions are left unchanged. Drawer flags are not created.
-   * @param snapshot Current immutable projection. Only its node order and Mask
-   *        counts affect newly assigned positions.
-   */
+  /// Place automatic cards in input order and keep positions set by the user.
   void                EnsureDefaultPositions(const EditorNodeGraphSnapshot& snapshot);
 
   /**
    * @brief Place one unconnected draft node below the current vertical DAG.
    *
-   * Uses the backbone origin x so the new card stays in the vertical view.
+   * Align with DRT before the user connects the new card.
    * Existing stored positions are left unchanged. Multiple unconnected draft
    * nodes stack downward. Does not write PipelineDocument or history.
    * @param node_id Draft Color Grade that has no stored position yet.
@@ -182,18 +183,10 @@ class EditorNodeLayoutStore : public QObject {
    */
   void AssignStagingPosition(const NodeId& node_id, const EditorNodeGraphSnapshot& snapshot);
 
-  /**
-   * @brief Push nodes down when a predecessor's current height would cover them.
-   *
-   * Walks @p snapshot in backbone order. A node whose stored y sits above the
-   * previous node's footprint (stored y + current height + vertical gap) is
-   * shifted down to that footprint. Heights come from DefaultHeight with the
-   * snapshot's Mask counts and the stored drawer state, so Mask additions and
-   * drawer folds move following nodes out of the way instead of letting later
-   * siblings paint over the drawer rows. The shift is push-down-only: extra
-   * user spacing is preserved, and nodes on a different column (x ranges do
-   * not intersect) are never constrained. Existing stored x values are kept.
-   */
+  /// Width assigned by the current layout, including the complete input dock.
+  auto             CardWidth(const NodeId& id) const -> qreal;
+  /// Board width after rail padding. A resize leaves manual positions intact.
+  Q_INVOKABLE void setBoardWidth(qreal width);
   void ResolveVerticalOverlaps(const EditorNodeGraphSnapshot& snapshot);
 
   /**
@@ -233,6 +226,7 @@ class EditorNodeLayoutStore : public QObject {
   [[nodiscard]] auto      ClampPanelWidth(int width) const -> int;
   [[nodiscard]] auto      ClampZoom(qreal zoom) const -> qreal;
 
+  qreal                   board_width_ = 0;
   EditorNodeLayoutMetrics metrics_{};
   quint64                 drawer_revision_ = 0;
   EditorNodeLayoutKey     current_key_{};

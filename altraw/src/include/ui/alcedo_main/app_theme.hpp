@@ -317,6 +317,8 @@ class AppTheme final : public QObject {
   Q_PROPERTY(
       QColor graphMaskDrawerSurfaceColor READ graphMaskDrawerSurfaceColor NOTIFY ThemeChanged)
   Q_PROPERTY(QColor graphSelectionOutlineColor READ graphSelectionOutlineColor NOTIFY ThemeChanged)
+  Q_PROPERTY(int graphCompactWidth READ graphCompactWidth CONSTANT)
+  Q_PROPERTY(int graphEndpointWidth READ graphEndpointWidth CONSTANT)
   Q_PROPERTY(int graphNodeWidth READ graphNodeWidth CONSTANT)
   Q_PROPERTY(int graphNodeVerticalGap READ graphNodeVerticalGap CONSTANT)
   Q_PROPERTY(int graphNodeOriginX READ graphNodeOriginX CONSTANT)
@@ -641,6 +643,8 @@ class AppTheme final : public QObject {
   auto graphNodeBorderColor() const -> QColor;
   auto graphMaskDrawerSurfaceColor() const -> QColor;
   auto graphSelectionOutlineColor() const -> QColor;
+  auto        graphCompactWidth() const -> int { return 66; }
+  auto        graphEndpointWidth() const -> int { return 96; }
   auto graphNodeWidth() const -> int;
   auto graphNodeVerticalGap() const -> int;
   auto graphNodeOriginX() const -> int;

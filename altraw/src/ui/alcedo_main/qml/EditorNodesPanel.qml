@@ -16,6 +16,7 @@ Item {
     property var editorSession: null
     property var nodeController: null
     property var nodeLayoutStore: null
+    onNodeLayoutStoreChanged: if (graphView) graphView.syncBoard()
 
     readonly property var maskCreation: root.editorSession ? root.editorSession.maskCreation : null
     readonly property var aiMaskTool: typeof appModules !== "undefined" && appModules
@@ -216,16 +217,8 @@ Item {
         if (node.item && position !== undefined && position !== null) {
             const maskId = String(qanAdapter.maskIdAtItemPosition(
                                       node.item, position.x, position.y) || "")
-            const onDelete = qanAdapter.maskDeleteContainsItemPosition(
-                    node.item, position.x, position.y)
-            qanAdapter.logMaskRow(onDelete ? "graph-press-delete" : "graph-press",
-                                  id, maskId, rightButton)
             if (maskId.length > 0) {
-                if (onDelete) {
-                    root.removeMaskFromDrawer(id, maskId)
-                } else {
-                    root.selectMaskFromDrawer(id, maskId)
-                }
+                root.selectMaskFromDrawer(id, maskId)
                 return true
             }
         } else {
@@ -271,6 +264,14 @@ Item {
         }
         const source = qanAdapter.keyboardConnectSourceId
         const destination = root.nodeController.selectedNodeId
+        const inputs = qanAdapter.inputIds(destination)
+        if (inputs.length > 0) {
+            inputMenu.sourceId = source
+            inputMenu.destinationId = destination
+            inputMenu.inputs = inputs
+            inputMenu.open()
+            return
+        }
         qanAdapter.cancelKeyboardConnect()
         if (source.length > 0 && destination.length > 0) {
             root.nodeController.requestConnect(source, destination)
@@ -424,6 +425,8 @@ Item {
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: appTheme.spaceLg
+        anchors.leftMargin: appTheme.spaceMd
+        anchors.rightMargin: appTheme.spaceMd
         spacing: appTheme.spaceMd
 
         RowLayout {
@@ -442,6 +445,31 @@ Item {
                 wrapMode: Text.WordWrap
                 Accessible.role: Accessible.StaticText
                 Accessible.name: qsTr("Nodes")
+            }
+
+            AbstractButton {
+                id: foldMasks
+                readonly property var groups: root.nodeController
+                    ? root.nodeController.maskGroups.filter(group => group.masks.length > 0) : []
+                readonly property bool anyOpen: {
+                    if (!root.nodeLayoutStore) return false
+                    const revision = root.nodeLayoutStore.drawerRevision
+                    return groups.some(group => root.nodeLayoutStore.drawerOpen(group.nodeId))
+                }
+                visible: groups.length > 0
+                text: anyOpen ? qsTr("Collapse All") : qsTr("Expand All")
+                implicitHeight: appTheme.iconButtonHitSizeCompact
+                contentItem: Label {
+                    text: foldMasks.text
+                    color: foldMasks.hovered ? root.colText : root.colMuted
+                    font.pixelSize: appTheme.fontSizeBody
+                    verticalAlignment: Text.AlignVCenter
+                }
+                onClicked: {
+                    const open = !anyOpen
+                    for (const group of groups)
+                        root.nodeLayoutStore.setDrawerOpen(group.nodeId, open)
+                }
             }
 
             IconActionButton {
@@ -610,6 +638,17 @@ Item {
 
             Qan.GraphView {
                 id: graphView
+                function syncBoard() {
+                    if (root.nodeLayoutStore && width > 0)
+                        root.nodeLayoutStore.setBoardWidth(width)
+                }
+                onWidthChanged: syncBoard()
+                Component.onCompleted: syncBoard()
+                HoverHandler {
+                    enabled: !inputMenu.visible
+                    onPointChanged: if (hovered) qanAdapter.highlightEdge(qanAdapter.edgeAtScene(point.scenePosition))
+                    onHoveredChanged: if (!hovered) qanAdapter.highlightEdge({})
+                }
                 objectName: "editorNodesGraphView"
                 anchors.fill: parent
                 anchors.margins: 1
@@ -667,8 +706,8 @@ Item {
                                               node ? qanAdapter.liveNodeId(node) : "",
                                               "", true)
                     }
-                    // Right presses never route to a Mask row; they only
-                    // maintain the selection the menu will act on.
+                    // Mask rows consume their own presses. The remaining
+                    // card surface opens the menu for the node selection.
                     root.handleGraphNodePress(node, pos, true)
                     if (!root.nodeController || !qanAdapter || !node || !node.item) {
                         return
@@ -708,6 +747,35 @@ Item {
                 portDelegateUrl: Qt.resolvedUrl("EditorNodePortDelegate.qml")
                 portDockDelegateUrl: Qt.resolvedUrl("EditorNodePortDock.qml")
                 edgeDelegateUrl: Qt.resolvedUrl("EditorNodeEdgeDelegate.qml")
+            }
+
+            AppContextMenu {
+                id: inputMenu
+                property string sourceId
+                property string destinationId
+                property var inputs: []
+                x: Math.max(0, (parent.width - width) / 2)
+                y: Math.max(0, (parent.height - height) / 2)
+                onClosed: {
+                    qanAdapter.highlightEdge({})
+                    qanAdapter.cancelKeyboardConnect()
+                    graphView.forceActiveFocus()
+                }
+                Instantiator {
+                    model: inputMenu.inputs
+                    delegate: AppMenuItem {
+                        required property string modelData
+                        required property int index
+                        text: qsTr("Input %1").arg(index + 1)
+                        Accessible.description: modelData
+                        onHighlightedChanged: if (highlighted)
+                            qanAdapter.highlightEdge({destination: inputMenu.destinationId, input: modelData})
+                        onTriggered: root.nodeController.requestConnect(inputMenu.sourceId,
+                                                                       inputMenu.destinationId, modelData)
+                    }
+                    onObjectAdded: function(index, item) { inputMenu.insertItem(index, item) }
+                    onObjectRemoved: function(index, item) { inputMenu.removeItem(item) }
+                }
             }
 
             AppContextMenu {

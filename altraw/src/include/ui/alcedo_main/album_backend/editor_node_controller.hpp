@@ -418,7 +418,7 @@ class EditorNodeController : public QObject {
   [[nodiscard]] auto IsColorGrade(const NodeId& node_id) const -> bool;
   void               SetCommandActive(bool active);
   void OnConnectorMoveRequested(const QString& source_node_id, const QString& destination_node_id,
-                                bool destination_is_output);
+                                bool destination_is_output, const QString& input);
   void OnConnectorRequestRejected(const QString& error);
   [[nodiscard]] auto EnsureDraft() -> bool;
   void               DiscardDraft();
@@ -442,18 +442,7 @@ class EditorNodeController : public QObject {
   /// not nested inside a GraphView key or menu handler.
   void               QueueProjectionApply();
   void               ApplyBoundGraphIfCurrent();
-  /// Fill missing backbone positions, push nodes below grown predecessors, then
-  /// push stored positions and drawer state to the adapter. Runs after a
-  /// projection apply and on every layout-store change (drawer folds, drags) so
-  /// a taller node never leaves its drawer rows under the next card.
-  /**
-   * @brief Fill missing node positions and push the stored positions to the adapter.
-   *
-   * The vertical overlap pass (EditorNodeLayoutStore::ResolveVerticalOverlaps)
-   * runs only when restack_layout_on_next_apply_ is set: after a Mask Groups
-   * structure command, a drawer fold, or a Mask count increase. A manual
-   * Nodes-page connect, add, or delete keeps every position the user gave.
-   */
+  /// Apply the automatic layout and saved manual positions without editing the document.
   void               ApplyLayoutToAdapter();
   void               SyncLayoutKey();
   void               PersistSavedSelection();
@@ -517,9 +506,6 @@ class EditorNodeController : public QObject {
   bool                                          command_active_            = false;
   bool                                          projection_apply_queued_   = false;
   bool                                          applying_layout_           = false;
-  /// Set by layer (Mask Groups) structure commands and card height growth; consumed by
-  /// the next ApplyLayoutToAdapter.
-  bool                                          restack_layout_on_next_apply_ = false;
   quint64                                       session_generation_        = 0;
   quint64                                       observed_history_revision_ = 0;
   quint64                                       projection_revision_       = 0;

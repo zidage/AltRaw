@@ -59,6 +59,13 @@ auto QanDelegateLibrary::EnsureLoaded(QQmlEngine& engine, qan::Graph& graph) -> 
     }
     endpoint_component_ = std::move(loaded.component);
   }
+  if (!mixer_component_) {
+    auto loaded = LoadComponent(
+        engine, color_grade_delegate_url_.resolved(QUrl(QStringLiteral("EditorMixerNode.qml"))),
+        QStringLiteral("AltRaw Mixer node delegate"));
+    if (!loaded.component) return loaded.error;
+    mixer_component_ = std::move(loaded.component);
+  }
   if (!edge_component_) {
     auto loaded = LoadComponent(engine, edge_delegate_url_, QStringLiteral("AltRaw edge delegate"));
     if (!loaded.component) {
@@ -79,6 +86,8 @@ auto QanDelegateLibrary::EnsureLoaded(QQmlEngine& engine, qan::Graph& graph) -> 
 }
 
 auto QanDelegateLibrary::ComponentFor(EditorNodeKind kind) const -> QQmlComponent* {
+  if (kind == EditorNodeKind::ParallelMixer || kind == EditorNodeKind::LayerMixer)
+    return mixer_component_.get();
   return kind == EditorNodeKind::ColorGrade ? color_grade_component_.get()
                                             : endpoint_component_.get();
 }
@@ -86,6 +95,7 @@ auto QanDelegateLibrary::ComponentFor(EditorNodeKind kind) const -> QQmlComponen
 void QanDelegateLibrary::Reset() {
   color_grade_component_.reset();
   endpoint_component_.reset();
+  mixer_component_.reset();
   edge_component_.reset();
   engine_.clear();
   ResetGraphInstallations();

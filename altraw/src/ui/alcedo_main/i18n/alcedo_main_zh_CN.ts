@@ -5965,7 +5965,17 @@ Refresh the library afterwards; they are listed under the User category. Import 
     </message>
 </context>
 <context>
+    <name>EditorMixerNode</name>
+    <message><source>Parallel Mixer</source><translation>并行混合</translation></message>
+    <message><source>Layer Mixer</source><translation>图层混合</translation></message>
+</context>
+<context>
     <name>EditorNodeMaskTypeRow</name>
+    <message><source>Add</source><translation>添加</translation></message>
+    <message><source>Intersect</source><translation>相交</translation></message>
+    <message><source>Subtract</source><translation>减去</translation></message>
+    <message><source>XOR</source><translation>异或</translation></message>
+    <message><source>Invert</source><translation>反相</translation></message>
     <message>
         <location filename="../qml/EditorNodeMaskTypeRow.qml" line="+21"/>
         <source>Gradient</source>
@@ -5985,6 +5995,7 @@ Refresh the library afterwards; they are listed under the User category. Import 
 </context>
 <context>
     <name>EditorNodePortDelegate</name>
+    <message><source>Input %1</source><translation>输入 %1</translation></message>
     <message>
         <location filename="../qml/EditorNodePortDelegate.qml" line="+19"/>
         <source>Output</source>
@@ -5998,6 +6009,9 @@ Refresh the library afterwards; they are listed under the User category. Import 
 </context>
 <context>
     <name>EditorNodesPanel</name>
+    <message><source>Collapse All</source><translation>全部收起</translation></message>
+    <message><source>Expand All</source><translation>全部展开</translation></message>
+    <message><source>Input %1</source><translation>输入 %1</translation></message>
     <message>
         <location filename="../qml/EditorNodesPanel.qml" line="+434"/>
         <location line="+7"/>
@@ -12260,5 +12274,10 @@ The verified backup was restored and reopened.</source>
 <context>
     <name>altraw::ui::EditorBrushControls</name>
     <message><source>Cannot edit this Brush mask.</source><translation>无法编辑此画笔蒙版。</translation></message>
+</context>
+<context>
+    <name>altraw::ui::AlcedoQanGraph</name>
+    <message><source>The source port is no longer available</source><translation>源端口已不可用</translation></message>
+    <message><source>Select a Mixer input port</source><translation>请选择混合器的输入端口</translation></message>
 </context>
 </TS>

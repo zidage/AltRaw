@@ -268,7 +268,7 @@ auto FindMaskIcon(QQuickItem* row) -> QQuickItem* {
   if (row == nullptr) {
     return nullptr;
   }
-  if (auto* named = FindDescendant(row, QStringLiteral("editorNodeMaskTypeIcon"))) {
+  if (auto* named = FindDescendant(row, QStringLiteral("editorNodeMaskOperationIcon"))) {
     return named;
   }
   for (auto* child : row->childItems()) {
@@ -385,7 +385,7 @@ TEST_F(EditorNodeDelegateQml, ColorGradeShowsNameWithoutTopologyStatusAdjustment
   }
 }
 
-TEST_F(EditorNodeDelegateQml, MaskRowsShowOnlyApprovedTypeIconAndLabelInDisplayOrder) {
+TEST_F(EditorNodeDelegateQml, MaskRowsShowOperationAndSourceInDisplayOrder) {
   ui::AlcedoQanGraph adapter;
   auto               document = CreateDefaultPipelineDocument();
   auto*              grade    = document.PrimaryGrade();
@@ -415,12 +415,69 @@ TEST_F(EditorNodeDelegateQml, MaskRowsShowOnlyApprovedTypeIconAndLabelInDisplayO
 
   auto* icon = FindMaskIcon(first);
   ASSERT_NE(icon, nullptr);
-  EXPECT_EQ(icon->property("source").toUrl(), QUrl(QStringLiteral("qrc:/mask_icons/gradient.svg")));
+  EXPECT_EQ(icon->property("source").toUrl(),
+            QUrl(QStringLiteral("qrc:/panel_icons/mask-add.svg")));
   EXPECT_EQ(icon->property("sourceSize").toSize().width(),
             ui::AppTheme::Instance().iconSourceSizeCompact());
   EXPECT_GE(ui::AppTheme::Instance().iconSourceSizeCompact(),
             ui::AppTheme::Instance().iconOpticalSizeCompact());
   EXPECT_EQ(icon->width(), ui::AppTheme::Instance().iconOpticalSizeCompact());
+}
+
+TEST_F(EditorNodeDelegateQml, DrawerHeightFollowsMasksAndFoldOnly) {
+  ui::AlcedoQanGraph adapter;
+  auto               graph = ApplyDefault(&adapter);
+  const NodeId       id{"grade.primary"};
+  auto*              item  = adapter.NodeFor(id)->getItem();
+  const auto         empty = item->height();
+  auto&              node  = graph.nodes.at(1);
+  ASSERT_EQ(node.node_id, id);
+  node.masks.push_back({MaskId{"sky"}, MaskSourceKind::AiSegmentation});
+  node.masks.push_back({MaskId{"foreground"}, MaskSourceKind::LinearGradient});
+  ASSERT_TRUE(adapter.ApplySnapshot(graph).succeeded);
+  ASSERT_TRUE(WaitFor([&] { return item->height() > empty && MaskRows(item).size() == 2; }));
+  const auto expanded = item->height();
+  EXPECT_EQ(MaskRows(item).front()->property("typeLabel").toString(), "AI");
+  node.deletion_protected = true;
+  ASSERT_TRUE(adapter.ApplySnapshot(graph).succeeded);
+  EXPECT_EQ(item->height(), expanded);
+  EXPECT_NE(FindDescendant(item, "editorGradeSymbol"), nullptr);
+  adapter.SetDrawerOpen(id, false);
+  ASSERT_TRUE(WaitFor([&] { return item->height() < expanded; }));
+  EXPECT_GT(item->height(), empty);
+}
+
+TEST_F(EditorNodeDelegateQml, DrawerUsesExpressionOrderAndTheLayersOperationAreas) {
+  ui::AlcedoQanGraph adapter;
+  auto               doc   = CreateDefaultPipelineDocument();
+  auto*              grade = doc.PrimaryGrade();
+  for (const char* key : {"one", "two", "three", "four"}) {
+    grade->AddMask(MakeMask(MaskId{key}, RadialMaskSource{}), grade->Masks().size());
+  }
+  grade->SetMaskExpression({{MaskOp::Leaf, MaskId{"two"}},
+                            {MaskOp::Leaf, MaskId{"one"}},
+                            {MaskOp::Intersect},
+                            {MaskOp::Leaf, MaskId{"three"}},
+                            {MaskOp::Subtract},
+                            {MaskOp::Leaf, MaskId{"four"}},
+                            {MaskOp::Complement},
+                            {MaskOp::Xor}});
+  ApplyDocument(&adapter, std::move(doc));
+  auto* item = adapter.NodeFor(NodeId{"grade.primary"})->getItem();
+  ASSERT_TRUE(WaitFor([&] { return MaskRows(item).size() == 4; }));
+  const auto rows = MaskRows(item);
+  EXPECT_EQ(rows[0]->property("maskId").toString(), "two");
+  EXPECT_TRUE(rows[3]->property("operandInverted").toBool());
+  const QStringList operations{"add", "intersect", "subtract", "xor"};
+  for (int i = 0; i < 4; ++i) {
+    auto* icon = FindMaskIcon(rows[i]);
+    ASSERT_NE(icon, nullptr);
+    EXPECT_EQ(icon->property("source").toUrl(),
+              QUrl("qrc:/panel_icons/mask-" + operations[i] + ".svg"));
+  }
+  adapter.setSelectedMaskId("three");
+  EXPECT_EQ(FindMaskIcon(rows[2])->property("color").value<QColor>(),
+            ui::AppTheme::Instance().editorListSelectedInkColor());
 }
 
 TEST_F(EditorNodeDelegateQml, MaskDrawerStartsOpenAndUserCanCloseAndReopenWithoutHistory) {
@@ -580,7 +637,8 @@ TEST_F(EditorNodeDelegateQml, EmptyOpenDrawerHasNoMaskRows) {
   ASSERT_NE(drawer, nullptr);
   EXPECT_TRUE(drawer->property("expanded").toBool());
   EXPECT_TRUE(MaskRows(item).isEmpty());
-  EXPECT_NEAR(drawer->height(), ui::AppTheme::Instance().graphMaskDrawerHeaderHeight(), 0.5);
+  EXPECT_FALSE(drawer->isVisible());
+  EXPECT_EQ(item->height(), ui::AppTheme::Instance().graphNameRowHeight());
 }
 
 TEST_F(EditorNodeDelegateQml, NodeVisualTokensMatchAppThemeInBothThemes) {
@@ -601,7 +659,7 @@ TEST_F(EditorNodeDelegateQml, NodeVisualTokensMatchAppThemeInBothThemes) {
   }
 }
 
-TEST_F(EditorNodeDelegateQml, MaskTypeIconsStayReadyForCompactSourceSizeAcrossThemes) {
+TEST_F(EditorNodeDelegateQml, MaskOperationIconsStayReadyForCompactSourceSizeAcrossThemes) {
   ui::AlcedoQanGraph adapter;
   auto               document = CreateDefaultPipelineDocument();
   document.PrimaryGrade()->AddMask(MakeMask(MaskId{"mask.radial"}, RadialMaskSource{}), 0);
@@ -630,7 +688,7 @@ TEST_F(EditorNodeDelegateQml, ProductionNodeQmlHasNoMaterialImportOrEffectChrome
   const char* files[] = {"EditorNodeDelegate.qml",     "EditorEndpointNodeDelegate.qml",
                          "EditorNodeMaskDrawer.qml",   "EditorNodeMaskTypeRow.qml",
                          "EditorNodePortDelegate.qml", "EditorNodePortDock.qml",
-                         "EditorNodeEdgeDelegate.qml"};
+                         "EditorNodeEdgeDelegate.qml", "EditorMixerNode.qml"};
   for (const auto* file : files) {
     const auto source = ReadQmlFile(file);
     ASSERT_FALSE(source.isEmpty()) << file;
@@ -698,7 +756,9 @@ TEST_F(EditorNodeDelegateQml, BackboneEdgeStrokeMatchesGraphEdgeTokens) {
 
 TEST_F(EditorNodeDelegateQml, MaskDrawerWellIsInsetInsideVisibleCardBorder) {
   ui::AlcedoQanGraph adapter;
-  ApplyDefault(&adapter);
+  auto               document = CreateDefaultPipelineDocument();
+  document.PrimaryGrade()->AddMask(MakeMask(MaskId{"radial"}, RadialMaskSource{}), 0);
+  ApplyDocument(&adapter, std::move(document));
   auto* item = adapter.NodeFor(NodeId{"grade.primary"})->getItem();
   ASSERT_NE(item, nullptr);
   auto* card = FindDescendant(item, QStringLiteral("editorNodeCard"));
@@ -886,7 +946,7 @@ TEST_F(EditorNodeDelegateQml, AccessibleNamesCoverNodeMaskAndEndpointRoles) {
   EXPECT_NE(endpoint_qml.indexOf(QStringLiteral("Accessible.name: root.displayName")), -1);
   EXPECT_NE(drawer_qml.indexOf(QStringLiteral("Accessible.name: root.expanded")), -1);
   EXPECT_NE(drawer_qml.indexOf(QStringLiteral("qsTr(\"Masks\")")), -1);
-  EXPECT_NE(row_qml.indexOf(QStringLiteral("Accessible.name: root.typeLabel")), -1);
+  EXPECT_NE(row_qml.indexOf(QStringLiteral("Accessible.name: root.description")), -1);
 
   const auto runtime_name = AttachedName(header);
   if (!runtime_name.isEmpty()) {
@@ -964,7 +1024,7 @@ TEST_F(EditorNodeDelegateQml, MaskRowSelectionHighlightDoesNotRebuildList) {
   EXPECT_EQ(selected_spy.at(0).at(1).toString(), QStringLiteral("mask.gradient"));
 }
 
-TEST_F(EditorNodeDelegateQml, PointerClickSelectsAndDeletesMaskRowAboveSelectionOverlay) {
+TEST_F(EditorNodeDelegateQml, PointerClickSelectsMaskRowAboveSelectionOverlay) {
   ui::AlcedoQanGraph adapter;
   auto               document = CreateDefaultPipelineDocument();
   document.PrimaryGrade()->AddMask(MakeMask(MaskId{"mask.radial"}, RadialMaskSource{}), 0);
@@ -993,16 +1053,8 @@ TEST_F(EditorNodeDelegateQml, PointerClickSelectsAndDeletesMaskRowAboveSelection
   EXPECT_EQ(selected_spy.at(0).at(0).toString(), QStringLiteral("grade.primary"));
   EXPECT_EQ(selected_spy.at(0).at(1).toString(), QStringLiteral("mask.radial"));
 
-  auto* delete_button = FindDescendant(row, QStringLiteral("editorNodeMaskTypeRowDelete"));
-  ASSERT_NE(delete_button, nullptr);
-  QSignalSpy delete_spy(&adapter, &ui::AlcedoQanGraph::MaskRowDeleteRequested);
-  QTest::mouseClick(
-      window, Qt::LeftButton, Qt::NoModifier,
-      delete_button->mapToScene(QPointF(delete_button->width() / 2.0, delete_button->height() / 2.0))
-          .toPoint());
-  ASSERT_TRUE(WaitFor([&] { return delete_spy.count() >= 1; }));
-  EXPECT_EQ(delete_spy.at(0).at(0).toString(), QStringLiteral("grade.primary"));
-  EXPECT_EQ(delete_spy.at(0).at(1).toString(), QStringLiteral("mask.radial"));
+  EXPECT_EQ(FindDescendant(row, QStringLiteral("editorNodeMaskTypeRowDelete")), nullptr);
+  EXPECT_NE(FindMaskIcon(row), nullptr);
 }
 
 TEST_F(EditorNodeDelegateQml, MaskRowPressResolvesOwnerFromLiveItemWhenNodeIdPropertyIsEmpty) {
@@ -1035,7 +1087,7 @@ TEST_F(EditorNodeDelegateQml, MaskRowPressResolvesOwnerFromLiveItemWhenNodeIdPro
                       row->mapToScene(QPointF(row->width() / 4.0, row->height() / 2.0)).toPoint());
 }
 
-TEST_F(EditorNodeDelegateQml, RightClickOnMaskRowTargetsItsNodeWithoutSelectingTheMask) {
+TEST_F(EditorNodeDelegateQml, RightClickOpensMaskMenuWithoutSelectingTheMaskOrOpeningNodeMenu) {
   ui::AlcedoQanGraph adapter;
   auto               document = CreateDefaultPipelineDocument();
   document.PrimaryGrade()->AddMask(MakeMask(MaskId{"mask.radial"}, RadialMaskSource{}), 0);
@@ -1051,8 +1103,10 @@ TEST_F(EditorNodeDelegateQml, RightClickOnMaskRowTargetsItsNodeWithoutSelectingT
   QSignalSpy context_spy(harness_->Graph(), &qan::Graph::nodeRightClicked);
   QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier,
                     row->mapToScene(QPointF(row->width() / 4.0, row->height() / 2.0)).toPoint());
-  ASSERT_EQ(context_spy.count(), 1);
-  EXPECT_EQ(context_spy.at(0).at(0).value<qan::Node*>(), adapter.NodeFor(NodeId{"grade.primary"}));
+  EXPECT_EQ(context_spy.count(), 0);
+  auto* menu = row->findChild<QObject*>("editorNodeMaskMenu");
+  ASSERT_NE(menu, nullptr);
+  EXPECT_TRUE(menu->property("visible").toBool());
   EXPECT_EQ(selected_spy.count(), 0);
 }
 
@@ -1070,12 +1124,12 @@ TEST_F(EditorNodeDelegateQml, MaskRowDeleteRequestsExactMaskIdAndLeavesGrade) {
   ASSERT_TRUE(WaitFor([&] { return MaskRows(item).size() == 2; }));
   const auto rows = MaskRows(item);
   ASSERT_EQ(rows.size(), 2);
-  auto* delete_button = FindDescendant(rows.at(0), QStringLiteral("editorNodeMaskTypeRowDelete"));
+  auto* delete_button = rows.at(0)->findChild<QObject*>(QStringLiteral("editorNodeMaskRemove"));
   ASSERT_NE(delete_button, nullptr);
-  EXPECT_EQ(delete_button->property("actionName").toString(), QStringLiteral("Delete Radial"));
+  EXPECT_EQ(delete_button->property("text").toString(), QStringLiteral("Delete Radial"));
 
   QSignalSpy delete_spy(&adapter, &ui::AlcedoQanGraph::MaskRowDeleteRequested);
-  ASSERT_TRUE(QMetaObject::invokeMethod(delete_button, "clicked", Qt::DirectConnection));
+  ASSERT_TRUE(QMetaObject::invokeMethod(delete_button, "triggered", Qt::DirectConnection));
   ASSERT_TRUE(WaitFor([&] { return delete_spy.count() == 1; }));
   ASSERT_EQ(delete_spy.count(), 1);
   EXPECT_EQ(delete_spy.at(0).at(0).toString(), QStringLiteral("grade.primary"));
@@ -1084,10 +1138,10 @@ TEST_F(EditorNodeDelegateQml, MaskRowDeleteRequestsExactMaskIdAndLeavesGrade) {
   EXPECT_EQ(MaskRows(item).size(), 2);
 
   QSignalSpy linear_delete_spy(&adapter, &ui::AlcedoQanGraph::MaskRowDeleteRequested);
-  auto* linear_delete = FindDescendant(rows.at(1), QStringLiteral("editorNodeMaskTypeRowDelete"));
+  auto* linear_delete = rows.at(1)->findChild<QObject*>(QStringLiteral("editorNodeMaskRemove"));
   ASSERT_NE(linear_delete, nullptr);
-  EXPECT_EQ(linear_delete->property("actionName").toString(), QStringLiteral("Delete Gradient"));
-  ASSERT_TRUE(QMetaObject::invokeMethod(linear_delete, "clicked", Qt::DirectConnection));
+  EXPECT_EQ(linear_delete->property("text").toString(), QStringLiteral("Delete Gradient"));
+  ASSERT_TRUE(QMetaObject::invokeMethod(linear_delete, "triggered", Qt::DirectConnection));
   ASSERT_TRUE(WaitFor([&] { return linear_delete_spy.count() == 1; }));
   EXPECT_EQ(linear_delete_spy.at(0).at(1).toString(), QStringLiteral("mask.linear"));
   EXPECT_NE(adapter.NodeFor(NodeId{"grade.primary"}), nullptr);

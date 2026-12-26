@@ -102,6 +102,7 @@ class QanDelegateLibrary final {
   QPointer<qan::Graph>           selection_delegate_graph_;
   std::unique_ptr<QQmlComponent> color_grade_component_;
   std::unique_ptr<QQmlComponent> endpoint_component_;
+  std::unique_ptr<QQmlComponent> mixer_component_;
   std::unique_ptr<QQmlComponent> edge_component_;
 };
 

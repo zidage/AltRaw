@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include <QSignalSpy>
+#include <string>
 
 #include "app/editor_node_graph_projection.hpp"
 #include "edit/graph/color_grade_node_model.hpp"
@@ -153,7 +154,7 @@ TEST(EditorNodeLayoutStore, AssignStagingPositionPlacesNewNodeBelowTheBackbone) 
   store.AssignStagingPosition(draft, snapshot);
   const auto staged = store.NodePosition(draft);
   ASSERT_TRUE(staged.has_value());
-  EXPECT_DOUBLE_EQ(staged->x(), static_cast<qreal>(metrics.origin_x));
+  EXPECT_DOUBLE_EQ(staged->x(), drt->x());
   EXPECT_GT(staged->y(), drt->y());
   EXPECT_EQ(store.NodePosition(NodeId{"develop"}), develop);
   EXPECT_EQ(store.NodePosition(NodeId{"grade.primary"}), primary);
@@ -175,7 +176,7 @@ TEST(EditorNodeLayoutStore, AssignStagingPositionStacksLaterDraftsDownwardOnTheS
   const auto b = store.NodePosition(second);
   ASSERT_TRUE(a.has_value());
   ASSERT_TRUE(b.has_value());
-  EXPECT_DOUBLE_EQ(a->x(), static_cast<qreal>(metrics.origin_x));
+  EXPECT_DOUBLE_EQ(a->x(), store.NodePosition(NodeId{"drt"})->x());
   EXPECT_DOUBLE_EQ(b->x(), a->x());
   EXPECT_GT(b->y(), a->y());
 }
@@ -279,9 +280,56 @@ TEST(EditorNodeLayoutStore, ResolveVerticalOverlapsUsesClosedDrawerHeight) {
 
   store.ResolveVerticalOverlaps(grown);
 
-  // The closed drawer keeps the grade compact, so the stored drt position
-  // still clears it and must not move.
-  EXPECT_EQ(store.NodePosition(NodeId{"drt"}), drt_before);
+  EXPECT_LT(store.NodePosition(NodeId{"drt"})->y(), drt_before->y());
+  EXPECT_EQ(store.NodePosition(NodeId{"drt"})->y(),
+            store.NodePosition(NodeId{"grade.primary"})->y() +
+                store.DefaultHeight(EditorNodeKind::ColorGrade, 3, false) + metrics.vertical_gap);
+}
+
+TEST(EditorNodeLayoutStore, ThreeBranchesFitBothPanelWidths) {
+  using namespace altraw;
+  for (int count : {3, 4, 8}) {
+    auto graph = EditorNodeGraphProjection::Build(CreateDefaultPipelineDocument(), 1);
+    graph.edges.clear();
+    EditorNodeProjection mixer;
+    mixer.node_id   = NodeId{"mixer"};
+    mixer.node_kind = EditorNodeKind::ParallelMixer;
+    const PortId image{"image"};
+    const NodeId source{"develop"};
+    for (int i = 0; i < count; ++i) {
+      auto grade = graph.nodes.at(1);
+      if (i) {
+        grade.node_id = NodeId{std::to_string(i)};
+        graph.nodes.push_back(grade);
+      }
+      const PortId port{std::to_string(count - i)};
+      mixer.mixer_inputs.push_back(port);
+      graph.edges.insert(graph.edges.begin(), {grade.node_id, image, mixer.node_id, port});
+      graph.edges.push_back({source, image, grade.node_id, image});
+    }
+    graph.nodes.push_back(mixer);
+    graph.edges.push_back({mixer.node_id, image, NodeId{"drt"}, image});
+    EditorNodeLayoutStore store;
+    for (int width : {260, 320, 460}) {
+      store.setBoardWidth(width - 26);
+      store.EnsureDefaultPositions(graph);
+      qreal right = 0;
+      for (int i = 0; i < count; ++i) {
+        const auto& node = graph.nodes.at(i ? i + 2 : 1);
+        const auto  pos  = store.NodePosition(node.node_id).value();
+        EXPECT_GE(pos.x(), right);
+        EXPECT_LT(pos.y(), store.NodePosition(mixer.node_id)->y());
+        EXPECT_GE(store.CardWidth(node.node_id), 66);
+        right = pos.x() + store.CardWidth(node.node_id);
+      }
+      if (count == 3 || (count == 4 && width >= 320)) EXPECT_LE(right, width - 26);
+      EXPECT_GE(store.CardWidth(mixer.node_id), count * 16 + 8);
+    }
+    store.SetNodePosition(source, {19, 25});
+    store.setBoardWidth(340);
+    store.EnsureDefaultPositions(graph);
+    EXPECT_EQ(store.NodePosition(source), QPointF(19, 25));
+  }
 }
 
 TEST(EditorNodeLayoutStore, DefaultConstructorReadsMetricsFromAppTheme) {

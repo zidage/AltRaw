@@ -18,93 +18,6 @@
 namespace altraw {
 namespace {
 
-auto ProjectGroups(const PipelineDocument& document, const SceneTraversal& scene,
-                   const std::vector<NodeId>& detached) -> EditorMaskGroupSnapshot;
-
-}  // namespace
-
-auto EditorNodeGraphProjection::KindOf(const INodeModel& node) -> EditorNodeKind {
-  if (node.Type() == type_ids::DevelopNode()) {
-    return EditorNodeKind::Develop;
-  }
-  if (node.Type() == type_ids::ColorGradeNode()) {
-    return EditorNodeKind::ColorGrade;
-  }
-  if (node.Type() == type_ids::DrtNode()) {
-    return EditorNodeKind::Drt;
-  }
-  if (node.Type() == type_ids::ParallelMixerNode()) return EditorNodeKind::ParallelMixer;
-  if (node.Type() == type_ids::LayerMixerNode()) return EditorNodeKind::LayerMixer;
-  throw std::invalid_argument("Unsupported Nodes-page node type: " +
-                              std::string{node.Type().Text()});
-}
-
-auto EditorNodeGraphProjection::ProjectNode(const INodeModel& node) -> EditorNodeProjection {
-  EditorNodeProjection projected;
-  projected.node_id      = node.Id();
-  projected.node_kind    = KindOf(node);
-  projected.display_name = std::string{node.DisplayName()};
-  if (const auto* mixer = dynamic_cast<const MixerNodeModel*>(&node)) {
-    for (const auto& port : mixer->InputPorts()) projected.mixer_inputs.push_back(port.id);
-    projected.layer_mode = mixer->Mode();
-  }
-  if (projected.node_kind != EditorNodeKind::ColorGrade) {
-    return projected;
-  }
-  const auto* grade = dynamic_cast<const ColorGradeNodeModel*>(&node);
-  if (grade == nullptr) {
-    throw std::invalid_argument("Color Grade type has an invalid model");
-  }
-  projected.deletion_protected = grade->DeletionProtected();
-  projected.hidden             = !grade->Enabled();
-  projected.masks.reserve(grade->MaskCount());
-  for (const auto& mask : grade->Masks()) {
-    projected.masks.push_back({mask.id, GetMaskSourceKind(mask.source)});
-  }
-  return projected;
-}
-
-auto EditorNodeGraphProjection::Build(const PipelineDocument&  document,
-                                      std::uint64_t            session_generation,
-                                      EditorMaskGroupSnapshot* groups) -> EditorNodeGraphSnapshot {
-  const auto  scene    = TraverseScene(document.Graph());
-  const auto& backbone = scene.order;
-  if (backbone.empty()) {
-    throw std::invalid_argument("EditorNodeGraphProjection requires a valid image backbone");
-  }
-
-  const auto detached = document.Graph().DetachedColorGradeNodeIds();
-
-  EditorNodeGraphSnapshot snapshot;
-  snapshot.session_generation = session_generation;
-  snapshot.nodes.reserve(backbone.size() + detached.size());
-
-  for (const auto& node_id : backbone) {
-    const auto* node = document.Graph().FindNode(node_id);
-    if (node == nullptr) {
-      throw std::invalid_argument(
-          "EditorNodeGraphProjection image backbone contains an unknown node");
-    }
-
-    snapshot.nodes.push_back(ProjectNode(*node));
-  }
-  for (const auto& node_id : detached) {
-    auto projected     = ProjectNode(*document.Graph().FindNode(node_id));
-    projected.detached = true;
-    snapshot.nodes.push_back(std::move(projected));
-  }
-
-  // Reachability already checked every endpoint. Preserve the original edge indices.
-  snapshot.edges.reserve(document.Graph().Edges().size());
-  for (const auto& edge : document.Graph().Edges()) {
-    snapshot.edges.push_back({edge.from_node, edge.from_port, edge.to_node, edge.to_port});
-  }
-  snapshot.default_grade_id = document.DefaultGradeId();
-  if (groups) *groups = ProjectGroups(document, scene, detached);
-  return snapshot;
-}
-
-namespace {
 struct OperandPosition {
   std::size_t leaf;
   std::size_t end;
@@ -155,7 +68,97 @@ auto LocateOperands(const MaskExpression& terms) -> std::vector<OperandPosition>
   }
   return rows;
 }
+
+auto ProjectGroups(const PipelineDocument& document, const SceneTraversal& scene,
+                   const std::vector<NodeId>& detached) -> EditorMaskGroupSnapshot;
+
 }  // namespace
+
+auto EditorNodeGraphProjection::KindOf(const INodeModel& node) -> EditorNodeKind {
+  if (node.Type() == type_ids::DevelopNode()) {
+    return EditorNodeKind::Develop;
+  }
+  if (node.Type() == type_ids::ColorGradeNode()) {
+    return EditorNodeKind::ColorGrade;
+  }
+  if (node.Type() == type_ids::DrtNode()) {
+    return EditorNodeKind::Drt;
+  }
+  if (node.Type() == type_ids::ParallelMixerNode()) return EditorNodeKind::ParallelMixer;
+  if (node.Type() == type_ids::LayerMixerNode()) return EditorNodeKind::LayerMixer;
+  throw std::invalid_argument("Unsupported Nodes-page node type: " +
+                              std::string{node.Type().Text()});
+}
+
+auto EditorNodeGraphProjection::ProjectNode(const INodeModel& node) -> EditorNodeProjection {
+  EditorNodeProjection projected;
+  projected.node_id      = node.Id();
+  projected.node_kind    = KindOf(node);
+  projected.display_name = std::string{node.DisplayName()};
+  if (const auto* mixer = dynamic_cast<const MixerNodeModel*>(&node)) {
+    for (const auto& port : mixer->InputPorts()) projected.mixer_inputs.push_back(port.id);
+    projected.layer_mode = mixer->Mode();
+  }
+  if (projected.node_kind != EditorNodeKind::ColorGrade) {
+    return projected;
+  }
+  const auto* grade = dynamic_cast<const ColorGradeNodeModel*>(&node);
+  if (grade == nullptr) {
+    throw std::invalid_argument("Color Grade type has an invalid model");
+  }
+  projected.deletion_protected = grade->DeletionProtected();
+  projected.hidden             = !grade->Enabled();
+  projected.masks.reserve(grade->MaskCount());
+  const auto terms = OrderedTerms(*grade);
+  for (const auto& pos : LocateOperands(terms)) {
+    const auto& mask = *grade->FindMask(terms[pos.leaf].mask);
+    projected.masks.push_back({mask.id, GetMaskSourceKind(mask.source),
+                               pos.incoming == terms.size() ? MaskOp::Leaf : terms[pos.incoming].op,
+                               (pos.end - pos.leaf - 1) % 2 != 0, pos.opening, pos.closing});
+  }
+  return projected;
+}
+
+auto EditorNodeGraphProjection::Build(const PipelineDocument&  document,
+                                      std::uint64_t            session_generation,
+                                      EditorMaskGroupSnapshot* groups) -> EditorNodeGraphSnapshot {
+  const auto  scene    = TraverseScene(document.Graph());
+  const auto& backbone = scene.order;
+  if (backbone.empty()) {
+    throw std::invalid_argument("EditorNodeGraphProjection requires a valid image backbone");
+  }
+
+  const auto detached = document.Graph().DetachedColorGradeNodeIds();
+
+  EditorNodeGraphSnapshot snapshot;
+  snapshot.session_generation = session_generation;
+  snapshot.nodes.reserve(backbone.size() + detached.size());
+
+  for (const auto& node_id : backbone) {
+    const auto* node = document.Graph().FindNode(node_id);
+    if (node == nullptr) {
+      throw std::invalid_argument(
+          "EditorNodeGraphProjection image backbone contains an unknown node");
+    }
+
+    snapshot.nodes.push_back(ProjectNode(*node));
+  }
+  for (const auto& node_id : detached) {
+    auto projected     = ProjectNode(*document.Graph().FindNode(node_id));
+    projected.detached = true;
+    snapshot.nodes.push_back(std::move(projected));
+  }
+
+  // Reachability already checked every endpoint. Preserve the original edge indices.
+  snapshot.edges.reserve(document.Graph().Edges().size());
+  for (const auto& edge : document.Graph().Edges()) {
+    snapshot.edges.push_back({edge.from_node, edge.from_port, edge.to_node, edge.to_port});
+  }
+  snapshot.default_grade_id = document.DefaultGradeId();
+  if (groups) *groups = ProjectGroups(document, scene, detached);
+  return snapshot;
+}
+
 
 auto MakeMaskRowEdit(const PipelineDocument& document, const NodeId& node, const MaskId& mask,
                      MaskOp operation, int destination) -> MaskExpressionEdit {

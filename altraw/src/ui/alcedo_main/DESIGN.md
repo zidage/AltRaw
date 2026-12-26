@@ -1448,12 +1448,14 @@ Do not put raw graph colors in QML.
 | `graphNodeBorderColor` | blend of `cardSurfaceColor` toward `textMutedColor` (0.5) | Visible node card outline |
 | `graphMaskDrawerSurfaceColor` | `bgBaseColor` | Sunken Mask drawer well inside the card |
 | `graphSelectionOutlineColor` | `textColor` | Selected node outline |
-| `graphNodeWidth` | 220 | Color Grade and endpoint width |
-| `graphNodeVerticalGap` | 48 | Vertical space between backbone nodes |
-| `graphNodeOriginX` | 48 | First-layout left origin |
-| `graphNodeOriginY` | 48 | First-layout top origin |
-| `graphEndpointHeight` | 40 | Develop / DRT/Post height |
-| `graphNameRowHeight` | 32 | Color Grade name row |
+| `graphNodeWidth` | 122 | Maximum normal Grade and Mixer width |
+| `graphCompactWidth` | 66 | Minimum branch width before panning |
+| `graphEndpointWidth` | 96 | Develop and DRT/Post width |
+| `graphNodeVerticalGap` | 56 | Gap after the tallest node of a rank |
+| `graphNodeOriginX` | 48 | Detached staging column |
+| `graphNodeOriginY` | 24 | Top of the first rank |
+| `graphEndpointHeight` | 32 | Develop and DRT/Post height |
+| `graphNameRowHeight` | 36 | Grade and Mixer name row |
 | `graphNameRowDividerHeight` | 1 | Hairline between name row and Masks drawer |
 | `graphMaskDrawerHeaderHeight` | 28 | `Masks` disclosure header |
 | `graphMaskRowHeight` | 28 | One Mask type row |
@@ -1462,14 +1464,9 @@ Do not put raw graph colors in QML.
 | `graphEdgeWidth` | 2 | Backbone stroke |
 | `graphSelectionOutlineWidth` | 1 | Selected outline (inside the card; does not change node size) |
 
-Ports are hollow green-outlined squares. The AltRaw horizontal dock delegate
-(`EditorNodePortDock.qml`) uses zero outer margin, so port squares sit directly
-against the node card edge; do not reintroduce the QuickQanava default dock
-margin. The dock forwards its own position changes to
-`hostNodeItem.updatePortsEdges()` (the upstream VerticalDock #145 pattern):
-edge endpoints only recompute on port-local geometry changes, so without that
-forwarding a dock move — anchor placement after creation or a drawer fold
-changing the host height — leaves edges visually detached from their ports.
+Ports have a hollow green square. Inset the 16 px pointer target by 8 px to put the 8 px square
+against the card. Refresh attached edges when the dock moves or changes size. Use the same cubic
+segments for a connection, the live connector and picking. Keep a 6 px hit distance in view space.
 Node selection paints only the card outline: the adapter installs an
 invisible QuickQanava selection delegate, so the default blue animated
 selection item never renders. This enforces the global blue-frame ban; do not
@@ -1783,80 +1780,28 @@ Line, rim, and inactive colors reuse `maskOverlayControlColor`,
 
 ### Color Grade node content
 
-A Color Grade node shows only:
-
-1. Its display name.
-2. A `Masks` drawer header.
-3. Its Mask source types when the drawer is open.
-
-Do not show a topology number. The default name can contain a creation number,
-such as `Color Grade 3`. Topology changes do not change this name.
-
-Do not show node-kind text, a status dot, On/Off content, an adjustment summary,
-a Mask count, or a persistent action row. Do not add a pill or badge. Do not use
-an `xx · xx` compound label or an equivalent separator pattern.
-
-The node uses `cardSurfaceColor` with a 1 px `graphNodeBorderColor` outline that
-stays visible against the canvas. The Mask drawer sits in a sunken
-`graphMaskDrawerSurfaceColor` well inset inside that outline, with rounded
-bottom corners that follow the card radius, so the drawer reads as a contained
-section of the card rather than a floating overlay. Selection keeps the same
-surface and swaps the outline to the high-contrast
-`graphSelectionOutlineColor`. Selection does not change the node size. It does
-not add a label, status dot, glow, blue border, or blue fill.
-
-Develop and DRT/Post use compact endpoint delegates. They show their fixed names
-and real ports. They do not show a Mask drawer. Do not add a `Locked` badge.
+Center the sliders (`adjustments.svg`) and name as a unit. Keep the passive lock on the right.
+Use the same geometry for both Mixers. Show [Tabler columns-3](https://tabler.io/icons/icon/columns-3)
+for Parallel and `nodes.svg` for Layer. Use the approved compact optical size. The three equal
+columns indicate equal priority, independent of input count. Only the ports show the actual count.
+Keep the card fill on selection and change the single internal outline. Omit topology numbers,
+coverage previews, adjustment summaries, status text and permanent action rows.
+Develop and DRT/Post show only the endpoint name and valid port.
 
 ### Mask drawer
 
-Each Color Grade Mask drawer starts open. The user can open or close it from the
-full `Masks` header row. A disclosure chevron shows the fold direction. It is
-not a status indicator.
+Hide the entire drawer when the Grade has no Masks. Start nonempty drawers open.
+The full header toggles the list. Keep the inset well and its folding motion.
+Use the shared layout store for individual and bulk folds. Reflow automatic positions only.
+A fold changes no edit, history or frame request.
 
-The header stays visible when the drawer is closed. It does not show a Mask
-count. The body clips during the fold and uses `motionFoldOpenMs`,
-`motionFoldCloseMs`, and `motionEasing`. `reduceMotion` sets the duration to
-zero.
-
-Header hover and keyboard focus paint the `hoverColor` wash inside the well
-only: the wash is inset by `graphSelectionOutlineWidth` on every side so the
-card outline stays visible, and when the drawer is fully closed (the header
-then spans the whole drawer) its bottom corners follow the well radius instead
-of painting square corners over the card.
-
-The open state is UI layout state. A drawer change does not modify the pipeline,
-create history, or start photo rendering. An empty open drawer has no Mask rows.
-
-Each Mask row is flat. It shows the approved source-type icon, localized type
-name, and a compact per-row delete `IconActionButton`. Do not show the Mask
-name, opacity, enabled value, invert value, ranges, or identity. Selection
-uses stable NodeId/MaskId and loads the existing Mask into the temporary Masks
-body and viewer without creating a mask or history. Bind highlight to session
-selection with existing monochrome selection tokens and preserve scroll. Do
-not rebuild the list on click. Delete must not propagate into row selection or
-graph Grade deletion. Parameter editors stay in the Masks body.
-
-| Model kind | UI label | Icon |
-| --- | --- | --- |
-| `MaskSourceKind::LinearGradient` | `Gradient` | `mask_icons/gradient.svg` |
-| `MaskSourceKind::Radial` | `Radial` | `mask_icons/radial.svg` |
-| `MaskSourceKind::AiSegmentation` | `AI` | none until the AI Mask tool (SM9) adds its icon |
-
-Use these approved paths:
-
-```svg
-<!-- Gradient: Tabler wash-dry -->
-<path d="M3 6a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v12a3 3 0 0 1 -3 3h-12a3 3 0 0 1 -3 -3v-12" />
-
-<!-- Radial: Tabler wash-dryclean -->
-<path d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0" />
-```
-
-Normalize both files to the shared 24×24 viewBox and white source stroke.
-Keep the user-approved 2 px stroke width. Use one optical size and one source
-size for the group. The Radial circle is an approved type icon. Do not reuse it
-as a status dot.
+Show the source type on the left and the Layers operation diagram on the right.
+Use `mask-add.svg` for the first operand and Add. Use `mask-intersect.svg`, `mask-subtract.svg`
+and `mask-xor.svg` for the other binary operations. Keep the grouping marks.
+Show `mask-invert.svg` separately when the operand is inverted.
+Use the selected list fill and ink for the entire selected row, including its diagram.
+Expose the operation name in the tooltip and accessible name. Select the Mask by ID.
+Right-click a row to delete that Mask from its menu. Keep the operation controls in Layers.
 
 ### Ports and variable height
 

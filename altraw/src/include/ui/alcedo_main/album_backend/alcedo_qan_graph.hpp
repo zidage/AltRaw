@@ -14,6 +14,7 @@
 #include <QStringList>
 #include <QUrl>
 #include <QVariantList>
+#include <QVariantMap>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -265,6 +266,14 @@ class AlcedoQanGraph : public QObject {
   void                SetDrawerOpen(const NodeId& node_id, bool open);
   [[nodiscard]] auto  DrawerOpen(const NodeId& node_id) const -> bool;
 
+  /// Apply the board width for a Grade or Mixer without resizing endpoints.
+  void                    SetCardWidth(const NodeId& id, qreal width);
+  /// Return destination ports in declaration order for keyboard connection.
+  Q_INVOKABLE QStringList inputIds(const QString& nodeId) const;
+  /// Resolve the nearest visible curve in window coordinates. Nodes and ports win.
+  Q_INVOKABLE QVariantMap edgeAtScene(QPointF scenePoint) const;
+  /// Highlight a curve or the specified Mixer input without changing selection.
+  Q_INVOKABLE void        highlightEdge(const QVariantMap& edge);
   Q_INVOKABLE QString liveNodeId(QObject* node) const;
   Q_INVOKABLE void    setNodePosition(const QString& node_id, qreal x, qreal y);
   Q_INVOKABLE QPointF nodePosition(const QString& node_id) const;
@@ -314,10 +323,6 @@ class AlcedoQanGraph : public QObject {
    */
   Q_INVOKABLE QString maskIdAtItemPosition(QObject* node_item, qreal x, qreal y) const;
   /**
-   * @brief True when the NodeItem-local point is on a Mask-row delete control.
-   */
-  Q_INVOKABLE bool maskDeleteContainsItemPosition(QObject* node_item, qreal x, qreal y) const;
-  /**
    * @brief Write a Mask-row press diagnostic. Visible at warning so the log
    *        file flushes immediately while isolating this click path.
    */
@@ -340,7 +345,7 @@ class AlcedoQanGraph : public QObject {
    * @p destinationIsOutput is true when the drop target is an output port.
    */
   void ConnectorMoveRequested(const QString& sourceNodeId, const QString& destinationNodeId,
-                              bool destinationIsOutput);
+                              bool destinationIsOutput, const QString& input);
   /**
    * @brief Connector drop that could not be resolved to live product IDs.
    */
@@ -456,8 +461,6 @@ class AlcedoQanGraph : public QObject {
   void OnGraphNodeRightClicked(qan::Node* node, QPointF pos);
   void HandleNodeItemPress(qan::Node* node, QPointF local_pos, bool right_button);
   [[nodiscard]] auto MaskRowAt(QQuickItem* node_item, QPointF local_pos) const -> QQuickItem*;
-  [[nodiscard]] auto MaskDeleteButtonContains(QQuickItem* row, const QPointF& scene_pos) const
-      -> bool;
 
  private slots:
   void OnDrawerOpenChanged();

@@ -30,12 +30,17 @@ enum class EditorNodeKind : std::uint8_t {
 /**
  * @brief Immutable Mask identity shown inside a Color Grade node card.
  *
- * The editor graph view receives only identity and source category. Mask values
+ * The editor graph view receives identity, source category and expression order. Mask values
  * remain owned by the document and are read by the owning adjustment drawer.
  */
 struct EditorNodeMaskProjection {
   MaskId         mask_id;
   MaskSourceKind source_kind                                               = MaskSourceKind::Radial;
+
+  MaskOp         operation                                                 = MaskOp::Leaf;
+  bool           operand_inverted                                          = false;
+  std::string    opening;
+  std::string    closing;
 
   auto           operator==(const EditorNodeMaskProjection&) const -> bool = default;
 };
