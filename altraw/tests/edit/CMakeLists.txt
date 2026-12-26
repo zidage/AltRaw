@@ -396,7 +396,8 @@ if(ALCEDO_VULKAN_ENABLED)
   # The film print on Vulkan (#1036, phase VK13).
   add_executable(VulkanFilmPrintTest
     ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_film_print_test.cpp
-    ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_scene_memory_test.cpp)
+    ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_scene_memory_test.cpp
+    ${ALCEDO_TEST_ROOT}/edit/runtime/display_memory_test.cpp)
   target_include_directories(VulkanFilmPrintTest PUBLIC ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR})
   target_link_libraries(VulkanFilmPrintTest PRIVATE
     GTest::gtest_main EditRuntimeVulkanPasses EditInput EditGraph EditRuntimeDrt EditRuntimeFilm)
@@ -441,13 +442,15 @@ if(ALCEDO_VULKAN_ENABLED)
   # The export of the Vulkan backend through PipelineExecutor: the export split of plan section 4.2
   # (#1036, phase VK17), the memory of an export queue, and the AI Denoise session of an export
   # queue (#1287, a test platform).
-  add_executable(VulkanExportTest ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_export_test.cpp)
+  add_executable(VulkanExportTest
+    ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_export_test.cpp
+    ${ALCEDO_TEST_ROOT}/edit/runtime/export_output_memory_test.cpp)
   target_include_directories(VulkanExportTest PUBLIC ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR})
   target_compile_definitions(VulkanExportTest PRIVATE
     ALCEDO_AI_DENOISE_TEST_TEMP_ROOT="${CMAKE_SOURCE_DIR}/build/tmp/vulkan-export-ai-denoise-test")
   target_link_libraries(VulkanExportTest PRIVATE
     GTest::gtest_main EditPipeline AcceleratorBackend EditRuntimeVulkanPasses EditInput EditGraph
-    Image)
+    Image PipelineScheduler ExportRecipe)
   add_dependencies(VulkanExportTest AlcedoVulkanKernels)
   if(ALCEDO_FILM_PRINT_RESOURCE_DIR)
     add_custom_command(TARGET VulkanExportTest POST_BUILD

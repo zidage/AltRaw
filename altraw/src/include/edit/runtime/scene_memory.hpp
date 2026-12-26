@@ -21,9 +21,9 @@ struct SceneMemoryBindings {
   const MaskAssetReader*                                                 masks      = nullptr;
 };
 
-/// Inspect the scene of a geometry-bound plan, including AP1 and required leases. Excludes
-/// Develop scratch and DRT internals. No live slot, parameter arena or cache binding changes.
-/// Use DescribeInputMemory with a resolver for the continuous cold input and scene trace.
+/// Inspect the scene of a geometry-bound plan, including AP1 and required leases. Includes display
+/// and requested readback. Excludes Develop scratch. No live slot, parameter arena or cache binding
+/// changes. Use DescribeInputMemory with a resolver for the continuous cold input and scene trace.
 [[nodiscard]] auto DescribeSceneMemory(
     const ExecutionPlan& plan, const PipelineDocument& document,
     const PipelineApplyRequest& request, const InputRequirementQuery& query,

@@ -365,7 +365,11 @@ void Develop(InputTrace& t, const PipelineDocument& doc, const PreparedRawInput&
   }
   t.stage = "Scene input";
   t.Event(Read, t.plan.ap1);
-  if (through_scene) TraceScene(t, plan, bound, doc, request, *through_scene, {.masks = masks});
+  if (through_scene) {
+    plan.output_color_override = request.output_color;
+    storage.recording          = !exact;
+    TraceScene(t, plan, bound, doc, request, *through_scene, {.masks = masks}, arena);
+  }
 }
 }  // namespace
 

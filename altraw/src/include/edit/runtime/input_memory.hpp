@@ -32,7 +32,8 @@ enum class InputAction {
   Release,
   Retain,
   Bind,
-  DisplayEntry
+  DisplayEntry,
+  Write
 };
 
 /// One allocation request. Images use the resolved extent. Upload bytes include chunk padding.
@@ -73,6 +74,14 @@ struct InputBytes {
   std::uint64_t retained = 0;  ///< Idle device capacity available for reuse by the queue.
 };
 
+/// Logical plane within a transient slab. Allocation bytes belong to the slab alone.
+struct TransientPlane {
+  std::string_view owner;
+  Extent2D         extent;
+  std::uint64_t    offset;
+  std::uint64_t    bytes;
+};
+
 struct InputMemoryEvent {
   std::string_view           stage;
   InputAction                action;
@@ -83,6 +92,7 @@ struct InputMemoryEvent {
   std::optional<std::size_t> member;  ///< Physical scene member on a buffer binding.
   std::size_t                scene_members = 0;
   std::uint64_t              scene_bytes = 0;  ///< Pool capacity, already included in held.device.
+  std::optional<TransientPlane> plane;
 };
 
 /// Ordered input requirements for one bound request. The event indices identify peak contributors.
@@ -94,6 +104,7 @@ struct InputMemoryPlan {
   std::size_t                          device_peak = 0;
   std::size_t                          host_peak   = 0;
   std::optional<DenoiseMemoryEstimate> denoise;
+  bool banded_download_bound = false;  ///< Band widths depend on submission times.
   bool                                 banded_upload_bound = false;
   std::size_t                          ap1                 = 0;
 };
@@ -107,7 +118,7 @@ struct InputMemoryResult {
 };
 
 /// Inspect a cold frame on the render thread. Borrow the unpacked plane and the active provider.
-/// Supply the LUT resolver to continue through scene work and the DRT handoff.
+/// Supply the LUT resolver to continue through scene, display and requested host output.
 /// A prepared denoised plane skips inference. Pass the installed version for a new run.
 [[nodiscard]] auto DescribeInputMemory(const PipelineDocument&      document,
                                        const PreparedRawInput&      input,

@@ -3,7 +3,7 @@
 
 # Plan GPU memory and bounded RAM swap for rendering
 
-2026-12-25 · [#1741](https://github.com/zidage/AltRaw/issues/1741) · In progress · 3 of 9 steps complete.
+2026-12-25 · [#1741](https://github.com/zidage/AltRaw/issues/1741) · In progress · 4 of 9 steps complete.
 
 Schedule this work after [#1736](https://github.com/zidage/AltRaw/issues/1736) and before [#1737](https://github.com/zidage/AltRaw/issues/1737).
 The [Mixer plan](scene_mixer_plan.md) records MX1–MX6. Audit revision `7442c4e6c` on `feature/scene-mixers`.
@@ -252,7 +252,7 @@ Check cumulative additions against the 10,000-line PR limit after each step. Reu
 | RM1 | Shared accounting and simulated heaps, independent of rendering | MX6 | 900–1,350 | Complete |
 | RM2 | Input and Develop requirements, including RAW workspaces | RM1 | 900–1,450 | Complete |
 | RM3 | Scene lifetimes and early export release before DRT | RM2 | 950–1,500 | Complete |
-| RM4 | Film Print, DRT, Post and output substeps with private storage | RM3 | 1,150–1,700 | Planned |
+| RM4 | Film Print, DRT, Post and output substeps with private storage | RM3 | 1,150–1,700 | Complete |
 | RM5 | Offline placement and refusal proofs before device transfers | RM4 | 1,050–1,600 | Planned |
 | RM6 | Vulkan transfers, binding repair and cleanup | RM5 | 1,150–1,750 | Planned |
 | RM7 | Cross-client reservations, model lifetimes and pipeline errors | RM6 | 1,150–1,750 | Planned |
@@ -338,6 +338,93 @@ Both runs passed with validation on and exit 0. Each used heap 0 and a single 53
 budget sampling. The context (1,068 lines) manages its lifetime. The new test and provider have 275 and 90 lines.
 The live checks sample limits and exercise reservations. They do not measure render peaks or physical residency.
 RM6 and RM7 cover enforcement and client integration. No manual UI, full suite, Linux or macOS run.
+
+**RM1 test inventory.** The following checks ran in the Windows Debug group above.
+
+<details><summary>RenderMemoryPlanTest · 10 passed</summary>
+
+```text
+TwoClientsCannotReserveTheSameLastBlock  Only one client reserves the last 100 bytes.
+AllocationReplacesItsClaimOnce  The allocation replaces the claim once and stays charged through its last reader.
+SharedHeapCountsImportedStorageOnce  Imported views share one charge while distinct adapters keep separate heaps.
+ReserveAboveBudgetLeavesZeroHeadroom  A large reserve leaves zero capacity and exact fits succeed.
+UnknownBudgetAndOverflowPreventReservation  Missing measurements and size overflow prevent admission.
+FailureOnAnotherHeapOrHostReturnsEveryClaim  A failed acquisition returns all claims together.
+AdaptersShareSwapAndAccountForPendingNormalRam  Swap and ordinary RAM share one physical limit across adapters.
+ExternalPressureCannotSpendPendingOrSubmittedStorage  A budget reduction preserves unfinished work and blocks excess growth.
+AutomaticAndZeroSwapCapsPreserveTheHostReserve  Automatic and zero caps keep the host reserve intact.
+ReverseCommitOrderUsesTheLowerObservedBase  Reverse commits preserve a confirmed reduction in unrelated usage.
+```
+</details>
+
+<details><summary>GpuDagVulkanWorkspaceTest · 38 passed</summary>
+
+```text
+RenderDeviceTemplatesInstantiateForVulkan  The Vulkan device supports the render templates.
+UploadedRgba32fImageDownloadsWithEqualValues  RGBA32F values survive upload and download.
+R32fAndR8ImagesDownloadWithEqualValues  R32F and R8 values survive readback.
+R8DirtyRectangleUploadChangesOnlyTheRectangle  A partial R8 upload preserves adjacent texels.
+BufferRangeUploadsAndDownloadsAtItsOffset  The buffer transfer respects its offset.
+QueuedBufferDownloadArrivesWithTheNextWait  The next wait completes a queued download.
+BufferFillWritesTheValueOnlyInItsRange  The fill stays inside its byte range.
+TextureRegionCopyKeepsTheTexelsOfTheRectangle  The copy preserves the selected rectangle.
+ImageCopiedThroughABufferAndAnImageKeepsEveryTexel  Both copy operations preserve every texel.
+HostUploadKeepsItsBytesAfterTheCallerReusesTheStorage  The transfer retains the original host data.
+ParameterArenaUploadsTheBoundSlotOnce  The arena uploads the bound slot once.
+TransientArenaRewindsToTheSameDeviceAddress  The arena reuses its previous address after rewind.
+BufferAboveTheMaxSlabSizeIsRejectedWithTheLimit  The error reports the maximum slab size.
+SecondRenderOfOnePlanAllocatesNoImageAndNoBuffer  A repeated render reuses the images and buffers.
+TextureInAnUnfinishedSubmissionIsNotReleased  An unfinished submission retains its texture.
+ReleasedTextureStaysAliveUntilItsBatchIsComplete  The batch keeps released textures until completion.
+KeptMemoryHoldsTheNextResourceThatFitsIt  The next compatible resource reuses retained memory.
+KeptMemoryIsReleasedWhenTheKeepEnds  The backend returns retained memory when retention ends.
+KeptMemoryThatTheNextUseDoesNotTakeIsReleasedAtTheUseAfter  The backend releases unused capacity after one further use.
+AllocationAboveTheApplicationLimitReleasesTheKeptMemoryFirst  The backend reclaims retained bytes before enforcing the application limit.
+AllocationAboveTheLimitReleasesOnlyTheKeptMemoryItNeeds  Reclamation stops when the request fits.
+MemoryKeptOutsideTheDeviceIsReleasedWithTheKeptMemory  The backend also releases externally retained memory.
+BandedDownloadOfTheExportSplitKeepsEveryRow  Banded readback preserves all export rows.
+AllocationAboveTheBudgetReportsSizeAndBudget  The error reports the allocation size and heap budget.
+AbortedFrameReleasesOnlySafeSlots  An aborted frame keeps slots that still have readers.
+FailedEncodeDoesNotAdvanceTheCompletedSubmission  An encode error preserves the completion point.
+FailedParameterUploadKeepsTheBytesQueuedForTheNextUpload  The failed upload retains its pending bytes.
+SecondCommandContextCannotRecordWhileTheFirstRecords  Only one command context can record at a time.
+AiMaskEdgeWithoutWorkFailsAndRecordsNothing  Missing mask work prevents command recording.
+DispatchWritesEachTexelAndCountsOneDispatch  One dispatch writes every texel.
+CopyAfterADispatchReadsTheWrittenTexels  The copy sees the preceding dispatch results.
+DispatchWithAnImageForAnotherBindingIsRejected  The backend rejects an incompatible image binding.
+DispatchWithAnotherPushConstantSizeIsRejected  The backend rejects an incompatible push constant size.
+DispatchOfZeroWorkgroupsRecordsNoCommand  Empty dispatches produce no commands.
+SecondDispatchOfOneKernelCreatesNoPipeline  A repeated dispatch reuses the pipeline.
+FreedMemoryStaysUntilEachEarlierSubmissionOfTheQueueIsComplete  Release waits for all earlier submissions.
+FreedMemoryGoesAtOnceWhenTheDriverNeedsNoWait  The backend frees memory immediately when the driver permits it.
+MemoryThatAnotherBackendFreesStaysUntilARunningDispatchCompletes  A running dispatch protects memory across backend instances.
+```
+</details>
+
+<details><summary>VulkanBackendErrorTest · 6 passed</summary>
+
+```text
+PipelineThatDoesNotCompileGivesItsBackendRecord  A compile failure reports the backend error.
+LostDeviceGivesItsBackendRecord  Device loss retains its error category.
+OutOfDeviceMemoryOnceRendersAfterTheCacheRelease  One memory failure permits a retry after cache release.
+FullSizeRenderOutOfDeviceMemoryTwiceGivesAFunctionRecordWithRetry  A second full-size failure reports the retry.
+SmallestPreviewOutOfDeviceMemoryTwiceGivesABackendRecord  A second failure at the smallest preview reports a backend error.
+RenderGivesTheKernelMissingBackendRecord  A missing kernel retains its diagnostic.
+```
+</details>
+
+<details><summary>VulkanContextTest · 7 passed</summary>
+
+```text
+CreateOnLocalGpuReportsVulkan13AndAComputeQueue  The selected device supports Vulkan 1.3 and compute.
+ClientsShareReservationsOnTheSelectedDevice  Two clients see the same pending bytes and release.
+DeviceNameFilterSelectsTheMatchingDevice  The name filter selects the requested device.
+SingleQueueDeviceGivesThePipelineQueueZeroOfItsGraphicsFamily  The pipeline selects queue zero on a single-queue device.
+FilterThatMatchesNoDeviceThrowsAndLeavesNoContext  A failed selection leaves no context.
+InvalidApiUseIsCountedAsAValidationError  Validation counts invalid API use.
+SecondCreateThrowsAndKeepsTheFirstContext  A duplicate creation preserves the original context.
+```
+</details>
 
 ### RM2 — Describe input, RAW and Develop work
 
@@ -571,9 +658,91 @@ Run `Test-RenderMemory 4`.
 - `DisjointStagePeaksUseTheLargerPeak` keeps only the true handoff overlap.
 - `ResizeDoesNotShrinkTheRenderEstimate` checks banded readback and two writer sizes.
 
-- [ ] Every enabled owner declares a bound. No measured managed allocation lacks an event.
+- [x] Every enabled owner declares a bound. No measured managed allocation lacks an event.
 
-**RM4 record** — Pending.
+##### RM4 completion record (2026-12-25)
+
+**Complete** on `feature/render-memory-planning` above `2179f66b5`.
+
+- `Renderer::InspectInputMemory` with scene inspection enabled calls `DescribeInputMemory`.
+  `TraceScene` passes the existing parameter arena, input and free work member to `TraceDisplay`.
+  `DrtPostExecutor` uses `MakeDrtPostSchedule` and `DrtWriteSequence` to choose each destination.
+  `NeighborExecutor` selects the private work for the active Post operations. The peak event
+  identifies the stage and held bytes. Each packed plane names its backing range and offset.
+- `VulkanFilmPlanes` and the shared device layouts supply the same blur, reduction and scan
+  requirements to inspection and recording. The grain plan controls the negative grain upload.
+  FP1–FP6 use `ALCEDO_VK_FP_TEXEL_BYTES`.
+  The auto scan reads the prescan pixels before the final parameter upload. FP6 reads scene
+  alpha. The trace counts the print LUT and film tables once without composing a LUT.
+- For host output, `SceneStorage::Output` follows the optional region copy and the last read
+  in `VulkanBackend::DownloadTexture2DInBands`. The GPU can fill a chunk while the host copies
+  the previous one. The cold bound uses the initial 16 rows, the growth and host-copy limits,
+  the remaining payload and at most two chunks per rounded size. Retained chunks stay charged.
+  The final event writes RGBA32F pixels to the host. File encoding and writer resize are outside
+  the request. An unknown FP1 or download requirement returns stage, owner and reason.
+  Inspection returns no partial plan, records no Vulkan work and creates no output.
+
+**Windows Debug verification.** Use the RM2 environment and `ALCEDO_VULKAN_DEVICE=RTX`.
+Run `Test-RenderMemory 4` with
+`$targets += 'GpuDagRawInputTest VulkanNeighborhoodTest'.Split(' ')` before the build loop.
+All nine builds and discovery exited 0. Serial CTest took 329.06 s (exit 0).
+Of 517 cases, 511 passed, none failed, two skipped and four were disabled. The two grain
+checks lacked lab data. CTest disabled the Film Print timing report and the HDR JPEG,
+limited batch and manual file retention checks in ExportServiceTest. The 8 ms submission
+check passed on the first run.
+
+**Simulation.** Set `VK_DRIVER_FILES` and `VK_ICD_FILENAMES` to an absent manifest.
+Run each executable under `build/debug/altraw/tests/edit/<target>_runtime/` with these filters.
+
+```powershell
+RenderMemoryPlanTest.exe --gtest_filter=*
+VulkanFilmPrintTest.exe --gtest_filter=DisplayMemory.*:DisplayReadback.*
+VulkanExportTest.exe --gtest_filter=ExportOutputMemory.*
+```
+
+All 35 passed (25, 9 and 1 in 503, 1134 and 40 ms, exit 0). No skips or disabled cases.
+The five named RM4 checks passed. ALDRT and ACES ended on display with zero through four
+Post writes. Film grain and halation ran once. Frames of 640 × 301 and 4200 × 301 exercised
+full and reduced inhibitor storage, late FP6 output and separate Film Print and Post peaks.
+A region returned only the requested pixels. The 8256 × 5504 output held 727,056,384 host
+bytes. Writer edges of 80 and 320 both required the 640 × 481 render, 4,925,440 host pixel
+bytes and two 4 MiB download chunks. The failure cases stopped at FP1 or download staging.
+
+The first focused run failed three checks. Sharpen reuses a Clarity slab, so the trace now
+records the plane offset. The handoff assertion now follows display through Clarity to the
+Post work member. Applying the measured-band growth limit tightened the small download
+bound from 13 to 8 MiB. Both adapters passed the corrected 14 cases before the final three
+cases for soft amounts, region output and large readback.
+
+**Live measurements.** Set `ALCEDO_VULKAN_DEVICE` to `RTX` and then `Iris`. Run
+`ctest --test-dir build/debug -j 1 -R $pattern --no-tests=error -V` with this expression.
+
+```powershell
+$pattern='^(VulkanFilmPrintTest\.(DisplayMemory\.|DisplayReadback\.|VulkanFilmPrintTest\.(ColdOutput|ExportRetires))|VulkanExportTest\.ExportOutputMemory\.|RenderMemoryPlanTest\.SceneMemory\.)'
+```
+
+All 17 passed on each adapter (15.89 s and 15.84 s, exit 0). No skips or disabled cases.
+`ColdOutputAllocationsMatchTheDisplayTrace` used 256 × 192 Direct RGB, Export quality,
+exact release, kept allocations, Vulkan validation and the default 512 MiB reserve.
+The requirements came from Vulkan on RTX 3080 Laptop (32.0.16.1062) and Iris Xe
+(32.0.101.7092). Inspection created no buffers or textures and issued no submissions or
+downloads. The device predictions equalled `PeakLiveBytes()` on each cold render.
+Buffer and image counts and table upload bytes also matched on both devices.
+
+| Work | RTX bytes | Iris bytes | Buffers / images | Table bytes |
+| --- | ---: | ---: | ---: | ---: |
+| ALDRT | 2,903,520 | 2,390,656 | 7 / 5 | 0 |
+| ACES 2.0, diffusion and four Post operations | 6,169,424 | 5,139,968 | 23 / 17 | 0 |
+| Film Print and Sharpen | 11,523,344 | 11,010,560 | 20 / 7 | 4,854,020 |
+| Negative Scan, auto colour and Post | 11,949,648 | 11,387,776 | 31 / 7 | 4,855,364 |
+
+**Limits.** The staging estimate covered three created chunks in all four runs. The bound
+was three for ALDRT and ACES and eight for both film cases because RM2 bounds upload bands
+separately. These measurements cover managed allocations. Driver residency, exact host RAM
+and timing-dependent band sizes were outside the comparison. The shared storage
+header has 239 lines. Display inspection has 414 lines and the film layouts have 74.
+Scene inspection now has 602 lines. The two new test sources have 377 and 77 lines.
+No full suite, manual UI, Release, Linux or macOS run. RM5 covers placement.
 
 ### RM5 — Find a valid placement or explain the limit
 

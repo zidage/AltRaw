@@ -21,19 +21,19 @@
 #include "edit/runtime/drt_post_film_grain.hpp"
 #include "edit/runtime/film/film_negative_scan.hpp"
 #include "edit/runtime/film/film_print_kernel_tables.hpp"
-#include "edit/runtime/film/film_print_math.h"
 #include "edit/runtime/film/film_print_resources.hpp"
 #include "edit/runtime/film_print_plan.hpp"
 #include "edit/runtime/runtime_invalidation.hpp"
 #include "edit/runtime/texture_format.hpp"
 #include "edit/runtime/texture_pool.hpp"
-#include "gpu/transient_allocation_policy.hpp"
-#include "gpu/transient_last_use.hpp"
 #include "edit/runtime/vulkan/vulkan_drt_params.hpp"
 #include "edit/runtime/vulkan/vulkan_film_grain_pass.hpp"
+#include "edit/runtime/vulkan/vulkan_film_planes.hpp"
 #include "edit/runtime/vulkan/vulkan_film_print_layout.h"
 #include "edit/runtime/vulkan/vulkan_kernel_dispatch.hpp"
 #include "edit/runtime/vulkan/vulkan_scene_view.hpp"
+#include "gpu/transient_allocation_policy.hpp"
+#include "gpu/transient_last_use.hpp"
 #include "vulkan/vulkan_film_print_kernels.hpp"
 #include "vulkan/vulkan_film_print_scan_kernels.hpp"
 
@@ -98,20 +98,6 @@ static_assert(offsetof(FilmNarrowKernel, x) == 4 * ALCEDO_VK_FP_NARROW_X);
 static_assert(offsetof(FilmNarrowKernel, y) == 4 * ALCEDO_VK_FP_NARROW_Y);
 static_assert(sizeof(FilmNarrowKernel) == 4 * ALCEDO_VK_FP_NARROW_WORDS);
 static_assert(sizeof(FilmKernelNegativeScan) == scan_kernels::kScanTermsBytes);
-
-/// The fixed values of one render, uploaded together: the form of the OpenCL pass.
-struct FilmPrintDeviceData {
-  FilmKernelParams params;
-  FilmBlurKernel   spread_x[2];
-  FilmBlurKernel   spread_y[2];
-  FilmNarrowKernel spread_narrow;
-  FilmBlurKernel   inhibitor_x;
-  FilmBlurKernel   inhibitor_y;
-  FilmBlurKernel   halation_x;
-  FilmBlurKernel   halation_y;
-  FilmBlurKernel   flare_x;
-  FilmBlurKernel   flare_y;
-};
 
 using Texture = VulkanBackend::Texture2D;
 using Lease   = ResourceLease<VulkanBackend>;
@@ -247,22 +233,14 @@ void BoxReduce(const Recording& r, const vulkan::VulkanKernelDescriptor& kernel,
   Dispatch(r.device, kernel, push, extent.width, extent.height);
 }
 
-/// A thread of `film_print_canvas_reduce` reads at most this number of canvas texels for each
-/// axis. A larger cell takes a second reduction: a dispatch with few threads and many samples for
-/// each thread is slower than two dispatches (issue 1639).
-constexpr std::uint32_t kCanvasDirectReduceLargestCell = 4;
-
 /// The mean of the render over the cells of a canvas result of @p extent: the canvas, or the
 /// canvas reduced by rule 'large_blur_on_reduced_image'.
 void CanvasReduceTo(const Recording& r, const Plane& src, std::uint32_t width, std::uint32_t height,
                     const Plane& dst, ImageExtent extent, const FilmPrintImagePlan& image, int mode,
                     VkDeviceAddress print) {
-  const auto  canvas  = image.canvas_extent;
-  const float scale_x = static_cast<float>(canvas.width) / static_cast<float>(extent.width);
-  const float scale_y = static_cast<float>(canvas.height) / static_cast<float>(extent.height);
-  const auto  cell =
-      static_cast<std::uint32_t>(std::ceil((std::max)(scale_x, scale_y) - 1.0e-4f));
-  if (cell <= kCanvasDirectReduceLargestCell) {
+  const auto canvas                   = image.canvas_extent;
+  const auto [scale_x, scale_y, cell] = FilmCanvasReduction(canvas, extent);
+  if (!FilmCanvasNeedsPlane(cell)) {
     // One dispatch reads the render, with the samples of each canvas texel under a cell.
     CanvasReduce(r, src, width, height, dst, extent,
                  image.canvas_to_render * Matrix3x3::Scale(scale_x, scale_y),
@@ -354,12 +332,6 @@ auto UploadDeviceData(VulkanRenderDevice& device, const NodeId& drt_id,
                            std::as_bytes(std::span<const FilmPrintDeviceData, 1>(&data, 1)));
 }
 
-/// The terms of Negative Scan and the DRT block (method ALDRT) that shows its linear AP1, in one
-/// value buffer: the terms follow the auto colour of the prescan, so they are known only after it.
-struct FilmScanDeviceData {
-  FilmKernelNegativeScan terms;
-  VulkanDrtParamBlock    drt;
-};
 static_assert(offsetof(FilmScanDeviceData, drt) == scan_kernels::kScanTermsBytes);
 
 }  // namespace
@@ -426,7 +398,7 @@ void RecordVulkanFilmPrint(VulkanRenderDevice& device, const ExecutionPlan& plan
            : tables_data->negative_scan;
   // With auto colour off the terms are known now, so a black at or above the grey stops the render
   // before any GPU work.
-  const bool auto_colour = is_scan && film.scan.auto_colour != kFilmScanAutoIds[0];
+  const bool                                     auto_colour = FilmNeedsPrescan(film);
   std::optional<film_negative_scan::RenderTerms> scan_terms;
   if (is_scan && !auto_colour) {
     scan_terms = film_negative_scan::MakeRenderTerms(scan_values, film.scan, {});
@@ -438,13 +410,10 @@ void RecordVulkanFilmPrint(VulkanRenderDevice& device, const ExecutionPlan& plan
   uploaded.params.display_encoding = static_cast<std::uint32_t>(resolved.eotf_);
   const auto& params               = uploaded.params;
 
-  const auto  negative             = bundle.Film(film.negative);
-  const auto  image =
-      MakeFilmPrintImagePlan(plan.geometry, bundle.ImagePlaneConstants(), negative.layer_spread_um,
-                             params.inhibition_has_image != 0U || params.negative_grade != 0U, film,
-                             drt.Params().FilmFormat());
-  // With no blur, one dispatch computes the final amounts, so FP4 and FP5 need no other image.
-  const bool inhibitor_blur = image.image_plane && params.inhibition_has_image != 0U;
+  const auto  planes =
+      VulkanFilmPlanes(plan.geometry, bundle, film, drt.Params().FilmFormat(), params);
+  const auto& image          = planes.image;
+  const bool  inhibitor_blur = planes.inhibitor_blur;
 
   uploaded.spread_x[0]      = image.spread_x[0];
   uploaded.spread_x[1]      = image.spread_x[1];
@@ -542,7 +511,7 @@ void RecordVulkanFilmPrint(VulkanRenderDevice& device, const ExecutionPlan& plan
     a = q;
     q = spread;
     // Only the full-size inhibitor blur of FP4 reads the scratch plane again.
-    if (exact && !(inhibitor_blur && !image.inhibitor_half_size)) {
+    if (planes.ReleaseSpreadScratch(exact)) {
       ReleaseTransientSlabsAfterGpuLastUse(
           device, {reinterpret_cast<void*>(static_cast<std::uintptr_t>(scratch->address))});
       scratch.reset();
@@ -590,7 +559,7 @@ void RecordVulkanFilmPrint(VulkanRenderDevice& device, const ExecutionPlan& plan
 
   // FP4 and FP5, rules 'inhibition_two_steps' and 'inhibition_image_part'. After FP4, the image of
   // the exposure holds the log exposure that the steps read.
-  if (inhibitor_blur && image.inhibitor_half_size) {
+  if (planes.ReducedInhibitor()) {
     // Only the last step writes full-size amounts. The first amounts and the first step write the
     // box mean directly.
     const auto  extent  = image.inhibitor_extent;
@@ -700,7 +669,7 @@ void RecordVulkanFilmPrint(VulkanRenderDevice& device, const ExecutionPlan& plan
 
   // Rule 'negative_show_grade': the blurred amounts, before the flare of FP6.
   std::optional<Plane> soft;
-  if (image.image_plane && params.negative_grade != 0U) {
+  if (planes.soft_amounts) {
     const auto extent = image.inhibitor_extent;
     Plane      source = a;
     if (image.inhibitor_half_size) {

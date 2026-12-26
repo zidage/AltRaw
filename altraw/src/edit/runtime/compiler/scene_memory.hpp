@@ -11,5 +11,6 @@ namespace altraw::memory {
 /// Continue from the prepared AP1 range, preserving pending uploads and retained backing.
 void TraceScene(InputTrace& trace, const ExecutionPlan& plan, const BoundScene& bound,
                 const PipelineDocument& document, const PipelineApplyRequest& request,
-                const LutResourceResolver& resources, const SceneMemoryBindings& bindings);
+                const LutResourceResolver& resources, const SceneMemoryBindings& bindings,
+                ParameterArena<ParameterStorage>& arena);
 }  // namespace altraw::memory

@@ -11,6 +11,7 @@
 #include <tuple>
 #include <variant>
 
+#include "display_memory.hpp"
 #include "edit/graph/adjustment_ownership.hpp"
 #include "edit/graph/diffusion_filter_model.hpp"
 #include "edit/graph/drt_node_model.hpp"
@@ -33,105 +34,13 @@ namespace altraw::memory {
 namespace {
 using Pass = GpuPassKind;
 
-/// Ordered texture leases can reuse a returned texture in this recording. Only the final
-/// lease makes it available. Destruction additionally requires a completed submission.
-class Textures {
- public:
-  explicit Textures(InputTrace& trace) : t_(trace) {}
-
-  auto Take(std::string_view name, InputStorage format, ImageExtent extent) -> Id {
-    return Take(name, format, Extent2D{extent.width, extent.height});
-  }
-  auto Take(std::string_view name, InputStorage format, Extent2D extent) -> Id {
-    for (auto& [id, count] : leases_) {
-      const auto& a = t_.plan.ranges[id].allocation;
-      if (!count && a.storage == format && a.extent == extent) {
-        ++count;
-        t_.Event(Reuse, id);
-        return id;
-      }
-    }
-    const auto stride = format == R8 ? 1 : format == R32f ? 4 : format == Rgba16f ? 8 : 16;
-    const auto id     = t_.Allocate(name, Size(extent, stride), format, extent);
-    leases_[id]       = 1;
-    return id;
-  }
-
-  void Adopt(Id id) { ++leases_[id]; }
-  void Return(Id id) {
-    auto& count = leases_.at(id);
-    if (!count) throw std::logic_error("Texture has no remaining reader");
-    if (!--count) t_.Event(Retain, id);
-  }
-  void ReleaseIdle() {
-    for (auto it = leases_.begin(); it != leases_.end();) {
-      if (it->second)
-        ++it;
-      else {
-        t_.Drop(it->first);
-        it = leases_.erase(it);
-      }
-    }
-  }
-
- private:
-  InputTrace&      t_;
-  std::map<Id, Id> leases_;
-};
-
-/// Reproduce the ordered bump allocations of one Grade operation without device addresses.
-class GradeScratch {
- public:
-  GradeScratch(InputTrace& trace, bool exact) : t_(trace), exact_(exact) {}
-  void Plane(std::string_view name, Extent2D extent, Bytes stride) {
-    using Arena      = TransientBufferArena<VulkanBackend>;
-    const auto bytes = Size(extent, stride);
-    if (!exact_) {
-      for (auto& [id, used] : slabs_) {
-        const auto end = Add(Align(used, Arena::kDefaultAlignment), bytes);
-        if (end <= t_.plan.ranges[id].allocation.bytes) {
-          used = end;
-          t_.Event(Reuse, id);
-          return;
-        }
-      }
-    }
-    const auto capacity = exact_                          ? Align(bytes, Arena::kDefaultAlignment)
-                          : bytes <= Arena::kMinSlabBytes ? Arena::kMinSlabBytes
-                                                          : Align(bytes, Arena::kSlabQuantumBytes);
-    slabs_.emplace_back(t_.Allocate(name, capacity), bytes);
-  }
-
-  void Rewind() {
-    for (auto& [id, used] : slabs_) {
-      if (!used) continue;
-      if (exact_)
-        t_.Retire(id);
-      else {
-        t_.Event(LastUse, id);
-        t_.Event(Retain, id);
-        used = 0;
-      }
-    }
-    if (exact_) {
-      t_.Finish();
-      slabs_.clear();
-    }
-  }
-
- private:
-  InputTrace&                       t_;
-  bool                              exact_;
-  std::vector<std::pair<Id, Bytes>> slabs_;
-};
-
 /// Allocation events for the active encoders. Physical ranges are independent of logical
 /// FrameWork values, which can alias a lease or successively use the same member.
 class SceneTrace {
  public:
   SceneTrace(InputTrace& trace, const ExecutionPlan& plan, const BoundScene& bound,
              const PipelineDocument& document, const PipelineApplyRequest& request,
-             const LutResourceResolver& resources)
+             const LutResourceResolver& resources, ParameterArena<ParameterStorage>& arena)
       : t_(trace),
         plan_(plan),
         bound_(bound),
@@ -143,8 +52,7 @@ class SceneTrace {
         exact_(request.role == ExecutorRole::Batch),
         persist_(ResultPersistenceScopeForRole(request.submission.metadata.frame_role) ==
                  ResultPersistenceScope::AllCurrentResults),
-        textures_(trace),
-        scratch_(trace, exact_),
+        storage_(trace, arena, exact_, extent_),
         values_(work_.values.size()),
         members_(bound.SlotCount() + 1) {}
 
@@ -177,13 +85,14 @@ class SceneTrace {
           t_.Event(Alias, it->second, i);
         }
         // The cache keeps its own reference when a pass returns an alias.
-        textures_.Adopt(it->second);
+        storage_.textures.Adopt(it->second);
         values_[i] = it->second;
+        if (value.id == plan_.display_output) display_ = it->second;
         if (value.id == plan_.develop_output) t_.plan.ap1 = it->second;
         t_.Event(Bind, values_[i], i);
       } else if (value.id == plan_.develop_output) {
         values_[i] = t_.plan.ap1;
-        textures_.Adopt(t_.plan.ap1);
+        storage_.textures.Adopt(t_.plan.ap1);
         t_.Event(Bind, values_[i], i);
       }
     }
@@ -198,7 +107,7 @@ class SceneTrace {
         if (exact_) {
           Complete();
           RetireMembers(bound_.DisplayInputs(position));
-          textures_.ReleaseIdle();
+          storage_.textures.ReleaseIdle();
         }
         t_.Event(DisplayEntry);
       }
@@ -219,12 +128,29 @@ class SceneTrace {
         WriteMembers(step);
         Diffusion();
       } else if (IsMixerPass(kind)) {
-        DummyImages();
+        storage_.DummyImages();
         WriteMembers(step);
         if (!status_) status_ = t_.Allocate("Mixer status", sizeof(std::uint32_t));
         t_.Event(Bind, status_);
         pending_ = true;
-      } else if (kind != Pass::Drt) {
+      } else if (kind == Pass::Drt) {
+        const auto live   = bound_.DisplayInputs(position);
+        const auto member = static_cast<Id>(std::ranges::find(live, false) - live.begin());
+        auto&      target = members_.at(member);
+        const auto input  = std::ranges::find_if(step.reads, [&](const auto& read) {
+          return pass.inputs.at(read.input).port.Value() == "image";
+        });
+        if (input == step.reads.end()) throw std::logic_error("Missing DRT input");
+        display_ = TraceDisplay(
+            storage_, plan_, doc_, bound_.Scene(input->value), values_.at(input->value).value(),
+            SceneWorkMember{member},
+            [&] {
+              if (!target) AcquireMember(member, "Post work", bytes, false);
+              return *target;
+            },
+            persist_);
+        t_.stage = GpuPassKindName(kind);
+      } else {
         t_.owner = "Scene encoder";
         throw std::runtime_error("Missing scene allocation description");
       }
@@ -233,14 +159,20 @@ class SceneTrace {
         if (!values_[index]) continue;
         t_.Event(LastUse, values_[index], index);
         if (v.resource.storage == WorkStorage::Image && !v.leased && (exact_ || !persist_))
-          textures_.Return(*values_[index]);
+          storage_.textures.Return(*values_[index]);
       }
     }
     Observe();
     if (exact_ || pending_) Complete();
     if (exact_) {
       RetireMembers({});
-      textures_.ReleaseIdle();
+      storage_.textures.ReleaseIdle();
+    }
+    if (request_.require_host_output) {
+      t_.stage = "Download";
+      t_.owner = "Display";
+      if (!display_) throw std::runtime_error("No display image for download");
+      storage_.Output(*display_, plan_);
     }
   }
 
@@ -287,33 +219,20 @@ class SceneTrace {
 
   void Complete() {
     if (pending_) {
-      if (!download_)
-        download_ = t_.Allocate("Mixer readback", VulkanStagingBuffers::kMinChunkBytes, Download);
       t_.Event(Read, status_);
-      t_.Event(Bind, download_);
+      storage_.Readback("Mixer readback", sizeof(std::uint32_t));
       pending_ = false;
     }
     t_.Finish();
   }
 
-  void DummyImages() {
-    if (!dummy_color_) dummy_color_ = t_.Image("Unused scene binding", {1, 1});
-    if (!dummy_mask_) dummy_mask_ = t_.Allocate("Unused mask binding", 1, R8, {1, 1});
-  }
-
-  void Upload(std::string_view name, Bytes bytes) {
-    const auto id = t_.Allocate(name, bytes);
-    t_.Stage(bytes);
-    t_.Event(Read, id);
-  }
-
   void BindMask(Id value, std::optional<Id> alias = {}) {
     if (alias) {
-      textures_.Adopt(*alias);
+      storage_.textures.Adopt(*alias);
       t_.Event(Alias, alias, value);
       values_[value] = alias;
     } else
-      values_[value] = textures_.Take("Mask coverage", R8, extent_);
+      values_[value] = storage_.textures.Take("Mask coverage", R8, extent_);
     t_.Event(Bind, values_[value], value);
   }
   void Coverage(std::string key, const AiMaskCoverageWork& work) {
@@ -352,7 +271,7 @@ class SceneTrace {
   void Mask(const GpuPassDesc& pass, const WorkStep& step) {
     const auto& mask = RequireMaskModel(doc_, pass.owner, pass.instance.mask_id);
     if (!mask.enabled) return;
-    if (!dummy_color_) dummy_color_ = t_.Image("Unused scene binding", {1, 1});
+    storage_.DummyColor();
     BindMask(step.writes.at(0));
     if (const auto* ai = std::get_if<AiSegmentationMaskSource>(&mask.source)) {
       t_.owner = "Mask raster";
@@ -419,13 +338,13 @@ class SceneTrace {
       if (i == root)
         BindMask(step.writes.at(0));
       else
-        node.scratch = textures_.Take("Mask expression", R8, extent_);
+        node.scratch = storage_.textures.Take("Mask expression", R8, extent_);
       for (auto child : {node.left, node.right}) {
         auto& id = nodes[child].scratch;
         if (!id) continue;
         t_.Event(Read, id);
         if (child != expression.selected && child != expression.previous) {
-          textures_.Return(*id);
+          storage_.textures.Return(*id);
           id.reset();
         }
       }
@@ -435,7 +354,7 @@ class SceneTrace {
       for (auto i : {expression.selected, expression.previous})
         if (nodes[i].scratch) {
           t_.Event(Read, nodes[i].scratch);
-          textures_.Return(*nodes[i].scratch);
+          storage_.textures.Return(*nodes[i].scratch);
         }
     }
   }
@@ -483,27 +402,8 @@ class SceneTrace {
       const auto& value = work_.values[i];
       if (!values_[i] || !value.retained || value.leased) continue;
       t_.Event(LastUse, values_[i], i);
-      if (exact_ && value.id == plan_.develop_output) textures_.Return(*values_[i]);
+      if (exact_ && value.id == plan_.develop_output) storage_.textures.Return(*values_[i]);
     }
-  }
-
-  void Clarity(const GradeNeighborParams& params) {
-    const auto plan  = MakeClarityPyramidPlan(params);
-    const auto plane = [&](int level, Bytes channels = 1) {
-      scratch_.Plane(
-          "Clarity",
-          {ClarityLevelExtent(extent_.width, level), ClarityLevelExtent(extent_.height, level)},
-          channels * sizeof(float));
-    };
-    for (int i = 0; i <= plan.deepest_level; ++i) plane(i);
-    for (int i = plan.deepest_level; i >= plan.gain_level; --i) plane(i, 2);
-    plane(plan.gain_level, 2);
-    for (int i = plan.band_low; i >= 0; --i) {
-      if (i) plane(i, 2);
-      if (plan.snap_weights[i] != 0.f)
-        for (int offset : {0, 1, 2, 3, 2, 1}) plane(i + offset);
-    }
-    scratch_.Rewind();
   }
 
   void LocalTone(const GradeSchedule& schedule) {
@@ -515,46 +415,29 @@ class SceneTrace {
         local_tone_mapping::BuildSamples(ClampedLocalToneShadow(schedule.shadows_slider),
                                          ClampedLocalToneHighlight(schedule.highlights_slider))
             .size();
-    Upload("Local tone samples",
-           samples * vulkan::local_tone_kernels::kSampleFloats * sizeof(float));
+    storage_.Upload("Local tone samples",
+                    samples * vulkan::local_tone_kernels::kSampleFloats * sizeof(float));
     for (int level = 0; level < decision.pyramid_level_count; ++level) {
       const Extent2D area{static_cast<unsigned>(decision.widths[level]),
                           static_cast<unsigned>(decision.heights[level])};
-      scratch_.Plane("Local tone layers", area, (level ? samples + 1 : 1) * sizeof(float));
-      scratch_.Plane("Local tone result", area, sizeof(float));
+      storage_.scratch.Plane("Local tone layers", area, (level ? samples + 1 : 1) * sizeof(float));
+      storage_.scratch.Plane("Local tone result", area, sizeof(float));
     }
     if (decision.persist_canonical) {
-      textures_.Take("Local tone source", R32f, decision.mask_extent);
-      textures_.Take("Local tone reference", R32f, decision.mask_extent);
+      storage_.textures.Take("Local tone source", R32f, decision.mask_extent);
+      storage_.textures.Take("Local tone reference", R32f, decision.mask_extent);
     }
-    scratch_.Rewind();
+    storage_.scratch.Rewind();
   }
 
   void Lut(const ColorGradeNodeModel& grade) {
     t_.owner       = "Grade LUT";
     const auto lut = InspectGradeLut(grade, resources_);
     if (!lut.bytes) {
-      if (!dummy_lut_) dummy_lut_ = t_.Allocate("Unused LUT binding", 16);
+      storage_.DummyLut();
       return;
     }
-    const auto found = std::ranges::find(luts_, lut.key, &LutEntry::key);
-    if (found != luts_.end()) {
-      t_.Event(Read, found->id);
-      std::rotate(found, found + 1, luts_.end());
-      return;
-    }
-    const auto bytes = lut.bytes;
-    while (!luts_.empty() && Add(lut_bytes_, bytes) > VulkanBackend::kDefaultLutByteBudget) {
-      const auto id = luts_.front().id;
-      lut_bytes_ -= t_.plan.ranges[id].allocation.bytes;
-      t_.Retire(id);
-      luts_.erase(luts_.begin());
-    }
-    const auto id = t_.Cache("Grade LUT", bytes);
-    t_.Stage(bytes);
-    luts_.push_back({lut.key, id});
-    lut_bytes_ = Add(lut_bytes_, bytes);
-    t_.Event(Read, id);
+    storage_.Table("Grade LUT", lut.bytes, lut.key);
   }
 
   void Grade(const GpuPassDesc& pass, const WorkStep& step) {
@@ -574,7 +457,7 @@ class SceneTrace {
       if (curve) {
         t_.Allocate("Histogram order", std::max<Bytes>(1, basic) * sizeof(std::uint32_t));
         if (basic) t_.Stage(basic * sizeof(std::uint32_t));
-        Upload("Histogram counts", kCurveInputHistogramValueCount * sizeof(std::uint32_t));
+        storage_.Upload("Histogram counts", kCurveInputHistogramValueCount * sizeof(std::uint32_t));
         if (histogram->with_map)
           t_.Allocate("Curve map",
                       CurveInputMapBytes(CurveInputMapShapeOf(extent_.width, extent_.height)));
@@ -589,24 +472,25 @@ class SceneTrace {
     if (schedule.alias_to_input) return;
     Bytes commands = 0;
     for (const auto& op : schedule.ops) commands = Add(commands, op.fused_offsets.size());
-    if (commands) Upload("Grade order", commands * sizeof(std::uint32_t));
+    if (commands) storage_.Upload("Grade order", commands * sizeof(std::uint32_t));
     Lut(GradeModel(pass.owner));
     WriteMembers(step);
-    DummyImages();
+    storage_.DummyImages();
     for (Id i = 0; i < schedule.ops.size(); ++i) {
       const auto& op = schedule.ops[i];
       if (op.kind == CompiledGradeStageKind::LocalLaplacian) LocalTone(schedule);
       if (op.kind == CompiledGradeStageKind::Neighborhood) {
         const auto behavior = static_cast<AdjustmentBehavior>(op.neighbor.behavior);
-        if (behavior == AdjustmentBehavior::Clarity)
-          Clarity(op.neighbor);
-        else {
-          Upload("Detail parameters", sizeof(GradeNeighborParams));
+        if (behavior == AdjustmentBehavior::Clarity) {
+          storage_.Clarity(op.neighbor);
+          storage_.scratch.Rewind();
+        } else {
+          storage_.Upload("Detail parameters", sizeof(GradeNeighborParams));
           if (behavior == AdjustmentBehavior::Sharpen) {
-            scratch_.Plane("Sharpen rows", extent_, vulkan::sharpen_kernels::kRowBytes);
-            scratch_.Rewind();
+            storage_.scratch.Plane("Sharpen rows", extent_, vulkan::sharpen_kernels::kRowBytes);
+            storage_.scratch.Rewind();
           } else
-            textures_.Return(textures_.Take("Horizontal blur", Rgba32f, extent_));
+            storage_.textures.Return(storage_.textures.Take("Horizontal blur", Rgba32f, extent_));
         }
       }
       if ((curve || hls) && i + 1 == after) observe();
@@ -615,23 +499,24 @@ class SceneTrace {
 
   void Diffusion() {
     const auto strength = doc_.Drt()->Params().DiffusionStrength();
+    storage_.DummyColor();
     if (!IsDiffusionFilterActive(strength)) return;
     const auto& g        = plan_.geometry;
     const auto  layout   = MakeDiffusionFilterLayout(DiffusionCanvasExtent(g.full_reference_extent),
                                                      ResolveDiffusionFilterShape(strength));
     const auto  decision = DecideDiffusionScatter(persist_, false, CoversFullEditSpace(g),
                                                   std::max(extent_.width, extent_.height));
-    const auto  target   = textures_.Take("Scatter", Rgba16f, layout.extents[0]);
+    const auto      target   = storage_.textures.Take("Scatter", Rgba16f, layout.extents[0]);
     std::vector<Id> scratch;
     if (layout.level_count > 1) {
       for (unsigned i = 0; i < layout.level_count; ++i) {
-        scratch.push_back(textures_.Take("Scatter level", Rgba16f, layout.extents[i]));
+        scratch.push_back(storage_.textures.Take("Scatter level", Rgba16f, layout.extents[i]));
         if (i && i + 1 < layout.level_count)
-          scratch.push_back(textures_.Take("Scatter sum", Rgba16f, layout.extents[i]));
+          scratch.push_back(storage_.textures.Take("Scatter sum", Rgba16f, layout.extents[i]));
       }
     }
-    for (auto id : scratch) textures_.Return(id);
-    if (!decision.persist_canonical) textures_.Return(target);
+    for (auto id : scratch) storage_.textures.Return(id);
+    if (!decision.persist_canonical) storage_.textures.Return(target);
   }
 
   InputTrace&                    t_;
@@ -644,26 +529,21 @@ class SceneTrace {
   Extent2D                       extent_;
   const MaskAssetReader*         masks_ = nullptr;
   bool                           exact_, persist_;
-  Textures                       textures_;
-  GradeScratch                   scratch_;
+  SceneStorage                                                         storage_;
+  std::optional<Id>                                                    display_;
   std::vector<std::optional<Id>> values_, members_;
-  std::optional<Id>              dummy_lut_, dummy_color_, dummy_mask_, status_, download_;
+  std::optional<Id>                                                    status_;
   bool                           pending_ = false;
   std::set<std::string>          coverage_;
   std::map<std::tuple<unsigned, unsigned, InputStorage, unsigned>, Id> edge_;
-  struct LutEntry {
-    ContentKey key;
-    Id         id;
-  };
-  std::vector<LutEntry> luts_;
-  Bytes                 lut_bytes_ = 0;
 };
 }  // namespace
 
 void TraceScene(InputTrace& trace, const ExecutionPlan& plan, const BoundScene& bound,
                 const PipelineDocument& document, const PipelineApplyRequest& request,
-                const LutResourceResolver& resources, const SceneMemoryBindings& bindings) {
-  SceneTrace(trace, plan, bound, document, request, resources).Run(bindings);
+                const LutResourceResolver& resources, const SceneMemoryBindings& bindings,
+                ParameterArena<ParameterStorage>& arena) {
+  SceneTrace(trace, plan, bound, document, request, resources, arena).Run(bindings);
 }
 }  // namespace altraw::memory
 
@@ -711,7 +591,8 @@ auto DescribeSceneMemory(const ExecutionPlan& plan, const PipelineDocument& docu
     if (bound.Writes(plan.develop_output)) trace.plan.ap1 = trace.Image("AP1", trace.plan.render);
     memory::ParameterStorage::CommandContext context;
     arena.UploadDirty(context);
-    memory::SceneTrace scene(trace, plan, bound, document, request, resources);
+    storage.recording = !exact;
+    memory::SceneTrace scene(trace, plan, bound, document, request, resources, arena);
     scene.Run(bindings, leases);
     return {.plan = std::move(trace.plan)};
   } catch (const std::exception& error) {

@@ -114,6 +114,8 @@ class InputTrace {
     return Allocate(name, Size(extent, 16), Rgba32f, extent);
   }
 
+  auto Banded() const -> bool { return keep_; }
+
   void Drop(Id id) {
     const auto& range = plan.ranges[id];
     const auto  kind  = range.allocation.storage;
