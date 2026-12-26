@@ -20,6 +20,8 @@
 #elif defined(__APPLE__)
 #include <mach/mach.h>
 #include <sys/sysctl.h>
+
+#include "vulkan/macos_host_memory.hpp"
 #else
 #include <fstream>
 #endif
@@ -39,7 +41,7 @@ auto Add(uint64_t& total, uint64_t bytes) -> bool {
   return true;
 }
 
-/// Available physical memory excludes the page file. Use free and speculative pages on macOS.
+/// Available physical memory excludes the page file.
 auto ReadHost() -> RenderHostBudget {
   RenderHostBudget host;
 #if defined(_WIN32)
@@ -57,9 +59,11 @@ auto ReadHost() -> RenderHostBudget {
   const auto             result =
       host_statistics64(port, HOST_VM_INFO64, reinterpret_cast<host_info64_t>(&stats), &count);
   mach_port_deallocate(mach_task_self(), port);
-  if (result == KERN_SUCCESS &&
+  if (result == KERN_SUCCESS && count == HOST_VM_INFO64_COUNT &&
       sysctlbyname("hw.memsize", &host.physical, &size, nullptr, 0) == 0) {
-    host.available = uint64_t{stats.free_count} * vm_page_size;
+    host.available =
+        MacAvailableBytes(host.physical, vm_page_size, stats.free_count, stats.speculative_count,
+                          stats.inactive_count, stats.external_page_count);
   }
 #else
   std::ifstream info("/proc/meminfo");

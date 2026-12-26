@@ -21,6 +21,7 @@
 #include <utility>
 #include <vector>
 
+#include "vulkan/macos_host_memory.hpp"
 #include "vulkan/render_memory_manager.hpp"
 #include "vulkan/vulkan_device_capabilities.hpp"
 #include "vulkan/vulkan_requirements.hpp"
@@ -233,6 +234,19 @@ TEST_F(VulkanContextTest, CreateOnLocalGpuReportsVulkan13AndAComputeQueue) {
   EXPECT_EQ(context.PipelineDeviceFunctions().vkQueueWaitIdle(queue.queue), VK_SUCCESS);
 }
 
+TEST(MacHostMemory, FileCacheEstimateCountsSpeculativePagesOnceAndExcludesAnonymousGrowth) {
+  constexpr uint64_t page = 16384;
+  constexpr uint64_t ram  = 512 * page;
+  EXPECT_EQ(MacAvailableBytes(ram, page, 64, 32, 256, 160), 192 * page);
+  EXPECT_EQ(MacAvailableBytes(ram, page, 64, 32, 16, 160), 80 * page);
+  EXPECT_EQ(MacAvailableBytes(ram, page, 64, 0, 256, 0), 64 * page);
+  EXPECT_EQ(MacAvailableBytes(ram, page, 64, 0, 0, 256), 64 * page);
+  EXPECT_FALSE(MacAvailableBytes(ram, page, 64, 65, 128, 128));
+  EXPECT_FALSE(MacAvailableBytes(ram, page, 64, 32, 128, 16));
+  EXPECT_FALSE(MacAvailableBytes(ram, page, 512, 0, 1, 1));
+  EXPECT_FALSE(MacAvailableBytes(ram, 0, 64, 0, 16, 16));
+}
+
 TEST_F(VulkanContextTest, ClientsShareReservationsOnTheSelectedDevice) {
   auto& context = VulkanContext::Create(OptionsOfThisRun());
   auto& manager = context.RenderMemory();
@@ -251,6 +265,7 @@ TEST_F(VulkanContextTest, ClientsShareReservationsOnTheSelectedDevice) {
     EXPECT_EQ(before.pending, 0U);
     if (!(heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) || heap.size != local.size) continue;
     ASSERT_TRUE(before.heap.usage);
+    ASSERT_TRUE(before.host_headroom.has_value());
     const RenderMemoryDemand byte{.heap = i, .bytes = 1};
     auto                     claim = manager.TryReserve("preview", {&byte, 1});
     if (!before.heap.budget) {
@@ -267,7 +282,8 @@ TEST_F(VulkanContextTest, ClientsShareReservationsOnTheSelectedDevice) {
     std::cout << caps.name << " driver "
               << FormatVulkanDriverVersion(caps.vendor_id, caps.driver_version) << " heap " << i
               << " size " << heap.size << " budget " << *before.heap.budget << " usage "
-              << *before.heap.usage << " validation " << context.ValidationLayerEnabled() << '\n';
+              << *before.heap.usage << " host headroom " << *before.host_headroom << " validation "
+              << context.ValidationLayerEnabled() << '\n';
     if (claim.status == MemoryStatus::Fits) {
       EXPECT_EQ(second.Inspect(i).pending, 1U);
       claim.reservation = {};

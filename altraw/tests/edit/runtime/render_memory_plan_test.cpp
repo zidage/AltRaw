@@ -10,10 +10,36 @@
 #include <utility>
 
 #include "render_memory_test_support.hpp"
+#include "vulkan/macos_host_memory.hpp"
 #include "vulkan/render_memory_manager.hpp"
 
 namespace altraw::vulkan::test {
 namespace {
+
+TEST(RenderMemory, MacFileCacheAllowsUnifiedGrowthOnlyAboveTheHostReserve) {
+  constexpr uint64_t gib  = 1ULL << 30;
+  constexpr uint64_t page = 16384;
+  constexpr uint32_t unit = gib / page;
+  SimulatedAdapter   gpu;
+  gpu.limits.unified  = true;
+  gpu.limits.heaps[0] = {8 * gib, 5 * gib, 0, kDeviceReserveBytes, true};
+  auto& host          = gpu.limits.host;
+  host                = {.physical = 8 * gib};
+  // 1 GiB free includes 0.5 GiB speculative. Only 2 GiB more are file-backed.
+  host.available = MacAvailableBytes(host.physical, page, unit, unit / 2, 4 * unit, 5 * unit / 2);
+  ASSERT_EQ(host.available, 3 * gib);
+  EXPECT_EQ(gpu.manager.InspectDeviceLocal().host_headroom, gib);
+  auto claim = gpu.Reserve("Mixer", {{0, gib}});
+  ASSERT_TRUE(claim.reservation);
+  EXPECT_EQ(gpu.manager.InspectDeviceLocal().host_headroom, 0U);
+  claim.reservation = {};
+  const auto denied = gpu.Reserve("Mixer", {{0, gib + 1}});
+  EXPECT_EQ(denied.status, MemoryStatus::HostLimit);
+  EXPECT_EQ(denied.deficit, 1U);
+  host.available = MacAvailableBytes(host.physical, page, unit, 0, unit, 4 * unit);
+  EXPECT_EQ(host.available, 2 * gib);
+  EXPECT_EQ(gpu.Reserve("Parameter arena", {{0, 4096}}).status, MemoryStatus::HostLimit);
+}
 
 TEST(RenderMemory, ExportAndMaskCannotSpendTheSameHeadroom) {
   SimulatedAdapter gpu;

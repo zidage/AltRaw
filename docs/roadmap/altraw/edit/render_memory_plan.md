@@ -1562,6 +1562,36 @@ tests/edit/runtime/vulkan_memory_transfer_test.cpp                595 +46 -1
 
 </details>
 
+##### RM9 CI follow-up (2026-12-25)
+
+The [RM8 macOS job](https://github.com/zidage/AltRaw/actions/runs/51893066792/job/160438779020)
+failed 34 tests before cancellation. 31 reported `HostLimit`, including refusals at 4,096
+bytes. Two thumbnail tests reported missing output without the underlying error. The last
+failure was a kernel inventory mismatch. The [RM6 job](https://github.com/zidage/AltRaw/actions/runs/51882449325/job/160404893747)
+also reported RAM refusals and the same catalog failure.
+
+- Estimate available macOS RAM from free pages plus file cache capped by the inactive page
+  count. Subtract speculative pages from the file count because [XNU includes them in free
+  pages](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/kern/host.c)
+  and [counts them in file-backed pages](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/vm/vm_resident.c).
+  These counters bound an estimate. They do not identify the exact set of clean inactive pages.
+  Keep the 2 GiB reserve and check both limits on unified devices. Invalid samples remain unknown.
+- Share the four Mixer descriptors and their push constants between dispatch and the kernel
+  catalog. `EachCatalogKernelHasAPipeline` failed locally before registration and passed after it.
+- On Windows Debug, build each target with the command in [Verification](#verification).
+  Discover and run `ctest --test-dir build/debug -j 1 --no-tests=error --output-on-failure`
+  with `-R '^(VulkanComputePipelineCacheTest|RenderMemoryPlanTest|VulkanContextTest|VulkanBackendErrorTest|VulkanPrimaryGradeTest|CiRawWorkflowTest)\.'`.
+  RTX 3080 Laptop discovered 139 cases. 135 passed, none failed, two skipped (Release MX6 and
+  macOS display) and two were disabled (101.24 s, exit 0).
+- Move the page arithmetic checks into the CI context target. Rebuild the context and
+  planner tests and repeat with `-R '^(VulkanContextTest\.|RenderMemoryPlanTest\.RenderMemory\.)'`.
+  24 passed and the macOS display case skipped (4.60 s, exit 0). The tests cover overlap,
+  unavailable measurements, an exact fit, a one-byte excess and refusal at the RAM reserve.
+- Build `alcedo_gpu_check` and run `build/debug/altraw/src/alcedo-gpu-check.exe --vulkan` with
+  `ALCEDO_VULKAN_DEVICE` set to RTX and then Iris. Both created all 119 pipelines including
+  the four Mixer entries and completed Bayer Develop (exit 0). No local macOS, automation
+  end-to-end or full suite run. The next macOS job must verify actual memory availability.
+
 ## Verification
 
 Run from the repository root. Use the [Mixer build prerequisites](scene_mixer_plan.md#verification).
