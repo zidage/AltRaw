@@ -65,6 +65,15 @@ struct PackedGradeLut {
                                    const LutResourceResolver& resources)
     -> std::shared_ptr<const PackedGradeLut>;
 
+/// Device table size and reuse identity. Inspection reads the cube without populating
+/// either host cache or baking a composite. A missing source uses the normal empty binding.
+struct GradeLutLayout {
+  ContentKey  key;
+  std::size_t bytes;
+};
+[[nodiscard]] auto InspectGradeLut(const ColorGradeNodeModel& grade,
+                                   const LutResourceResolver& resources) -> GradeLutLayout;
+
 /**
  * @brief Content identity of the LUT that @p grade's LMT currently resolves to.
  *

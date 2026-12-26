@@ -1,0 +1,15 @@
+//  Copyright 2026 Yurun Zi
+//  SPDX-License-Identifier: Apache-2.0
+
+#pragma once
+
+#include "edit/runtime/bound_scene.hpp"
+#include "edit/runtime/scene_memory.hpp"
+#include "memory_trace.hpp"
+
+namespace altraw::memory {
+/// Continue from the prepared AP1 range, preserving pending uploads and retained backing.
+void TraceScene(InputTrace& trace, const ExecutionPlan& plan, const BoundScene& bound,
+                const PipelineDocument& document, const PipelineApplyRequest& request,
+                const LutResourceResolver& resources, const SceneMemoryBindings& bindings);
+}  // namespace altraw::memory

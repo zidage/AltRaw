@@ -88,8 +88,8 @@ auto Renderer<Backend>::InspectInputMemory(const PipelineDocument&      document
                                            const PreparedRawInput&      input,
                                            const PipelineApplyRequest&  request,
                                            std::string_view             version,
-                                           const InputRequirementQuery& query) const
-    -> InputMemoryResult {
+                                           const InputRequirementQuery& query,
+                                           bool through_scene) const -> InputMemoryResult {
   const auto* backend = device_ ? &device_->Workspace().Device() : nullptr;
   const auto* models = backend ? static_cast<const VulkanDemosaicNetModels*>(backend->GetAttachment(
                                      Backend::AttachmentSlot::NeuralDemosaicModels))
@@ -99,7 +99,8 @@ auto Renderer<Backend>::InspectInputMemory(const PipelineDocument&      document
                             : VulkanDemosaicNetVariant::Bayer;
   return DescribeInputMemory(document, input, request, query, ai_denoise_.get(), version,
                              backend ? backend->KeptMemoryBytes() : 0,
-                             models && models->IsLoaded(variant));
+                             models && models->IsLoaded(variant),
+                             through_scene ? lut_resources_.get() : nullptr, mask_assets_.get());
 }
 
 template <class Backend>

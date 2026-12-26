@@ -227,7 +227,8 @@ class Renderer {
   [[nodiscard]] auto InspectInputMemory(
       const PipelineDocument& document, const PreparedRawInput& input,
       const PipelineApplyRequest& request, std::string_view version = {},
-      const InputRequirementQuery& query = VulkanInputRequirements) const -> InputMemoryResult;
+      const InputRequirementQuery& query         = VulkanInputRequirements,
+      bool                         through_scene = false) const -> InputMemoryResult;
 
   /// Live allocations of this renderer's device and source cache.
   [[nodiscard]] auto Resources() const -> RenderSessionResources;

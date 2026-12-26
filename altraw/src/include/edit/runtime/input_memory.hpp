@@ -15,18 +15,32 @@
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/input/ai_denoise_model_session.hpp"
 #include "edit/input/prepared_raw_input.hpp"
+#include "edit/runtime/lut_resource_resolver.hpp"
+#include "edit/runtime/mask_asset_reader.hpp"
 #include "edit/runtime/pipeline_apply_request.hpp"
 
 namespace altraw {
 
-enum class InputStorage { Buffer, Rgba32f, Upload, Host, Provider };
-enum class InputAction { Acquire, Reuse, Alias, Read, LastUse, Complete, Release, Retain };
+enum class InputStorage { Buffer, Rgba32f, Rgba16f, R32f, R8, Upload, Download, Host, Provider };
+enum class InputAction {
+  Acquire,
+  Reuse,
+  Alias,
+  Read,
+  LastUse,
+  Complete,
+  Release,
+  Retain,
+  Bind,
+  DisplayEntry
+};
 
 /// One allocation request. Images use the resolved extent. Upload bytes include chunk padding.
 struct InputAllocation {
   InputStorage  storage;
   std::uint64_t bytes;
   Extent2D      extent{};
+  bool cache_priority = false;  ///< A kept range must match the Vulkan allocation priority.
 };
 
 /// Requirements before allocator placement. Preserve type choices and alignment for the planner.
@@ -64,6 +78,11 @@ struct InputMemoryEvent {
   InputAction                action;
   std::optional<std::size_t> range;
   InputBytes                 held;
+  std::optional<std::size_t> step;    ///< FrameWork position, including the final observations.
+  std::optional<std::size_t> value;   ///< Resolved storage owner in FrameWork.
+  std::optional<std::size_t> member;  ///< Physical scene member on a buffer binding.
+  std::size_t                scene_members = 0;
+  std::uint64_t              scene_bytes = 0;  ///< Pool capacity, already included in held.device.
 };
 
 /// Ordered input requirements for one bound request. The event indices identify peak contributors.
@@ -88,6 +107,7 @@ struct InputMemoryResult {
 };
 
 /// Inspect a cold frame on the render thread. Borrow the unpacked plane and the active provider.
+/// Supply the LUT resolver to continue through scene work and the DRT handoff.
 /// A prepared denoised plane skips inference. Pass the installed version for a new run.
 [[nodiscard]] auto DescribeInputMemory(const PipelineDocument&      document,
                                        const PreparedRawInput&      input,
@@ -95,6 +115,8 @@ struct InputMemoryResult {
                                        const InputRequirementQuery& query,
                                        const DenoiseModelSession*   denoise = nullptr,
                                        std::string_view version = {}, std::uint64_t kept_bytes = 0,
-                                       bool weights_loaded = false) -> InputMemoryResult;
+                                       bool                       weights_loaded = false,
+                                       const LutResourceResolver* through_scene  = nullptr,
+                                       const MaskAssetReader* masks = nullptr) -> InputMemoryResult;
 
 }  // namespace altraw

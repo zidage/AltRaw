@@ -29,6 +29,7 @@
 #include "edit/runtime/graph_compiler.hpp"
 #include "edit/runtime/mask_coverage_probe_record.hpp"
 #include "edit/runtime/pipeline_point_sample.hpp"
+#include "edit/runtime/scene_memory.hpp"
 #include "edit/runtime/vulkan/vulkan_mask_pass.hpp"
 #include "edit/runtime/vulkan/vulkan_pass_encoder.hpp"
 #include "edit/runtime/vulkan/vulkan_primary_grade_pass.hpp"
@@ -169,6 +170,25 @@ TEST_F(VulkanMixer, HalfCoverageRestoresHalfTheBalancedFace) {
   Check(Render(reversed, r), look);
 }
 
+/// A real shader status failure with finite input parameters.
+auto OverflowMixer() -> PipelineDocument {
+  // Each branch has finite code values. Multiplying their linear values exceeds FP32.
+  Branches bright;
+  for (const auto* name : {"left", "right"}) {
+    std::string previous = "grade.primary";
+    for (int i = 0; i < 5; ++i) {
+      const auto id = std::string{name} + std::to_string(i);
+      bright.Grade(id.c_str(), previous.c_str());
+      Expose(bright.doc, id.c_str(), 16.f);
+      previous = id;
+    }
+  }
+  bright.Mixer("overlap", {{"x", "left4"}, {"y", "right4"}}, LayerMode::Multiply);
+  bright.Connect("overlap", "drt");
+  gpu_dag_test::EnsureTestCameraProfile(bright.doc);
+  return std::move(bright.doc);
+}
+
 TEST_F(VulkanMixer, FailedMixerPublishesNoFrameOrCacheEntry) {
   const auto input = Input();
   auto       doc   = Pair(LayerMode::Normal);
@@ -209,22 +229,9 @@ TEST_F(VulkanMixer, FailedMixerPublishesNoFrameOrCacheEntry) {
   reject(plan, doc, "injected failure");
   EXPECT_GT(device.Workspace().Device().SubmitCount(), 0U);
 
-  // Each branch has finite code values. Multiplying their linear values exceeds FP32.
-  Branches bright;
-  for (const auto* name : {"left", "right"}) {
-    std::string previous = "grade.primary";
-    for (int i = 0; i < 5; ++i) {
-      const auto id = std::string{name} + std::to_string(i);
-      bright.Grade(id.c_str(), previous.c_str());
-      Expose(bright.doc, id.c_str(), 16.f);
-      previous = id;
-    }
-  }
-  bright.Mixer("overlap", {{"x", "left4"}, {"y", "right4"}}, LayerMode::Multiply);
-  bright.Connect("overlap", "drt");
-  gpu_dag_test::EnsureTestCameraProfile(bright.doc);
-  const auto overflow = GraphCompiler::Compile(bright.doc, input.CompileSource(), {});
-  reject(overflow, bright.doc, "Nonfinite arithmetic in LayerMix on overlap");
+  auto       bright   = OverflowMixer();
+  const auto overflow = GraphCompiler::Compile(bright, input.CompileSource(), {});
+  reject(overflow, bright, "Nonfinite arithmetic in LayerMix on overlap");
 
   const auto display = device.Execute(plan, input, doc);
   device.WaitIdle();
@@ -334,29 +341,38 @@ TEST_F(VulkanMixer, NestedMixersKeepBranchSamplesAndSceneAlpha) {
   const auto         input = Input();
   auto               plan  = GraphCompiler::Compile(b.doc, input.CompileSource(), {});
   VulkanRenderDevice device;
-  const auto         observe = [&](const char* name, PipelineSampleStage stage) {
+  const auto observe = [&](VulkanRenderDevice& target, const char* name, PipelineSampleStage stage,
+                           TransientAllocationPolicy policy =
+                               TransientAllocationPolicy::SessionPacked) {
     PipelinePointSampleRecord probe{stage, NodeId{name}, 0.5f, 0.5f};
-    const auto                display = device.Execute(
-        plan, input, b.doc, true, TransientAllocationPolicy::SessionPacked,
-        ResultPersistenceScope::AllCurrentResults, nullptr, nullptr, nullptr, &probe);
-    device.WaitIdle();
+    const auto                display =
+        target.Execute(plan, input, b.doc, true, policy, ResultPersistenceScope::AllCurrentResults,
+                       nullptr, nullptr, nullptr, &probe);
+    target.WaitIdle();
     EXPECT_TRUE(probe.recorded);
-    const auto pixels = DownloadImage(device, display);
+    const auto pixels = DownloadImage(target, display);
     ExpectFiniteImage("nested Mixer", pixels, kWidth, kHeight);
     ExpectInRange("nested Mixer", pixels, -0.1f, 1.1f);
     const auto mean =
-        PipelinePointSampleFromSums(probe, ReadPipelinePointSampleSums(device)).value();
+        PipelinePointSampleFromSums(probe, ReadPipelinePointSampleSums(target)).value();
     EXPECT_EQ(mean.pixel_count, 25U);
     return mean.rgb;
   };
-  const auto prefix   = observe("skin", PipelineSampleStage::GradeInput);
-  const auto base     = observe("prefix", PipelineSampleStage::GradeInput);
-  const auto adjusted = observe("prefix", PipelineSampleStage::GradeHlsInput);
+  const auto prefix   = observe(device, "skin", PipelineSampleStage::GradeInput);
+  const auto base     = observe(device, "prefix", PipelineSampleStage::GradeInput);
+  const auto adjusted = observe(device, "prefix", PipelineSampleStage::GradeHlsInput);
   for (unsigned j = 0; j < 3; ++j) {
     EXPECT_NEAR(prefix[j] - base[j], 0.5f / 17.52f, 1e-5f);
     EXPECT_NEAR(adjusted[j] - base[j], 1.f / 17.52f, 1e-5f);
   }
   EXPECT_EQ(device.PassStats().drt_skip, 2U);
+
+  VulkanRenderDevice batch;
+  const auto         delayed = observe(batch, "skin", PipelineSampleStage::GradeInput,
+                                       TransientAllocationPolicy::ExactRelease);
+  EXPECT_EQ(batch.PassStats().drt_entry_scene_members, 2U);
+  EXPECT_GT(batch.PassStats().drt_entry_retired_members, 0U);
+  for (unsigned j = 0; j < 3; ++j) EXPECT_NEAR(delayed[j], prefix[j], 1e-5f);
 }
 
 TEST_F(VulkanMixer, DetailAndLocalToneKeepObservationsBeforeFractionalMix) {
@@ -546,6 +562,97 @@ TEST_F(VulkanMixer, WarmLayerModeUsesTheCurrentOwnerAndCachedCoverage) {
   EXPECT_EQ(stats.drt_skip, 1U);
   // The only download on a complete cache hit is the test's display read.
   EXPECT_EQ(device.Workspace().Device().DeviceToHostCopyCount(), reads + 1);
+}
+
+TEST_F(VulkanMixer, RegionAndInteractiveMembersMatchInspectionWithoutChangingWarmBindings) {
+  const auto input = Input();
+  auto       doc   = Pair({});
+  gpu_dag_test::EnsureTestCameraProfile(doc);
+  Expose(doc, "a", 0.5f);
+  Expose(doc, "b", -0.5f);
+  VulkanRenderDevice device;
+  auto&              ws      = device.Workspace();
+  auto&              pool    = ws.SceneWork();
+  auto&              backend = ws.Device();
+  for (bool region : {false, true}) {
+    PipelineApplyRequest request;
+    if (region) request.geometry.view.visible_rect_in_edit_space = {0.25f, 0.f, 0.5f, 1.f};
+    const auto plan = GraphCompiler::Compile(doc, input.CompileSource(), request.geometry);
+    if (region) EXPECT_LT(plan.geometry.render_extent.width, kWidth);
+    const auto          before      = pool.CurrentBytes();
+    const auto          allocated   = pool.AllocationCount();
+    const auto          waits       = backend.WaitCount();
+    const auto          submissions = backend.SubmitCount();
+    SceneMemoryBindings bindings;
+    bindings.capacity = [&](SceneWorkMember m) { return pool.Capacity(m); };
+    const auto predicted =
+        DescribeSceneMemory(plan, doc, request, VulkanInputRequirements, bindings);
+    ASSERT_TRUE(predicted.plan) << predicted.reason;
+    EXPECT_EQ(pool.CurrentBytes(), before);
+    EXPECT_EQ(pool.AllocationCount(), allocated);
+    EXPECT_EQ(backend.WaitCount(), waits);
+    EXPECT_EQ(backend.SubmitCount(), submissions);
+    const auto& events = predicted.plan->events;
+    const auto  entry =
+        std::ranges::find(events, InputAction::DisplayEntry, &InputMemoryEvent::action);
+    ASSERT_NE(entry, events.end());
+    const auto display = device.Execute(plan, input, doc);
+    device.WaitIdle();
+    EXPECT_EQ(device.PassStats().drt_entry_scene_members, entry->scene_members);
+    EXPECT_EQ(device.PassStats().drt_entry_scene_bytes, entry->scene_bytes);
+    EXPECT_EQ(device.PassStats().drt_entry_retired_members, 0U);
+    EXPECT_EQ(pool.CurrentBytes(), entry->scene_bytes);
+    backend.SetMemoryLimitBytes(backend.AllocationTotals().live_bytes);
+    EXPECT_FALSE(backend.CanKeepSceneSpare(plan.scene_bytes));
+    backend.SetMemoryLimitBytes(0);
+    if (region) {
+      EXPECT_EQ(pool.AllocationCount(), allocated);
+      EXPECT_GT(pool.CurrentBytes(), plan.scene_bytes * pool.MemberCount());
+    }
+    const auto pixels = DownloadImage(device, display);
+    const auto area   = plan.geometry.render_extent;
+    ExpectFiniteImage("Mixer region", pixels, area.width, area.height);
+    ExpectInRange("Mixer region", pixels, -0.1f, 1.1f);
+    std::printf("Scene %u x %u predicted %llu actual %zu members %zu\n", area.width, area.height,
+                entry->scene_bytes, pool.CurrentBytes(), pool.MemberCount());
+  }
+}
+
+TEST_F(VulkanMixer, FailedMixerCannotPublishOrReleaseAReferencedImage) {
+  const auto input = Input();
+  auto       doc   = Pair({});
+  gpu_dag_test::EnsureTestCameraProfile(doc);
+  Expose(doc, "a", 0.25f);
+  const auto         plan = GraphCompiler::Compile(doc, input.CompileSource(), {});
+  VulkanRenderDevice device;
+  auto&              ws      = device.Workspace();
+  const auto         display = device.Execute(plan, input, doc);
+  device.WaitIdle();
+  const auto  expected = DownloadImage(device, display);
+  auto        held     = ws.Textures().DuplicateLease(ws.Images().Find(display)->Handle());
+  const auto  drt      = device.PassStats().drt_execute;
+  auto        bad      = OverflowMixer();
+  const auto  overflow = GraphCompiler::Compile(bad, input.CompileSource(), {});
+  std::string error;
+  device.SetErrorReporter([&](std::string_view message) { error = message; });
+  EXPECT_THROW(
+      (void)device.Execute(overflow, input, bad, true, TransientAllocationPolicy::ExactRelease),
+      std::runtime_error);
+  EXPECT_NE(error.find("Nonfinite arithmetic in LayerMix on overlap"), std::string::npos) << error;
+  EXPECT_EQ(device.PassStats().drt_execute, drt);
+  EXPECT_EQ(ws.SceneWork().MemberCount(), 0U);
+  EXPECT_EQ(ws.Images().UnpublishedCount(), 0U);
+  EXPECT_FALSE(ws.IsRendering());
+  ASSERT_TRUE(ws.Textures().Contains(held.Handle()));
+  Pixels pixels(expected.size());
+  ws.Device().DownloadTexture2D(held.Texture(), std::as_writable_bytes(std::span(pixels)),
+                                device.CommandContext());
+  ExpectFiniteImage("Held display", pixels, kWidth, kHeight);
+  ExpectInRange("Held display", pixels, -0.1f, 1.1f);
+  EXPECT_EQ(pixels, expected);
+  (void)device.Execute(plan, input, doc);
+  device.WaitIdle();
+  EXPECT_GT(ws.Images().PublishedCount(), 0U);
 }
 
 TEST_F(VulkanMixer, ExactReleaseCompletesTheMixerBeforeReturningItsWorkSlots) {

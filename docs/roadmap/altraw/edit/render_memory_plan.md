@@ -3,7 +3,7 @@
 
 # Plan GPU memory and bounded RAM swap for rendering
 
-2026-12-25 · [#1741](https://github.com/zidage/AltRaw/issues/1741) · In progress · 2 of 9 steps complete.
+2026-12-25 · [#1741](https://github.com/zidage/AltRaw/issues/1741) · In progress · 3 of 9 steps complete.
 
 Schedule this work after [#1736](https://github.com/zidage/AltRaw/issues/1736) and before [#1737](https://github.com/zidage/AltRaw/issues/1737).
 The [Mixer plan](scene_mixer_plan.md) records MX1–MX6. Audit revision `7442c4e6c` on `feature/scene-mixers`.
@@ -251,7 +251,7 @@ Check cumulative additions against the 10,000-line PR limit after each step. Reu
 | --- | --- | --- | ---: | --- |
 | RM1 | Shared accounting and simulated heaps, independent of rendering | MX6 | 900–1,350 | Complete |
 | RM2 | Input and Develop requirements, including RAW workspaces | RM1 | 900–1,450 | Complete |
-| RM3 | Scene lifetimes and early export release before DRT | RM2 | 950–1,500 | Planned |
+| RM3 | Scene lifetimes and early export release before DRT | RM2 | 950–1,500 | Complete |
 | RM4 | Film Print, DRT, Post and output substeps with private storage | RM3 | 1,150–1,700 | Planned |
 | RM5 | Offline placement and refusal proofs before device transfers | RM4 | 1,050–1,600 | Planned |
 | RM6 | Vulkan transfers, binding repair and cleanup | RM5 | 1,150–1,750 | Planned |
@@ -467,9 +467,88 @@ Run `Test-RenderMemory 3`.
 - `ProbeAndMaskAliasesKeepTheirLastReader` checks an aliased input, partial cache hit and delayed observation.
 - `FailedMixerCannotPublishOrReleaseAReferencedImage` checks cleanup after status failure.
 
-- [ ] The simulated trace matches the actual owner transitions for interactive, region and export requests.
+- [x] The simulated trace matches the actual owner transitions for interactive, region and export requests.
 
-**RM3 record** — Pending.
+##### RM3 completion record (2026-12-25)
+
+**Complete** on `feature/render-memory-planning` above `579e3211a`. Moving the shared mask
+and allocation logic made the diff larger than the estimate. Split the work into two commits
+on the same branch. The first changes execution and the pool. The second adds inspection
+and compares the predictions with execution.
+
+- Execution follows `BoundScene` → `BindFrameReads` → `ScheduleFrameWork` → `PlanExecutor`.
+  The scheduler records each owner's last read once. The executor checks Mixer status at the
+  existing completion before DRT. Without pending Mixer work it uses the existing queue wait.
+  `DisplayInputs` protects the DRT source and later readers. `ReleaseExcept` retires the other
+  members. `PrepareWrite` permits allocation on the next write to one destination.
+  After the probes, completion permits the final release and successful publication.
+- A nonfinite Mixer result stops at `MixerDispatch::Complete`. `CancelRender` discards
+  unpublished work. The error reaches the reporter and caller before DRT. An outstanding
+  lease on the previous display keeps its pixels. The next valid render publishes normally.
+- `Renderer::InspectInputMemory` can continue from AP1 into `TraceScene`. For an isolated
+  scene, `DescribeSceneMemory` accepts validated handles and existing pool capacities.
+  Both paths use the same read decisions, Grade schedule and mask expression as execution.
+  Inspection has its own parameter arena. It does not bind workspace images or bake a LUT.
+  Missing requirements return the stage, owner and reason without a partial result.
+- The trace separates retained capacity, ordered reuse, the last reader and device completion.
+  It counts a shared handle once. Kept ranges must match the Vulkan allocation priority.
+  A smaller view can reuse a larger buffer. Interactive execution can keep one spare if the
+  application limit and the shared heap leave room for another scene image.
+- The first run exposed two errors in inspection. The cache owns a reference independently
+  of an R8 union. The geometry port supplies the mask grid. Only the range port reads pixels.
+  The Film Print case now runs in the target that installs the schema 11 resources.
+
+**Windows Debug verification.** Use the environment from RM2. Run `Test-RenderMemory 3` with
+`$targets += 'VulkanDrtTest VulkanGradeDetailTest VulkanContextTest VulkanExportTest'.Split(' ')`
+before the build loop. The group now includes `VulkanFilmPrintTest` for the real print resources.
+The 12 builds and discovery exited 0. Serial CTest took 266.40 s (exit 8).
+Of 606 cases, 599 passed, one failed, three skipped and three were disabled.
+After one isolated rerun, 600 passed and no failures remained.
+
+- The 5512 × 8272 export exceeded 8 ms on RTX in runs 0 and 2. Submission 5 took 11.319 ms
+  and submission 3 took 8.756 ms. The log did not identify the kernels. See
+  [#1308](https://github.com/zidage/AltRaw/issues/1308). The timing limit and split code are unchanged.
+  With `ALCEDO_VULKAN_DEVICE=RTX`, rerun
+  `ctest --test-dir build/debug -j 1 -R '^VulkanExportTest\.VulkanExportTest\.FullResolutionExportStaysInTheSubmissionBudget$' -V --no-tests=error`.
+  It passed in 7.38 s (exit 0). Maxima were 7.190, 5.844 and 6.543 ms. Timing remains variable.
+- The Mixer sensor benchmark requires Release. The Film Grain lab requires configured reference
+  data. The macOS display test requires macOS. CTest disabled two Grade cost and region cases
+  and the Film Print cost case. All five named RM3 checks passed in the first group run.
+
+**Simulation.** Set `VK_DRIVER_FILES` and `VK_ICD_FILENAMES` to an absent manifest. Run
+`build/debug/altraw/tests/edit/RenderMemoryPlanTest_runtime/RenderMemoryPlanTest.exe`.
+All 25 cases passed in 388 ms (exit 0). Two, four and eight inputs used the same number of
+members. A constrained nested request gave back one spare. A delayed probe kept two members
+through DRT. An unsupported R8 requirement stopped inspection at the responsible binding.
+
+**Live Vulkan measurements.** Use the default heap reserve of 512 MiB. Run the command below
+with `ALCEDO_VULKAN_DEVICE` set to `RTX` and then `Iris`. Validation was active on both.
+All 15 cases passed on each adapter (6.33 s and 10.60 s, exit 0). No cases skipped or disabled.
+
+```powershell
+$pattern = '^(VulkanFilmPrintTest\.VulkanFilmPrintTest\.ExportRetires|RenderMemoryPlanTest\.SceneMemory\.|VulkanPrimaryGradeTest\.VulkanMixer\.(NestedMixersKeep|RegionAndInteractive|FailedMixerCannot)|GpuDagRawInputTest\.SceneWorkImagePool\.)'
+ctest --test-dir build/debug -j 1 -R $pattern --no-tests=error -V
+```
+
+| Windows adapter and driver | Full view, predicted / actual | Warm region, predicted / actual | Export at DRT, predicted / actual |
+| --- | ---: | ---: | ---: |
+| RTX 3080 Laptop 32.0.16.1062 | 299,520 / 299,520 | 299,520 / 299,520 | 49,920 / 49,920 |
+| Iris Xe 32.0.101.7092 | 299,520 / 299,520 | 299,520 / 299,520 | 49,920 / 49,920 |
+
+The table measures scene pool capacity in bytes. The 33 × 48 region reused six 65 × 48
+buffers. Inspection changed no allocations, submissions or waits. At the application limit
+the backend declined a spare. Film Print kept one of six members and acquired a new destination
+on demand. The nested export kept two members for the display and the delayed Grade sample.
+The delayed sample agreed with interactive execution within 0.00001 per channel.
+
+A new scene buffer reused kept memory with no growth in allocator bytes or block bytes.
+Releasing all kept allocations returned 475,392 bytes to VMA on each adapter. This includes
+other resources. VMA kept its blocks at 32 MiB on RTX and 96 MiB on Iris. The pool reduction
+of 249,600 bytes does not measure a reduction in process residency.
+
+**Scope.** The comparison covers scene owners at the handoff. Grade and mask scratch sizes
+are simulated. RM4 covers private DRT, Film Print, Post and download storage. No full suite,
+Release benchmarks, manual UI, Linux or macOS run.
 
 ### RM4 — Include Film Print, DRT, Post and export output
 
@@ -651,7 +730,7 @@ function Test-RenderMemory([ValidateRange(1,9)][int]$Step) {
     $groups = @{
         1 = 'VulkanContextTest GpuDagVulkanWorkspaceTest VulkanBackendErrorTest'
         2 = 'GpuDagRawInputTest GpuDagGeometryTest VulkanDevelopTest VulkanNeuralDevelopTest AiDenoiseRenderTest'
-        3 = 'GpuDagRawInputTest GraphImageCacheRetentionTest GpuDagVulkanWorkspaceTest VulkanPrimaryGradeTest VulkanMaskTest VulkanPipelinePointSampleTest'
+        3 = 'GpuDagRawInputTest GraphImageCacheRetentionTest GpuDagVulkanWorkspaceTest VulkanPrimaryGradeTest VulkanMaskTest VulkanPipelinePointSampleTest VulkanFilmPrintTest'
         4 = 'VulkanDrtTest VulkanFilmPrintTest VulkanFilmGrainTest VulkanGradeDetailTest VulkanExportTest ExportServiceTest'
         5 = 'GpuDagRawInputTest GpuDagGeometryTest'
         6 = 'VulkanBackendErrorTest GpuDagVulkanWorkspaceTest VulkanPrimaryGradeTest VulkanMaskTest VulkanFilmPrintTest VulkanExportTest'

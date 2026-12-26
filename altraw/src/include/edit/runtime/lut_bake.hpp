@@ -109,6 +109,10 @@ class LmtEncodingConversion {
                                           std::string_view                      output_encoding_id)
     -> std::shared_ptr<const PackedGradeLut>;
 
+/// Size decision shared with ResolveLmtSampledTable. Invalid encoding identifiers throw.
+[[nodiscard]] auto UsesLmtComposite(const PackedGradeLut& source, std::string_view input,
+                                    std::string_view output) -> bool;
+
 /// Number of composite tables that ResolveLmtSampledTable has baked in this process.
 [[nodiscard]] auto LmtCompositeBakeCount() -> std::uint64_t;
 

@@ -194,7 +194,8 @@ alcedo_register_test_target(PipelineAcceleratorTest edit)
 if(ALCEDO_VULKAN_ENABLED)
   add_executable(RenderMemoryPlanTest
     ${ALCEDO_TEST_ROOT}/edit/runtime/render_memory_plan_test.cpp
-    ${ALCEDO_TEST_ROOT}/edit/runtime/input_memory_test.cpp)
+    ${ALCEDO_TEST_ROOT}/edit/runtime/input_memory_test.cpp
+    ${ALCEDO_TEST_ROOT}/edit/runtime/scene_memory_test.cpp)
   target_compile_definitions(RenderMemoryPlanTest PRIVATE
     ALCEDO_RASTER_FIXTURE_DIR="${ALCEDO_TEST_ROOT}/resources/raster"
     ALCEDO_AI_DENOISE_TEST_TEMP_ROOT="${CMAKE_SOURCE_DIR}/build/tmp/render_memory/inputs")
@@ -393,7 +394,9 @@ if(ALCEDO_VULKAN_ENABLED)
   alcedo_register_test_target(VulkanDrtTest gpu)
 
   # The film print on Vulkan (#1036, phase VK13).
-  add_executable(VulkanFilmPrintTest ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_film_print_test.cpp)
+  add_executable(VulkanFilmPrintTest
+    ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_film_print_test.cpp
+    ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_scene_memory_test.cpp)
   target_include_directories(VulkanFilmPrintTest PUBLIC ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR})
   target_link_libraries(VulkanFilmPrintTest PRIVATE
     GTest::gtest_main EditRuntimeVulkanPasses EditInput EditGraph EditRuntimeDrt EditRuntimeFilm)

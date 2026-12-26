@@ -118,11 +118,11 @@ auto FindLmt(const ColorGradeNodeModel& grade) -> const LmtModel* {
 }
 
 /// Parse the resolved file, or return the memoized instance for unchanged content.
-auto PackResolvedCube(const LutResourceResolution& resolution)
+auto PackResolvedCube(const LutResourceResolution& resolution, bool inspect = false)
     -> std::shared_ptr<const PackedGradeLut> {
   const auto stamp = StampOf(resolution);
   auto&      cache = SharedGradeLutCache();
-  {
+  if (!inspect) {
     std::lock_guard<std::mutex> lock(cache.mutex);
     if (auto packed = FindCachedPacked(cache, stamp)) {
       return packed;
@@ -152,6 +152,7 @@ auto PackResolvedCube(const LutResourceResolution& resolution)
   hash.MixBytes(packed->rgba);
   hash.MixU32(packed->edge);
   packed->key = hash.Key();
+  if (inspect) return packed;
 
   std::lock_guard<std::mutex> lock(cache.mutex);
   // A concurrent pack for the same stamp wins; both parsed identical content.
@@ -199,6 +200,28 @@ auto TryPackGradeLut(const ColorGradeNodeModel& grade, const LutResourceResolver
   }
   // The bake runs after ReadResource returns: it reads only the packed table.
   return ResolveLmtSampledTable(std::move(packed), model->InputEncoding(), model->OutputEncoding());
+}
+
+auto InspectGradeLut(const ColorGradeNodeModel& grade, const LutResourceResolver& resources)
+    -> GradeLutLayout {
+  const auto* model = FindLmt(grade);
+  if (!model || model->Strength() <= 0.f || IsEmptyLutReference(model->Reference())) return {};
+  GradeLutLayout result{};
+  resources.ReadResource(model->Reference(), [&](const LutResourceResolution& resolution) {
+    if (resolution.status != LutResourceStatus::kAvailable) return;
+    const auto source = PackResolvedCube(resolution, true);
+    if (!UsesLmtComposite(*source, model->InputEncoding(), model->OutputEncoding())) {
+      result = {source->key, source->rgba.size()};
+      return;
+    }
+    ContentHash key;
+    key.MixKey(source->key).MixText(model->InputEncoding()).MixText(model->OutputEncoding());
+    for (float x : source->domain_min) key.MixF32(x);
+    for (float x : source->domain_max) key.MixF32(x);
+    constexpr std::size_t edge = kLmtCompositeEdge;
+    result                     = {key.Key(), edge * edge * edge * 4 * sizeof(float)};
+  });
+  return result;
 }
 
 auto GradeLutResourceIdentity(const ColorGradeNodeModel& grade,
