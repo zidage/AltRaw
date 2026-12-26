@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <map>
 #include <memory>
 #include <set>
@@ -18,9 +19,11 @@
 #include "edit/runtime/ai_mask_coverage_work.hpp"
 #include "edit/runtime/compiled_mask_stack.hpp"
 #include "edit/runtime/graph_compiler.hpp"
+#include "edit/runtime/render_memory_plan.hpp"
 #include "edit/runtime/vulkan/vulkan_renderer.hpp"
 #include "mixer_test_support.hpp"
 #include "multi_grade_runtime_test_support.hpp"
+#include "render_memory_test_support.hpp"
 
 namespace altraw {
 namespace {
@@ -236,6 +239,76 @@ TEST(SceneMemory, ColdInputContinuesThroughMixerAndReportsMissingMaskRequirement
   EXPECT_FALSE(invalid.plan);
   EXPECT_EQ(invalid.owner, "Unused mask binding");
   EXPECT_FALSE(invalid.reason.empty());
+}
+
+TEST(SceneMemory, PlacementReplaysTheExportFromPreparedPixelsThroughReadback) {
+  for (bool probe : {false, true}) {
+    auto doc = Mixer(2, true);
+    gpu_dag_test::EnsureTestCameraProfile(doc);
+    const auto     input = RawInputLoader::FromDirectRgb(gpu_dag_test::MakeF32RgbaPlane(65, 48),
+                                                         gpu_dag_test::FullSensor(65, 48));
+    VulkanRenderer renderer(ExecutorRole::Batch);
+    PipelineApplyRequest request;
+    request.role                        = ExecutorRole::Batch;
+    request.geometry.resolution.quality = RenderQuality::Export;
+    request.require_host_output         = true;
+    if (probe) {
+      auto& grade = *multi_grade_test::GradeNode(doc, "branch0");
+      grade_mask_test::AddMask(grade, grade_mask_test::MakeRadialMask(MaskId{"leaf"}));
+      request.mask_coverage_probe = MaskCoverageProbe{NodeId{"branch0"}, MaskId{"leaf"}};
+    }
+    const auto description =
+        renderer.InspectInputMemory(doc, input, request, {}, Requirements, true);
+    ASSERT_TRUE(description.plan) << description.reason;
+    const auto& trace = *description.plan;
+    ASSERT_EQ(trace.events.back().stage, "Download");
+    vulkan::test::SimulatedAdapter adapter(vulkan::RenderMemoryManager::CreateHost(1ULL << 24));
+    constexpr std::uint64_t        capacity = 1ULL << 30;
+    adapter.limits.heaps[0]                 = {capacity, capacity, 0, 0};
+    adapter.limits.heaps[1]                 = {capacity, capacity, 0, 0, true};
+    adapter.limits.host                     = {capacity, capacity, 0};
+    std::array                usage{adapter.manager.Inspect(0), adapter.manager.Inspect(1)};
+    const RenderMemoryRequest memory{trace, usage, [](const InputRange& r) {
+                                       const auto kind    = r.allocation.storage;
+                                       const bool staging = kind == InputStorage::Upload ||
+                                                            kind == InputStorage::Download;
+                                       return RenderBacking{staging ? 1u : 0u, r.capacity, true,
+                                                            RenderCopyLayout{r.allocation.bytes}};
+                                     }};
+    const auto                p = PlanRenderMemory(memory);
+    ASSERT_EQ(p.status, RenderPlacement::Fits) << p.reason << " at " << p.event << " " << p.owner;
+    EXPECT_TRUE(p.actions.empty());
+    EXPECT_EQ(p.peak.planned.bytes, trace.events[trace.device_peak].held.device);
+    EXPECT_EQ(p.peak.host.bytes, trace.events[trace.host_peak].held.host);
+    EXPECT_LT(p.peak.without_swap.bytes, p.peak.planned.bytes);
+    usage[0].headroom = p.peak.without_swap.bytes;
+    const auto lean   = PlanRenderMemory(memory);
+    ASSERT_EQ(lean.status, RenderPlacement::Fits) << lean.reason << " at " << lean.event;
+    EXPECT_FALSE(lean.actions.empty());
+    EXPECT_EQ(lean.peak.planned.bytes, p.peak.without_swap.bytes);
+    EXPECT_EQ(lean.peak.swap.bytes, 0);
+    EXPECT_EQ(ReplayRenderMemory(memory, lean.actions).status, RenderPlacement::Fits);
+    usage[0].headroom = p.peak.without_swap.bytes - 1;
+    const auto tight  = PlanRenderMemory(memory);
+    ASSERT_EQ(tight.status, RenderPlacement::UsesSwap)
+        << tight.reason << " at " << tight.event << " " << tight.owner << " "
+        << p.peak.mandatory.bytes << " / " << p.peak.without_swap.bytes;
+    EXPECT_GT(tight.peak.bytes_out, 0);
+    EXPECT_EQ(tight.peak.bytes_out, tight.peak.bytes_in);
+    EXPECT_LE(tight.peak.planned.bytes, *usage[0].headroom);
+    EXPECT_EQ(ReplayRenderMemory(memory, tight.actions).status, RenderPlacement::UsesSwap);
+    const std::string label = probe ? "probe_" : "scene_";
+    RecordProperty(label + "without_swap", std::to_string(p.peak.without_swap.bytes));
+    RecordProperty(label + "mandatory", std::to_string(p.peak.mandatory.bytes));
+    RecordProperty(label + "planned", std::to_string(tight.peak.planned.bytes));
+    RecordProperty(label + "swap", std::to_string(tight.peak.swap.bytes));
+    usage[0].headroom  = p.peak.mandatory.bytes - 1;
+    const auto blocked = PlanRenderMemory(memory);
+    EXPECT_EQ(blocked.status, RenderPlacement::DeviceLimit);
+    EXPECT_EQ(blocked.evidence, PlacementEvidence::MandatorySet);
+    EXPECT_EQ(blocked.deficit, 1);
+    EXPECT_TRUE(blocked.actions.empty());
+  }
 }
 }  // namespace
 }  // namespace altraw

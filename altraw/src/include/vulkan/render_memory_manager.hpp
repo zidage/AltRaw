@@ -73,6 +73,10 @@ struct RenderMemoryUsage {
   uint64_t                pending_swap = 0;
   std::optional<uint64_t> host_headroom;
   std::optional<uint64_t> swap_headroom;
+  /// Compare the same request with and without pending claims from this observation.
+  std::optional<uint64_t> host_without_pending;
+  std::optional<uint64_t> swap_without_pending;
+  std::string             heap_holder, host_holder, swap_holder;
 };
 
 /// Shared by every client of one physical adapter. A common host serializes reservations across

@@ -302,6 +302,8 @@ if(ALCEDO_VULKAN_ENABLED)
                 ${ALCEDO_SRC_ROOT}/edit/runtime/compiler/input_memory.cpp
                 ${ALCEDO_SRC_ROOT}/edit/runtime/compiler/scene_memory.cpp
                 ${ALCEDO_SRC_ROOT}/edit/runtime/compiler/display_memory.cpp
+                ${ALCEDO_SRC_ROOT}/edit/runtime/compiler/render_memory_plan.cpp
+                ${ALCEDO_SRC_ROOT}/edit/runtime/compiler/render_memory_replay.cpp
                 ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_input_requirements.cpp
                 ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_diffusion_filter_pass.cpp
                 ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_display_to_ap1_pass.cpp

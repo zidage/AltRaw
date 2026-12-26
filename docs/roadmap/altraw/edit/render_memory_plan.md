@@ -3,7 +3,7 @@
 
 # Plan GPU memory and bounded RAM swap for rendering
 
-2026-12-25 · [#1741](https://github.com/zidage/AltRaw/issues/1741) · In progress · 4 of 9 steps complete.
+2026-12-25 · [#1741](https://github.com/zidage/AltRaw/issues/1741) · In progress · 5 of 9 steps complete.
 
 Schedule this work after [#1736](https://github.com/zidage/AltRaw/issues/1736) and before [#1737](https://github.com/zidage/AltRaw/issues/1737).
 The [Mixer plan](scene_mixer_plan.md) records MX1–MX6. Audit revision `7442c4e6c` on `feature/scene-mixers`.
@@ -253,7 +253,7 @@ Check cumulative additions against the 10,000-line PR limit after each step. Reu
 | RM2 | Input and Develop requirements, including RAW workspaces | RM1 | 900–1,450 | Complete |
 | RM3 | Scene lifetimes and early export release before DRT | RM2 | 950–1,500 | Complete |
 | RM4 | Film Print, DRT, Post and output substeps with private storage | RM3 | 1,150–1,700 | Complete |
-| RM5 | Offline placement and refusal proofs before device transfers | RM4 | 1,050–1,600 | Planned |
+| RM5 | Offline placement and refusal proofs before device transfers | RM4 | 1,050–1,600 | Complete |
 | RM6 | Vulkan transfers, binding repair and cleanup | RM5 | 1,150–1,750 | Planned |
 | RM7 | Cross-client reservations, model lifetimes and pipeline errors | RM6 | 1,150–1,750 | Planned |
 | RM8 | Current interactive usage and full-resolution estimates for the editor | RM7 | 1,100–1,650 | Planned |
@@ -764,9 +764,55 @@ Run `Test-RenderMemory 5`.
 - `SharedMemoryCopyCannotCreateHeadroom` rejects a copy on the same exhausted physical pool.
 - `SearchLimitCannotProveAnInvalidGraph` checks the unresolved reason.
 
-- [ ] Every accepted placement survives independent replay. Every proven refusal agrees with the small-case oracle.
+- [x] Every accepted placement survives independent replay. Every proven refusal agrees with the small-case oracle.
 
-**RM5 record** — Pending.
+##### RM5 completion record (2026-12-25)
+
+**Complete** on `feature/render-memory-planning` above `73ae78bde`.
+
+- Success follows `DescribeInputMemory` or `DescribeSceneMemory` → `PlanRenderMemory` with
+  manager observations and allocator bounds → original order, idle returns or bounded search →
+  independent replay of bindings, copies and heap and RAM peaks → actions before trace events.
+  The original fit requires no search or extra waits. A split finishes prior uses and the copy
+  before the source returns. All aliases follow the same backing. A new binding can reuse it.
+- Failure follows the same order → missing evidence, mandatory excess, exhausted allowance or
+  complete search → stage, owner and cause without actions. A larger RAM witness gives one
+  feasible cost for the specified order. It makes no claim about other orders. The default
+  allowance covers 50,000 search states. A temporary shortage requires a successful replay
+  without pending claims. Replay against the original claims then identifies the holder.
+- The allocator supplies a heap, incremental block growth, release eligibility and optional
+  transfer layout per range. A kept block stays charged. Existing leases add no growth.
+  Host padding and simultaneous staging count toward swap. Copy traffic counts payload bytes.
+  The planner makes no reservations. RM6 owns Vulkan transfers and RM7 owns live admission.
+
+**Evidence.** All six named cases passed. With 6 GiB available, 5,888 MiB of scratch and
+a 1,024 MiB branch, the original peak was 6,912 MiB. The planned peak was 5,888 MiB.
+The 64 MiB staging range raised the swap peak to 1,088 MiB. One byte less failed.
+Reading the branch during the operation gave a mandatory deficit of 768 MiB.
+All 2,048 combinations of two read sets, three unequal values, four device limits and
+eight swap limits agreed with exhaustive enumeration. Each success passed replay.
+
+Two regression tests exposed errors. A temporary claim on the transfer heap gave an empty
+holder and a five-byte deficit. Replaying the feasible path now reports `readback` and one byte.
+A later pool retention decision hid an earlier last read. The planner now returns that member
+after completion and reacquires it on reuse. This also corrected the original 411,497-byte
+lower bound in the nested Mixer simulation. Both 65 × 48 export simulations below used the real compiler,
+simulated requirements, two 1 GiB heaps and a 16 MiB swap cap. At one byte below the no-swap
+peak both used swap. At one byte below the mandatory peak both refused with a one-byte deficit.
+
+| Nested Mixer (bytes) | No swap | Mandatory | Planned | Swap peak |
+| --- | ---: | ---: | ---: | ---: |
+| No probe | 411,497 | 311,657 | 361,577 | 49,920 |
+| Delayed mask read | 364,697 | 314,773 | 361,577 | 3,120 |
+
+**Windows Debug.** Use the RM2 environment and `ALCEDO_VULKAN_DEVICE=RTX`. Run
+`Test-RenderMemory 5` with `$targets += 'VulkanContextTest GpuDagVulkanWorkspaceTest VulkanBackendErrorTest'.Split(' ')`
+before the build loop. The six builds, discovery and serial CTest exited 0 (110.16 s).
+Of 478 cases, 476 passed, none failed, two skipped and none were disabled. Windows skipped
+the macOS display test. The Film Grain test lacked lab data. The Vulkan tests used RTX 3080
+Laptop (610.62). Set both driver variables as in RM4 and run `RenderMemoryPlanTest.exe --gtest_filter=*`.
+All 42 host tests passed (782 ms, exit 0). No live transfers, full suite, UI, Release, Linux or
+macOS run. The planner, replay and placement tests contain 438, 252 and 445 lines respectively.
 
 ### RM6 — Execute lossless moves on Vulkan
 

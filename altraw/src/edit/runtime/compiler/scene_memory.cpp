@@ -203,6 +203,7 @@ class SceneTrace {
         AcquireMember(member, name, value.bytes, false);
       values_[i] = members_[member];
       t_.Event(Bind, values_[i], i, member);
+      t_.plan.events.back().movable = true;
     }
   }
 
@@ -234,6 +235,7 @@ class SceneTrace {
     } else
       values_[value] = storage_.textures.Take("Mask coverage", R8, extent_);
     t_.Event(Bind, values_[value], value);
+    t_.plan.events.back().movable = !alias && (exact_ || !persist_);
   }
   void Coverage(std::string key, const AiMaskCoverageWork& work) {
     t_.owner          = "Mask raster";

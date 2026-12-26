@@ -335,9 +335,18 @@ auto RenderMemoryManager::Inspect(uint32_t heap) const -> RenderMemoryUsage {
   result.held_swap    = host.swap.held;
   result.pending_swap = host.swap.pending;
   if (const auto ram = host.MeasureRam(limits.host)) {
+    result.host_without_pending = ram->free;
+    result.swap_without_pending = (std::min)(ram->free, host.SwapCapacity(limits));
     result.host_headroom = ram->headroom;
     result.swap_headroom =
         (std::min)(ram->headroom, Remaining(host.SwapCapacity(limits), host.swap.pending));
+  }
+  for (const auto* block : host.pending) {
+    if (result.heap_holder.empty() && block->adapter == adapter_ && heap < a.heaps.size() &&
+        block->heaps[heap].bytes)
+      result.heap_holder = block->owner;
+    if (result.host_holder.empty() && block->ram.bytes) result.host_holder = block->owner;
+    if (result.swap_holder.empty() && block->swap.bytes) result.swap_holder = block->owner;
   }
   return result;
 }

@@ -93,6 +93,10 @@ struct InputMemoryEvent {
   std::size_t                scene_members = 0;
   std::uint64_t              scene_bytes = 0;  ///< Pool capacity, already included in held.device.
   std::optional<TransientPlane> plane;
+  /// A scene producer permits a split after this operation. Aliases keep the owner's location.
+  bool                          movable     = false;
+  /// The allocator can return this idle range after completion, even if it normally keeps it.
+  bool                          discardable = false;
 };
 
 /// Ordered input requirements for one bound request. The event indices identify peak contributors.

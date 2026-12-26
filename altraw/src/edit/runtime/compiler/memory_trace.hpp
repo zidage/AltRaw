@@ -123,6 +123,7 @@ class InputTrace {
       if (!range.requirements.dedicated) free_.push_back(id);
       held_.retained = Add(held_.retained, range.capacity);
       Event(Retain, id);
+      plan.events.back().discardable = true;
     } else {
       Total(kind) -= range.capacity;
       if (kind == Upload || kind == Download) held_.staging -= range.capacity;
