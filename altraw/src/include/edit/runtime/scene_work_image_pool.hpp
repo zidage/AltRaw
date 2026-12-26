@@ -73,17 +73,29 @@ class SceneWorkImagePool {
     extent_  = {};
   }
 
+  /// Look up an existing producer. A missing read must never create empty storage.
+  [[nodiscard]] auto Resident(SceneWorkMember member) -> Image& {
+    auto& slot = Lookup(member);
+    if (!slot.image) throw std::runtime_error("Missing scene buffer for download");
+    return *slot.image;
+  }
+
+  /// Publish the new address only after the upload completes. A failed upload retires
+  /// the temporary through the backend without making the member readable.
+  template <class Upload>
+  void Restore(SceneWorkMember member, Upload upload) {
+    auto& slot = Lookup(member);
+    if (!slot.released || slot.image) throw std::runtime_error("Expected a released scene slot");
+    auto image = backend_->CreateSceneWorkImage(extent_.width, extent_.height);
+    upload(image);
+    Install(slot, std::move(image));
+  }
+
   /// Allocate on first write. A failed allocation leaves no binding and changes no counters.
   [[nodiscard]] auto Member(SceneWorkMember member) -> Image& {
     auto& slot = Lookup(member);
     if (slot.released) throw std::runtime_error("Scene work slot was released");
-    if (!slot.image) {
-      slot.image.emplace(backend_->CreateSceneWorkImage(extent_.width, extent_.height));
-      ++allocation_count_;
-      ++count_;
-      current_bytes_ += slot.image->Bytes();
-      peak_bytes_ = std::max(peak_bytes_, current_bytes_);
-    }
+    if (!slot.image) Install(slot, backend_->CreateSceneWorkImage(extent_.width, extent_.height));
     return *slot.image;
   }
 
@@ -107,6 +119,15 @@ class SceneWorkImagePool {
     if (i >= slots_.max_size()) throw std::out_of_range("Invalid scene work index");
     if (i >= slots_.size()) slots_.resize(i + 1);
     return slots_[i];
+  }
+
+  void Install(Slot& slot, Image&& image) {
+    slot.image.emplace(std::move(image));
+    slot.released = false;
+    ++allocation_count_;
+    ++count_;
+    current_bytes_ += slot.image->Bytes();
+    peak_bytes_ = std::max(peak_bytes_, current_bytes_);
   }
 
   void Destroy(Slot& slot) {

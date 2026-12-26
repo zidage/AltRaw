@@ -29,7 +29,14 @@
 #include "edit/runtime/mixer_dispatch.hpp"
 #include "edit/runtime/pass_encoder.hpp"
 #include "edit/runtime/pass_kind.hpp"
+#include "edit/runtime/pipeline_apply_request.hpp"
 #include "edit/runtime/pipeline_point_sample.hpp"
+#ifdef HAVE_VULKAN
+#include <optional>
+#include <type_traits>
+
+#include "edit/runtime/vulkan/vulkan_memory_transfer.hpp"
+#endif
 #include "edit/runtime/render_progress.hpp"
 #include "edit/runtime/result_persistence.hpp"
 #include "edit/runtime/runtime_invalidation.hpp"
@@ -79,6 +86,7 @@ class PlanExecutor {
    *        such Grade, `recorded` stays false. It changes no result key and no photo pixel.
    * @param join Optional encoder for a registered operation. It receives the declared port
    *        order and a distinct destination. The caller owns its resources through completion.
+   * @param request Live request for memory planning and cancellation, borrowed through recording.
    * @return Display GraphValueId of the compiled plan.
    * @throws std::exception from encode, upload, or submit after CancelRender.
    */
@@ -92,7 +100,8 @@ class PlanExecutor {
       CurveInputHistogramRecord* histogram = nullptr, RenderProgressReporter* progress = nullptr,
       PipelinePointSampleRecord*                           point_sample = nullptr,
       const std::function<void(Device&, const GpuPassDesc&, std::span<const FrameSceneBinding>,
-                               const FrameSceneBinding&)>& join         = {}) -> GraphValueId {
+                               const FrameSceneBinding&)>& join         = {},
+      const PipelineApplyRequest*                          request      = nullptr) -> GraphValueId {
     try {
       const int  grade_count = static_cast<int>(plan.grade_nodes.size());
       const int  group_count = DevelopGroupCount(grade_count);
@@ -164,6 +173,13 @@ class PlanExecutor {
           });
       if (!join && bound.Runs(plan, GpuPassKind::SceneJoin))
         throw std::runtime_error("Missing scene join encoder");
+#ifdef HAVE_VULKAN
+      std::optional<VulkanMemoryTransfer> moves;
+      if constexpr (std::is_same_v<Backend, VulkanBackend>) {
+        if (request && !bound.Work().steps.empty())
+          moves.emplace(workspace, device.CommandContext(), bound, plan, document, *request);
+      }
+#endif
       report_group(DevelopGroup::Sensor, 0);
       bool sensor_developed = false;
       {
@@ -351,8 +367,17 @@ class PlanExecutor {
       }
       if (!grade_count) ++stats.primary_grade_skip;
       MixerDispatch<Backend> mixers;
+      const auto             advance = [&](std::size_t position) {
+#ifdef HAVE_VULKAN
+        if (moves && moves->Due(position)) {
+          mixers.Complete(device, plan);
+          moves->Advance(position);
+        }
+#endif
+      };
       bool                   retired = false;
       for (std::size_t position = 0; position < steps.size(); ++position) {
+        advance(position);
         const auto& step  = steps[position];
         const auto& pass  = plan.passes[step.pass];
         const auto* grade = plan.FindGrade(pass.owner);
@@ -491,6 +516,7 @@ class PlanExecutor {
             workspace.ReleaseConsumedImage(value.id);
         }
       }
+      advance(steps.size());
       if (display_valid) {
         report_display();
         diag::PreviewPassInterval interval(plan.drt.node_id.Value(), diag::PreviewPassKind::Drt);

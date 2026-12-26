@@ -314,7 +314,8 @@ auto VulkanCommandContext::SubmitRecording(std::uint64_t serial) -> std::vector<
     }
     vulkan::NoteVulkanSubmit();
     batches_.push_back(Batch{serial, recording_, fence, query_pool, recording_preview_pool_,
-                             preview_request_id_, preview_display_copy_, submit_ns});
+                             preview_request_id_, preview_display_copy_, submit_ns,
+                             std::move(recording_swap_)});
   } catch (...) {
     if (split_) {
       split_->ReleasePool(query_pool);
@@ -339,6 +340,12 @@ auto VulkanCommandContext::SubmitRecording(std::uint64_t serial) -> std::vector<
   return initialized;
 }
 
+void VulkanCommandContext::HoldSwap(const std::shared_ptr<VulkanSwapRange>& range) {
+  if (!IsRecording() || !range || (recording_swap_ && recording_swap_ != range))
+    throw std::logic_error("Expected one swap range per copy submission");
+  recording_swap_ = range;
+}
+
 void VulkanCommandContext::DropRecording() noexcept {
   if (recording_ == VK_NULL_HANDLE) {
     return;
@@ -349,6 +356,7 @@ void VulkanCommandContext::DropRecording() noexcept {
   } catch (...) {
     functions_->vkFreeCommandBuffers(device_, pool_, 1, &recording_);
   }
+  recording_swap_.reset();
   upload_staging_.DiscardRecording();
   download_staging_.DiscardRecording();
   // The copies of the dropped recording do not run: their downloads stay incomplete.

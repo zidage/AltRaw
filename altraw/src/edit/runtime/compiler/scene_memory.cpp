@@ -57,7 +57,7 @@ class SceneTrace {
         members_(bound.SlotCount() + 1) {}
 
   void Run(const SceneMemoryBindings& bindings, const std::map<GraphValueId, Bytes>& leases = {}) {
-    masks_           = bindings.masks;
+    bindings_        = &bindings;
     t_.stage         = "Scene input";
     const auto bytes = Size(extent_, 16);
     if (bindings.capacity) {
@@ -237,10 +237,10 @@ class SceneTrace {
     t_.Event(Bind, values_[value], value);
     t_.plan.events.back().movable = !alias && (exact_ || !persist_);
   }
-  void Coverage(std::string key, const AiMaskCoverageWork& work) {
+  void Coverage(std::string key, const AiMaskCoverageWork& work, bool resident = false) {
     t_.owner          = "Mask raster";
     const auto source = work.source.extent;
-    if (coverage_.insert(key).second) {
+    if (!resident && coverage_.insert(key).second) {
       const auto bytes = Size(source, 1);
       t_.Cache("Mask raster", bytes, R8, source);
       t_.Stage(bytes);
@@ -285,8 +285,17 @@ class SceneTrace {
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
     if (const auto* brush = std::get_if<BrushMaskSource>(&mask.source)) {
       t_.owner = "Brush raster";
-      if (!masks_) throw std::runtime_error("Missing stored Brush raster extent");
-      const auto raster = masks_->ReadBrush(brush->state_key);
+      if (bindings_->brush_draft) {
+        if (const auto extent = bindings_->brush_draft(brush->state_key)) {
+          Coverage("draft/" + brush->state_key,
+                   MakeAiMaskCoverageWork(AiMaskCandidateDescriptor(*extent), *extent,
+                                          {brush->feather_radius, 0}),
+                   true);
+          return;
+        }
+      }
+      if (!bindings_->masks) throw std::runtime_error("Missing stored Brush raster extent");
+      const auto raster = bindings_->masks->ReadBrush(brush->state_key);
       if (!raster) throw std::runtime_error("Missing Brush raster");
       const auto& state = raster->state;
       Coverage("brush/" + state.root + "/" + std::to_string(state.reference.width) + "x" +
@@ -529,7 +538,7 @@ class SceneTrace {
   const PipelineApplyRequest&    request_;
   const LutResourceResolver&     resources_;
   Extent2D                       extent_;
-  const MaskAssetReader*         masks_ = nullptr;
+  const SceneMemoryBindings*                                           bindings_ = nullptr;
   bool                           exact_, persist_;
   SceneStorage                                                         storage_;
   std::optional<Id>                                                    display_;

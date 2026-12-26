@@ -15,6 +15,7 @@
 #include <utility>
 
 #include "edit/runtime/vulkan/vulkan_allocation_layout.hpp"
+#include "edit/runtime/vulkan/vulkan_swap_range.hpp"
 #include "utils/diagnostics/preview_performance.hpp"
 #include "utils/logging/log.hpp"
 #include "vulkan/render_memory_manager.hpp"
@@ -58,6 +59,26 @@ auto VulkanFormatOf(TextureFormat format) -> VkFormat {
       return VK_FORMAT_R16G16B16A16_SFLOAT;
   }
   throw std::invalid_argument("VulkanBackend: unknown texture format");
+}
+
+/// Measure a new block with the actual creation flags before VMA acquires it.
+auto IndependentBlock(const VkBufferCreateInfo* buffer, const VkImageCreateInfo* image)
+    -> VkMemoryRequirements {
+  const auto& context   = vulkan::VulkanContext::Instance();
+  const auto& functions = context.PipelineDeviceFunctions();
+  if (!context.Capabilities().features.maintenance4)
+    throw std::runtime_error("Missing Vulkan allocation requirements");
+  VkMemoryRequirements2 result{VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
+  if (buffer) {
+    VkDeviceBufferMemoryRequirements info{VK_STRUCTURE_TYPE_DEVICE_BUFFER_MEMORY_REQUIREMENTS};
+    info.pCreateInfo = buffer;
+    functions.vkGetDeviceBufferMemoryRequirements(context.PipelineQueue().device, &info, &result);
+  } else {
+    VkDeviceImageMemoryRequirements info{VK_STRUCTURE_TYPE_DEVICE_IMAGE_MEMORY_REQUIREMENTS};
+    info.pCreateInfo = image;
+    functions.vkGetDeviceImageMemoryRequirements(context.PipelineQueue().device, &info, &result);
+  }
+  return result.memoryRequirements;
 }
 
 auto ColorLayers() -> VkImageSubresourceLayers { return {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; }
@@ -296,8 +317,7 @@ void VulkanBackend::ThrowAllocationFailure(const char* operation, std::size_t by
 }
 
 void VulkanBackend::CheckMemoryLimit(const char* operation, std::size_t bytes) const {
-  // The messages name VK_ERROR_OUT_OF_DEVICE_MEMORY, so the error record of the text is
-  // out_of_device_memory (#1301) and the renderer runs the render again after the cache release.
+  // Only a driver failure or its test injection starts the device retry.
   if (vulkan::ConsumeVulkanTestFault(ErrorCategory::OutOfDeviceMemory)) {
     std::ostringstream message;
     message << operation << " failed: VK_ERROR_OUT_OF_DEVICE_MEMORY (test fault): " << bytes
@@ -306,30 +326,21 @@ void VulkanBackend::CheckMemoryLimit(const char* operation, std::size_t bytes) c
   }
   if (memory_limit_bytes_ != 0 && AllocationExcess(live_bytes_, bytes, memory_limit_bytes_) != 0) {
     std::ostringstream message;
-    message << operation << " failed: VK_ERROR_OUT_OF_DEVICE_MEMORY (memory limit): " << bytes
+    message << operation << " refused (memory limit): " << bytes
             << " bytes are above the application memory limit: " << live_bytes_
             << " bytes are live of the limit " << memory_limit_bytes_;
     ThrowAllocationFailure(operation, bytes, message.str());
   }
   const auto budget = context_->RenderMemory().DeviceLocalBudget();
   const auto limit  = budget.Limit();
-  if (bytes > limit) {
-    // No state of the heap can hold this allocation in device memory.
+  if (AllocationExcess(*budget.usage, bytes, limit)) {
     std::ostringstream message;
-    message << operation << " failed: VK_ERROR_OUT_OF_DEVICE_MEMORY (memory limit): " << bytes
-            << " bytes are above the memory limit: the device-local heap has " << *budget.usage
+    message << operation << " refused (memory limit): " << bytes
+            << " bytes exceed the available budget on the device-local heap with " << *budget.usage
             << " bytes in use of the limit " << limit << " (budget " << *budget.budget
             << " minus a reserve of " << kBudgetReserveBytes << ")";
     ThrowAllocationFailure(operation, bytes, message.str());
   }
-  // Above the limit with the memory in use the allocation goes on: Windows moves a part of the
-  // process to shared memory, which is slow and still renders the photo (#1271; CUDA and OpenCL
-  // have no check either). One line marks each time the heap goes above the limit.
-  const bool above = AllocationExcess(*budget.usage, bytes, limit) != 0;
-  if (above && !above_budget_) {
-    gpu_memory_log::AboveBudget(kName, operation, bytes, QueryDeviceMemory(), AllocationTotals());
-  }
-  above_budget_ = above;
 }
 
 void VulkanBackend::NotePeakBytes() noexcept {
@@ -373,7 +384,7 @@ auto VulkanBackend::CreateBufferWithPriority(std::size_t bytes, float priority) 
     return {};
   }
   constexpr const char* kOperation = "VulkanBackend::CreateBuffer";
-  if (!keep_freed_memory_) {
+  if (!keep_freed_memory_ && !managed_) {
     CheckMemoryLimit(kOperation, bytes);
   }
   if (bytes > MaxSlabBytes()) {
@@ -386,7 +397,7 @@ auto VulkanBackend::CreateBufferWithPriority(std::size_t bytes, float priority) 
   const auto    buffer_info = RenderBufferInfo(bytes);
   VkBuffer      buffer     = VK_NULL_HANDLE;
   VmaAllocation allocation = VK_NULL_HANDLE;
-  if (keep_freed_memory_) {
+  if (keep_freed_memory_ && !managed_) {
     ThrowIfVulkanError(functions_->vkCreateBuffer(device_, &buffer_info, nullptr, &buffer),
                        "vkCreateBuffer");
     try {
@@ -404,6 +415,15 @@ auto VulkanBackend::CreateBufferWithPriority(std::size_t bytes, float priority) 
     VmaAllocationCreateInfo allocation_info{};
     allocation_info.usage    = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
     allocation_info.priority = priority;
+    vulkan::RenderMemoryManager::Reservation claim;
+    if (managed_) {
+      const auto requirements = IndependentBlock(&buffer_info, nullptr);
+      CheckMemoryLimit(kOperation, requirements.size);
+      const auto placement = VulkanPlacementFor(requirements.memoryTypeBits, false);
+      claim = ReserveRenderAllocation(kOperation, placement.heap, requirements.size, false);
+      allocation_info.flags          = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+      allocation_info.memoryTypeBits = 1u << placement.type;
+    }
     VmaAllocationInfo result{};
     if (const VkResult status = vmaCreateBuffer(allocator_, &buffer_info, &allocation_info, &buffer,
                                                 &allocation, &result);
@@ -412,6 +432,14 @@ auto VulkanBackend::CreateBufferWithPriority(std::size_t bytes, float priority) 
       message << kOperation << ": vmaCreateBuffer failed: " << vulkan::VulkanResultName(status)
               << " size=" << bytes;
       ThrowAllocationFailure(kOperation, bytes, message.str());
+    }
+    if (claim) {
+      try {
+        charges_.emplace(allocation, claim.Commit());
+      } catch (...) {
+        vmaDestroyBuffer(allocator_, buffer, allocation);
+        throw;
+      }
     }
     NoteAllocation(static_cast<std::size_t>(result.size));
   }
@@ -449,7 +477,7 @@ auto VulkanBackend::CreateTexture2DWithPriority(std::uint32_t width, std::uint32
     throw std::runtime_error("VulkanBackend::CreateTexture2D: injected failure");
   }
   constexpr const char* kOperation = "VulkanBackend::CreateTexture2D";
-  if (!keep_freed_memory_) {
+  if (!keep_freed_memory_ && !managed_) {
     CheckMemoryLimit(kOperation, bytes);
   }
   if (width > max_image_dimension_ || height > max_image_dimension_) {
@@ -470,7 +498,7 @@ auto VulkanBackend::CreateTexture2DWithPriority(std::uint32_t width, std::uint32
   const auto    image_info = RenderImageInfo(width, height, vk_format);
   VkImage       image      = VK_NULL_HANDLE;
   VmaAllocation allocation = VK_NULL_HANDLE;
-  const bool    keepable   = keep_freed_memory_;
+  const bool    keepable   = keep_freed_memory_ && !managed_;
   if (keepable) {
     ThrowIfVulkanError(functions_->vkCreateImage(device_, &image_info, nullptr, &image),
                        "vkCreateImage");
@@ -488,6 +516,15 @@ auto VulkanBackend::CreateTexture2DWithPriority(std::uint32_t width, std::uint32
     VmaAllocationCreateInfo allocation_info{};
     allocation_info.usage    = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
     allocation_info.priority = priority;
+    vulkan::RenderMemoryManager::Reservation claim;
+    if (managed_) {
+      const auto requirements = IndependentBlock(nullptr, &image_info);
+      CheckMemoryLimit(kOperation, requirements.size);
+      const auto placement = VulkanPlacementFor(requirements.memoryTypeBits, false);
+      claim = ReserveRenderAllocation(kOperation, placement.heap, requirements.size, false);
+      allocation_info.flags          = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+      allocation_info.memoryTypeBits = 1u << placement.type;
+    }
     VmaAllocationInfo result{};
     if (const VkResult status =
             vmaCreateImage(allocator_, &image_info, &allocation_info, &image, &allocation, &result);
@@ -496,6 +533,14 @@ auto VulkanBackend::CreateTexture2DWithPriority(std::uint32_t width, std::uint32
       message << kOperation << ": vmaCreateImage failed: " << vulkan::VulkanResultName(status)
               << " size=" << width << "x" << height << " format=" << TextureFormatName(format);
       ThrowAllocationFailure(kOperation, bytes, message.str());
+    }
+    if (claim) {
+      try {
+        charges_.emplace(allocation, claim.Commit());
+      } catch (...) {
+        vmaDestroyImage(allocator_, image, allocation);
+        throw;
+      }
     }
     NoteAllocation(static_cast<std::size_t>(result.size));
   }
@@ -513,7 +558,8 @@ auto VulkanBackend::CreateTexture2DWithPriority(std::uint32_t width, std::uint32
       functions_->vkDestroyImage(device_, image, nullptr);
       FreeKeepableMemory(allocation);
     } else {
-      vmaDestroyImage(allocator_, image, allocation);
+      functions_->vkDestroyImage(device_, image, nullptr);
+      FreeAllocation(allocation);
     }
     ThrowIfVulkanError(status, "vkCreateImageView");
   }
@@ -682,6 +728,7 @@ void VulkanBackend::FreeAllocation(VmaAllocation allocation) noexcept {
   VmaAllocationInfo info{};
   vmaGetAllocationInfo(allocator_, allocation, &info);
   context_->FreeMemoryAfterQueuedWork(allocation);
+  charges_.erase(allocation);
   live_bytes_ -= std::min(live_bytes_, static_cast<std::size_t>(info.size));
   --live_allocations_;
   ++free_count_;

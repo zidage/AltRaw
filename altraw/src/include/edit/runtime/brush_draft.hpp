@@ -70,6 +70,7 @@ class BrushDraft {
   auto               Acquire(Context& context, float sigma) -> Read;
   /// Content key for the render-only document. Never publish this key to history.
   auto               Key() const -> const std::string& { return key_; }
+  [[nodiscard]] auto RasterExtent() const -> Extent2D { return extent_; }
   auto               Counts() const -> const BrushWorkCounts& { return counts_; }
   /// Tile side inherited from the selected project state.
   auto               TileSide() const -> std::uint32_t { return side_; }

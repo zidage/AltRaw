@@ -522,13 +522,13 @@ auto Renderer<Backend>::RenderImageOnce(const PipelineGraphSnapshot&        snap
   GraphValueId output_id;
   try {
     diag::PreviewCpuInterval encode(diag::PreviewCpuStage::Encode);
-    output_id = render_device->Execute(plan, prepared, document, false,
-                                       interactive ? TransientAllocationPolicy::SessionPacked
-                                                   : TransientAllocationPolicy::ExactRelease,
-                                       persistence, probe.has_value() ? &*probe : nullptr,
-                                       histogram.has_value() ? &*histogram : nullptr,
-                                       progress.Active() ? &progress : nullptr,
-                                       point_sample.has_value() ? &*point_sample : nullptr);
+    output_id = render_device->Execute(
+        plan, prepared, document, false,
+        interactive ? TransientAllocationPolicy::SessionPacked
+                    : TransientAllocationPolicy::ExactRelease,
+        persistence, probe.has_value() ? &*probe : nullptr,
+        histogram.has_value() ? &*histogram : nullptr, progress.Active() ? &progress : nullptr,
+        point_sample.has_value() ? &*point_sample : nullptr, &request);
   } catch (...) {
     // PlanExecutor has already cancelled the render and reported the error.
     release_batch_resources_after_failure();

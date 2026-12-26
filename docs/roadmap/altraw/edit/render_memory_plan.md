@@ -3,7 +3,7 @@
 
 # Plan GPU memory and bounded RAM swap for rendering
 
-2026-12-25 · [#1741](https://github.com/zidage/AltRaw/issues/1741) · In progress · 5 of 9 steps complete.
+2026-12-25 · [#1741](https://github.com/zidage/AltRaw/issues/1741) · In progress · 6 of 9 steps complete.
 
 Schedule this work after [#1736](https://github.com/zidage/AltRaw/issues/1736) and before [#1737](https://github.com/zidage/AltRaw/issues/1737).
 The [Mixer plan](scene_mixer_plan.md) records MX1–MX6. Audit revision `7442c4e6c` on `feature/scene-mixers`.
@@ -254,7 +254,7 @@ Check cumulative additions against the 10,000-line PR limit after each step. Reu
 | RM3 | Scene lifetimes and early export release before DRT | RM2 | 950–1,500 | Complete |
 | RM4 | Film Print, DRT, Post and output substeps with private storage | RM3 | 1,150–1,700 | Complete |
 | RM5 | Offline placement and refusal proofs before device transfers | RM4 | 1,050–1,600 | Complete |
-| RM6 | Vulkan transfers, binding repair and cleanup | RM5 | 1,150–1,750 | Planned |
+| RM6 | Vulkan transfers, binding repair and cleanup | RM5 | 1,150–1,750 | Complete |
 | RM7 | Cross-client reservations, model lifetimes and pipeline errors | RM6 | 1,150–1,750 | Planned |
 | RM8 | Current interactive usage and full-resolution estimates for the editor | RM7 | 1,100–1,650 | Planned |
 | RM9 | Stress simulations and measured resource checks across clients | RM8 | 850–1,350 | Planned |
@@ -833,9 +833,94 @@ Keep the prior published image. Run `Test-RenderMemory 6`.
 - `TransferFailureReturnsBothReservations` injects failure at each transfer boundary.
 - `PlanRefusalDoesNotConsumeTheDeviceRetry` also exercises the existing one- and two-failure Vulkan tests.
 
-- [ ] No submitted command reads released storage. A no-pressure warm frame adds no copy or synchronization.
+- [x] No submitted command reads released storage. A no-pressure warm frame adds no copy or synchronization.
 
-**RM6 record** — Pending.
+##### RM6 completion record (2026-12-25)
+
+**Complete** on `feature/render-memory-planning` above `c372e87ef`.
+
+- Success follows `Renderer::RenderImageOnce` → `PlanExecutor` → cache-bound scene inspection →
+  `PlanVulkanScene` and replay → Mixer status read and completion at each split →
+  `VulkanMemoryTransfer::Advance` → copy to RAM → release → acquire and upload →
+  install the new scene address or R8 texture → record the consumer. Idle returns need no copy.
+  Observations can require a restore after the display pass. A complete cache hit needs no move.
+- The workspace keeps logical indices and texture handles. Only unpublished writes can move.
+  All mask aliases see the same replacement. New blocks on a path with releases use dedicated
+  memory so the allocator can return their capacity. These paths release idle queue memory first.
+  Check cumulative limits before growth. The manager reserves each new block on its heap.
+  The command buffer and submitted batch hold the swap allocation through the fence.
+- Both transfer directions use the pipeline queue and the existing export timing and submission
+  limits. Each chunk covers at most 4 MiB on the tested devices. The buffer occupies the final
+  host-visible, nonlocal range. Only the GPU reads and writes it. There is no CPU mapping, flush,
+  invalidate or second staging allocation. Charge the heap and swap for the full padded capacity.
+  A unified adapter cannot gain local capacity from this copy.
+- Refusal follows the planner or an allocation check → diagnostic without a Vulkan error code →
+  no device retry. A later claim can still stop a transfer before allocation. Cancellation or an
+  exception → hold submitted ranges until the wait → discard unpublished results → retain the
+  last display lease. A failed submit drops its recording. A failed wait keeps its batch for
+  device cleanup. A Vulkan out-of-device-memory error still releases caches and retries once.
+
+**Observed failures and corrections.** Cancelling the first R8 upload band exposed an incomplete
+replacement and retained 20,480 bytes. The pool now installs either replacement only after the
+final fence. The same test now finds no binding or charge after cancellation. A retry assertion
+counted only plan cache hits across two different bindings. It now checks total attempts and
+the injected driver fault. A previous display test initially kept warm scene resources and never
+forced a copy. It now keeps the display lease across session release and interrupts a submitted copy.
+
+**Windows Debug with Vulkan validation.** NVIDIA RTX 3080 Laptop (610.62), 257 × 35 Direct RGB.
+Both nested Mixer cases used the same full-resolution operations with an application limit one
+byte below the respective no-swap peak. All values are bytes.
+
+| Later read | Application limit | Planned scene | Backend peak | Swap peak | Payload each way |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Contribution | 1,286,735 | 1,142,816 | 1,142,944 | 143,920 | 143,920 |
+| Delayed R8 mask | 1,163,295 | 1,142,816 | 1,142,944 | 9,104 | 8,995 |
+
+The backend also held the 128-byte DNG table from Develop. The contribution test checks this
+difference against the input trace. An odd R8 width uses a 260-byte pitch plus allocation padding.
+The round trip preserved all rows including the final three rows. Counts describe application
+allocations. They do not measure physical residency or page traffic.
+
+| Executed check | Evidence |
+| --- | --- |
+| `RestoredBufferUsesItsNewDeviceAddress` | Other work occupies released space. Two reads use the new address and preserve all values. |
+| `R8RowsSurvivePaddedChunkBoundaries` | Two leases share one restored image. Every byte matches the generated input. |
+| `PendingDownloadPreventsEarlyReuse` | The source stays bound after submission and before the fence wait. |
+| `TransferFailureReturnsBothReservations` | Eight interruptions across both directions leave no extra claim, write or pending batch. |
+| `PlanRefusalDoesNotConsumeTheDeviceRetry` | The 2 MiB limit stops the render before submission. The next request succeeds after one injected device failure. |
+| Other transfer and renderer checks | Partial mask upload, external lease, late reservation, lost device at submit, smaller restore limit, prior display, warm frame, delayed probe and Mixer. |
+
+**Commands and results.** Set the RM2 PATH and linker options and `ALCEDO_VULKAN_DEVICE=RTX`.
+Run `Test-RenderMemory 6` with `$targets += 'GraphImageCacheRetentionTest BrushVulkanTest'.Split(' ')`
+before the build loop. The first four named tests run in `VulkanPrimaryGradeTest` and the
+retry test runs in `VulkanBackendErrorTest`.
+The first group without `BrushVulkanTest` found 243 cases in 183.66 s. Of these, 237 passed,
+two failed, one skipped and three were disabled. The live inspection read an unpublished Brush
+key from the project store. It now gets the matching draft extent from the workspace, skips
+the existing raw upload and includes Feather work. Stored keys still require the project reader.
+The 5512 × 8272 export exceeded 8 ms in runs 0 and 2 (15.552 and 10.003 ms). Run 1 reached
+5.558 ms. See [#1308](https://github.com/zidage/AltRaw/issues/1308). The timing limit and export
+split policy did not change.
+
+After correction all nine builds, discovery and serial CTest exited 0 (200.18 s for CTest).
+Of 261 cases, 257 passed, none failed, one skipped and three were disabled. All 14 transfer
+cases, 18 Brush cases and the RAW preview passed. The export maxima were 5.885, 6.029 and
+5.368 ms. Timing remains variable. The Mixer benchmark requires Release. CTest disabled the
+two Grade cost and region cases and the Film Print cost case.
+
+Set `ALCEDO_VULKAN_DEVICE=Iris` and run
+`ctest --test-dir build/debug -j 1 -R 'VulkanMoves[.](UnifiedMemoryNeverCopiesToCreateDeviceHeadroom|UnchangedFrameAddsNoCopyOrWait)$|VulkanBackendErrorTest[.].*PlanRefusalDoesNotConsumeTheDeviceRetry$' --no-tests=error -V`.
+All three passed on Intel Iris Xe (101.7092) with validation (8.52 s, exit 0). The shared
+heap gets no headroom from copying. The cache hit adds no wait. The injected failure gets
+one retry after a separate admission refusal. The tests used controlled application limits.
+No physical memory exhaustion was required.
+
+**Scope.** The live placement here covers the bound scene and its output. RM7 owns admission
+across the complete request and other clients. RM8 owns editor reports. RM9 owns stress and
+Release measurements. No full suite, manual UI, Linux or macOS run. The transfer owner has
+298 lines, the swap allocator 117 and the new tests 552. The existing 1,494-line backend keeps
+allocation and retirement together. The separate transfer owner holds the action cursor and
+saved ranges. The command context owns batch completion.
 
 ### RM7 — Share limits across clients and forward pipeline errors
 

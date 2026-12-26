@@ -5,7 +5,9 @@
 
 #include <functional>
 #include <optional>
+#include <string_view>
 
+#include "edit/geometry/types.hpp"
 #include "edit/runtime/execution_plan.hpp"
 #include "edit/runtime/input_memory.hpp"
 #include "edit/runtime/scene_work_member.hpp"
@@ -19,6 +21,10 @@ struct SceneMemoryBindings {
   std::function<std::size_t(SceneWorkMember)>                            capacity;
   bool                                                                   keep_spare = true;
   const MaskAssetReader*                                                 masks      = nullptr;
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  // The workspace owns this raster before the scene starts. No stored asset exists for its key.
+  std::function<std::optional<Extent2D>(std::string_view)> brush_draft;
+#endif
 };
 
 /// Inspect the scene of a geometry-bound plan, including AP1 and required leases. Includes display

@@ -272,6 +272,7 @@ if(ALCEDO_VULKAN_ENABLED)
             ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_backend.cpp
             ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_buffer_view.cpp
             ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_command_context.cpp
+            ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_swap_range.cpp
             ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_dng_warp.cpp
             ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_geometry.cpp
             ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_kernel_dispatch.cpp
@@ -305,6 +306,7 @@ if(ALCEDO_VULKAN_ENABLED)
                 ${ALCEDO_SRC_ROOT}/edit/runtime/compiler/render_memory_plan.cpp
                 ${ALCEDO_SRC_ROOT}/edit/runtime/compiler/render_memory_replay.cpp
                 ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_input_requirements.cpp
+                ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_memory_transfer.cpp
                 ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_diffusion_filter_pass.cpp
                 ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_display_to_ap1_pass.cpp
                 ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_drt_params.cpp

@@ -65,16 +65,9 @@ struct VulkanLutBinding {
  *   `VK_IMAGE_LAYOUT_GENERAL` after its first use. Storage, sampled, and transfer usage.
  * - `SceneWorkImage`: an RGBA32F row-major buffer, as in the OpenCL backend.
  *
- * Memory (plan section 4.2): each allocation is in the device-local heap through VMA. Before each
- * allocation the backend reads the `VK_EXT_memory_budget` values of the heap. The memory limit is
- * the budget minus @ref kBudgetReserveBytes. An allocation fails with its size and the limit when
- * its size alone is above the memory limit, or when the live bytes of this backend plus the size
- * are above the application limit (@ref SetMemoryLimitBytes); its text names
- * `VK_ERROR_OUT_OF_DEVICE_MEMORY`, so its error record is `out_of_device_memory` and the renderer
- * runs the render again after the cache release (#1301). An allocation that takes the heap
- * usage of the process above the memory limit goes on and writes `gpu.alloc.above_budget` once:
- * Windows then keeps a part of the process in shared memory (#1271). The allocations have the
- * memory priority @ref kWorkingSetPriority.
+ * Check cumulative usage before growth. A policy refusal preserves the device retry for
+ * actual Vulkan errors. During a placement with releases, new allocations have independent
+ * backing on the selected heap and keep their reservation through retirement.
  *
  * Lifetime of a released resource: `Reset` of a buffer or a texture gives its Vulkan objects back
  * to the backend. The backend destroys them when every batch that can use them is complete: the
@@ -494,6 +487,9 @@ class VulkanBackend {
 
   // ---- Submission --------------------------------------------------------------------------
 
+  /// Submit a partial recording without marking the entire render in flight. The caller
+  /// must complete the batch with SynchronizeRecordedWork or CancelRender.
+  void               SubmitRecording(CommandContext& command_context);
   /// Submits the open recording as one batch; the render submission is then in flight.
   void               Submit(CommandContext& command_context);
   /// Submits an open recording, waits for every batch of @p command_context, and completes the
@@ -515,6 +511,13 @@ class VulkanBackend {
 
   /// Keep a spare only if the next frame image fits both current limits.
   [[nodiscard]] auto CanKeepSceneSpare(std::size_t bytes) const -> bool;
+  /// Render thread only. A placement that releases capacity needs independently freeable blocks.
+  void               SetManagedAllocations(bool enabled) { managed_ = enabled; }
+  /// Remaining application allowance, excluding idle capacity that can be returned.
+  [[nodiscard]] auto GrowthLimit() const -> std::optional<std::size_t> {
+    if (!memory_limit_bytes_) return {};
+    return memory_limit_bytes_ - std::min(memory_limit_bytes_, live_bytes_ - kept_bytes_);
+  }
   /// The application memory limit of this backend; zero removes it.
   void               SetMemoryLimitBytes(std::size_t bytes) { memory_limit_bytes_ = bytes; }
   /// Budget and usage of the device-local heap (`VK_EXT_memory_budget`), as free and total bytes.
@@ -657,20 +660,13 @@ class VulkanBackend {
   void               MakeRoomForAllocation(std::size_t bytes) noexcept;
   /// Destroys each retired resource whose last batch is complete.
   void               DestroyCompletedRetired() noexcept;
-  /// Submits the open recording of @p command_context as a batch.
-  void               SubmitRecording(CommandContext& command_context);
   /// Waits for every batch of @p command_context and destroys the resources free now.
   void               WaitBatches(CommandContext& command_context);
   /// @ref DownloadTexture2D with the export split: bands of rows, one submission each.
   void               DownloadTexture2DInBands(const Texture2D& texture, std::span<std::byte> out,
                                               CommandContext& command_context);
 
-  /**
-   * @brief Checks @p bytes against the memory limit of plan section 4.2 and the application
-   * limit. A size above either limit on its own writes `gpu.alloc.failed` and throws
-   * std::runtime_error with the size and the limit; a heap usage that goes above the memory
-   * limit writes `gpu.alloc.above_budget`.
-   */
+  /// Reject cumulative growth beyond the heap or application limit before allocation.
   void               CheckMemoryLimit(const char* operation, std::size_t bytes) const;
   /// Records the live bytes in @ref PeakLiveBytes and @ref PeakUsedBytes.
   void               NotePeakBytes() noexcept;
@@ -699,8 +695,8 @@ class VulkanBackend {
   const VolkDeviceTable* functions_;
   VkDevice               device_;
   VmaAllocator           allocator_;
-  /// The heap usage was above the memory limit at the last allocation.
-  mutable bool           above_budget_        = false;
+  bool                   managed_ = false;
+  std::unordered_map<VmaAllocation, vulkan::RenderMemoryManager::Allocation> charges_;
   std::size_t            heap_bytes_          = 0;
   std::size_t            max_buffer_bytes_    = 0;
   std::uint32_t          max_image_dimension_ = 0;
