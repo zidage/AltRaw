@@ -4,6 +4,8 @@
 #include "app/editor_node_graph_projection.hpp"
 
 #include <algorithm>
+#include <map>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -16,9 +18,8 @@
 namespace altraw {
 namespace {
 
-auto ContainsNode(const std::vector<NodeId>& ids, const NodeId& id) -> bool {
-  return std::find(ids.begin(), ids.end(), id) != ids.end();
-}
+auto ProjectGroups(const PipelineDocument& document, const SceneTraversal& scene,
+                   const std::vector<NodeId>& detached) -> EditorMaskGroupSnapshot;
 
 }  // namespace
 
@@ -63,9 +64,11 @@ auto EditorNodeGraphProjection::ProjectNode(const INodeModel& node) -> EditorNod
   return projected;
 }
 
-auto EditorNodeGraphProjection::Build(const PipelineDocument& document,
-                                      std::uint64_t session_generation) -> EditorNodeGraphSnapshot {
-  const auto backbone = ConnectedSceneNodeIds(document.Graph());
+auto EditorNodeGraphProjection::Build(const PipelineDocument&  document,
+                                      std::uint64_t            session_generation,
+                                      EditorMaskGroupSnapshot* groups) -> EditorNodeGraphSnapshot {
+  const auto  scene    = TraverseScene(document.Graph());
+  const auto& backbone = scene.order;
   if (backbone.empty()) {
     throw std::invalid_argument("EditorNodeGraphProjection requires a valid image backbone");
   }
@@ -97,6 +100,7 @@ auto EditorNodeGraphProjection::Build(const PipelineDocument& document,
     snapshot.edges.push_back({edge.from_node, edge.from_port, edge.to_node, edge.to_port});
   }
   snapshot.default_grade_id = document.DefaultGradeId();
+  if (groups) *groups = ProjectGroups(document, scene, detached);
   return snapshot;
 }
 
@@ -205,30 +209,85 @@ auto MakeMaskRowEdit(const PipelineDocument& document, const NodeId& node, const
   return edit;
 }
 
-auto EditorNodeGraphProjection::BuildMaskGroups(const PipelineDocument& document)
-    -> EditorMaskGroupSnapshot {
-  const auto backbone = ConnectedSceneNodeIds(document.Graph());
-  if (backbone.empty()) {
-    throw std::invalid_argument("EditorMaskGroupProjection requires a valid image backbone");
-  }
-
-  // Downstream-first backbone order, then detached groups in storage order.
-  std::vector<NodeId> group_ids(backbone.rbegin(), backbone.rend());
-  const auto          detached = document.Graph().DetachedColorGradeNodeIds();
-  group_ids.insert(group_ids.end(), detached.begin(), detached.end());
-
-  EditorMaskGroupSnapshot snapshot;
-  snapshot.groups.reserve(group_ids.size());
-
-  for (const auto& node_id : group_ids) {
-    const auto* node = document.Graph().FindNode(node_id);
-    if (node == nullptr) {
-      throw std::invalid_argument(
-          "EditorMaskGroupProjection image backbone contains an unknown node");
+namespace {
+/// Expand each Mixer only up to its split. Resume with the split in the enclosing branch.
+auto LayerRows(const PipelineGraph& graph, const SceneTraversal& scene)
+    -> std::vector<EditorLayerRow> {
+  using Kind = EditorLayerRowKind;
+  std::vector<EditorLayerRow> rows;
+  rows.reserve(scene.order.size());
+  if (scene.previous.empty()) {
+    for (auto it = scene.order.rbegin(); it != scene.order.rend(); ++it) {
+      const auto& type = graph.FindNode(*it)->Type();
+      if (type == type_ids::DrtNode()) rows.push_back({Kind::Drt, *it});
+      if (type == type_ids::DevelopNode()) rows.push_back({Kind::Develop, *it});
+      if (type == type_ids::ColorGradeNode()) rows.push_back({Kind::Grade, *it});
     }
-    if (node->Type() != type_ids::ColorGradeNode()) {
+    return rows;
+  }
+  std::map<std::pair<NodeId, PortId>, const NodeId*> producers;
+  for (const auto& edge : graph.Edges())
+    producers.emplace(std::pair{edge.to_node, edge.to_port}, &edge.from_node);
+  struct Branch {
+    NodeId                     tip;
+    NodeId                     split;
+    std::optional<std::size_t> parent;
+    PortId                     port;
+  };
+  std::vector<Branch> pending{{scene.order.back(), {}, {}, {}}};
+  std::set<NodeId>    emitted;
+  while (!pending.empty()) {
+    auto branch = std::move(pending.back());
+    pending.pop_back();
+    auto& id = branch.tip;
+    if (id == branch.split) {
+      rows.push_back({Kind::Reference, id, branch.parent, branch.port});
       continue;
     }
+    while (id != branch.split) {
+      if (!emitted.insert(id).second) {
+        rows.push_back({Kind::Reference, id, branch.parent, branch.port});
+        break;
+      }
+      const auto* node = graph.FindNode(id);
+      if (node->Type() == type_ids::DevelopNode()) {
+        rows.push_back({Kind::Develop, id});
+        break;
+      }
+      const auto& previous = scene.previous.at(id).producer;
+      if (const auto* mixer = dynamic_cast<const MixerNodeModel*>(node)) {
+        const auto parent = rows.size();
+        rows.push_back({Kind::Mixer, id, branch.parent, branch.port});
+        if (previous != branch.split)
+          pending.push_back({previous, branch.split, branch.parent, branch.port});
+        // The stack pops the last Layer input first. Parallel keeps declaration order.
+        const auto ports = mixer->InputPorts();
+        for (std::size_t i = 0; i < ports.size(); ++i) {
+          const auto& port = ports[mixer->Mode() ? i : ports.size() - 1 - i].id;
+          pending.push_back({*producers.at({id, port}), previous, parent, port});
+        }
+        break;
+      }
+      rows.push_back({node->Type() == type_ids::DrtNode() ? Kind::Drt : Kind::Grade, id,
+                      branch.parent, branch.port});
+      id = previous;
+    }
+  }
+  return rows;
+}
+
+auto ProjectGroups(const PipelineDocument& document, const SceneTraversal& scene,
+                   const std::vector<NodeId>& detached) -> EditorMaskGroupSnapshot {
+  EditorMaskGroupSnapshot snapshot;
+  snapshot.rows        = LayerRows(document.Graph(), scene);
+  const auto connected = snapshot.rows.size();
+  for (const auto& id : detached) snapshot.rows.push_back({EditorLayerRowKind::Grade, id});
+  snapshot.groups.reserve(scene.order.size() + detached.size());
+  for (std::size_t i = 0; i < snapshot.rows.size(); ++i) {
+    const auto& layer = snapshot.rows[i];
+    if (layer.kind != EditorLayerRowKind::Grade) continue;
+    const auto& node_id = layer.node_id;
+    const auto* node    = document.Graph().FindNode(node_id);
     const auto* grade = dynamic_cast<const ColorGradeNodeModel*>(node);
     if (grade == nullptr) {
       throw std::invalid_argument("Color Grade type has an invalid model");
@@ -237,7 +296,7 @@ auto EditorNodeGraphProjection::BuildMaskGroups(const PipelineDocument& document
     group.node_id            = node_id;
     group.display_name       = std::string{node->DisplayName()};
     group.enabled            = grade->Enabled();
-    group.detached           = !ContainsNode(backbone, node_id);
+    group.detached           = i >= connected;
     group.deletion_protected = grade->DeletionProtected();
     group.masks.reserve(grade->MaskCount());
     const auto terms = OrderedTerms(*grade);
@@ -261,6 +320,16 @@ auto EditorNodeGraphProjection::BuildMaskGroups(const PipelineDocument& document
     snapshot.groups.push_back(std::move(group));
   }
   return snapshot;
+}
+}  // namespace
+
+auto EditorNodeGraphProjection::BuildMaskGroups(const PipelineDocument& document)
+    -> EditorMaskGroupSnapshot {
+  const auto scene = TraverseScene(document.Graph());
+  if (scene.order.empty()) {
+    throw std::invalid_argument("EditorMaskGroupProjection requires a valid image backbone");
+  }
+  return ProjectGroups(document, scene, document.Graph().DetachedColorGradeNodeIds());
 }
 
 }  // namespace altraw

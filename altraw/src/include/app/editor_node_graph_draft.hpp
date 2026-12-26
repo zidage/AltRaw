@@ -6,7 +6,9 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "app/editor_node_graph_projection.hpp"
@@ -112,13 +114,12 @@ class EditorNodeGraphDraft {
   auto RemoveColorGrades(const PipelineDocument& document, const std::vector<NodeId>& node_ids)
       -> EditorNodeGraphDraftMutation;
 
-  /**
-   * @brief Exclusive-port connect from @p source_id image output to @p destination_id image input.
-   *
-   * Replaces the current outgoing edge of the source and the current incoming
-   * edge of the destination. Does not infer a backbone move.
-   */
+  /// Move the sole serial image connection. Never displace a shared or named reader.
   auto Connect(const NodeId& source_id, const NodeId& destination_id)
+      -> EditorNodeGraphDraftMutation;
+
+  /// Replace only this input, retaining all other readers of the image output.
+  auto Connect(const NodeId& source_id, const NodeId& destination_id, const PortId& input)
       -> EditorNodeGraphDraftMutation;
 
   /**
@@ -161,11 +162,8 @@ class EditorNodeGraphDraft {
   /**
    * @brief NodeIds that keep the draft incomplete.
    *
-   * Walks image-port edges from Develop until DRT or a break; every stored
-   * node outside the walked path is returned in @ref nodes_ order, except a
-   * detached Color Grade (no edge at either end), which is a valid document
-   * state. These are the nodes the Mask Groups "locate in Nodes" action points
-   * at. A complete draft returns an empty list.
+   * Return blocked readers in storage order, including each Mixer missing an input.
+   * Detached Grades are complete. Report dangling outputs when all inputs are bound.
    */
   [[nodiscard]] auto UnfinishedNodeIds() const -> std::vector<NodeId>;
 
@@ -178,6 +176,9 @@ class EditorNodeGraphDraft {
   [[nodiscard]] auto CurrentSnapshot() const -> EditorNodeGraphSnapshot;
 
  private:
+  using Input   = std::pair<NodeId, PortId>;
+  using Binding = std::pair<GraphValueId, Input>;
+
   struct RemovedNodeDelta {
     std::size_t    original_index = 0;
     nlohmann::json json;
@@ -194,7 +195,7 @@ class EditorNodeGraphDraft {
     bool            prior_submission_valid = false;
 
     std::vector<NodeId>                   added_node_ids;
-    std::vector<std::string>              added_edge_keys;
+    std::vector<Binding>                                    added_edge_keys;
     std::vector<std::size_t>              removed_node_indexes;
     std::vector<EditorNodeProjection>     removed_nodes;
     std::vector<std::size_t>              removed_edge_indexes;
@@ -203,30 +204,29 @@ class EditorNodeGraphDraft {
     std::map<NodeId, std::optional<nlohmann::json>>      prior_node_json;
     std::map<NodeId, std::optional<nlohmann::json>>      prior_inserted_json;
     std::map<NodeId, std::optional<RemovedNodeDelta>>    prior_removed;
-    std::map<std::string, std::optional<DisconnectedEdgeDelta>> prior_disconnected;
-    std::map<std::string, std::optional<PipelineSceneEdge>>    prior_connected;
+    std::map<Binding, std::optional<DisconnectedEdgeDelta>> prior_disconnected;
+    std::map<Binding, std::optional<PipelineSceneEdge>>     prior_connected;
   };
 
   /// Color Grade with neither an incoming nor an outgoing draft edge.
   [[nodiscard]] auto IsDetachedColorGrade(const EditorNodeProjection& node) const -> bool;
   void BeginReversal();
   void RebuildIndexes();
-  auto AdmitConnect(const NodeId& source_id, const NodeId& destination_id, std::string* error,
-                    NodeGraphDraftIssue* issue) const -> bool;
-  auto WouldCreateCycle(const NodeId& source_id, const NodeId& destination_id,
-                        const std::optional<std::string>& skip_outgoing,
-                        const std::optional<std::string>& skip_incoming) const -> bool;
-  auto RemoveEdgeByKey(const std::string& key) -> EditorNodeEdgeProjection;
+  auto ConnectInput(const NodeId& source, const NodeId& destination, const PortId& input,
+                    bool move_serial) -> EditorNodeGraphDraftMutation;
+  auto WouldCreateCycle(const NodeId& source_id, const NodeId& destination_id) const -> bool;
+  auto RemoveEdgeByKey(const Binding& key) -> EditorNodeEdgeProjection;
   void InsertEdge(EditorNodeEdgeProjection edge);
   void InsertEdgeAt(std::size_t index, EditorNodeEdgeProjection edge);
   void InsertNodeAt(std::size_t index, EditorNodeProjection node);
   void EraseNodeAt(std::size_t index);
-  void DisconnectDraftKeys(const std::vector<std::string>& keys,
-                           EditorNodeGraphDraftMutation*   mutation);
+  void DisconnectDraftKeys(const std::vector<Binding>&   keys,
+                           EditorNodeGraphDraftMutation* mutation);
   auto FinishMutation(EditorNodeGraphDraftMutation mutation) -> EditorNodeGraphDraftMutation;
-  [[nodiscard]] auto ComputeSubmissionValid() -> bool;
-  [[nodiscard]] auto FindEdgeByKey(const std::string& key) const -> const EditorNodeEdgeProjection*;
-  [[nodiscard]] auto FindEdgeIndex(const std::string& key) const -> std::optional<std::size_t>;
+  /// Check required inputs and all reachable joins. A join error rejects the proposed binding.
+  [[nodiscard]] auto CheckConnections(std::vector<NodeId>* unfinished, std::string* error) const
+      -> bool;
+  [[nodiscard]] auto FindEdgeIndex(const Binding& key) const -> std::optional<std::size_t>;
 
   template <class Map, class Key>
   void Remember(std::map<Key, std::optional<typename Map::mapped_type>>* prior, const Map& current,
@@ -236,8 +236,8 @@ class EditorNodeGraphDraft {
                          const std::map<Key, std::optional<typename Map::mapped_type>>& prior);
 
   [[nodiscard]] static auto ImagePort() -> PortId;
-  [[nodiscard]] static auto EdgeKey(const EditorNodeEdgeProjection& edge) -> std::string;
-  [[nodiscard]] static auto EdgeKey(const PipelineSceneEdge& edge) -> std::string;
+  [[nodiscard]] static auto EdgeKey(const EditorNodeEdgeProjection& edge) -> Binding;
+  [[nodiscard]] static auto EdgeKey(const PipelineSceneEdge& edge) -> Binding;
   [[nodiscard]] static auto ToSceneEdge(const EditorNodeEdgeProjection& edge) -> PipelineSceneEdge;
   [[nodiscard]] static auto ToProjection(const PipelineSceneEdge& edge) -> EditorNodeEdgeProjection;
 
@@ -247,16 +247,16 @@ class EditorNodeGraphDraft {
   std::vector<EditorNodeEdgeProjection> edges_;
   std::map<NodeId, nlohmann::json>      node_json_;
   std::map<NodeId, std::size_t>         node_index_;
-  std::map<NodeId, std::optional<std::string>> outgoing_;
-  std::map<NodeId, std::optional<std::string>> incoming_;
+  // Every supported node has at most one output, named image.
+  std::map<NodeId, std::set<Input>>                outgoing_;
+  std::map<NodeId, std::map<PortId, GraphValueId>> incoming_;
   std::map<NodeId, std::size_t>         base_node_index_;
-  std::map<std::string, std::size_t>    base_edge_index_;
-  std::map<NodeId, nlohmann::json>      base_node_json_;
+  std::map<Binding, std::size_t>                   base_edge_index_;
   std::vector<PipelineSceneEdge>        base_edges_;
   std::map<NodeId, nlohmann::json>      inserted_json_;
   std::map<NodeId, RemovedNodeDelta>    removed_;
-  std::map<std::string, DisconnectedEdgeDelta> disconnected_;
-  std::map<std::string, PipelineSceneEdge>     connected_edge_;
+  std::map<Binding, DisconnectedEdgeDelta>         disconnected_;
+  std::map<Binding, PipelineSceneEdge>             connected_edge_;
   std::uint64_t                         base_next_name_number_  = kInitialNextColorGradeNameNumber;
   std::uint64_t                         draft_next_name_number_ = kInitialNextColorGradeNameNumber;
   bool                                  submission_valid_       = false;

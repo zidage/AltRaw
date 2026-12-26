@@ -4,9 +4,9 @@
 # Edit parallel corrections in Nodes and Layers
 
 2026-12-26. **In progress.** [#1737](https://github.com/zidage/AltRaw/issues/1737), plan 3 of 3.
-Implementation progress **1/9**. Use `feature/mixer-editor` and one draft PR for all nine commits.
+Implementation progress **2/9**. Use `feature/mixer-editor` and one draft PR for all nine commits.
 Audit revision [a341f9054](https://github.com/zidage/AltRaw/commit/a341f90549efdacd68185ace78299cf4494788d2) on [#1743](https://github.com/zidage/AltRaw/pull/1743).
-ME1 is complete. Its record includes the Windows test results.
+ME1 and ME2 are complete. Each record includes the Windows test results.
 
 ## Product decisions
 
@@ -471,9 +471,92 @@ Run `Test-MixerEditor 2`. Extend `EditorNodeGraphDraftTest` and `EditorNodeGraph
 - `NestedGroupsStopAtTheirSplit` checks direct references, detached Grades, hidden inputs and one editable owner.
 - `PortOnlyMoveRefreshesBothViews` permutes inputs without changing the edge array.
 
-- [ ] Both views resolve identical owners. Existing serial creation, removal and draft recovery still pass.
+- [x] Both views resolve identical owners. Existing serial creation, removal and draft recovery still pass.
 
-**Record ME2** — Planned. Use the [record format](#record-format).
+##### ME2 completion record (2026-12-26)
+
+**Complete** on `feature/mixer-editor` above `053006bef`, based on `ffa345add` in #1743.
+[Draft PR #1744](https://github.com/zidage/AltRaw/pull/1744) tracks this change.
+
+**Draft and publication**
+
+- `EditorNodeGraphDraft` indexes each destination by node and port. Each image output keeps all
+  its readers. A named connection changes only the specified input. The serial command can move
+  an output with one serial reader. Restoring a binding also restores its original edge index.
+- The draft checks required inputs from Develop to DRT and permits detached Grades.
+  It uses the same `ResolveSceneGroup` as the document to check splits and branch overlap.
+  Both callers lend the resolver their input identities for the duration of the check.
+- Success runs through `requestConnect` → `Connect` → `ApplyMutation` → `MaybeSubmitDraft` →
+  session history → `EditorNodeGraphProjection::Build`. One scene traversal supplies both views.
+  The controller installs both before it notifies selection or view observers. A queued request
+  keeps the draft until history publishes the edit. The existing operation ID identifies a refusal.
+- `LayerRows` walks each branch back to its split. Parallel follows port order. Layer shows the
+  last port first. A reference carries the owner ID, parent and port. Only the Grade owns masks.
+  Changing port order changes topology. Changing only the mode preserves manual positions.
+- An incomplete edit stays in Nodes. Cancellation restores the committed selection and edges.
+  A rejected overlap restores the previous edit and its reversal. If Qan cannot bind an edge,
+  it restores the affected visuals and the controller reverses the draft change. A refused
+  history write keeps the draft available for correction and leaves Layers and the preview intact.
+
+**Windows Debug verification**
+
+Used the configured Vulkan and Brush build and the [verification commands](#verification) for
+`Test-MixerEditor 2`. The additional callers used the same commands. Each build used four jobs
+and `/CGTHREADS:2`. All builds including `alcedo_main` and final discovery calls returned 0.
+Final CTest calls returned 0 except for `EditorSessionHistoryPortTest` (exit 8).
+
+| Target | Discovered | Passed | Failed | Skipped |
+| --- | ---: | ---: | ---: | ---: |
+| EditorNodeGraphDraftTest | 29 | 29 | 0 | 0 |
+| EditorNodeGraphProjectionTest | 20 | 20 | 0 | 0 |
+| EditorNodeSelectionLayoutTest | 94 | 94 | 0 | 0 |
+| EditorSessionNodeCommandTest | 18 | 18 | 0 | 0 |
+| PipelineGraphTopologyDeltaTest | 22 | 22 | 0 | 0 |
+| AlcedoQanGraphTest | 35 | 35 | 0 | 0 |
+| MaskThumbnailCoordinatorTest | 10 | 10 | 0 | 0 |
+| EditorNodeDelegateQmlTest | 24 | 24 | 0 | 0 |
+| QanDelegateLibraryTest | 2 | 2 | 0 | 0 |
+| GpuDagModelGraphTest | 292 | 292 | 0 | 0 |
+| PipelineDocumentCheckpointTest | 33 | 33 | 0 | 0 |
+| GpuDagRawInputTest | 356 | 355 | 0 | 1 |
+| EditorSessionHistoryPortTest | 153 | 152 | 1 | 0 |
+| **Total** | **1,088** | **1,086** | **1** | **1** |
+
+All 218 required cases and all nine new cases passed. No disabled tests.
+The first Qan checks failed to load `KeyCapCombo`. Three standalone test programs now register
+the application shortcut type. Three delegate checks also assumed old behavior. They now check
+the expanded and collapsed descriptions, the owning node on right-click and the multi-node
+delete command. The production QML did not change.
+
+Initial discovery stopped before `main` in `EditorSessionNodeCommandTest` (access violation).
+`llvm-readobj --coff-imports` showed zero imports. Relinking that executable with
+`_LINK_='/CGTHREADS:2 /INCREMENTAL:NO'` restored 18 imported libraries. Discovery and all 18 cases passed.
+
+The Paste head and chain in `CheckoutAndPasteHashesAreUnchanged` match the
+[recorded values](https://github.com/zidage/AltRaw/blob/8e2594a7d74d2f21f449becb5c5853dbc1552813/docs/roadmap/altraw/edit/scene_graph_compilation_plan.md#L1037-L1040)
+for [#555](https://github.com/zidage/AltRaw/issues/555). The expected hashes are unchanged.
+`FilmGrainPlanLabTest.LabValuesAreConfigured` skipped because `ALCEDO_FILM_PRINT_EXPECTED_DIR`
+was unset.
+
+| Passing test | What the test checks |
+| --- | --- |
+| `ReconnectKeepsTheOtherReaders` | A named edit retains the other readers. Duplicate tips and cycles are rejected. |
+| `RebindingOnePortPreservesTheProducersSerialReaderAndOriginalIndices` | A restored edge and the final delta reproduce the same edge order. |
+| `RemovingASplitRestoresEveryReaderAndBlockedInput` | Removal reports blocked descendants. Reversal restores all bindings. |
+| `OverlappingBranchesRejectOnlyTheLastChange` | A rejected overlap leaves the earlier edit reversible. |
+| `NestedGroupsStopAtTheirSplit` | Direct references, hidden and detached Grades share one mask owner per Grade. |
+| `PortOnlyMoveRefreshesBothViews` | All three observers see the new order with unchanged edges. Mode changes keep the layout. |
+| `OnlyACompleteNamedConnectionPublishesLayers` | Cancellation sends no edit. Completing the connection publishes once. |
+| `QueuedDraftWaitsForPublishedHistoryOrRefusal` | The controller waits for publication and retains a refused draft. |
+| `RejectedRewireRestoresTheAffectedInputAndKeepsTheSharedReader` | A failed bind preserves the other edge object and allows the next connection. |
+
+The 19 source, test and resource files add 898 lines and remove 442. With this record, the
+step adds 985 lines and removes 446. The PR adds 2,499 lines against its immediate base.
+The existing controller and Qan adapter exceed 1,000 lines. They keep publication and visual
+ownership respectively. The draft owns connection rules and the projection owns row order.
+The other large files are the UI test list, translation catalogs and existing UI test suites.
+No manual pointer, focus, macOS, Linux or full-suite run. ME3 owns named ports on the canvas.
+ME5 owns the visible Layers groups.
 
 ### ME3 — Draw the compact graph
 

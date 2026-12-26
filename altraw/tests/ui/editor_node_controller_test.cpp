@@ -13,6 +13,7 @@
 #include <set>
 #include <vector>
 
+#include "../support/mixer_edit_support.hpp"
 #include "app/editor_action_policy.hpp"
 #include "app/editor_adjustment_context.hpp"
 #include "app/editor_node_graph_projection.hpp"
@@ -169,6 +170,11 @@ class DocumentSessionBackend final : public IEditorSessionBackend {
   auto EditNodeGraph(altraw::NodeGraphTopologyChange change) -> EditorSessionResult override {
     ++edit_node_graph_count_;
     last_topology_change_ = change;
+    if (defer_graph_) {
+      auto queued         = Accepted("Editor session command queued");
+      queued.operation_id = 42;
+      return queued;
+    }
     if (fail_commands_) return Rejected("mini-Git journal append failed");
     const auto errors = altraw::ApplyNodeGraphTopologyChange(
         document_, change, altraw::PipelineEditApplyDirection::Forward);
@@ -231,6 +237,20 @@ class DocumentSessionBackend final : public IEditorSessionBackend {
   }
   auto Document() -> PipelineDocument& { return document_; }
   void SetFailCommands(bool fail) { fail_commands_ = fail; }
+  void DeferGraphEdit() { defer_graph_ = true; }
+  void FinishGraphEdit(bool success) {
+    defer_graph_ = false;
+    if (!success) {
+      auto result         = Rejected("journal refused connection");
+      result.operation_id = 42;
+      NotifyResult(result);
+      return;
+    }
+    ASSERT_TRUE(altraw::ApplyNodeGraphTopologyChange(document_, last_topology_change_,
+                                                     altraw::PipelineEditApplyDirection::Forward)
+                    .empty());
+    PublishHistoryChange();
+  }
   void SetDeferInserts(bool defer) { defer_inserts_ = defer; }
   /// Apply the queued insert and publish its history change, as the session
   /// worker does after the submit has returned.
@@ -295,6 +315,7 @@ class DocumentSessionBackend final : public IEditorSessionBackend {
   EditorSessionState                                state_     = EditorSessionState::Interactive;
   bool                                              has_image_ = true;
   bool                                              fail_commands_          = false;
+  bool                                              defer_graph_            = false;
   bool                                              defer_inserts_          = false;
   NodeId                                            deferred_insert_id_;
   int                                               rename_count_           = 0;
@@ -824,6 +845,127 @@ TEST(EditorNodeController, OrdinaryDraftEditsDoNotCopyIntoTheCommittedSnapshot) 
   EXPECT_NE(controller.ActiveEdges(), committed.edges);
   EXPECT_EQ(controller.ActiveNodes().size(), committed.nodes.size());
   EXPECT_EQ(controller.completed_projection_apply_count(), applies_before);
+}
+
+TEST(EditorNodeController, PortOnlyMoveRefreshesBothViews) {
+  using namespace altraw;
+  auto doc = CreateDefaultPipelineDocument();
+  test::EditGroup(doc, test::CreateGroup(MixerKind::Layer));
+  EditorNodeLayoutStore layout;
+  EditorNodeController  controller;
+  controller.set_layout_store(&layout);
+  controller.SetLayoutIdentity(1, 2, QStringLiteral("v"));
+  ASSERT_TRUE(controller.PublishDocument(doc, 7));
+  const NodeId mix{"mix"};
+  controller.selectNode(QStringLiteral("mix"));
+  layout.SetNodePosition(mix, QPointF(83, 167));
+  const auto topology = controller.topology_revision();
+  const auto revision = controller.projection_revision();
+  const auto edges    = controller.snapshot().edges;
+  auto       ports    = test::MixerPorts(doc);
+  std::swap(ports[0], ports[1]);
+  int  reads = 0;
+  auto check = [&] {
+    ++reads;
+    EXPECT_EQ(controller.snapshot().nodes.at(2).mixer_inputs, ports);
+    const auto& rows = controller.mask_group_snapshot().rows;
+    ASSERT_EQ(rows.size(), 5u);
+    EXPECT_EQ(rows[2].node_id, doc.DefaultGradeId());
+    EXPECT_EQ(rows[2].branch_port, ports[1]);
+    EXPECT_EQ(rows[3].kind, EditorLayerRowKind::Reference);
+    EXPECT_EQ(rows[3].branch_port, ports[0]);
+    EXPECT_EQ(controller.selected_node_id(), mix);
+  };
+  QObject::connect(&controller, &EditorNodeController::SnapshotChanged, check);
+  QObject::connect(&controller, &EditorNodeController::SelectionChanged, check);
+  QObject::connect(&controller, &EditorNodeController::MaskGroupsChanged, check);
+  test::EditGroup(doc, {mix, ReorderMixerInputs{ports}});
+  ASSERT_TRUE(controller.PublishDocument(doc, 7));
+  EXPECT_EQ(reads, 3);
+  EXPECT_EQ(controller.snapshot().edges, edges);
+  EXPECT_EQ(controller.topology_revision(), topology + 1);
+  test::EditGroup(doc, {mix, SetLayerMode{LayerMode::Difference}});
+  ASSERT_TRUE(controller.PublishDocument(doc, 7));
+  EXPECT_EQ(controller.snapshot().nodes.at(2).layer_mode, LayerMode::Difference);
+  EXPECT_EQ(controller.topology_revision(), topology + 1);
+  EXPECT_EQ(controller.projection_revision(), revision + 2);
+  EXPECT_EQ(layout.NodePosition(mix), QPointF(83, 167));
+  EXPECT_EQ(reads, 5);
+}
+
+TEST(EditorNodeController, OnlyACompleteNamedConnectionPublishesLayers) {
+  DocumentSessionBackend backend;
+  auto&                  doc = backend.Document();
+  altraw::test::EditGroup(doc, altraw::test::CreateGroup());
+  doc.Graph().AddNode(altraw::CreateCleanColorGradeNode(NodeId{"tip"}));
+  const auto port = QString::fromStdString(std::string{altraw::test::MixerPorts(doc)[1].Value()});
+  EditorSessionController session(&backend);
+  EditorNodeController    controller;
+  controller.set_editor_session(&session);
+  const auto layers = controller.mask_group_snapshot();
+  const auto before = controller.snapshot();
+  QSignalSpy changed(&controller, &EditorNodeController::MaskGroupsChanged);
+  EXPECT_FALSE(controller.requestConnect("grade.primary", "mix", port));
+  EXPECT_FALSE(controller.has_draft());
+  ASSERT_TRUE(controller.requestConnect("tip", "mix", port));
+  EXPECT_TRUE(controller.incomplete_draft());
+  EXPECT_TRUE(controller.unfinished_draft_node_ids().contains("mix"));
+  EXPECT_FALSE(controller.requestConnect("develop", "mix", "missing"));
+  EXPECT_EQ(controller.mask_group_snapshot(), layers);
+  EXPECT_EQ(controller.snapshot(), before);
+  ASSERT_TRUE(controller.cancelDraft());
+  EXPECT_EQ(controller.ActiveEdges(), before.edges);
+  EXPECT_EQ(backend.edit_node_graph_count(), 0);
+  EXPECT_EQ(changed.count(), 0);
+  ASSERT_TRUE(controller.requestConnect("tip", "mix", port));
+  ASSERT_TRUE(controller.requestConnect("develop", "tip", "image"));
+  EXPECT_EQ(backend.edit_node_graph_count(), 1);
+  EXPECT_FALSE(controller.has_draft());
+  EXPECT_EQ(changed.count(), 1);
+  EXPECT_EQ(controller.mask_group_snapshot(), EditorNodeGraphProjection::BuildMaskGroups(doc));
+  EXPECT_EQ(controller.snapshot().edges, EditorNodeGraphProjection::Build(doc, 1).edges);
+  EXPECT_EQ(controller.snapshot().edges.size(), 5u);
+}
+
+TEST(EditorNodeController, QueuedDraftWaitsForPublishedHistoryOrRefusal) {
+  for (const bool success : {false, true}) {
+    DocumentSessionBackend  backend;
+    EditorSessionController session(&backend);
+    EditorNodeController    controller;
+    controller.set_editor_session(&session);
+    const auto before = controller.snapshot();
+    const auto layers = controller.mask_group_snapshot();
+    backend.DeferGraphEdit();
+    ASSERT_TRUE(controller.addCleanColorGrade());
+    const auto inserted = controller.selected_node_id();
+    EXPECT_TRUE(controller.command_active());
+    EXPECT_FALSE(controller.cancelDraft());
+    EXPECT_FALSE(controller.addCleanColorGrade());
+    EXPECT_EQ(controller.snapshot(), before);
+    EXPECT_EQ(controller.mask_group_snapshot(), layers);
+    EXPECT_TRUE(controller.has_draft());
+    QObject::connect(&controller, &EditorNodeController::DraftStateChanged, [&] {
+      if (success && !controller.has_draft()) {
+        EXPECT_EQ(controller.snapshot().nodes.back().node_id, inserted);
+        EXPECT_EQ(controller.mask_group_snapshot().groups.back().node_id, inserted);
+      }
+    });
+    backend.FinishGraphEdit(success);
+    EXPECT_FALSE(controller.command_active());
+    EXPECT_EQ(backend.edit_node_graph_count(), 1);
+    if (success) {
+      EXPECT_FALSE(controller.has_draft());
+      EXPECT_EQ(controller.snapshot().nodes.back().node_id, inserted);
+      EXPECT_EQ(controller.mask_group_snapshot().groups.back().node_id, inserted);
+      EXPECT_EQ(controller.selected_node_id(), inserted);
+    } else {
+      EXPECT_EQ(controller.last_error(), "journal refused connection");
+      EXPECT_EQ(controller.snapshot(), before);
+      EXPECT_EQ(controller.mask_group_snapshot(), layers);
+      ASSERT_TRUE(controller.cancelDraft());
+      EXPECT_EQ(controller.selected_node_id(), backend.Document().DefaultGradeId());
+    }
+  }
 }
 
 TEST(EditorNodeController, IdenticalCommittedProjectionDoesNotPublishOrQueueAnotherApply) {

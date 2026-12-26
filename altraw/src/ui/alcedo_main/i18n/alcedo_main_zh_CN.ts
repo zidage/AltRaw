@@ -10508,8 +10508,8 @@ CLIP / SigLIP 这类视觉语言模型会把图像和文字映射到同一语义
     </message>
     <message>
         <location filename="../album_backend/editor_node_controller.cpp" line="+461"/>
-        <source>Connect Color Grades into one Develop to DRT path.</source>
-        <translation>将色彩分级连接成一条 Develop 到 DRT 的路径。</translation>
+        <source>Connect every required input and complete each path from Develop to DRT.</source>
+        <translation>请连接所有必需的输入，确保每条路径都从 Develop 通往 DRT。</translation>
     </message>
     <message>
         <location line="+5"/>

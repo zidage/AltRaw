@@ -47,6 +47,7 @@
 #include "qanNodeItem.h"
 #include "qanPortItem.h"
 #include "ui/alcedo_main/app_theme.hpp"
+#include "ui/alcedo_main/shortcut_registry.hpp"
 
 Q_IMPORT_QML_PLUGIN(QuickQanavaPlugin)
 
@@ -124,6 +125,7 @@ class QanHarness final {
                        }
                      });
 
+    altraw::ui::RegisterShortcutRegistryQmlType();
     SetBasicStyle();
     altraw::ui::AppTheme::Instance().setReduceMotion(true);
     engine_.addImportPath(QStringLiteral("qrc:/"));
@@ -904,6 +906,40 @@ TEST_F(AlcedoQanGraph, VisualReversalFailureReportsBothTheOriginalAndReversalErr
   EXPECT_EQ(adapter.NodeItemPosition(NodeId{"grade.primary"}).value(), QPointF(317, 491));
   EXPECT_FALSE(adapter.DrawerOpen(NodeId{"grade.primary"}));
   ExpectSelectedNode(*harness_->Graph(), primary);
+}
+
+TEST_F(AlcedoQanGraph, RejectedRewireRestoresTheAffectedInputAndKeepsTheSharedReader) {
+  auto         doc = CreateDefaultPipelineDocument();
+  const NodeId develop{"develop"}, primary{"grade.primary"}, tip{"tip"}, drt{"drt"};
+  const PortId image{"image"};
+  doc.Graph().AddNode(CreateCleanColorGradeNode(tip));
+  auto                     draft = EditorNodeGraphDraft::FromDocument(doc);
+  FailureInjectingQanGraph adapter;
+  AttachAlcedoDelegates(adapter, harness_->Graph());
+  const auto initial = adapter.ApplySnapshot(EditorNodeGraphProjection::Build(doc, 5));
+  ASSERT_TRUE(initial.succeeded) << initial.error.toStdString();
+  const auto branch = draft.Connect(develop, tip, image);
+  ASSERT_TRUE(branch.succeeded);
+  const auto added = adapter.ApplyMutation(branch);
+  ASSERT_TRUE(added.succeeded) << added.error.toStdString();
+  ExpectMappedEdges(adapter, draft.Edges());
+  const EditorNodeEdgeProjection untouched{develop, image, primary, image};
+  auto*                          reader = adapter.EdgeFor(untouched);
+  ASSERT_NE(reader, nullptr);
+  const auto rewire = draft.Connect(primary, tip, image);
+  ASSERT_TRUE(rewire.succeeded);
+  ASSERT_EQ(rewire.removed_edges.size(), 1u);
+  adapter.FailOnNext(QanOperation::BindEdge);
+  EXPECT_FALSE(adapter.ApplyMutation(rewire).succeeded);
+  draft.RestoreLastMutation();
+  ExpectMappedEdges(adapter, draft.Edges());
+  EXPECT_EQ(adapter.EdgeFor(untouched), reader);
+  EXPECT_EQ(adapter.EdgeFor(rewire.inserted_edges.front()), nullptr);
+  const auto finish = draft.Connect(tip, drt, image);
+  ASSERT_TRUE(finish.succeeded);
+  ASSERT_TRUE(adapter.ApplyMutation(finish).succeeded);
+  ExpectMappedEdges(adapter, draft.Edges());
+  EXPECT_EQ(adapter.EdgeFor(untouched), reader);
 }
 
 TEST_F(AlcedoQanGraph, FailedVisualMutationLeavesTheProductDocumentUntouched) {

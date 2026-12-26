@@ -21,6 +21,7 @@
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQmlError>
+#include <QQmlExpression>
 #include <QQmlExtensionPlugin>
 #include <QQmlProperty>
 #include <QQuickItem>
@@ -51,6 +52,7 @@
 #include "qanPortItem.h"
 #include "ui/alcedo_main/album_backend/alcedo_qan_graph.hpp"
 #include "ui/alcedo_main/app_theme.hpp"
+#include "ui/alcedo_main/shortcut_registry.hpp"
 
 Q_IMPORT_QML_PLUGIN(QuickQanavaPlugin)
 
@@ -129,6 +131,7 @@ class QanHarness final {
                        }
                      });
 
+    altraw::ui::RegisterShortcutRegistryQmlType();
     SetBasicStyle();
     altraw::ui::AppTheme::Instance().setReduceMotion(true);
     engine_.addImportPath(QStringLiteral("qrc:/"));
@@ -230,12 +233,10 @@ auto AttachedDescription(QObject* object) -> QString {
   if (object == nullptr) {
     return {};
   }
-  QQmlProperty property(object, QStringLiteral("Accessible.description"), qmlContext(object));
-  const auto   description = property.read().toString();
-  if (!description.isEmpty()) {
-    return description;
-  }
-  return object->property("Accessible.description").toString();
+  QQmlExpression description(qmlContext(object), object, QStringLiteral("Accessible.description"));
+  const auto     value = description.evaluate();
+  EXPECT_FALSE(description.hasError()) << description.error().toString().toStdString();
+  return value.toString();
 }
 
 auto FindDescendant(QObject* root, const QString& object_name) -> QQuickItem* {
@@ -881,7 +882,7 @@ TEST_F(EditorNodeDelegateQml, AccessibleNamesCoverNodeMaskAndEndpointRoles) {
   const auto drawer_qml   = ReadQmlFile("EditorNodeMaskDrawer.qml");
   const auto row_qml      = ReadQmlFile("EditorNodeMaskTypeRow.qml");
   EXPECT_NE(grade_qml.indexOf(QStringLiteral("Accessible.name: root.displayName")), -1);
-  EXPECT_NE(grade_qml.indexOf(QStringLiteral("Accessible.description: root.drawerOpen")), -1);
+  EXPECT_TRUE(AttachedDescription(grade_item).endsWith(QStringLiteral("Masks expanded")));
   EXPECT_NE(endpoint_qml.indexOf(QStringLiteral("Accessible.name: root.displayName")), -1);
   EXPECT_NE(drawer_qml.indexOf(QStringLiteral("Accessible.name: root.expanded")), -1);
   EXPECT_NE(drawer_qml.indexOf(QStringLiteral("qsTr(\"Masks\")")), -1);
@@ -893,6 +894,7 @@ TEST_F(EditorNodeDelegateQml, AccessibleNamesCoverNodeMaskAndEndpointRoles) {
   }
   adapter.SetDrawerOpen(NodeId{"grade.primary"}, false);
   ASSERT_TRUE(WaitFor([&] { return !grade_item->property("drawerOpen").toBool(); }));
+  EXPECT_TRUE(AttachedDescription(grade_item).endsWith(QStringLiteral("Masks collapsed")));
   const auto collapsed = AttachedName(header);
   if (!collapsed.isEmpty()) {
     EXPECT_EQ(collapsed, QStringLiteral("Expand Masks"));
@@ -1033,7 +1035,7 @@ TEST_F(EditorNodeDelegateQml, MaskRowPressResolvesOwnerFromLiveItemWhenNodeIdPro
                       row->mapToScene(QPointF(row->width() / 4.0, row->height() / 2.0)).toPoint());
 }
 
-TEST_F(EditorNodeDelegateQml, RightClickOnMaskRowSelectsMaskThroughNodeItemPress) {
+TEST_F(EditorNodeDelegateQml, RightClickOnMaskRowTargetsItsNodeWithoutSelectingTheMask) {
   ui::AlcedoQanGraph adapter;
   auto               document = CreateDefaultPipelineDocument();
   document.PrimaryGrade()->AddMask(MakeMask(MaskId{"mask.radial"}, RadialMaskSource{}), 0);
@@ -1046,11 +1048,12 @@ TEST_F(EditorNodeDelegateQml, RightClickOnMaskRowSelectsMaskThroughNodeItemPress
   ASSERT_NE(window, nullptr);
   auto* row = MaskRows(item).front();
   QSignalSpy selected_spy(&adapter, &ui::AlcedoQanGraph::MaskRowSelected);
+  QSignalSpy context_spy(harness_->Graph(), &qan::Graph::nodeRightClicked);
   QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier,
                     row->mapToScene(QPointF(row->width() / 4.0, row->height() / 2.0)).toPoint());
-  ASSERT_TRUE(WaitFor([&] { return selected_spy.count() >= 1; }));
-  EXPECT_EQ(selected_spy.at(0).at(0).toString(), QStringLiteral("grade.primary"));
-  EXPECT_EQ(selected_spy.at(0).at(1).toString(), QStringLiteral("mask.radial"));
+  ASSERT_EQ(context_spy.count(), 1);
+  EXPECT_EQ(context_spy.at(0).at(0).value<qan::Node*>(), adapter.NodeFor(NodeId{"grade.primary"}));
+  EXPECT_EQ(selected_spy.count(), 0);
 }
 
 TEST_F(EditorNodeDelegateQml, MaskRowDeleteRequestsExactMaskIdAndLeavesGrade) {
@@ -1099,7 +1102,7 @@ TEST_F(EditorNodeDelegateQml, MaskRowDeleteRequestsExactMaskIdAndLeavesGrade) {
   EXPECT_NE(workspace.indexOf(QStringLiteral("maskCreation.maskControlsActive")), -1);
   EXPECT_NE(workspace.indexOf(QStringLiteral("deleteActiveMask")), -1);
   EXPECT_NE(nodes.indexOf(QStringLiteral("maskCreation.maskControlsActive")), -1);
-  EXPECT_NE(nodes.indexOf(QStringLiteral("deleteSelectedColorGrade")), -1);
+  EXPECT_NE(nodes.indexOf(QStringLiteral("root.nodeController.deleteSelectedNodes()")), -1);
 }
 
 }  // namespace altraw

@@ -407,7 +407,8 @@ auto AlcedoQanGraph::CanUpdateRoles(const EditorNodeGraphSnapshot& snapshot) con
   }
   for (std::size_t i = 0; i < snapshot.nodes.size(); ++i) {
     if (snapshot.nodes[i].node_id != applied_.nodes[i].node_id ||
-        snapshot.nodes[i].node_kind != applied_.nodes[i].node_kind) {
+        snapshot.nodes[i].node_kind != applied_.nodes[i].node_kind ||
+        snapshot.nodes[i].mixer_inputs != applied_.nodes[i].mixer_inputs) {
       return false;
     }
     if (NodeFor(snapshot.nodes[i].node_id) == nullptr) {
@@ -594,7 +595,8 @@ auto AlcedoQanGraph::InsertPort(qan::Node& qan_node, const NodeId& node_id, cons
   if (port == nullptr) {
     return nullptr;
   }
-  port->setMultiplicity(qan::PortItem::Multiplicity::Single);
+  port->setMultiplicity(is_input ? qan::PortItem::Multiplicity::Single
+                                 : qan::PortItem::Multiplicity::Multiple);
   if (is_input) {
     ports_by_node_[node_id].inputs[port_id] = port;
   } else {
@@ -1215,6 +1217,14 @@ auto AlcedoQanGraph::PromoteCommittedSnapshot(const EditorNodeGraphSnapshot& sna
     return result;
   }
   for (const auto& node : snapshot.nodes) {
+    if (!node.mixer_inputs.empty()) {
+      const auto* current = NodeProjection(node.node_id);
+      if (!current || current->node_kind != node.node_kind ||
+          current->mixer_inputs != node.mixer_inputs) {
+        result.error = QStringLiteral("The Mixer input layout changed");
+        return result;
+      }
+    }
     if (NodeFor(node.node_id) == nullptr) {
       result.error = QStringLiteral("committed snapshot does not match live Qan identities");
       return result;

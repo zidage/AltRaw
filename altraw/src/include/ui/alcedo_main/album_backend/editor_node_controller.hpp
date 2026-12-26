@@ -18,12 +18,12 @@
 #include "app/editor_node_graph_projection.hpp"
 #include "edit/graph/graph_ids.hpp"
 #include "edit/graph/pipeline_document.hpp"
+#include "ui/alcedo_main/album_backend/alcedo_qan_graph.hpp"
 #include "ui/alcedo_main/album_backend/editor_node_layout_store.hpp"
 #include "ui/alcedo_main/album_backend/mask_thumbnail_coordinator.hpp"
 
 namespace altraw::ui {
 
-class AlcedoQanGraph;
 class EditorSessionController;
 
 /**
@@ -266,11 +266,11 @@ class EditorNodeController : public QObject {
    * Selection falls to the surviving node at the first removed position.
    */
   Q_INVOKABLE bool deleteSelectedNodes();
-  /**
-   * @brief Exclusive-port connect from @p source output to @p destination input.
-   */
-  Q_INVOKABLE bool requestConnect(const QString& source_node_id,
-                                  const QString& destination_node_id);
+  /// Move a serial wire, or replace only the specified input when a port is supplied.
+  Q_INVOKABLE bool requestConnect(const QString& source_node_id, const QString& destination_node_id,
+                                  const QString& input = QString());
+  /// Leave an unsubmitted draft and restore the committed view without a history edit.
+  Q_INVOKABLE bool cancelDraft();
   /**
    * @brief Resolve a visual-connector drop as exclusive-port Connect.
    *
@@ -296,7 +296,9 @@ class EditorNodeController : public QObject {
   [[nodiscard]] auto version_id() const -> QString { return version_id_; }
   [[nodiscard]] auto last_error() const -> QString { return last_error_; }
   [[nodiscard]] auto has_snapshot() const -> bool { return has_snapshot_; }
-  [[nodiscard]] auto command_active() const -> bool { return command_active_; }
+  [[nodiscard]] auto command_active() const -> bool {
+    return command_active_ || pending_draft_operation_ != 0;
+  }
   [[nodiscard]] auto can_add_color_grade() const -> bool;
   [[nodiscard]] auto can_rename_selected_color_grade() const -> bool;
   /// True when the selection is non-empty and every member is an unlocked
@@ -423,9 +425,8 @@ class EditorNodeController : public QObject {
   [[nodiscard]] auto ApplyDraftMutationToAdapter(
       const altraw::EditorNodeGraphDraftMutation& mutation) -> bool;
   [[nodiscard]] auto MaybeSubmitDraft() -> bool;
-  /// Publish the committed Mask Groups projection beside the node snapshot.
-  /// Equal content republishes nothing.
-  [[nodiscard]] auto PublishMaskGroupSnapshot(altraw::EditorMaskGroupSnapshot snapshot) -> bool;
+  /// Replace the Layers rows silently. Notify only after both projections are installed.
+  [[nodiscard]] auto InstallGroups(altraw::EditorMaskGroupSnapshot groups) -> bool;
   [[nodiscard]] auto TopologyChanged(const EditorNodeGraphSnapshot& snapshot) const -> bool;
   void               SelectByKind(EditorNodeKind kind);
   void               SelectAt(int index);
@@ -486,6 +487,7 @@ class EditorNodeController : public QObject {
   QPointer<EditorNodeLayoutStore>               layout_store_;
   QMetaObject::Connection                       state_connection_;
   QMetaObject::Connection                       history_connection_;
+  QMetaObject::Connection                       draft_result_connection_;
   QMetaObject::Connection                       availability_connection_;
   QMetaObject::Connection                       graph_adapter_connection_;
   QMetaObject::Connection                       layout_store_connection_;
@@ -510,6 +512,8 @@ class EditorNodeController : public QObject {
   /// value then stays inert until one of those clears.
   NodeId                                        pending_inserted_selection_id_;
   NodeId                                        last_inserted_mask_group_id_;
+  /// The session queue can accept the edit before its owner publishes history or a refusal.
+  std::uint64_t                                 pending_draft_operation_      = 0;
   bool                                          command_active_            = false;
   bool                                          projection_apply_queued_   = false;
   bool                                          applying_layout_           = false;

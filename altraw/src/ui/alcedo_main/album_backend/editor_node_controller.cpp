@@ -43,7 +43,8 @@ auto SameTopology(const EditorNodeGraphSnapshot& lhs, const EditorNodeGraphSnaps
   }
   for (std::size_t i = 0; i < lhs.nodes.size(); ++i) {
     if (lhs.nodes[i].node_id != rhs.nodes[i].node_id ||
-        lhs.nodes[i].node_kind != rhs.nodes[i].node_kind) {
+        lhs.nodes[i].node_kind != rhs.nodes[i].node_kind ||
+        lhs.nodes[i].mixer_inputs != rhs.nodes[i].mixer_inputs) {
       return false;
     }
   }
@@ -60,7 +61,8 @@ auto SameTopology(const EditorNodeGraphSnapshot& lhs, const EditorNodeGraphSnaps
 
 auto SameProjectionContent(const EditorNodeGraphSnapshot& lhs, const EditorNodeGraphSnapshot& rhs)
     -> bool {
-  return lhs.nodes == rhs.nodes && lhs.edges == rhs.edges;
+  return lhs.default_grade_id == rhs.default_grade_id && lhs.nodes == rhs.nodes &&
+         lhs.edges == rhs.edges;
 }
 
 /// True when a node of @p next has more Masks than the same node in @p previous: its card
@@ -120,6 +122,7 @@ void EditorNodeController::DisconnectSession() {
     QObject::disconnect(state_connection_);
     state_connection_ = {};
   }
+  QObject::disconnect(draft_result_connection_);
   if (history_connection_) {
     QObject::disconnect(history_connection_);
     history_connection_ = {};
@@ -156,6 +159,17 @@ void EditorNodeController::set_editor_session(QObject* session) {
                                   &EditorNodeController::OnSessionStateChanged);
     history_connection_ = connect(session_.data(), &EditorSessionController::HistoryChanged, this,
                                   &EditorNodeController::OnSessionHistoryChanged);
+    draft_result_connection_ = connect(
+        session_.data(), &EditorSessionController::SessionResultObserved, this,
+        [this](const EditorSessionResult& result) {
+          if (!pending_draft_operation_ || result.operation_id != pending_draft_operation_ ||
+              !EditorSessionResultIsFailure(result.kind))
+            return;
+          pending_draft_operation_ = 0;
+          SetLastError(QString::fromStdString(result.message));
+          emit CommandStateChanged();
+          emit ActionAvailabilityChanged();
+        });
     availability_connection_ =
         connect(session_.data(), &EditorSessionController::ActionAvailabilityChanged, this,
                 &EditorNodeController::ActionAvailabilityChanged);
@@ -444,6 +458,10 @@ auto EditorNodeController::selected_node_kind() const -> QString {
       return QStringLiteral("colorGrade");
     case EditorNodeKind::Drt:
       return QStringLiteral("drt");
+    case EditorNodeKind::ParallelMixer:
+      return QStringLiteral("parallelMixer");
+    case EditorNodeKind::LayerMixer:
+      return QStringLiteral("layerMixer");
   }
   return {};
 }
@@ -485,7 +503,7 @@ auto EditorNodeController::selected_node_masks() const -> QVariantList {
 }
 
 auto EditorNodeController::can_add_color_grade() const -> bool {
-  return has_snapshot_ && session_ != nullptr && session_->can_edit() && !command_active_;
+  return has_snapshot_ && session_ != nullptr && session_->can_edit() && !command_active();
 }
 
 auto EditorNodeController::can_rename_selected_color_grade() const -> bool {
@@ -513,7 +531,7 @@ auto EditorNodeController::incomplete_draft_instruction() const -> QString {
   if (!incomplete_draft()) {
     return {};
   }
-  return tr("Connect Color Grades into one Develop to DRT path.");
+  return tr("Connect every required input and complete each path from Develop to DRT.");
 }
 
 auto EditorNodeController::PublishSnapshot(EditorNodeGraphSnapshot snapshot) -> bool {
@@ -568,28 +586,32 @@ auto EditorNodeController::PublishSnapshot(EditorNodeGraphSnapshot snapshot) -> 
 auto EditorNodeController::PublishDocument(const PipelineDocument& document,
                                            std::uint64_t           session_generation) -> bool {
   try {
-    auto built  = EditorNodeGraphProjection::Build(document, session_generation);
-    auto groups = EditorNodeGraphProjection::BuildMaskGroups(document);
-    if (!PublishSnapshot(std::move(built))) {
-      return false;
+    EditorMaskGroupSnapshot groups;
+    auto       built   = EditorNodeGraphProjection::Build(document, session_generation, &groups);
+    const bool changed = InstallGroups(std::move(groups));
+    const bool replace_draft = draft_ && !draft_->MatchesBase(document);
+    if (replace_draft) draft_.reset();
+    if (!PublishSnapshot(std::move(built))) return false;
+    if (replace_draft) {
+      if (std::exchange(pending_draft_operation_, 0)) {
+        emit CommandStateChanged();
+        emit ActionAvailabilityChanged();
+      }
+      emit DraftStateChanged();
     }
-    const auto groups_ok = PublishMaskGroupSnapshot(std::move(groups));
+    if (changed) emit MaskGroupsChanged();
     SyncMaskThumbnails(document);
-    return groups_ok;
+    return true;
   } catch (const std::exception& ex) {
     SetLastError(QString::fromUtf8(ex.what()));
     return false;
   }
 }
 
-auto EditorNodeController::PublishMaskGroupSnapshot(altraw::EditorMaskGroupSnapshot snapshot)
-    -> bool {
-  if (has_mask_group_snapshot_ && snapshot.groups == mask_group_snapshot_.groups) {
-    return true;
-  }
-  mask_group_snapshot_     = std::move(snapshot);
+auto EditorNodeController::InstallGroups(EditorMaskGroupSnapshot groups) -> bool {
+  if (has_mask_group_snapshot_ && groups == mask_group_snapshot_) return false;
+  mask_group_snapshot_     = std::move(groups);
   has_mask_group_snapshot_ = true;
-  emit MaskGroupsChanged();
   return true;
 }
 
@@ -925,18 +947,7 @@ void EditorNodeController::OnSessionHistoryChanged() {
     return;
   }
   observed_history_revision_ = history_revision;
-  if (SessionIdentityChanged()) {
-    DiscardDraft();
-    refreshFromSession();
-    return;
-  }
-  if (draft_ != nullptr) {
-    const auto document = session_->pipeline_document();
-    if (document && draft_->MatchesBase(*document)) {
-      return;
-    }
-    DiscardDraft();
-  }
+  if (SessionIdentityChanged()) DiscardDraft();
   refreshFromSession();
 }
 
@@ -1092,7 +1103,7 @@ void EditorNodeController::SetCommandActive(bool active) {
 }
 
 auto EditorNodeController::ValidateCommandState() -> bool {
-  if (command_active_) {
+  if (command_active()) {
     SetLastError(tr("Another node command is active"));
     return false;
   }
@@ -1701,7 +1712,8 @@ auto EditorNodeController::mask_groups() const -> QVariantList {
 }
 
 bool EditorNodeController::requestConnect(const QString& source_node_id,
-                                          const QString& destination_node_id) {
+                                          const QString& destination_node_id,
+                                          const QString& input) {
   if (!ValidateCommandState()) {
     if (graph_adapter_ != nullptr) {
       graph_adapter_->hideConnectorPreview();
@@ -1716,16 +1728,20 @@ bool EditorNodeController::requestConnect(const QString& source_node_id,
   }
   SetCommandActive(true);
   const auto reset_active = qScopeGuard([this] { SetCommandActive(false); });
-  auto       mutation =
-      draft_->Connect(NodeIdFromQString(source_node_id), NodeIdFromQString(destination_node_id));
+  const auto source       = NodeIdFromQString(source_node_id);
+  const auto destination  = NodeIdFromQString(destination_node_id);
+  auto       mutation     = input.isNull()
+                                ? draft_->Connect(source, destination)
+                                : draft_->Connect(source, destination, PortId{input.toStdString()});
   if (graph_adapter_ != nullptr) {
     graph_adapter_->hideConnectorPreview();
   }
-  if (!mutation.succeeded) {
-    SetLastError(PresentNodeGraphDraftMutation(mutation));
-    return false;
-  }
-  if (mutation.no_op) {
+  if (!mutation.succeeded || mutation.no_op) {
+    if (draft_->DeltaEmpty()) DiscardDraft();
+    if (!mutation.succeeded) {
+      SetLastError(PresentNodeGraphDraftMutation(mutation));
+      return false;
+    }
     SetLastError({});
     return true;
   }
@@ -1787,28 +1803,42 @@ auto EditorNodeController::EnsureDraft() -> bool {
   return true;
 }
 
+bool EditorNodeController::cancelDraft() {
+  if (!draft_ || command_active()) return false;
+  draft_.reset();
+  RestoreSelectionAfterSnapshot(false);
+  SyncSessionAdjustmentNode(false);
+  SetLastError({});
+  ApplyBoundGraph();
+  emit DraftStateChanged();
+  emit SelectionChanged();
+  emit selectionChanged();
+  emit ActionAvailabilityChanged();
+  return true;
+}
+
 void EditorNodeController::DiscardDraft() {
   if (draft_ == nullptr) {
     return;
   }
   draft_.reset();
+  if (std::exchange(pending_draft_operation_, 0)) {
+    emit CommandStateChanged();
+    emit ActionAvailabilityChanged();
+  }
   emit DraftStateChanged();
 }
 
 void EditorNodeController::AdoptCommittedDocument(const PipelineDocument& document) {
-  auto built           = EditorNodeGraphProjection::Build(document, session_generation_);
-  auto groups          = EditorNodeGraphProjection::BuildMaskGroups(document);
-  topology_revision_   = topology_revision_ + 1;
-  projection_revision_ = projection_revision_ + 1;
-  snapshot_            = std::move(built);
-  has_snapshot_        = true;
-  if (!has_mask_group_snapshot_ || groups.groups != mask_group_snapshot_.groups) {
-    mask_group_snapshot_     = std::move(groups);
-    has_mask_group_snapshot_ = true;
-    emit MaskGroupsChanged();
-  } else {
-    mask_group_snapshot_ = std::move(groups);
-  }
+  EditorMaskGroupSnapshot groups;
+  auto built = EditorNodeGraphProjection::Build(document, session_generation_, &groups);
+  if (TopologyChanged(built)) ++topology_revision_;
+  ++projection_revision_;
+  snapshot_          = std::move(built);
+  has_snapshot_      = true;
+  const bool changed = InstallGroups(std::move(groups));
+  DiscardDraft();
+  if (changed) emit MaskGroupsChanged();
   SyncMaskThumbnails(document);
 }
 
@@ -1823,6 +1853,7 @@ auto EditorNodeController::ApplyDraftMutationToAdapter(
   }
   if (draft_ != nullptr) {
     draft_->RestoreLastMutation();
+    if (draft_->DeltaEmpty()) DiscardDraft();
   }
   SetLastError(result.error);
   return false;
@@ -1841,6 +1872,7 @@ auto EditorNodeController::MaybeSubmitDraft() -> bool {
   if (draft_->DeltaEmpty()) {
     DiscardDraft();
     SetLastError({});
+    if (graph_adapter_ && graph_adapter_->graph()) ApplyBoundGraph();
     emit ActionAvailabilityChanged();
     return true;
   }
@@ -1851,16 +1883,26 @@ auto EditorNodeController::MaybeSubmitDraft() -> bool {
     emit DraftStateChanged();
     return false;
   }
-  DiscardDraft();
+  // A synchronous history notification can already have published the committed graph.
+  if (!draft_) return true;
   QString    projection_error;
   const auto committed_document = session_ != nullptr ? session_->pipeline_document() : nullptr;
-  if (committed_document) {
-    try {
-      AdoptCommittedDocument(*committed_document);
-    } catch (const std::exception& ex) {
-      projection_error = QString::fromUtf8(ex.what());
-      SetLastError(projection_error);
-    }
+  if (result.kind == EditorSessionResultKind::Accepted && result.operation_id &&
+      committed_document && draft_->MatchesBase(*committed_document)) {
+    pending_draft_operation_ = result.operation_id;
+    return true;
+  }
+  if (!committed_document) {
+    ClearSnapshot();
+    SetLastError(tr("No editable node graph is available"));
+    return true;
+  }
+  try {
+    AdoptCommittedDocument(*committed_document);
+  } catch (const std::exception& ex) {
+    DiscardDraft();
+    SetLastError(QString::fromUtf8(ex.what()));
+    return true;
   }
   if (graph_adapter_ != nullptr) {
     const auto promoted = graph_adapter_->PromoteCommittedSnapshot(snapshot_);

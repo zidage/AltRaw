@@ -1851,6 +1851,7 @@ target_include_directories(AlcedoQanGraphTest
 target_link_libraries(AlcedoQanGraphTest
     PRIVATE
         AlcedoQanGraph
+        AlbumBackendLib
         QuickQanava
         QuickQanavaplugin
         EditorNodeGraphDraft
@@ -1887,6 +1888,7 @@ target_include_directories(QanDelegateLibraryTest
 target_link_libraries(QanDelegateLibraryTest
     PRIVATE
         AlcedoQanGraph
+        AlbumBackendLib
         QuickQanava
         QuickQanavaplugin
         GTest::gtest
@@ -1922,6 +1924,7 @@ target_include_directories(EditorNodeDelegateQmlTest
 target_link_libraries(EditorNodeDelegateQmlTest
     PRIVATE
         AlcedoQanGraph
+        AlbumBackendLib
         QuickQanava
         QuickQanavaplugin
         GTest::gtest

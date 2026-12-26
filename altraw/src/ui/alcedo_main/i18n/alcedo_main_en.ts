@@ -6990,7 +6990,7 @@ CLIP / SigLIP 这类视觉语言模型会把图像和文字映射到同一语义
     <name>altraw::ui::EditorNodeController</name>
     <message>
         <location filename="../album_backend/editor_node_controller.cpp" line="+461"/>
-        <source>Connect Color Grades into one Develop to DRT path.</source>
+        <source>Connect every required input and complete each path from Develop to DRT.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
