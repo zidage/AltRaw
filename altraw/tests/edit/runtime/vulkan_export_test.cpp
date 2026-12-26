@@ -13,12 +13,15 @@
 #include <libraw/libraw.h>
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <iterator>
 #include <memory>
 #include <mutex>
@@ -32,23 +35,37 @@
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/runtime/brush_preview.hpp"
 #endif
+#include "../../ai_denoise/ai_denoise_test_support.hpp"
+#include "../graph/grade_owned_mask_support.hpp"
+#include "../graph/test_camera_profile.hpp"
+#include "../input/prepared_raw_test_support.hpp"
 #include "edit/graph/develop_color_transform.hpp"
+#include "edit/graph/drt_node_model.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/graph/pipeline_graph_commands.hpp"
 #include "edit/graph/pipeline_graph_snapshot.hpp"
+#include "edit/input/ai_denoise_model_session.hpp"
+#include "edit/input/raw_input_loader.hpp"
 #include "edit/operators/models/builtin_type_ids.hpp"
 #include "edit/pipeline/pipeline_accelerator.hpp"
 #include "edit/pipeline/pipeline_executor.hpp"
 #include "edit/runtime/executor_role.hpp"
+#include "edit/runtime/graph_compiler.hpp"
+#include "edit/runtime/input_memory.hpp"
 #include "edit/runtime/pipeline_apply_request.hpp"
+#include "edit/runtime/render_memory_plan.hpp"
+#include "edit/runtime/scene_memory.hpp"
+#include "edit/runtime/vulkan/vulkan_memory_events.hpp"
+#include "edit/runtime/vulkan/vulkan_memory_transfer.hpp"
+#include "edit/runtime/vulkan/vulkan_pass_encoder.hpp"
 #include "edit/runtime/vulkan/vulkan_renderer.hpp"
 #include "edit/runtime/vulkan/vulkan_submission_split.hpp"
 #include "image/image_buffer.hpp"
 #include "image/metadata_extractor.hpp"
+#include "mixer_test_support.hpp"
+#include "multi_grade_runtime_test_support.hpp"
 #include "vulkan/vulkan_context.hpp"
-#include "../../ai_denoise/ai_denoise_test_support.hpp"
-#include "../graph/test_camera_profile.hpp"
-#include "edit/input/ai_denoise_model_session.hpp"
+#include "vulkan_pass_test_support.hpp"
 #include "vulkan_workspace_test_support.hpp"
 
 namespace altraw {
@@ -147,6 +164,309 @@ auto LargestDifference(const cv::Mat& a, const cv::Mat& b) -> double {
   return largest;
 }
 
+using EventKind = VulkanMemoryEvent::Kind;
+
+struct Change {
+  std::size_t event, range;
+  EventKind   kind;
+};
+
+/// Resolve transfer and release actions before the event which consumes their result.
+auto ExpectedChanges(const InputMemoryPlan& t, const RenderMemoryPlan& p) -> std::vector<Change> {
+  std::vector<Change> changes;
+  std::vector<bool>   resident(t.ranges.size());
+  auto                change = [&](std::size_t index, std::size_t id, bool acquire) {
+    const auto& r = t.ranges[id];
+    if (r.allocation.storage == InputStorage::Upload ||
+        r.allocation.storage == InputStorage::Download ||
+        r.allocation.storage == InputStorage::Host || resident[r.backing] == acquire)
+      return;
+    resident[r.backing] = acquire;
+    changes.push_back({index, id, acquire ? EventKind::Allocate : EventKind::Release});
+  };
+  std::size_t cursor = 0;
+  for (std::size_t i = 0; i < t.events.size(); ++i) {
+    while (cursor < p.actions.size() && p.actions[cursor].before == i) {
+      const auto& a = p.actions[cursor++];
+      change(i, a.range, a.move == RenderMove::Restore || a.move == RenderMove::Reacquire);
+    }
+    const auto& e = t.events[i];
+    if (!e.range) continue;
+    if (e.action == InputAction::Acquire || e.action == InputAction::Reuse)
+      change(i, *e.range, true);
+    if (e.action == InputAction::Release) change(i, *e.range, false);
+  }
+  return changes;
+}
+
+/// The destruction order within a completed batch is immaterial. Match each actual change
+/// once, without crossing the next change of direction, and check the live count at each step.
+void Reconcile(const InputMemoryPlan& t, const RenderMemoryPlan& p,
+               std::span<const VulkanMemoryEvent> events) {
+  auto          changes = ExpectedChanges(t, p);
+  std::uint64_t held = 0, staging = 0, peak = 0, out = 0, in = 0;
+  std::size_t   cursor = 0;
+  for (const auto& e : events) {
+    if (e.kind == EventKind::Stage || e.kind == EventKind::FreeStage) {
+      if (e.kind == EventKind::Stage)
+        staging += e.bytes;
+      else {
+        ASSERT_GE(staging, e.bytes);
+        staging -= e.bytes;
+      }
+      peak = std::max(peak, staging);
+      ASSERT_LE(peak, p.peak.staging.bytes);
+      continue;
+    }
+    if (e.kind == EventKind::Download || e.kind == EventKind::Restore) {
+      (e.kind == EventKind::Download ? out : in) += e.bytes;
+    } else {
+      ASSERT_LT(cursor, changes.size()) << "Unexpected change " << int(e.kind) << " " << e.bytes;
+      const auto& expected = changes[cursor];
+      auto        j        = cursor;
+      while (j < changes.size() && changes[j].kind == e.kind &&
+             t.ranges[changes[j].range].capacity != e.bytes)
+        ++j;
+      if (j == changes.size() || changes[j].kind != e.kind) {
+        for (const auto& c : changes)
+          std::cout << c.event << ' ' << t.events[c.event].stage << ' ' << t.ranges[c.range].owner
+                    << ' ' << int(c.kind) << ' ' << t.ranges[c.range].capacity << '\n';
+        for (const auto& a : events)
+          std::cout << "actual " << int(a.kind) << ' ' << a.bytes << ' ' << a.live << '\n';
+        FAIL() << "Change " << cursor << " near " << expected.event << " "
+               << t.events[expected.event].stage << " / " << t.ranges[expected.range].owner
+               << " expected " << t.ranges[expected.range].capacity << " actual " << e.bytes;
+      }
+      std::swap(changes[cursor], changes[j]);
+      const auto bytes = t.ranges[changes[cursor++].range].capacity;
+      if (e.kind == EventKind::Allocate)
+        held += bytes;
+      else {
+        ASSERT_GE(held, bytes);
+        held -= bytes;
+      }
+    }
+    ASSERT_EQ(e.live, held) << "change " << cursor;
+    ASSERT_LE(held, p.peak.planned.bytes);
+  }
+  ASSERT_EQ(cursor, changes.size()) << "Missed change at " << changes[cursor].event;
+  EXPECT_EQ(out, p.peak.bytes_out);
+  EXPECT_EQ(in, p.peak.bytes_in);
+  std::cout << "managed changes=" << cursor << " staging=" << peak << " out/in=" << out << '/' << in
+            << '\n';
+}
+
+/// Keep the queue's physical allocations through the second export. Every allocation on
+/// the warm path must fit the growth predicted from the compatible blocks still held.
+void MeasureKeptQueue() {
+  auto doc = mixer_test::Pair(LayerMode::Normal);
+  gpu_dag_test::EnsureTestCameraProfile(doc);
+  const auto input   = RawInputLoader::FromDirectRgb(gpu_dag_test::MakeF32RgbaPlane(257, 129),
+                                                     gpu_dag_test::FullSensor(257, 129));
+  auto       request = MakeExportRequest();
+  const auto plan    = GraphCompiler::Compile(doc, input.CompileSource(), request.geometry);
+  const auto trace   = DescribePreparedFrame(plan, doc, input, request, VulkanInputRequirements,
+                                             false, true, *DefaultLutResourceResolver(), {});
+  ASSERT_TRUE(trace.plan) << trace.reason;
+  std::array<VulkanMemoryEvent, 256> events;
+  VulkanMemoryEvents                 record(events);
+  std::uint64_t                      held = 0, peak = 0;
+  std::size_t                        cursor = 0;
+  const auto                         check  = [&](std::uint64_t limit) {
+    ASSERT_LE(record.Count(), events.size());
+    for (; cursor < record.Count(); ++cursor) {
+      const auto& e = events[cursor];
+      if (e.kind == EventKind::Stage || e.kind == EventKind::FreeStage) continue;
+      if (e.kind == EventKind::Allocate)
+        held += e.bytes;
+      else {
+        ASSERT_EQ(e.kind, EventKind::Release);
+        ASSERT_GE(held, e.bytes);
+        held -= e.bytes;
+      }
+      ASSERT_EQ(held, e.live) << "queue change " << cursor;
+      ASSERT_LE(held, limit) << "queue change " << cursor << " bytes " << e.bytes;
+      peak = std::max(peak, held);
+    }
+  };
+  {
+    VulkanRenderDevice device;
+    auto&              ws      = device.Workspace();
+    auto&              backend = ws.Device();
+    device.CommandContext().SetExportSplit(true);
+    for (int frame = 0; frame < 2; ++frame) {
+      backend.SetKeepFreedMemory(true);
+      backend.ResetCounters();
+      backend.ResetPeakBytes();
+      const auto p = PlanVulkanScene(*trace.plan, {}, &backend);
+      ASSERT_EQ(p.status, RenderPlacement::Fits) << p.reason;
+      const auto limit = held + p.peak.additional.bytes;
+      peak             = held;
+      const auto id    = device.Execute(
+          plan, input, doc, false, TransientAllocationPolicy::ExactRelease,
+          ResultPersistenceScope::AllCurrentResults, nullptr, nullptr, nullptr, nullptr, &request);
+      device.WaitIdle();
+      const auto pixels = vulkan_pass_test::DownloadImage(device, id);
+      vulkan_pass_test::ExpectFiniteImage("Kept export", pixels, 257, 129);
+      vulkan_pass_test::ExpectInRange("Kept export", pixels, -0.1f, 1.1f);
+      ws.ReleaseSessionResources();
+      ASSERT_NO_FATAL_FAILURE(check(limit));
+      EXPECT_EQ(peak, backend.PeakLiveBytes());
+      EXPECT_EQ(held, backend.AllocationTotals().live_bytes);
+      std::cout << "Queue frame=" << frame << " bound=" << limit << " peak=" << peak
+                << " allocations=" << backend.MallocCount()
+                << " reuse=" << backend.KeptMemoryReuseCount() << " waits=" << backend.WaitCount()
+                << '\n';
+      if (frame) {
+        EXPECT_GT(backend.KeptMemoryReuseCount(), 0u);
+        EXPECT_EQ(backend.MallocCount(), 0u);
+      }
+    }
+    backend.ReleaseKeptMemory();
+    EXPECT_EQ(backend.KeptMemoryBytes(), 0u);
+  }
+  ASSERT_NO_FATAL_FAILURE(check(held));
+  EXPECT_EQ(held, 0u);
+}
+
+struct Output {
+  std::vector<float> display, coverage;
+};
+
+/// Run the real queue with a nested masked Mixer. Keep the cold and transferred executions
+/// independent so no lease, LUT upload or cached result can hide a missing operation.
+void MeasureExport(bool film, bool tight, Output& result) {
+  using namespace vulkan_pass_test;
+  constexpr unsigned   w = 769, h = 385;
+  mixer_test::Branches b;
+  for (auto name : {"left", "right"}) {
+    auto& grade = b.Grade(name);
+    grade.SetMix(0.5f);
+    multi_grade_test::GradeAdjustment<ExposureModel>(b.doc, grade.Id(), type_ids::Exposure())
+        .SetValue(name[0] == 'l' ? 0.75f : -0.25f);
+    if (name[0] == 'l')
+      grade_mask_test::AddMask(grade, grade_mask_test::MakeRadialMask(MaskId{"leaf"}));
+  }
+  b.Mixer("inner", {{"base", "grade.primary"}, {"child", "left"}});
+  b.Mixer("outer", {{"one", "inner"}, {"two", "right"}}, LayerMode::Normal);
+  b.Connect("outer", "drt");
+  if (film) {
+    DrtParameterUpdate update;
+    update.method              = DrtMethod::FilmPrint;
+    update.film_negative       = "kodak_5207";
+    update.film_print_material = "kodak_2383";
+    update.film_scene_light    = "reference";
+    b.doc.Drt()->Params().ApplyUpdate(update);
+  }
+  gpu_dag_test::EnsureTestCameraProfile(b.doc);
+  const auto input            = RawInputLoader::FromDirectRgb(gpu_dag_test::MakeF32RgbaPlane(w, h),
+                                                              gpu_dag_test::FullSensor(w, h));
+  auto       request          = MakeExportRequest();
+  request.mask_coverage_probe = MaskCoverageProbe{NodeId{"left"}, MaskId{"leaf"}};
+  MaskCoverageProbeRecord<VulkanBackend> probe{*request.mask_coverage_probe};
+  auto plan = GraphCompiler::Compile(b.doc, input.CompileSource(), request.geometry);
+  GraphCompiler::BindFrameGeometry(plan, b.doc, request.geometry, {.probe = &probe.probe});
+  VulkanRenderDevice device;
+  auto&              ws      = device.Workspace();
+  auto&              backend = ws.Device();
+  auto&              manager = vulkan::VulkanContext::Instance().RenderMemory();
+  const auto         before  = manager.InspectDeviceLocal();
+  device.CommandContext().SetExportSplit(true);
+  using Clock      = std::chrono::steady_clock;
+  const auto start = Clock::now();
+  const auto description =
+      DescribePreparedFrame(plan, b.doc, input, request, VulkanInputRequirements, false, false,
+                            *DefaultLutResourceResolver(), {});
+  ASSERT_TRUE(description.plan) << description.reason;
+  const auto& t         = *description.plan;
+  const auto  described = Clock::now();
+  if (tight) {
+    const auto full = PlanVulkanScene(t, {});
+    ASSERT_EQ(full.status, RenderPlacement::Fits) << full.reason;
+    backend.SetMemoryLimitBytes(full.peak.without_swap.bytes - 1);
+  }
+  const auto planning = Clock::now();
+  const auto p        = PlanVulkanScene(t, backend.GrowthLimit());
+  const auto estimate =
+      std::chrono::duration<double, std::milli>(described - start + (Clock::now() - planning))
+          .count();
+  if (tight && before.unified) {
+    EXPECT_EQ(p.status, RenderPlacement::DeviceLimit);
+    EXPECT_TRUE(p.actions.empty());
+    try {
+      (void)device.Execute(plan, input, b.doc, false, TransientAllocationPolicy::ExactRelease,
+                           ResultPersistenceScope::AllCurrentResults, &probe, nullptr, nullptr,
+                           nullptr, &request);
+      FAIL() << "Shared memory cannot make room for a copy";
+    } catch (const std::runtime_error& error) {
+      EXPECT_NE(std::string(error.what()).find("DeviceLimit"), std::string::npos) << error.what();
+    }
+    EXPECT_EQ(backend.SubmitCount(), 0u);
+    EXPECT_EQ(manager.InspectDeviceLocal().held_swap, 0u);
+    return;
+  }
+  ASSERT_EQ(p.status, tight ? RenderPlacement::UsesSwap : RenderPlacement::Fits)
+      << p.reason << " at " << p.stage << " " << p.owner;
+  std::uint64_t swap = 0, ram = before.held_host;
+  request.cancel_requested = [&] {
+    const auto usage = manager.InspectDeviceLocal();
+    swap             = std::max(swap, usage.held_swap);
+    ram              = std::max(ram, usage.held_host);
+    return false;
+  };
+  std::array<VulkanMemoryEvent, 512> events;
+  VulkanMemoryEvents                 record(events);
+  const auto                         begin = Clock::now();
+  const auto id = device.Execute(plan, input, b.doc, false, TransientAllocationPolicy::ExactRelease,
+                                 ResultPersistenceScope::AllCurrentResults, &probe, nullptr,
+                                 nullptr, nullptr, &request);
+  device.WaitIdle();
+  result.display     = DownloadImage(device, id);
+  const auto elapsed = std::chrono::duration<double, std::milli>(Clock::now() - begin).count();
+  ASSERT_LE(record.Count(), events.size());
+  const auto after = manager.InspectDeviceLocal();
+  std::cout << "Film=" << film << " tight=" << tight << " estimate_ms=" << estimate
+            << " render_ms=" << elapsed << " waits=" << backend.WaitCount()
+            << " planned/actual=" << p.peak.planned.bytes << '/' << backend.PeakLiveBytes()
+            << " RAM bound=" << p.peak.host.bytes << " sampled RAM=" << ram - before.held_host
+            << " swap=" << swap << " usage=" << before.heap.usage.value() << '/'
+            << after.heap.usage.value() << " budget=" << before.heap.budget.value()
+            << " headroom=" << before.headroom.value() << " at "
+            << t.events[p.peak.planned.event].stage << '\n';
+  std::cout << "Peak contributors";
+  std::uint64_t total = 0;
+  for (auto index : p.peak_ranges) {
+    const auto& range = t.ranges.at(index);
+    std::cout << " [" << range.owner << ' ' << range.capacity << ']';
+    total += range.capacity;
+  }
+  std::cout << '\n';
+  ASSERT_EQ(total, p.peak.planned.bytes);
+  ASSERT_NO_FATAL_FAILURE(Reconcile(t, p, std::span(events).first(record.Count())));
+  EXPECT_EQ(backend.PeakLiveBytes(), p.peak.planned.bytes);
+  EXPECT_EQ(swap, p.peak.swap.bytes);
+  EXPECT_EQ(after.held_swap, 0u);
+  EXPECT_EQ(ws.SceneWork().CurrentBytes(), 0u);
+  EXPECT_EQ(backend.RetiredResourceCount(), 0u);
+  ASSERT_NE(probe.target, nullptr);
+  result.coverage.resize(w * h * 4);
+  backend.DownloadTexture2D(probe.target->texture,
+                            std::as_writable_bytes(std::span(result.coverage)),
+                            device.CommandContext());
+  ExpectFiniteImage("Coverage", result.coverage, w, h);
+  ExpectInRange("Coverage", result.coverage, 0, 1);
+  ExpectFiniteImage("Display", result.display, w, h);
+  ExpectInRange("Display", result.display, -0.1f, 1.1f);
+  ASSERT_EQ(result.display.size(), w * h * 4u);
+  float low = 1, high = 0;
+  for (std::size_t i = 0; i < result.display.size(); i += 4) {
+    ASSERT_FLOAT_EQ(result.display[i + 3], 1.f);
+    low  = std::min(low, result.coverage[i]);
+    high = std::max(high, result.coverage[i]);
+  }
+  EXPECT_GT(high - low, 0.1f);
+}
+
 class VulkanExportTest : public vulkan_workspace_test::VulkanWorkspaceFixture {};
 
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
@@ -201,6 +521,26 @@ TEST_F(VulkanExportTest, UnreleasedBrushChangesTheRawPhotoWithoutTintAndCancelRe
   EXPECT_EQ(photo->Document().PrimaryGrade()->MaskCount(), 0u);
 }
 #endif
+
+TEST_F(VulkanExportTest, ManagedPeakStaysWithinTheEstimate) {
+  ASSERT_NO_FATAL_FAILURE(MeasureKeptQueue());
+  Output cold, moved;
+  ASSERT_NO_FATAL_FAILURE(MeasureExport(false, false, cold));
+  ASSERT_NO_FATAL_FAILURE(MeasureExport(false, true, moved));
+  if (!vulkan::VulkanContext::Instance().RenderMemory().InspectDeviceLocal().unified)
+    EXPECT_EQ(moved.display, cold.display);
+}
+
+TEST_F(VulkanExportTest, TransferredRenderPreservesMixerAndFilmInvariants) {
+  Output cold, moved;
+  ASSERT_NO_FATAL_FAILURE(MeasureExport(true, false, cold));
+  ASSERT_NO_FATAL_FAILURE(MeasureExport(true, true, moved));
+  if (vulkan::VulkanContext::Instance().RenderMemory().InspectDeviceLocal().unified) return;
+  ASSERT_EQ(moved.display.size(), cold.display.size());
+  EXPECT_EQ(moved.coverage, cold.coverage);
+  for (std::size_t i = 0; i < cold.display.size(); ++i)
+    ASSERT_NEAR(moved.display[i], cold.display[i], 1.e-5f) << i;
+}
 
 TEST_F(VulkanExportTest, BayerExportWithoutASavedMethodUsesLmmse) {
   // #1282: the export resolves the Bayer default of the Vulkan backend, as the editor does.
@@ -274,13 +614,17 @@ TEST_F(VulkanExportTest, ThumbnailRenderIsNotSplit) {
 // #1283: an export keeps the device memory it gives back, the next export of the same size takes
 // it instead of new memory, and the release of the binding at the end of the queue gives it back.
 // A render of another quality gives it back at its start.
-TEST_F(VulkanExportTest, ExportKeepsItsMemoryForTheNextExportUntilTheBindingIsReleased) {
+TEST_F(VulkanExportTest, QueueReusesCompatibleBlocksAndReturnsThemAtEnd) {
   const auto       input = LoadExportInput("raw/street/_DSC0155.NEF");
   PipelineExecutor executor(ExecutorRole::Batch);
   executor.SetAcceleratorBackendPreference(AcceleratorBackendPreference::Vulkan);
   const cv::Mat first   = Render(executor, input, MakeExportRequest());
   auto&         backend = executor.DebugVulkanBatchRenderer()->Device().Workspace().Device();
   EXPECT_TRUE(backend.KeepsFreedMemory());
+  auto&      manager  = vulkan::VulkanContext::Instance().RenderMemory();
+  const auto retained = manager.InspectDeviceLocal();
+  EXPECT_EQ(retained.pending, 0u);
+  EXPECT_GT(retained.committed, 0u);
   const auto kept = backend.KeptMemoryBytes();
   EXPECT_GT(kept, std::size_t{0});
 
@@ -298,6 +642,12 @@ TEST_F(VulkanExportTest, ExportKeepsItsMemoryForTheNextExportUntilTheBindingIsRe
   EXPECT_LT(backend.MallocCount() * 4, first_allocations);
   ASSERT_EQ(first.size(), second.size());
   EXPECT_EQ(cv::norm(first, second, cv::NORM_INF), 0.0);
+  EXPECT_EQ(manager.InspectDeviceLocal().pending, 0u);
+  auto resized                         = MakeExportRequest();
+  resized.geometry.resolution.max_edge = 768;
+  const auto smaller                   = Render(executor, input, resized);
+  EXPECT_LT(smaller.total(), first.total());
+  EXPECT_EQ(manager.InspectDeviceLocal().pending_host, 0u);
 
   {
     std::unique_lock lock(executor.GetRenderLock());

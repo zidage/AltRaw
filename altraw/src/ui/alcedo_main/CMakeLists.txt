@@ -512,6 +512,7 @@ target_link_libraries(AlbumBackendLib
         AiSidecarRuntimeService
         EditorComparisonInputs
         EditorSessionService
+        RenderMemoryService
         EditorMaskCreationController
         EditorAdjustmentPipeline
         EditorParameterCatalog

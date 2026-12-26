@@ -361,9 +361,15 @@ void EditorAiMaskTool::StartOnWorker(EditorAiMaskAnalysisResult analysis, StartR
     }
   }
   const auto sidecar_ms = ElapsedMs(start);
-  const auto endpoint   = runtime->Status().endpoint;
-  auto       service    = std::make_unique<AiMaskSegmentationService>(
-      std::move(lease), sidecar_client::MakeGrpcSegmentationClient(endpoint));
+  const auto process    = runtime->Status();
+  auto       memory     = process.memory.lock();
+  if (!memory) {
+    fail(tr("The AI sidecar process exited."), ErrorCategory::AiRuntimeUnavailable);
+    return;
+  }
+  auto service = std::make_unique<AiMaskSegmentationService>(
+      std::move(lease), sidecar_client::MakeGrpcSegmentationClient(process.endpoint),
+      AiMaskSegmentationTimeouts{}, std::move(memory));
 
   PostStage(serial, AiMaskToolStage::LoadingModels);
   const auto load_start = std::chrono::steady_clock::now();

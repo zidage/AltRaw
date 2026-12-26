@@ -27,6 +27,16 @@ struct SceneMemoryBindings {
 #endif
 };
 
+/// Inspect a live cold frame after input preparation. Use the executor's bound geometry,
+/// unpublished brush raster and existing pool capacity through the last read.
+[[nodiscard]] auto DescribePreparedFrame(const ExecutionPlan&         plan,
+                                         const PipelineDocument&      document,
+                                         const PreparedRawInput&      input,
+                                         const PipelineApplyRequest&  request,
+                                         const InputRequirementQuery& query, bool weights_loaded,
+                                         bool keep, const LutResourceResolver& resources,
+                                         const SceneMemoryBindings& bindings) -> InputMemoryResult;
+
 /// Inspect the scene of a geometry-bound plan, including AP1 and required leases. Includes display
 /// and requested readback. Excludes Develop scratch. No live slot, parameter arena or cache binding
 /// changes. Use DescribeInputMemory with a resolver for the continuous cold input and scene trace.

@@ -10,10 +10,77 @@
 #include <utility>
 
 #include "render_memory_test_support.hpp"
+#include "vulkan/macos_host_memory.hpp"
 #include "vulkan/render_memory_manager.hpp"
 
 namespace altraw::vulkan::test {
 namespace {
+
+TEST(RenderMemory, MacFileCacheAllowsUnifiedGrowthOnlyAboveTheHostReserve) {
+  constexpr uint64_t gib  = 1ULL << 30;
+  constexpr uint64_t page = 16384;
+  constexpr uint32_t unit = gib / page;
+  SimulatedAdapter   gpu;
+  gpu.limits.unified  = true;
+  gpu.limits.heaps[0] = {8 * gib, 5 * gib, 0, kDeviceReserveBytes, true};
+  auto& host          = gpu.limits.host;
+  host                = {.physical = 8 * gib};
+  // 1 GiB free includes 0.5 GiB speculative. Only 2 GiB more are file-backed.
+  host.available = MacAvailableBytes(host.physical, page, unit, unit / 2, 4 * unit, 5 * unit / 2);
+  ASSERT_EQ(host.available, 3 * gib);
+  EXPECT_EQ(gpu.manager.InspectDeviceLocal().host_headroom, gib);
+  auto claim = gpu.Reserve("Mixer", {{0, gib}});
+  ASSERT_TRUE(claim.reservation);
+  EXPECT_EQ(gpu.manager.InspectDeviceLocal().host_headroom, 0U);
+  claim.reservation = {};
+  const auto denied = gpu.Reserve("Mixer", {{0, gib + 1}});
+  EXPECT_EQ(denied.status, MemoryStatus::HostLimit);
+  EXPECT_EQ(denied.deficit, 1U);
+  host.available = MacAvailableBytes(host.physical, page, unit, 0, unit, 4 * unit);
+  EXPECT_EQ(host.available, 2 * gib);
+  EXPECT_EQ(gpu.Reserve("Parameter arena", {{0, 4096}}).status, MemoryStatus::HostLimit);
+}
+
+TEST(RenderMemory, ExportAndMaskCannotSpendTheSameHeadroom) {
+  SimulatedAdapter gpu;
+  auto             claim = gpu.manager.ReserveLocal("Export", 80);
+  auto             mask  = gpu.Reserve("AI Mask", {{0, 35}});
+  EXPECT_EQ(mask.status, MemoryStatus::Busy);
+  EXPECT_EQ(mask.holder, "Export");
+  EXPECT_EQ(mask.deficit, 15);
+  EXPECT_EQ(gpu.Reserve("AI Mask", {{0, 101}}).status, MemoryStatus::DeviceLimit);
+  RenderMemoryDemand demand{0, 64};
+  auto allocation = gpu.manager.TryReserve("physical block", {&demand, 1}, claim.Pending());
+  ASSERT_TRUE(allocation.reservation);
+  auto block = allocation.reservation.Commit();
+  gpu.ExpectHeap(0, 16, 64, 20);
+  claim = {};
+  gpu.ExpectHeap(0, 0, 64, 36);
+  auto external = gpu.manager.ReserveLocal("AI Mask", 32).CommitExternal();
+  gpu.ExpectHeap(0, 0, 64, 12);
+  // The budget now reflects the other process. Only the stricter ceiling applies.
+  gpu.Report(0, 96, 68);
+  gpu.ExpectHeap(0, 0, 64, 12);
+  EXPECT_EQ(gpu.Reserve("request", {{0, 13}}).status, MemoryStatus::DeviceLimit);
+  external.reset();
+  gpu.ExpectHeap(0, 0, 64, 12);
+}
+
+TEST(RenderMemory, DifferentAdaptersShareOnlyTheHostLimit) {
+  auto             host = RenderMemoryManager::CreateHost();
+  SimulatedAdapter first(host), second(host);
+  auto             claim = first.manager.ReserveLocal("Export", 100, 120);
+  EXPECT_EQ(second.manager.InspectDeviceLocal().headroom, 100u);
+  EXPECT_EQ(second.manager.InspectDeviceLocal().host_headroom, 8u);
+  auto mask = second.Reserve("AI Mask", {{0, 100}, {std::nullopt, 9, 1, HostUse::Normal}});
+  EXPECT_EQ(mask.status, MemoryStatus::Busy);
+  EXPECT_EQ(mask.holder, "Export");
+  EXPECT_EQ(second.Reserve("unknown", {{std::nullopt, 100}}).status, MemoryStatus::Unresolved);
+  claim       = {};
+  auto loaded = second.manager.ReserveLocal("AI Mask", 100, 120).CommitExternal();
+  EXPECT_EQ(first.manager.InspectDeviceLocal().headroom, 100u);
+  EXPECT_EQ(first.manager.InspectDeviceLocal().host_headroom, 8u);
+}
 
 TEST(RenderMemory, TwoClientsCannotReserveTheSameLastBlock) {
   SimulatedAdapter         gpu;
@@ -269,6 +336,45 @@ TEST(RenderMemory, ReverseCommitOrderUsesTheLowerObservedBase) {
   preview.reset();
   gpu.Report(0, 120, 8);
   gpu.ExpectHeap(0, 0, 0, 96);
+}
+
+TEST(RenderMemory, BudgetDropsDuringCopyAndRestoreKeepBothSourcesCharged) {
+  constexpr auto   owner = "Mixer";
+  SimulatedAdapter gpu;
+  auto             frame  = gpu.manager.ReserveLocal(owner, 60);
+  auto             source = gpu.Grow(40);
+  gpu.Submit(source);
+  source.reset();
+  // The same frame claim is still pending when the driver withdraws one byte.
+  gpu.Report(0, 119, 4);
+  RenderMemoryDemand growth{0, 60};
+  const auto         denied = gpu.manager.TryReserve(owner, {&growth, 1}, frame.Pending());
+  EXPECT_EQ(denied.status, MemoryStatus::DeviceLimit);
+  EXPECT_EQ(denied.deficit, 1u);
+  EXPECT_FALSE(denied.reservation);
+  gpu.ExpectHeap(0, 60, 40, 0);
+  frame     = {};
+  auto copy = gpu.Reserve(owner, {{1, 40, 1, HostUse::Swap}}).reservation.Commit();
+  ASSERT_TRUE(copy);
+  gpu.Report(1, 40, 0);
+  EXPECT_EQ(gpu.Reserve(owner, {{1, 1, 1, HostUse::Swap}}).status, MemoryStatus::DeviceLimit);
+  gpu.ExpectHeap(1, 0, 40, 0);
+  gpu.ExpectHeap(0, 0, 40, 59);
+  gpu.Complete();
+  gpu.Report(0, 59, 4);
+  const auto restore = gpu.Reserve(owner, {{0, 40}});
+  EXPECT_EQ(restore.status, MemoryStatus::DeviceLimit);
+  EXPECT_EQ(restore.deficit, 1u);
+  gpu.ExpectHeap(0, 0, 0, 39);
+  EXPECT_EQ(gpu.manager.Inspect(1).held_swap, 40u);
+  gpu.Report(0, 60, 4);
+  auto restored = gpu.Grow(40);
+  gpu.ExpectHeap(0, 0, 40, 0);
+  copy.reset();
+  restored.reset();
+  gpu.ExpectHeap(0, 0, 0, 40);
+  gpu.ExpectHeap(1, 0, 0, 40);
+  gpu.ExpectHost(0, 0, 0, 0, 128, 64);
 }
 
 }  // namespace

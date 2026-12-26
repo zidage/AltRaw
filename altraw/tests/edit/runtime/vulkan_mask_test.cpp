@@ -597,6 +597,37 @@ TEST_F(VulkanMaskTest, NestedOperationsReuseOnlyConsumedScratchAndPreserveParent
   run({a, b, c, add, d, add, e, add, f, add, g, add, h, add, sub, {MaskOp::Complement}}, 255, 2);
 }
 
+TEST_F(VulkanMaskTest, SavedCoverageDoesNotStartSegmentation) {
+  const auto extent = ai_mask_test::kAnalysisExtent;
+  const auto asset  = ai_mask_test::MakeEllipseAsset(extent, ai_mask_test::kAssetRect);
+  auto       reader = std::make_shared<ai_mask_test::InMemoryMaskAssetReader>();
+  reader->Put(asset);
+  VulkanRenderDevice device;
+  device.Workspace().SetMaskAssets(reader);
+  auto doc = MakeDocument();
+  AddMask(doc, ai_mask_test::MakeAiMask(asset, extent, "stored", AiMaskEdgeAdjustment{2.5f, 2}));
+  const auto           input = MakeInput(extent.width, extent.height);
+  PipelineApplyRequest request;
+  request.role                        = ExecutorRole::Batch;
+  request.geometry.resolution.quality = RenderQuality::Export;
+  request.require_host_output         = true;
+  const auto plan                     = Compile(doc, input, request.geometry);
+  auto&      manager                  = vulkan::VulkanContext::Instance().RenderMemory();
+  const auto usage                    = manager.InspectDeviceLocal();
+  const auto free = usage.unified ? std::min(usage.headroom, usage.host_headroom) : usage.headroom;
+  ASSERT_TRUE(free && *free > (256ULL << 20));
+  auto       hold    = manager.ReserveLocal("Other work", *free - (256ULL << 20));
+  const auto display = device.Execute(
+      plan, input, doc, true, TransientAllocationPolicy::ExactRelease,
+      ResultPersistenceScope::AllCurrentResults, nullptr, nullptr, nullptr, nullptr, &request);
+  device.WaitIdle();
+  const auto pixels = DownloadImage(device, display);
+  EXPECT_EQ(pixels.size(), 4u * extent.width * extent.height);
+  EXPECT_TRUE(std::ranges::all_of(pixels, [](float value) { return std::isfinite(value); }));
+  EXPECT_GT(reader->ReadCount(), 0);
+  EXPECT_EQ(manager.InspectDeviceLocal().external, 0u);
+}
+
 TEST_F(VulkanMaskTest, ComplementOfOneStoredAiMaskUsesSeparateStorage) {
   const auto extent = ai_mask_test::kAnalysisExtent;
   const auto asset  = ai_mask_test::MakeEllipseAsset(extent, ai_mask_test::kAssetRect);

@@ -7,13 +7,21 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
+#include <iostream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 
 #include "../graph/grade_owned_mask_support.hpp"
 #include "../input/prepared_raw_test_support.hpp"
+#include "edit/graph/drt_node_model.hpp"
+#include "edit/history/edit_commit.hpp"
+#include "edit/history/pipeline_document_checkpoint.hpp"
+#include "edit/history/pipeline_edit_batch.hpp"
 #include "edit/input/raw_input_loader.hpp"
 #include "edit/operators/models/sharpen_model.hpp"
 #include "edit/runtime/ai_mask_coverage_work.hpp"
@@ -21,9 +29,11 @@
 #include "edit/runtime/graph_compiler.hpp"
 #include "edit/runtime/render_memory_plan.hpp"
 #include "edit/runtime/vulkan/vulkan_renderer.hpp"
+#include "json.hpp"
 #include "mixer_test_support.hpp"
 #include "multi_grade_runtime_test_support.hpp"
 #include "render_memory_test_support.hpp"
+#include "vulkan/render_memory_manager.hpp"
 
 namespace altraw {
 namespace {
@@ -310,5 +320,226 @@ TEST(SceneMemory, PlacementReplaysTheExportFromPreparedPixelsThroughReadback) {
     EXPECT_TRUE(blocked.actions.empty());
   }
 }
+
+constexpr std::uint64_t gib = 1ULL << 30;
+
+/// Compile geometry and storage only. No host pixel plane is needed, even for the 100 MP case.
+auto CompileTrace(const PipelineDocument& doc, Extent2D full, bool region) -> InputMemoryResult {
+  PipelineApplyRequest request;
+  request.require_host_output = true;
+  if (region) {
+    request.geometry.view.visible_rect_in_edit_space = {0.125f, 0.25f, 0.5f, 0.5f};
+  } else {
+    request.role                        = ExecutorRole::Batch;
+    request.geometry.resolution.quality = RenderQuality::Export;
+  }
+  const auto plan = GraphCompiler::Compile(doc, {DevelopInputKind::DirectRgb, full, full, full},
+                                           request.geometry);
+  return DescribeSceneMemory(plan, doc, request, Requirements);
+}
+
+/// Give staging its own heap. Only the producers identified by the compiler may move.
+auto Simulate(const InputMemoryPlan& trace, std::uint64_t device, std::uint64_t swap,
+              bool shared = false) -> RenderMemoryPlan {
+  vulkan::test::SimulatedAdapter gpu(vulkan::RenderMemoryManager::CreateHost(swap));
+  gpu.limits.heaps[0] = {device, device, 0, 0, shared};
+  gpu.limits.heaps[1] = {32 * gib, 32 * gib, 0, 0, true};
+  gpu.limits.host     = {64 * gib, 64 * gib, 0};
+  gpu.limits.unified  = shared;
+  const std::array          usage{gpu.manager.Inspect(0), gpu.manager.Inspect(1)};
+  const RenderMemoryRequest request{
+      trace, usage, [](const InputRange& r) {
+        const auto kind    = r.allocation.storage;
+        const bool staging = kind == InputStorage::Upload || kind == InputStorage::Download;
+        return RenderBacking{staging ? 1u : 0u, r.capacity, true,
+                             RenderCopyLayout{r.allocation.bytes, 0, 1}};
+      }};
+  const auto p = PlanRenderMemory(request);
+  if (p.status == RenderPlacement::Fits || p.status == RenderPlacement::UsesSwap) {
+    const auto replay = ReplayRenderMemory(request, p.actions);
+    EXPECT_EQ(replay.status, p.status) << replay.reason << " " << replay.event;
+    EXPECT_EQ(replay.peak.planned.bytes, p.peak.planned.bytes);
+    EXPECT_LE(p.peak.planned.bytes, device);
+    EXPECT_LE(p.peak.swap.bytes, shared ? 0 : swap);
+    EXPECT_EQ(p.peak.bytes_out, p.peak.bytes_in);
+  } else {
+    EXPECT_TRUE(p.actions.empty());
+    EXPECT_FALSE(p.reason.empty());
+  }
+  return p;
+}
+
+TEST(SceneMemory, ResolutionAndLimitSweepPreservesAllBounds) {
+  using enum RenderPlacement;
+  std::array<unsigned, 7> counts{};
+  for (const auto size : {Extent2D{3000, 2000}, Extent2D{6000, 4000}, Extent2D{8256, 5504},
+                          Extent2D{12500, 8000}, Extent2D{2050, 1538}}) {
+    const bool region = size.width == 2050;
+    SCOPED_TRACE(size.width);
+    auto doc = Mixer(2, true);
+    if (region) {
+      grade_mask_test::AddMask(*multi_grade_test::GradeNode(doc, "branch0"),
+                               grade_mask_test::MakeRadialMask(MaskId{"leaf"}));
+      doc.MarkTopologyChanged();
+    }
+    const auto result = CompileTrace(doc, size, region);
+    ASSERT_TRUE(result.plan) << result.owner << result.reason;
+    const auto& t = *result.plan;
+    EXPECT_EQ(t.output, (region ? Extent2D{1025, 769} : size));
+    const auto full = Simulate(t, 32 * gib, 0);
+    ASSERT_EQ(full.status, Fits) << full.reason;
+    EXPECT_EQ(full.peak.planned.bytes, t.events[t.device_peak].held.device);
+    const auto required = full.peak.mandatory.bytes;
+    const auto limit    = full.peak.without_swap.bytes;
+    for (auto heap : {2, 4, 6, 8, 12, 16}) {
+      for (unsigned swap = 0; swap <= 8; ++swap) {
+        SCOPED_TRACE(::testing::Message() << heap << " GiB, swap " << swap);
+        const auto p = Simulate(t, heap * gib, swap * gib);
+        ++counts.at(static_cast<unsigned>(p.status));
+        if (heap * gib >= limit)
+          EXPECT_EQ(p.status, Fits);
+        else if (heap * gib < required)
+          EXPECT_EQ(p.status, DeviceLimit);
+        else
+          EXPECT_EQ(p.status,
+                    swap * gib >= size.width * size.height * 16ULL ? UsesSwap : SwapLimit);
+      }
+    }
+    for (auto boundary : {required, limit, full.peak.planned.bytes}) {
+      for (int delta : {-1, 0, 1}) {
+        const auto bytes = boundary + delta;
+        const auto p     = Simulate(t, bytes, 8 * gib);
+        EXPECT_EQ(p.status, bytes < required ? DeviceLimit
+                            : bytes < limit  ? UsesSwap
+                                             : Fits)
+            << p.reason << " " << p.stage << " " << bytes;
+      }
+    }
+    if (!region) {
+      const auto moved = Simulate(t, limit - 1, 8 * gib);
+      ASSERT_EQ(moved.status, UsesSwap) << moved.reason;
+      const auto cap = moved.peak.swap.bytes;
+      ASSERT_GT(cap, 0u);
+      for (int delta : {-1, 0, 1})
+        EXPECT_EQ(Simulate(t, limit - 1, cap + delta).status, delta < 0 ? SwapLimit : UsesSwap);
+      EXPECT_EQ(Simulate(t, limit - 1, 8 * gib, true).status, DeviceLimit);
+    }
+    std::cout << "Width " << size.width << " required/no swap/cold " << required << '/' << limit
+              << '/' << full.peak.planned.bytes << '\n';
+  }
+  std::cout << "Heap sweep fits/swap/device/swap limit/unresolved " << counts[0] << '/' << counts[1]
+            << '/' << counts[3] << '/' << counts[5] << '/' << counts[6] << '\n';
+  EXPECT_EQ(counts[6], 0u);
+}
+
+/// Withdraw exactly one byte before each growth in a compiled export. An earlier frame
+/// claim cannot authorize a new allocation after a change in the heap or RAM measurement.
+TEST(SceneMemory, BudgetDropDuringEachStageStopsBeforeGrowth) {
+  using namespace vulkan;
+  const auto input = RawInputLoader::FromDirectRgb(gpu_dag_test::MakeF32RgbaPlane(257, 129),
+                                                   gpu_dag_test::FullSensor(257, 129));
+  PipelineApplyRequest request;
+  request.role                        = ExecutorRole::Batch;
+  request.require_host_output         = true;
+  request.geometry.resolution.quality = RenderQuality::Export;
+  auto doc                            = Mixer(2, true);
+  gpu_dag_test::EnsureTestCameraProfile(doc);
+  grade_mask_test::AddMask(*multi_grade_test::GradeNode(doc, "branch0"),
+                           grade_mask_test::MakeRadialMask(MaskId{"leaf"}));
+  doc.MarkTopologyChanged();
+  dynamic_cast<SharpenModel&>(*doc.Drt()->FindAdjustmentByType(type_ids::Sharpen()))
+      .SetAmount(60.f);
+  std::set<std::string_view> stages;
+  for (const auto method : {DrtMethod::Aldrt, DrtMethod::FilmPrint}) {
+    DrtParameterUpdate update;
+    update.method              = method;
+    update.film_negative       = "kodak_5207";
+    update.film_print_material = "kodak_2383";
+    update.film_scene_light    = "reference";
+    doc.Drt()->Params().ApplyUpdate(update);
+    const auto result = DescribeInputMemory(doc, input, request, Requirements, nullptr, {}, 0,
+                                            false, DefaultLutResourceResolver().get());
+    ASSERT_TRUE(result.plan) << result.reason;
+    for (const auto& e : result.plan->events) {
+      if (e.action != Acquire) continue;
+      const auto& r = result.plan->ranges.at(e.range.value());
+      SCOPED_TRACE(::testing::Message() << e.stage << " / " << r.owner);
+      stages.insert(e.stage);
+      const auto kind    = r.allocation.storage;
+      const bool host    = kind == InputStorage::Host;
+      const bool staging = kind == InputStorage::Upload || kind == InputStorage::Download;
+      const auto heap    = staging ? 1u : 0u;
+      vulkan::test::SimulatedAdapter gpu;
+      const auto limit = host ? e.held.host : staging ? e.held.staging : e.held.device;
+      ASSERT_GE(limit, r.capacity);
+      const auto used        = limit - r.capacity;
+      gpu.limits.heaps[heap] = {limit, limit, used, 0};
+      if (host || staging) gpu.limits.host = {e.held.host, r.capacity, 0};
+      const RenderMemoryDemand demand{host ? std::nullopt : std::optional{heap}, r.capacity, 1,
+                                      host || staging ? HostUse::Normal : HostUse::None};
+      const std::string        owner(r.owner);
+      auto                     claim = gpu.Reserve(owner, {demand});
+      ASSERT_TRUE(claim.reservation) << claim.Diagnostic();
+      if (host)
+        gpu.limits.host.available = r.capacity - 1;
+      else
+        gpu.Report(heap, limit - 1, used);
+      const auto denied = gpu.manager.TryReserve(owner, {&demand, 1}, claim.reservation.Pending());
+      ASSERT_EQ(denied.status, host ? MemoryStatus::HostLimit : MemoryStatus::DeviceLimit)
+          << denied.Diagnostic();
+      EXPECT_EQ(denied.deficit, 1u);
+      EXPECT_FALSE(denied.reservation);
+      const auto state = gpu.manager.Inspect(heap);
+      EXPECT_EQ(state.committed, 0u);
+      EXPECT_EQ(state.held_host, 0u);
+      EXPECT_EQ(state.pending, host ? 0 : r.capacity);
+      EXPECT_EQ(state.pending_host, host || staging ? r.capacity : 0);
+      claim.reservation = {};
+      EXPECT_EQ(gpu.manager.Inspect(heap).pending, 0u);
+      EXPECT_EQ(gpu.manager.Inspect(heap).pending_host, 0u);
+    }
+  }
+  for (auto stage :
+       {"Input", "Sensor upload", "CameraToAp1", "MaskEvaluate", "GradeMix", "FP6", "Download"})
+    EXPECT_TRUE(stages.contains(stage)) << stage;
+  std::cout << "Pressure at";
+  for (auto stage : stages) std::cout << " [" << stage << ']';
+  std::cout << '\n';
+}
+
+TEST(SceneMemory, ReopeningOnAnotherDeviceRecomputesValidity) {
+  auto                   doc   = Mixer(2, true);
+  const auto             root  = ComputeRootId(42, doc, std::nullopt);
+  auto&                  grade = *multi_grade_test::GradeNode(doc, "branch0");
+  const SetNodeMixChange edit{grade.Id(), grade.Mix(), 0.625f};
+  const auto             commit = EditCommit::MakePipelineEdit(
+      root, std::nullopt,
+      PipelineEditBatch::Make(PipelineEditOperationKind::SetNodeMix, {edit},
+                                          "history.operation.set_node_mix"));
+  grade.SetMix(edit.after_mix);
+  const auto         head  = commit.GetCommitHash();
+  const auto         chain = FoldTransactionChainHash(ComputeRootChainHash(root), head);
+  const auto         saved = EncodePipelineDocumentCheckpoint(root, head, chain, doc).dump();
+  constexpr Extent2D size{6000, 4000};
+  const auto         original = CompileTrace(doc, size, false);
+  ASSERT_TRUE(original.plan) << original.reason;
+  const auto before = Simulate(*original.plan, 8 * gib, 0);
+  ASSERT_EQ(before.status, RenderPlacement::Fits);
+  const auto opened = DecodePipelineDocumentCheckpoint(nlohmann::json::parse(saved));
+  const auto second = CompileTrace(opened.document, size, false);
+  ASSERT_TRUE(second.plan) << second.reason;
+  const auto tight = before.peak.without_swap.bytes - 1;
+  EXPECT_EQ(Simulate(*second.plan, tight, 4 * gib, true).status, RenderPlacement::DeviceLimit);
+  EXPECT_EQ(Simulate(*second.plan, tight, 4 * gib, false).status, RenderPlacement::UsesSwap);
+  EXPECT_EQ(opened.document.ToJson().at("nodes"), doc.ToJson().at("nodes"));
+  EXPECT_EQ(opened.head_commit_hash, head);
+  EXPECT_EQ(opened.root_id, root);
+  EXPECT_EQ(opened.transaction_chain_hash, chain);
+  EXPECT_EQ(EncodePipelineDocumentCheckpoint(opened.root_id, opened.head_commit_hash,
+                                             opened.transaction_chain_hash, opened.document)
+                .dump(),
+            saved);
+}
+
 }  // namespace
 }  // namespace altraw

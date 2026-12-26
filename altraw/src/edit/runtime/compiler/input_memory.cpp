@@ -270,18 +270,15 @@ auto Lens(InputTrace& t, const ExecutionPlan& plan, const PreparedRawInput& inpu
   return sensor;
 }
 
-void Develop(InputTrace& t, const PipelineDocument& doc, const PreparedRawInput& input,
-             const PipelineApplyRequest& request, bool weights_loaded,
-             const LutResourceResolver* through_scene, const MaskAssetReader* masks) {
+void TraceDevelop(InputTrace& t, const PipelineDocument& doc, const PreparedRawInput& input,
+                  const PipelineApplyRequest& request, bool weights_loaded,
+                  const LutResourceResolver* through_scene, const SceneMemoryBindings& bindings,
+                  const ExecutionPlan& plan, bool report_nodes = false) {
   t.stage = "Develop";
-  t.owner = "Frame geometry";
-  auto plan =
-      GraphCompiler::CompileStatic(doc, input.CompileSource(), VulkanBackend::kCapabilityVersion);
+  t.owner           = "Frame geometry";
   const auto& point = request.pipeline_point_sample;
   const auto& curve = request.curve_input_histogram;
   const auto* probe = request.mask_coverage_probe ? &*request.mask_coverage_probe : nullptr;
-  GraphCompiler::BindFrameGeometry(plan, doc, request.geometry,
-                                   {curve ? &*curve : nullptr, point ? &*point : nullptr, probe});
   t.plan.decoded = plan.source.develop_output_extent;
   t.plan.render  = plan.geometry.render_extent;
   t.plan.output  = plan.output_geometry.render_extent;
@@ -366,19 +363,65 @@ void Develop(InputTrace& t, const PipelineDocument& doc, const PreparedRawInput&
   t.stage = "Scene input";
   t.Event(Read, t.plan.ap1);
   if (through_scene) {
-    plan.output_color_override = request.output_color;
     storage.recording          = !exact;
-    TraceScene(t, plan, bound, doc, request, *through_scene, {.masks = masks}, arena);
+    if (report_nodes) {
+      for (const auto& step : bound.Work().steps)
+        t.plan.step_nodes.push_back(plan.passes.at(step.pass).owner);
+    }
+    TraceScene(t, plan, bound, doc, request, *through_scene, bindings, arena);
   }
 }
+
+void Develop(InputTrace& t, const PipelineDocument& doc, const PreparedRawInput& input,
+             const PipelineApplyRequest& request, bool weights_loaded,
+             const LutResourceResolver* through_scene, const MaskAssetReader* masks,
+             std::optional<DraftRasterExtent> draft) {
+  t.stage = "Develop";
+  t.owner = "Frame geometry";
+  auto plan =
+      GraphCompiler::CompileStatic(doc, input.CompileSource(), VulkanBackend::kCapabilityVersion);
+  const auto& point = request.pipeline_point_sample;
+  const auto& curve = request.curve_input_histogram;
+  const auto* probe = request.mask_coverage_probe ? &*request.mask_coverage_probe : nullptr;
+  GraphCompiler::BindFrameGeometry(plan, doc, request.geometry,
+                                   {curve ? &*curve : nullptr, point ? &*point : nullptr, probe});
+  plan.output_color_override = request.output_color;
+  SceneMemoryBindings bindings{.masks = masks};
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  if (draft)
+    bindings.brush_draft = [&](std::string_view key) -> std::optional<Extent2D> {
+      if (key == draft->key) return draft->extent;
+      return {};
+    };
+#endif
+  TraceDevelop(t, doc, input, request, weights_loaded, through_scene, bindings, plan, true);
+}
 }  // namespace
+
+auto DescribePreparedFrame(const ExecutionPlan& plan, const PipelineDocument& doc,
+                           const PreparedRawInput& input, const PipelineApplyRequest& request,
+                           const InputRequirementQuery& query, bool weights_loaded, bool keep,
+                           const LutResourceResolver& resources,
+                           const SceneMemoryBindings& bindings) -> InputMemoryResult {
+  InputTrace trace(query, keep,
+                   request.role == ExecutorRole::Batch &&
+                       request.geometry.resolution.quality == RenderQuality::Export);
+  try {
+    trace.plan.sensor = input.host_extent;
+    // Preparation and any denoise run have finished. Their current memory is already in usage.
+    TraceDevelop(trace, doc, input, request, weights_loaded, &resources, bindings, plan);
+    return {.plan = std::move(trace.plan)};
+  } catch (const std::exception& error) {
+    return {.stage = trace.stage, .owner = trace.owner, .reason = error.what()};
+  }
+}
 
 auto DescribeInputMemory(const PipelineDocument& doc, const PreparedRawInput& input,
                          const PipelineApplyRequest& request, const InputRequirementQuery& query,
                          const DenoiseModelSession* denoise, std::string_view version,
                          Bytes kept_bytes, bool weights_loaded,
-                         const LutResourceResolver* through_scene, const MaskAssetReader* masks)
-    -> InputMemoryResult {
+                         const LutResourceResolver* through_scene, const MaskAssetReader* masks,
+                         std::optional<DraftRasterExtent> draft) -> InputMemoryResult {
   const bool interactive = request.role == ExecutorRole::Interactive;
   const bool keep = !interactive && request.geometry.resolution.quality == RenderQuality::Export;
   InputTrace t(query, keep);
@@ -408,9 +451,9 @@ auto DescribeInputMemory(const PipelineDocument& doc, const PreparedRawInput& in
     if (enabled && request.decode_res == DecodeRes::FULL && !request.prepared_input &&
         input.CompileSource().kind == DevelopInputKind::BayerCfa) {
       const auto output = Denoise(t, input, denoise, version, keep, kept_bytes, raw, interactive);
-      Develop(t, doc, output, request, false, through_scene, masks);
+      Develop(t, doc, output, request, false, through_scene, masks, draft);
     } else {
-      Develop(t, doc, input, request, weights_loaded, through_scene, masks);
+      Develop(t, doc, input, request, weights_loaded, through_scene, masks, draft);
     }
     return {.plan = std::move(t.plan)};
   } catch (const std::exception& error) {

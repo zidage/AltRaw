@@ -13,11 +13,13 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "decoders/processor/nn/utnet2_tile_loop.hpp"
 #include "edit/input/ai_denoise_error.hpp"
 #include "edit/input/ai_denoise_platform.hpp"
 #include "edit/input/prepared_raw_input.hpp"
+#include "vulkan/render_memory_manager.hpp"
 
 namespace altraw {
 
@@ -142,6 +144,10 @@ class DenoiseModelSession {
 
  private:
   void                               ReleaseLocked();
+  auto InspectLocked(std::string_view version, const DenoiseRunMemory& memory) const
+      -> DenoiseMemoryEstimate;
+  std::vector<vulkan::RenderMemoryManager::Allocation> arena_;
+  uint64_t                                             charged_bytes_ = 0;
 
   std::unique_ptr<AiDenoisePlatform> platform_;
   nn::UtNet2TileLoopOptions          options_;

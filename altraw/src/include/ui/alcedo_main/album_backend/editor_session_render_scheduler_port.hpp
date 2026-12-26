@@ -18,6 +18,7 @@
 #include "app/editor_mask_coverage_port.hpp"
 #include "app/editor_render_coordinator.hpp"
 #include "app/editor_render_intent.hpp"
+#include "app/render_memory_service.hpp"
 #include "edit/pipeline/pipeline_executor.hpp"
 #include "image/image.hpp"
 #include "image/image_buffer.hpp"
@@ -54,6 +55,12 @@ struct EditorRenderSessionContext {
   altraw::PresentationSinkId           presentation_sink_id = 0;
   std::shared_ptr<altraw::Image>       image;
   std::shared_ptr<altraw::ImageBuffer> input;
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  /// Keep the draft graph prepared on the worker for the current viewport only.
+  /// The draft key belongs to this session and never enters the working document.
+  std::weak_ptr<const PipelineGraphSnapshot>   brush_source;
+  std::shared_ptr<const PipelineGraphSnapshot> brush_edit;
+#endif
 };
 
 /**
@@ -130,6 +137,11 @@ class EditorSessionRenderSchedulerPort final : public altraw::IEditorPipelineSch
    * Idempotent; the destructor calls it.
    */
   void Shutdown();
+
+  /// Queue one inspection independently of frame submission. Returns false without a bound
+  /// preview or during shutdown. Accepted callbacks run on the worker and receive no report
+  /// when the preview or the selection changed. Shutdown waits for callbacks to finish.
+  [[nodiscard]] auto ScheduleMemoryInspection(EditorMemoryCompletion complete) -> bool;
 
   /**
    * @brief The presentation targets that frames, coverage jobs, and coverage clears present to.
@@ -332,6 +344,7 @@ class EditorSessionRenderSchedulerPort final : public altraw::IEditorPipelineSch
   std::uint64_t                              next_image_job_id_ = 0;
   /// Accepted image jobs in acceptance order; the worker renders them in this order.
   std::vector<ImageJob>                      image_jobs_;
+  std::size_t                                    memory_inspections_           = 0;
   std::uint64_t                              next_mask_coverage_job_id_    = 0;
   /// True from an accepted coverage job until its completion returns; one job at a time.
   bool                                       mask_coverage_job_            = false;

@@ -57,7 +57,7 @@ template <class Compile, class Render>
 void Measure(const std::string& name, Extent2D size, PipelineDocument& doc, bool full,
              Compile compile, Render render,
              void (*inspect)(VulkanRenderDevice&, const ExecutionPlan&, const PipelineDocument&,
-                             std::uint64_t, std::size_t) = nullptr) {
+                             std::uint64_t, std::size_t, bool) = nullptr) {
   SCOPED_TRACE(name);
   VulkanRenderDevice device;
   auto&              workspace = device.Workspace();
@@ -74,6 +74,8 @@ void Measure(const std::string& name, Extent2D size, PipelineDocument& doc, bool
   std::uint64_t       warm_allocations = 0, warm_buffers = 0, warm_images = 0;
   std::size_t         peak            = 0;
   std::size_t         cold_slots      = 0;
+  std::size_t         peak_slots      = 0;
+  bool                spare_pressure  = false;
   double              cold            = 0;
   std::uint64_t       cold_dispatches = 0;
   std::cout << "scene " << name << " input=" << size.width << 'x' << size.height << " full=" << full
@@ -82,6 +84,7 @@ void Measure(const std::string& name, Extent2D size, PipelineDocument& doc, bool
     slider.SetValue(0.1f + 0.01f * frame);
     device.ResetPassStats();
     command.SetPreviewTimingRequest(frame + 1);
+    if (inspect && frame && !backend.CanKeepSceneSpare(plan.scene_bytes)) spare_pressure = true;
     const auto before = vulkan::ReadVulkanApiCounters();
     const auto begin  = Clock::now();
     GraphCompiler::BindFrameGeometry(plan, doc, request);
@@ -92,6 +95,9 @@ void Measure(const std::string& name, Extent2D size, PipelineDocument& doc, bool
     const auto delta   = vulkan::VulkanApiCounterDelta(before, vulkan::ReadVulkanApiCounters());
     allocated += delta.memory_bytes;
     peak = std::max(peak, backend.PeakLiveBytes());
+    const auto members = workspace.SceneWork().MemberCount();
+    peak_slots         = std::max(peak_slots, members);
+    EXPECT_EQ(workspace.SceneWork().CurrentBytes(), members * plan.scene_bytes);
     ASSERT_EQ(result, plan.display_output);
     ASSERT_EQ(device.PassStats().drt_execute, 1U);
     ASSERT_EQ(device.PassStats().primary_grade_execute, plan.grade_nodes.size());
@@ -127,7 +133,7 @@ void Measure(const std::string& name, Extent2D size, PipelineDocument& doc, bool
   ASSERT_GE(extent.width, requested.width);
   ASSERT_GE(extent.height, requested.height);
   EXPECT_EQ(resources.scene_work_peak_used_bytes,
-            resources.scene_work_member_count * extent.width * extent.height * 16ULL);
+            peak_slots * extent.width * extent.height * 16ULL);
   std::cout << "cost " << name << " width=" << size.width << " actual=" << extent.width << 'x'
             << extent.height << " compile=" << compile_ms << " cold=" << cold;
   Report("frame", times);
@@ -140,7 +146,7 @@ void Measure(const std::string& name, Extent2D size, PipelineDocument& doc, bool
             << " scratch=" << workspace.TransientBuffers().peak_capacity_bytes()
             << " warm_allocations=" << warm_allocations << '/' << warm_buffers << '/' << warm_images
             << " leases=" << resources.texture_leased_bytes << " hits=" << hits << std::endl;
-  if (inspect) inspect(device, plan, doc, dispatches, cold_slots);
+  if (inspect) inspect(device, plan, doc, dispatches, cold_slots, spare_pressure);
   const auto pixels = vulkan_pass_test::DownloadImage(device, plan.display_output);
   vulkan_pass_test::ExpectFiniteImage(name, pixels, extent.width, extent.height);
   vulkan_pass_test::ExpectInRange(name, pixels, -0.1f, 1.1f);

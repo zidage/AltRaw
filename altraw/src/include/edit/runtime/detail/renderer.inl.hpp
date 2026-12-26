@@ -33,6 +33,7 @@
 #include "utils/diagnostics/error_record.hpp"
 #include "utils/diagnostics/preview_performance.hpp"
 #include "utils/logging/log.hpp"
+#include "vulkan/vulkan_context.hpp"
 
 namespace altraw {
 namespace detail {
@@ -262,6 +263,9 @@ auto Renderer<Backend>::RenderImageOnce(const PipelineGraphSnapshot&        snap
                                                encoded.size()};
   }
   EnsureDevice();
+  if constexpr (requires { requires Backend::kEnforcesDeviceMemoryLimit; }) {
+    if (interactive) device_->Workspace().Device().BeginFrameMeasurement();
+  }
   if constexpr (requires(RenderDevice& device) { device.CommandContext().SetExportSplit(true); }) {
     // Vulkan (plan #1036 section 4.2): a full-resolution export goes to the queue in submissions
     // of a bounded GPU time; a preview and a thumbnail are one submission each.
@@ -518,6 +522,12 @@ auto Renderer<Backend>::RenderImageOnce(const PipelineGraphSnapshot&        snap
     // (a point sample) reads the results of the target that rendered last.
     render_device->Workspace().SetResultView(reinterpret_cast<std::uintptr_t>(request.sink));
   }
+  std::optional<vulkan::VulkanBlockRequest> budget;
+  if constexpr (requires { requires Backend::kEnforcesDeviceMemoryLimit; }) {
+    budget.emplace(interactive ? "Interactive render"
+                   : request.geometry.resolution.quality == RenderQuality::Export ? "Export"
+                                                                                  : "Batch render");
+  }
   GradeThumbnailBatch<Backend> batch;
   GraphValueId output_id;
   try {
@@ -547,6 +557,22 @@ auto Renderer<Backend>::RenderImageOnce(const PipelineGraphSnapshot&        snap
   } else if (const auto* drt = document.Drt()) {
     display_config = ViewerDisplayConfigFromDrt(drt->Params().Params());
   }
+
+  // A host-only image job must not replace the viewport measurement.
+  const auto record_frame = [&] {
+    if constexpr (requires { requires Backend::kEnforcesDeviceMemoryLimit; }) {
+      if (!interactive || (!request.sink && frame.metadata.presentation_request_id == 0)) return;
+      const auto& backend = render_device->Workspace().Device();
+      last_frame_memory_  = FrameMemory{snapshot.SharedDocument(),
+                                       prepared_lease->Key().Lookup(),
+                                       plan.output_geometry.render_extent,
+                                       frame.metadata.presentation_request_id,
+                                       frame.metadata.image_identity,
+                                       frame.metadata.session_epoch,
+                                       backend.FramePeak(),
+                                       backend.FrameSwapPeak()};
+    }
+  };
 
   const auto finish_successful_session = [&]() {
     if (!interactive) {
@@ -655,6 +681,7 @@ auto Renderer<Backend>::RenderImageOnce(const PipelineGraphSnapshot&        snap
       const auto coverage = publish_probe();
       publish_histogram();
       publish_point_sample();
+      record_frame();
       return {.pixels        = std::move(host),
               .geometry      = plan.output_geometry,
               .display       = display_config,
@@ -664,6 +691,7 @@ auto Renderer<Backend>::RenderImageOnce(const PipelineGraphSnapshot&        snap
     const auto coverage = publish_probe();
     publish_histogram();
     publish_point_sample();
+    record_frame();
     return {.pixels        = std::make_shared<ImageBuffer>(),
             .geometry      = plan.output_geometry,
             .display       = display_config,

@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
+#include <format>
 #include <iostream>
 #include <optional>
 #include <stdexcept>
@@ -19,6 +21,7 @@
 #include <utility>
 #include <vector>
 
+#include "vulkan/macos_host_memory.hpp"
 #include "vulkan/render_memory_manager.hpp"
 #include "vulkan/vulkan_device_capabilities.hpp"
 #include "vulkan/vulkan_requirements.hpp"
@@ -231,6 +234,19 @@ TEST_F(VulkanContextTest, CreateOnLocalGpuReportsVulkan13AndAComputeQueue) {
   EXPECT_EQ(context.PipelineDeviceFunctions().vkQueueWaitIdle(queue.queue), VK_SUCCESS);
 }
 
+TEST(MacHostMemory, FileCacheEstimateCountsSpeculativePagesOnceAndExcludesAnonymousGrowth) {
+  constexpr uint64_t page = 16384;
+  constexpr uint64_t ram  = 512 * page;
+  EXPECT_EQ(MacAvailableBytes(ram, page, 64, 32, 256, 160), 192 * page);
+  EXPECT_EQ(MacAvailableBytes(ram, page, 64, 32, 16, 160), 80 * page);
+  EXPECT_EQ(MacAvailableBytes(ram, page, 64, 0, 256, 0), 64 * page);
+  EXPECT_EQ(MacAvailableBytes(ram, page, 64, 0, 0, 256), 64 * page);
+  EXPECT_FALSE(MacAvailableBytes(ram, page, 64, 65, 128, 128));
+  EXPECT_FALSE(MacAvailableBytes(ram, page, 64, 32, 128, 16));
+  EXPECT_FALSE(MacAvailableBytes(ram, page, 512, 0, 1, 1));
+  EXPECT_FALSE(MacAvailableBytes(ram, 0, 64, 0, 16, 16));
+}
+
 TEST_F(VulkanContextTest, ClientsShareReservationsOnTheSelectedDevice) {
   auto& context = VulkanContext::Create(OptionsOfThisRun());
   auto& manager = context.RenderMemory();
@@ -249,6 +265,7 @@ TEST_F(VulkanContextTest, ClientsShareReservationsOnTheSelectedDevice) {
     EXPECT_EQ(before.pending, 0U);
     if (!(heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) || heap.size != local.size) continue;
     ASSERT_TRUE(before.heap.usage);
+    ASSERT_TRUE(before.host_headroom.has_value());
     const RenderMemoryDemand byte{.heap = i, .bytes = 1};
     auto                     claim = manager.TryReserve("preview", {&byte, 1});
     if (!before.heap.budget) {
@@ -265,7 +282,8 @@ TEST_F(VulkanContextTest, ClientsShareReservationsOnTheSelectedDevice) {
     std::cout << caps.name << " driver "
               << FormatVulkanDriverVersion(caps.vendor_id, caps.driver_version) << " heap " << i
               << " size " << heap.size << " budget " << *before.heap.budget << " usage "
-              << *before.heap.usage << " validation " << context.ValidationLayerEnabled() << '\n';
+              << *before.heap.usage << " host headroom " << *before.host_headroom << " validation "
+              << context.ValidationLayerEnabled() << '\n';
     if (claim.status == MemoryStatus::Fits) {
       EXPECT_EQ(second.Inspect(i).pending, 1U);
       claim.reservation = {};
@@ -279,6 +297,54 @@ TEST_F(VulkanContextTest, ClientsShareReservationsOnTheSelectedDevice) {
     return;
   }
   FAIL() << "Missing device-local heap";
+}
+
+#ifdef _WIN32
+TEST_F(VulkanContextTest, DirectMlResolvesThePhysicalDeviceAndSharesHostReservations) {
+  auto&       context = VulkanContext::Create(OptionsOfThisRun());
+  auto&       render  = context.RenderMemory();
+  const auto& luid    = context.Capabilities().luid;
+  uint64_t    id      = 0;
+  ASSERT_TRUE(luid);
+  std::memcpy(&id, luid->data(), sizeof(id));
+  ASSERT_NE(id, 0u);
+  EXPECT_EQ(&context.ProviderMemory(std::format("adapter (LUID 0x{:016X})", id)), &render);
+  auto& provider = context.ProviderMemory("directml:0");
+  auto  claim    = provider.ReserveLocal("sidecar", 4096, 8192);
+  EXPECT_EQ(provider.InspectDeviceLocal().pending, 4096u);
+  EXPECT_EQ(render.InspectDeviceLocal().pending, &provider == &render ? 4096u : 0u);
+  EXPECT_EQ(render.InspectDeviceLocal().pending_host, provider.InspectDeviceLocal().pending_host);
+  EXPECT_GE(render.InspectDeviceLocal().pending_host, 8192u);
+  EXPECT_THROW((void)context.ProviderMemory("directml:9999"), std::runtime_error);
+  EXPECT_THROW((void)context.ProviderMemory("unknown"), std::runtime_error);
+}
+#endif
+
+TEST_F(VulkanContextTest, FrameClaimPaysForVmaGrowthUntilThePhysicalBlockIsFreed) {
+  auto&              context = VulkanContext::Create(OptionsOfThisRun());
+  auto&              manager = context.RenderMemory();
+  constexpr uint64_t bytes   = 4ULL << 20;
+  VulkanBlockRequest frame("Export");
+  VulkanBlockRequest::ReserveFrame(bytes, 0, 0);
+  ASSERT_EQ(manager.InspectDeviceLocal().pending, bytes);
+  VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+  info.size  = bytes;
+  info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+  VmaAllocationCreateInfo allocation{};
+  allocation.requiredFlags     = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+  allocation.flags             = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+  VkBuffer           buffer    = VK_NULL_HANDLE;
+  VmaAllocation      memory    = nullptr;
+  const auto         allocator = context.PipelineAllocator();
+  VulkanBlockRequest block("Export buffer");
+  ASSERT_EQ(block.Check(vmaCreateBuffer(allocator, &info, &allocation, &buffer, &memory, nullptr)),
+            VK_SUCCESS);
+  const auto usage = manager.InspectDeviceLocal();
+  EXPECT_EQ(usage.pending, 0u);
+  EXPECT_GE(usage.committed, bytes);
+  EXPECT_EQ(usage.committed, manager.DeviceLocalBudget().block_bytes);
+  vmaDestroyBuffer(allocator, buffer, memory);
+  EXPECT_EQ(manager.InspectDeviceLocal().committed, 0u);
 }
 
 TEST_F(VulkanContextTest, DeviceNameFilterSelectsTheMatchingDevice) {

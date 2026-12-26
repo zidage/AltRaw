@@ -3,7 +3,7 @@
 
 # Plan GPU memory and bounded RAM swap for rendering
 
-2026-12-25 · [#1741](https://github.com/zidage/AltRaw/issues/1741) · In progress · 6 of 9 steps complete.
+2026-12-25 · [#1741](https://github.com/zidage/AltRaw/issues/1741) · 9 of 9 steps complete.
 
 Schedule this work after [#1736](https://github.com/zidage/AltRaw/issues/1736) and before [#1737](https://github.com/zidage/AltRaw/issues/1737).
 The [Mixer plan](scene_mixer_plan.md) records MX1–MX6. Audit revision `7442c4e6c` on `feature/scene-mixers`.
@@ -242,7 +242,8 @@ This plan supplies the facts and error reasons only. Do not add controls, settin
 ## Implementation sequence
 
 Read AGENTS.md, applicable skills and current development rules before implementation.
-Use one branch and one draft PR for #1741. Commit each completed step to that branch.
+Use #1742 for RM1–RM6. Stack the remaining work above it to keep each PR below 10,000 additions.
+Keep #1741 for both PRs and commit each completed step to the active branch.
 Keep the original Mixer records and #1737 separate. Record implementation evidence here and progress in #1741.
 Estimates include code, tests, build files and documentation. Split a step before it risks 2,000 changed lines.
 Check cumulative additions against the 10,000-line PR limit after each step. Reuse existing owners and test fixtures.
@@ -255,9 +256,9 @@ Check cumulative additions against the 10,000-line PR limit after each step. Reu
 | RM4 | Film Print, DRT, Post and output substeps with private storage | RM3 | 1,150–1,700 | Complete |
 | RM5 | Offline placement and refusal proofs before device transfers | RM4 | 1,050–1,600 | Complete |
 | RM6 | Vulkan transfers, binding repair and cleanup | RM5 | 1,150–1,750 | Complete |
-| RM7 | Cross-client reservations, model lifetimes and pipeline errors | RM6 | 1,150–1,750 | Planned |
-| RM8 | Current interactive usage and full-resolution estimates for the editor | RM7 | 1,100–1,650 | Planned |
-| RM9 | Stress simulations and measured resource checks across clients | RM8 | 850–1,350 | Planned |
+| RM7 | Cross-client reservations, model lifetimes and pipeline errors | RM6 | 1,150–1,750 | Complete |
+| RM8 | Current interactive usage and full-resolution estimates for the editor | RM7 | 1,100–1,650 | Complete |
+| RM9 | Stress simulations and measured resource checks across clients | RM8 | 850–1,350 | Complete |
 
 Use the matching command in [Verification](#verification) for each step.
 Run the named cases below in addition to existing owner and direct caller tests.
@@ -953,9 +954,209 @@ Run `Test-RenderMemory 7`.
 - `ExportForwardsPipelineFailureWithoutMemoryInspection` injects a pipeline error. Verify one request, the original reason and no writer call.
 - `BatchStartsWithoutAResourceForecast` checks the existing queue order and error behavior after an item fails.
 
-- [ ] No export path requires a forecast. Every GPU client uses the shared manager through its execution owner.
+- [x] No export path requires a forecast. Every GPU client uses the shared manager through its execution owner.
 
-**RM7 record** — Pending.
+##### RM7 completion record (2026-12-25)
+
+Revision under test was the working tree on `feature/render-client-memory` above `c00d16482`.
+[PR #1742](https://github.com/zidage/AltRaw/pull/1742) already added 9,072 lines. At the
+maintainer's request RM7 starts the next PR in the stack. Both use #1741.
+
+**Execution paths**
+
+- Interactive, thumbnail, headless and export requests go through `Renderer::RenderImageOnce`.
+  The executor supplies the bound geometry, actual input, brush raster and leases. A cold frame
+  starts at sensor upload after unpack and any denoise. A warm frame uses the bound scene.
+  Placement matches kept allocations by size, alignment, type and priority. Under pressure it
+  releases idle blocks and measures again. Dispatch and host download use the normal render.
+- The frame holds its growth claim through readback. VMA draws physical blocks from this claim
+  under the shared host lock. A suballocation of an existing block adds no physical charge.
+  Physical release, including release after a submitted command completes, returns the charge.
+  Queue teardown returns the reusable ranges. VMA can still own an empty block.
+- A refusal carries the operation, reason, deficit and competing holder where applicable.
+  VMA cleanup restores the original diagnostic. Only driver out-of-device-memory errors use
+  the existing retry. Export forwards the render failure to progress and the result without
+  invoking the writer. The queue continues with the next item.
+- AI Mask checks the provider report and reserves the missing roles and workspace together
+  before `Decode` or `RunTask`. Refusal keeps the active edit session. A failed load uses the
+  sidecar's role list. No reply keeps possible allocations charged. `EndImage` can release
+  unkeyed data. A successful unload or process exit ends the model lifetime. Stored coverage
+  goes directly to the render pipeline.
+- The runtime owns child-process charges separately from Vulkan process usage. Use the smaller
+  of the driver limit and the physical ceiling after external charges. The host is common to
+  all adapters. The semantic encoder keeps its largest admitted size until confirmed idle
+  unload or exit. Serialize the status read with loading before accepting an idle report.
+  The in-process denoiser reserves growth from its provider tile table and commits it on the
+  first completed tile. Session destruction precedes release of that charge.
+
+**Provider measurements**
+
+Windows, NVIDIA GeForce RTX 3080 Laptop GPU, 8 GiB, driver 610.62. DirectML adapter 0
+reported LUID `0x000000000001CC6B` in the child process counters. Resolve the ordinal through
+DXGI and match the Vulkan LUID. The default Windows vision request names ordinal 0 explicitly.
+An unmatched adapter or missing GPU workload estimate refuses that request. Denoise uses its
+own adapter LUID or the Apple unified memory device.
+
+Ran the release `alcedo_mind` locally with installed models and downloads off. Sampled the
+Windows GPU Process Memory dedicated and shared counters for its PID every 25 ms and read
+residency 180 ms after each RPC. Values below are sampled MiB, rounded down. These estimates
+include margins for the measured shapes. They do not establish hard driver maxima or measure
+all CPU allocations. No model file size enters the calculation.
+
+| Work on DirectML | Observed dedicated peak / retained | Observed shared peak | Admission estimate in MiB |
+| --- | --- | --- | --- |
+| AI Mask v1, 4096 × 4096 RGB8, Subject | 1324 / 326 | 273 | Subject 400 device, 352 host |
+| Then People | 1168 / 521 | 471 | Encoder 240 / 240, head 64 / 64 |
+| Then Sky | 1126 / 576 | 545 | Sky head 96 / 112 |
+| Then 1, 2, 4, 8, 64 prompt points | 668, 762, 857, 949, 966 / 966 | 721 | Decoder sessions together 544 / 256 |
+| Four more image keys, same models | 1988 / 966 Subject, 1654 / 966 People, 1516 / 966 Sky | 723 | Add 1152 device for tasks using Subject, 832 otherwise, 256 host for either |
+| EndSession then UnloadModels | 966 then 0 retained | 723 then 0 retained | Keep up to four keyed images, 48 RGB and 96 features and task data each |
+| MobileCLIP2 S2, 256², image batch 1, 8, 32, 64 | 246, 517, 1423, 2671 | 112 | 320 + 48 per item, 512 host |
+| SigLIP2 B32, 256², image batch 1, 8, 32 | 443 | 397 | 640 device, 512 host |
+| Jina CLIP v2 int8, 512², image batch 1, 4 and text batch 1, 8 | 1294, 2462 and 1295, 3901 | 302 | 1152 + 480 per item, 512 host |
+
+Stopped exploratory Jina runs at 32 images and 64 texts near device capacity. These are not
+completed measurements. The 8 GiB test rejects the large text batch before dispatch.
+Repeated Subject on the same image stayed at
+966 MiB. A different image required another 1,022 MiB of scratch with the same models resident.
+This is why a warm model still needs workspace.
+
+Intel Iris Xe, driver 32.0.101.7092, DirectML adapter 1, LUID `0x000000000001C803`.
+The child used shared memory. Dedicated usage stayed at zero. The same mask sequence held
+508, 865, 970 then 1,497 MiB after Subject, People, Sky and prompts. Subject on a second
+image peaked at 2,327 MiB. EndSession retained 1,497 MiB and unload returned to zero.
+Use 608, 352, 96, 144 and 640 MiB for Subject, encoder, head, sky head and decoder.
+The heap already contributes these bytes to host usage. Never add the discrete host charge again.
+
+MobileCLIP2 image batches of 1, 8 and 32 peaked at 202, 475 and 1,405 MiB. SigLIP2 peaked
+at 742 MiB. Jina images at 1 and 4 reached 1,281 and 2,468 MiB. The first Jina probe exceeded
+the 90 s measurement timeout. A fresh run with a 240 s timeout returned 512 components per image.
+On shared memory place both parts of the semantic estimate on the same heap and charge RAM once.
+Estimates use provider, model, memory architecture and input shape. Only these two adapters were
+measured. Core ML sidecar estimates are unavailable. Core ML denoise has its own tile table.
+
+**Regression checks**
+
+The first focused run passed 27 of 29 (exit 8). Two Mixer tests compared a new continuous frame
+against a scene-only limit. The code also assumed every export kept released blocks. Separate
+banded transfer from retention and use the backend's actual retention policy. The direct-device
+tests now measure the full frame, including the profile, at one byte below the no-swap peak.
+All 14 transfer and seven sidecar tests then passed (7.76 s, exit 0). The final run includes
+the additional shared-memory and lost-status cases.
+
+**Verification on Windows Debug**
+
+Built each target separately with `cmd /c scripts\msvc_env.cmd --build --preset win_debug --parallel 4 --target $target`
+and `$env:LINK='/CGTHREADS:2'` (exit 0). Used the `Test-RenderMemory 7` selection plus direct
+callers in the same serial run. Additional targets cover VMA, transfers, export, input, the live
+runtime and the release callback. The raw input and activation targets use the filters below.
+
+~~~powershell
+$env:PATH="$PWD/build/debug/vcpkg_installed/x64-windows/debug/bin;$env:PATH"
+$env:ALCEDO_AI_DENOISE_TEST_ASSETS="$PWD/build/tmp/dn6/assets"
+$env:ALCEDO_SEMANTIC_LIVE_RUNTIME_PATH="$PWD/rust/puerh_mind/target/release/alcedo_mind.exe"
+$env:ALCEDO_SEMANTIC_LIVE_MODEL_ROOT='D:/Download/alcedo_models/mobileclip2-s2-en'
+$env:ALCEDO_VULKAN_DEVICE='RTX'
+$pattern = '^(RenderMemoryPlanTest|AiMaskSegmentationServiceTest|VulkanContextTest|VulkanPrimaryGradeTest|VulkanBackendErrorTest|VulkanMaskTest|VulkanExportTest|ExportServiceTest|AiDenoiseRenderTest|SemanticGenerationServiceTest|SegmentationClientTest|AiMaskEditSessionTest|EditorSessionRenderSchedulerPortTest|ThumbnailCommittedRenderTest|AiSidecarRuntimeServiceTest|GpuDagVulkanWorkspaceTest|GpuDagGeometryTest)\.|^GpuDagRawInputTest\.(DevelopAiDenoiseInputTest|DevelopTransientFailure|DevelopTransientSizing|FrameSceneBinding|GpuDagRawInput|SceneWorkImagePool)\.|^ClipModelInstallActivationTest\..*ReleaseFailureEndsTheGenerationWithTheError$'
+ctest --test-dir build/debug -N -R $pattern
+ctest --test-dir build/debug -j 1 -R $pattern --no-tests=error --output-on-failure
+ctest --test-dir build/debug -j 1 -R '^VulkanExportTest\..*FullResolutionExportStaysInTheSubmissionBudget$' --no-tests=error -V
+$env:ALCEDO_VULKAN_DEVICE='Iris'
+$pattern = '^(VulkanContextTest\..*(DirectMlResolvesThePhysicalDeviceAndSharesHostReservations|FrameClaimPaysForVmaGrowthUntilThePhysicalBlockIsFreed)|VulkanPrimaryGradeTest\.VulkanMoves\.(UnifiedMemoryNeverCopiesToCreateDeviceHeadroom|UnchangedFrameAddsNoCopyOrWait)|VulkanMaskTest\..*SavedCoverageDoesNotStartSegmentation|ExportServiceTest\..*ExportForwardsPipelineFailureWithoutMemoryInspection)$'
+ctest --test-dir build/debug -N -R $pattern
+ctest --test-dir build/debug -j 1 -R $pattern --no-tests=error --output-on-failure
+~~~
+
+| RM7 evidence | Executed checks |
+| --- | --- |
+| Incremental model sets | `AiMaskSegmentationServiceTest` — `SubjectThenPeopleChargesOnlyNewModels`, new-image scratch, duplicate key, partial load, missing status, failed unload and unified memory |
+| Stored AI Mask | `VulkanMaskTest` — `SavedCoverageDoesNotStartSegmentation` renders from the asset with only 256 MiB available |
+| Editor holders | `EditorSessionRenderSchedulerPortTest` — `TwoHoldersResumeOnlyAfterTheLastRelease` in both orders. `ClipModelInstallActivationTest` — `ReleaseFailureEndsTheGenerationWithTheError` returns one failure and resumes once |
+| Admission | `RenderMemoryPlanTest` — `ExportAndMaskCannotSpendTheSameHeadroom` and `DifferentAdaptersShareOnlyTheHostLimit` distinguish contention, a lasting shortage and unknown identity |
+| Physical blocks | `VulkanContextTest` — `FrameClaimPaysForVmaGrowthUntilThePhysicalBlockIsFreed` and `DirectMlResolvesThePhysicalDeviceAndSharesHostReservations` |
+| Kept export memory | `VulkanExportTest` — `QueueReusesCompatibleBlocksAndReturnsThemAtEnd` covers matching and changed dimensions and binding release. `ExportServiceTest` covers cancellation and a blocked output path |
+| Error and queue | `ExportServiceTest` — `ExportForwardsPipelineFailureWithoutMemoryInspection` reserves all but 8 MiB after enqueue. One render, identical error, no download or file. `BatchStartsWithoutAResourceForecast` preserves the results of a failed commit, a missing source and a successful TIFF in order |
+
+**Results.** All eight RM7 cases passed. The nine RM7 targets had 186 passes, zero failures
+and three disabled cases. Across the 19 targets above, discovery found 452 cases (exit 0).
+The RTX run had 444 passes, one failure, two skips (Release measurement and macOS display)
+and five disabled cases in 290.42 s (exit 8). The real FP16 RAW render took 21.19 s.
+
+The existing 8 ms submission test [#1308](https://github.com/zidage/AltRaw/issues/1308)
+reported 9.540 and 8.827 ms. The isolated repeat reached 8.693 ms (exit 8).
+On Iris Xe four of five checks passed on the first run (2.60 s, exit 8). The saved-mask test
+attempted to reserve more than the available host RAM before the render. Both pressure tests
+now use the smaller headroom on unified devices. Rebuilt both targets. All six Iris Xe checks
+passed (8.79 s, exit 0). The final RTX check used the same serial CTest command with
+`-V -R '^(VulkanMaskTest\..*SavedCoverageDoesNotStartSegmentation|ExportServiceTest\..*ExportForwardsPipelineFailureWithoutMemoryInspection|VulkanExportTest\..*FullResolutionExportStaysInTheSubmissionBudget)$'`. All three passed (9.17 s, exit 0). The largest submissions
+were 6.360, 5.664 and 5.750 ms. The limit and production scheduling did not change.
+No full suite, manual UI, Linux, macOS or Release application run. RM8 and RM9 remain open.
+
+**Code review and size**
+
+48 files, 1,582 additions and 223 deletions including this record. The two memory architectures
+and the tests of physical allocation took the change 55 lines above the estimate.
+
+The existing runtime service owns process exit. The generation service owns request IDs and
+completion. `SidecarMemory` holds estimates and charges outside those services. The editor tool
+only passes the process owner. The backend retains matching and release because both use the
+same list. The context owns VMA callbacks. Adapter lookup has a separate translation unit.
+The three large test files reuse the existing export project, live mask and scheduler fixtures.
+The plan retains earlier records and adds only this phase and its progress.
+
+<details><summary>Changed code and tests by path under altraw, with total lines and additions/deletions</summary>
+
+~~~text
+src/app/CMakeLists.txt                                       902  +7 -2
+src/app/ai_mask_segmentation_service.cpp                     255  +59 -3
+src/app/ai_sidecar_runtime_service.cpp                      1047  +12 -1
+src/app/project_service.cpp                                  679  +3 -0
+src/app/semantic_generation_service.cpp                     1271  +45 -12
+src/app/sidecar_memory.cpp                                   176  +176 -0
+src/edit/CMakeLists.txt                                      332  +1 -1
+src/edit/input/ai_denoise_coreml_platform.cpp                 44  +4 -0
+src/edit/input/ai_denoise_directml_platform.cpp               43  +4 -0
+src/edit/input/ai_denoise_model_session.cpp                  287  +29 -6
+src/edit/runtime/compiler/input_memory.cpp                   450  +40 -10
+src/edit/runtime/compiler/memory_trace.hpp                   240  +6 -4
+src/edit/runtime/compiler/render_memory_plan.cpp             439  +2 -1
+src/edit/runtime/vulkan/vulkan_backend.cpp                  1487  +30 -37
+src/edit/runtime/vulkan/vulkan_memory_transfer.cpp           354  +71 -15
+src/edit/runtime/vulkan/vulkan_staging_buffers.cpp           137  +4 -2
+src/edit/runtime/vulkan/vulkan_swap_range.cpp                 89  +2 -30
+src/edit/scope/vulkan_scope_analyzer.cpp                     848  +10 -6
+src/include/app/ai_mask_segmentation_service.hpp             150  +6 -2
+src/include/app/ai_sidecar_runtime_service.hpp               233  +3 -0
+src/include/app/sidecar_memory.hpp                            56  +56 -0
+src/include/edit/input/ai_denoise_model_session.hpp          192  +6 -0
+src/include/edit/input/ai_denoise_platform.hpp                70  +3 -0
+src/include/edit/runtime/detail/renderer.inl.hpp             696  +7 -0
+src/include/edit/runtime/plan_executor.hpp                   655  +2 -2
+src/include/edit/runtime/scene_memory.hpp                     48  +10 -0
+src/include/edit/runtime/vulkan/vulkan_backend.hpp           789  +8 -2
+src/include/edit/runtime/vulkan/vulkan_memory_transfer.hpp    67  +3 -2
+src/include/edit/runtime/vulkan/vulkan_swap_range.hpp         49  +0 -6
+src/include/vulkan/render_memory_manager.hpp                 159  +18 -2
+src/include/vulkan/vulkan_context.hpp                        399  +34 -0
+src/include/vulkan/vulkan_shared_frame_image.hpp              99  +1 -0
+src/ui/alcedo_main/album_backend/editor_ai_mask_tool.cpp    1241  +9 -3
+src/utils/diagnostics/error_record.cpp                       343  +3 -0
+src/vulkan/CMakeLists.txt                                    334  +2 -0
+src/vulkan/provider_memory.cpp                                73  +73 -0
+src/vulkan/render_memory_manager.cpp                         507  +84 -8
+src/vulkan/vulkan_context.cpp                               1139  +72 -2
+src/vulkan/vulkan_shared_frame_image.cpp                     325  +4 -0
+tests/app/ai_mask_segmentation_service_test.cpp              555  +198 -4
+tests/app/export_service_test.cpp                           1202  +78 -0
+tests/edit/runtime/render_memory_plan_test.cpp               316  +41 -0
+tests/edit/runtime/vulkan_export_test.cpp                    565  +11 -1
+tests/edit/runtime/vulkan_mask_test.cpp                     1028  +31 -0
+tests/edit/runtime/vulkan_memory_transfer_test.cpp           550  +7 -9
+tests/ui/editor_session_render_scheduler_port_test.cpp      1332  +51 -45
+tests/vulkan/vulkan_context_test.cpp                         461  +50 -0
+~~~
+
+</details>
 
 ### RM8 — Report both memory costs while editing
 
@@ -979,9 +1180,153 @@ Run `Test-RenderMemory 8`. Register the new `RenderMemoryServiceTest` in `altraw
 - `ForecastDoesNotAuthorizeOrPreventExport` changes the budget in both directions before a real request.
 - `SwitchingPhotosDoesNotReuseThePreviousReport` exercises the existing image selection and completion path.
 
-- [ ] A caller can query both values without an export. Export success and failure never depend on that query.
+- [x] A caller can query both values without an export. Export success and failure never depend on that query.
 
-**RM8 record** — Pending.
+##### RM8 completion record (2026-12-25)
+
+Tested the working tree above `e869ea4df` on `feature/render-client-memory` for
+[draft #1743](https://github.com/zidage/AltRaw/pull/1743). All seven required checks passed.
+
+**Execution paths**
+
+- `EditorSessionRenderSchedulerPort::ScheduleMemoryInspection` reads the held preview and
+  schedules work on the editor worker. The port owns the executor, image context and pending
+  request. Use it directly for the callback, in place of a second route through the controller.
+  Keep the prepared Brush graph with its source preview in the session. A new preview, image
+  replacement or close invalidates a queued result. Shutdown waits for accepted callbacks.
+- `InspectEditorMemory` reads the renderer under the render lock. The result owns only IDs,
+  measurements, labels and estimates. Frame completion records peak bytes separately from
+  the session high water mark. One-shot images do not replace viewport measurements.
+  Report idle textures, scene buffers, transient slabs and kept blocks as retained capacity.
+  Completed transfers hold no current swap. Projected pool release gives no extra headroom
+  until the allocator returns the memory.
+- Borrow the original prepared source without a lease or a cache touch. `DescribeInputMemory`
+  compiles the live preview for a cold batch with full decode, document crop, rotation and
+  output transform. Include Film Print, Post and host download. Ignore viewport and recipe
+  overrides. Resolve inference on its own adapter and share the host limit.
+  `PlanVulkanSceneAtLimits` replays against the reported heaps. Collect per-stage contributors
+  only for inspection. Use the operation's node ID when the compiler supplies it.
+- A missing source gives `Unresolved` with no peak. Keep the last successful measurement.
+  A proven refusal includes the limiting owner, reason, deficit and no-swap contributors.
+  Do not publish planned bytes for a failed placement. A later full-size request uses current
+  claims and the normal pipeline. No forecast creates a task, admits work or changes export.
+
+**Verification**
+
+Windows Debug, Brush enabled, Vulkan validation on. Ran `Test-RenderMemory 8` from the
+verification section with `ALCEDO_VULKAN_DEVICE=RTX`. Built each target with four jobs and
+limited the linker to two threads. Ran GPU cases one at a time.
+
+| Test in `RenderMemoryServiceTest` | Assertion | Result |
+| --- | --- | --- |
+| `QueryDoesNotAllocateEvictOrSubmit` | Device counters, cache, document, model and queue identity stay unchanged. Contributors sum to each peak. | Pass |
+| `UncommittedGradeChangesBothReports` | A live mask changes both costs. Undo and Redo restore the corresponding forecasts. | Pass |
+| `ZoomChangesOnlyInteractiveGeometry` | Zoom leaves the 320 × 240 crop of a 640 × 480 input unchanged. | Pass |
+| `MeasuredUsageDiffersFromPeakAndRetainedBytes` | A smaller warm frame separates retained, current and peak bytes. | Pass |
+| `FailedForecastLeavesInteractiveUsageAvailable` | Removing the source before inspection preserves the measurement. A new frame restores the estimate. | Pass |
+| `ForecastDoesNotAuthorizeOrPreventExport` | A claim leaves 1 MiB. A real request returns Busy. After release it returns finite, in-range 640 × 480 pixels. | Pass |
+| `SwitchingPhotosDoesNotReuseThePreviousReport` | Identify a pending request, discard a queued result and wait for the new photo's first frame. | Pass |
+| `LiveFilmPrintAndPostUseTheDocumentOutputWithoutAnotherFrame` | Identify the older frame and forecast FP1, FP6, Sharpen and download for the changed preview. | Pass |
+| `DenoiseUsesItsOwnAdapterBudget` | Simulated provider placement distinguishes a one-byte shortage, a fit and a missing adapter. | Pass |
+
+`RenderMemoryPlanTest` checks ownership during transfer and on refusal.
+`DownloadStillHoldsTheSourceAtStageEntry` counts the 1,024 MiB source through the copy.
+`WholeBranchNeedsMoreSwapThanTheDeviceDeficit` identifies the scratch and the original branch
+at the no-swap peak. These are simulations.
+
+The five targets discovered 128 cases. All 125 enabled cases passed in 53.43 s.
+No failures or skips. Export had three disabled tests for HDR JPEG, limited batch count
+and keeping exported files. Build, discovery and CTest exited 0.
+
+- `RenderMemoryPlanTest` passed 45 cases. `RenderMemoryServiceTest` passed nine.
+  `EditorSessionRenderSchedulerPortTest` passed 33. `EditorPipelineCommandServiceTest`
+  passed 25. `ExportServiceTest` passed 13, including error forwarding without inspection.
+- Ran `ctest --test-dir build/debug -j 1 -V -R '^RenderMemoryServiceTest\.' --no-tests=error --output-on-failure`
+  with `ALCEDO_VULKAN_DEVICE=Iris`. All nine passed in 13.01 s. Repeated the RTX measurement
+  with `-R '^RenderMemoryServiceTest\..*MeasuredUsageDiffersFromPeakAndRetainedBytes$'`.
+  One pass in 1.27 s. Both exited 0 with no skips, failures or disabled cases.
+
+**Live device observations**
+
+A 640 × 480 image followed by a frame with a 128-pixel long edge. All counts are bytes.
+The full-size column estimates cold demand at ACES. The other peaks measure interactive
+allocator usage. Retained capacity is a subset of live bytes. Headroom varies with other clients.
+
+| Windows adapter and driver | Cold peak | Smaller frame peak | Live | Retained | Full-size estimate | Local headroom | Effective swap |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| RTX 3080 Laptop 32.0.16.1062 | 15,436,064 | 15,424,528 | 10,181,648 | 4,915,200 | 16,669,008 | 7,026,003,968 | 4,256,129,024 |
+| Iris Xe 32.0.101.7092 | 14,792,128 | 14,780,544 | 9,865,344 | 4,915,200 | 16,025,152 | 15,579,918,336 | 0 |
+
+**Review and limits**
+
+The first fixture could not encode PNG with the installed OpenCV build. Qt now encodes
+the same in-memory input. Qt headers follow Vulkan to avoid a macro collision. The first
+Film Print assertion expected a generic Post label. The compiler names the operation.
+The test now checks Sharpen and its DRT node. Review also found that the source remains
+resident during a download. Record contributors before applying its release.
+
+No manual UI, full suite, Release, Linux or macOS run. The service tests used raster input
+and simulated the separate provider heap. They did not run physical cross-adapter inference.
+#1737 owns presentation. RM9 covers the stress runs and comparisons with measured exports.
+
+**Direct callers and build portability**
+
+Before changing dependency visibility, built `GpuDagVulkanWorkspaceTest`, `VulkanPrimaryGradeTest`,
+`VulkanBackendErrorTest` and `VulkanFilmPrintTest` one at a time with
+`cmd /c scripts\msvc_env.cmd --build --preset win_debug --parallel 4 --target <target>`.
+Used `ctest --test-dir build/debug -N -R $pattern` followed by
+`ctest --test-dir build/debug -j 1 -R $pattern --no-tests=error --output-on-failure` with
+`$pattern = '^(GpuDagVulkanWorkspaceTest|VulkanPrimaryGradeTest|VulkanBackendErrorTest|VulkanFilmPrintTest)\.'`.
+All commands exited 0 on RTX. Of 127 discovered cases, 123 passed, none failed,
+one Mixer measurement required Release and three timing cases were disabled (123.67 s).
+
+The [macOS build of the RM7 revision](https://github.com/zidage/AltRaw/actions/runs/51888419098/job/160423905678)
+could not find `vma/vk_mem_alloc.h` when compiling `PipelineScheduler`. The public executor
+header exposes denoise session types from `EditInput`. Make that dependency public so its
+Vulkan headers reach callers. Repeated `Test-RenderMemory 8` on Windows after this change.
+All builds, discovery and tests exited 0. The same 125 passed in 51.88 s with no failures,
+no skips and the same three disabled cases. The macOS result needs a new runner.
+
+**Code review and size**
+
+27 files, 1192 additions and 35 deletions. The existing backend updates one frame
+counter alongside its session counters. The scheduler owns selection, the worker and shutdown.
+Keep measurement and simulation in the new app service. The two large CMake files only
+register the service dependency and the test. This plan retains the earlier records
+(1423 lines, +148 -4).
+
+<details><summary>Changed code and tests under altraw, with total lines and additions/deletions</summary>
+
+~~~text
+src/app/CMakeLists.txt                                                              910  +8 -0
+src/app/render_memory_service.cpp                                                   202  +202 -0
+src/edit/CMakeLists.txt                                                             333  +2 -1
+src/edit/runtime/compiler/input_memory.cpp                                          463  +20 -7
+src/edit/runtime/compiler/render_memory_replay.cpp                                  272  +28 -8
+src/edit/runtime/compiler/scene_memory.cpp                                          613  +1 -1
+src/edit/runtime/vulkan/vulkan_backend.cpp                                         1488  +1 -0
+src/edit/runtime/vulkan/vulkan_memory_transfer.cpp                                  369  +18 -3
+src/include/app/render_memory_service.hpp                                            93  +93 -0
+src/include/edit/input/prepared_source_cache.hpp                                    179  +9 -0
+src/include/edit/pipeline/pipeline_executor.hpp                                     254  +4 -0
+src/include/edit/runtime/basic_render_workspace.hpp                                 613  +4 -0
+src/include/edit/runtime/detail/renderer.inl.hpp                                    717  +21 -0
+src/include/edit/runtime/input_memory.hpp                                           144  +16 -9
+src/include/edit/runtime/render_memory_plan.hpp                                     105  +3 -0
+src/include/edit/runtime/renderer.hpp                                               449  +14 -0
+src/include/edit/runtime/vulkan/vulkan_backend.hpp                                  800  +11 -0
+src/include/edit/runtime/vulkan/vulkan_memory_transfer.hpp                           76  +9 -0
+src/include/ui/alcedo_main/album_backend/editor_session_render_scheduler_port.hpp   364  +13 -0
+src/include/vulkan/render_memory_manager.hpp                                        162  +3 -0
+src/ui/alcedo_main/CMakeLists.txt                                                  1651  +1 -0
+src/ui/alcedo_main/album_backend/editor_session_render_scheduler_port.cpp          1368  +81 -2
+src/vulkan/render_memory_manager.cpp                                                509  +2 -0
+tests/app/CMakeLists.txt                                                           1307  +17 -0
+tests/app/render_memory_service_test.cpp                                            442  +442 -0
+tests/edit/runtime/render_memory_placement_test.cpp                                 466  +21 -0
+~~~
+
+</details>
 
 ### RM9 — Test the limits and measure the difference
 
@@ -1012,10 +1357,240 @@ Run `Test-RenderMemory 9` and the Release commands below.
 | `ManagedPeakStaysWithinTheEstimate` | Bound actual managed peaks on cold, warm, swap and release paths. Record external usage variance separately. |
 | `TransferredRenderPreservesMixerAndFilmInvariants` | Check dimensions, finite values, range, coverage, alpha and equivalent live Vulkan runs. Check byte identity at the transfer boundary. |
 
-- [ ] No false proven refusal on oracle cases. No unexplained managed overrun. Report inconclusive cases separately.
-- [ ] Record both successes and failures. Keep the existing submission time tests and MX6 no-pressure measurements.
+- [x] No false proven refusal on oracle cases. No unexplained managed overrun. Report inconclusive cases separately.
+- [x] Record both successes and failures. Keep the existing submission time tests and MX6 no-pressure measurements.
 
-**RM9 record** — Pending.
+##### RM9 completion record (2026-12-25)
+
+**Complete** on `feature/render-client-memory` above `6f78b6942`. The planner, allocator limits,
+render quality and submission time tests keep their existing behavior. A scoped recorder on the
+render thread writes into fixed storage supplied by the test. It observes the existing backend,
+staging buffers and completed transfer bands. Overflow fails the measurement. No recorder owns
+a Vulkan resource or requests synchronization.
+
+**Simulation and failure paths**
+
+| Case | Evidence |
+| --- | --- |
+| `GeneratedPlacementsRespectEveryRead` | MT19937 with 1741 generated 10,000 orders of 2–12 producers. 5,941 had at most six movable values. All 10,000 agreed with exhaustive subset enumeration. 3,666 fit directly, 1,773 used swap, 3,869 hit the device limit and 692 hit the swap limit. No inconclusive result or false refusal. |
+| `ResolutionAndLimitSweepPreservesAllBounds` | Compile geometry without full-size planes. Cross five extents, six heaps and nine swap caps. Of 270 cases, 198 fit directly, 7 used swap, 63 hit the device limit and 2 hit the swap limit. None were inconclusive. Replay each admission and check the boundaries separately. |
+| `BudgetDropDuringEachStageStopsBeforeGrowth` | Withdraw one byte from a pending claim before each acquisition in the masked Mixer with ALDRT and Film Print. All 18 stages refused growth with the correct deficit and returned the claim. |
+| `BudgetDropsDuringCopyAndRestoreKeepBothSourcesCharged` | Keep the submitted source until completion. A failed restore keeps the RAM source. Restore after budget recovery and release both charges. |
+| `ReopeningOnAnotherDeviceRecomputesValidity` | A checkpoint with a committed mix edit kept the same serialized bytes, ordered nodes, root, head and history hash. A second simulated adapter one byte below the no-swap limit required swap on discrete memory and refused on shared memory. |
+
+The generated schedules include chains, diamonds, nested joins, aliases, cache hits and multiple
+sinks. Final readers need all outputs together. This makes it possible to restore all producers
+between operations when the final set fits. The oracle enumerates eligible subsets for each
+scratch peak. Independent replay checks producer identities, allowed movement, traffic and
+capacity. On failure the test searches operation subsequences by increasing length and emits
+the shortest failing input with remapped reads and original limits.
+
+| Source or ROI | Mandatory bytes | Without swap | Cold bytes |
+| --- | ---: | ---: | ---: |
+| 3000 × 2000 | 585,117,417 | 780,152,553 | 780,174,757 |
+| 6000 × 4000 | 2,340,433,641 | 3,120,574,185 | 3,120,596,389 |
+| 8256 × 5504 | 4,435,488,489 | 5,913,980,649 | 5,914,002,853 |
+| 12500 × 8000 | 9,751,768,809 | 13,002,354,409 | 13,002,376,613 |
+| 1025 × 769 ROI | 76,469,834 | 89,081,434 | 101,715,238 |
+
+Use 2, 4, 6, 8, 12 and 16 GiB heaps and integer swap caps from 0 through 8 GiB. Test the
+three device boundaries at −1, 0 and +1 byte. Repeat around the necessary swap capacity for
+each full image. These are compiler traces with simulated requirements.
+
+**Live Vulkan checks**
+
+- `CancellationAtEveryBoundaryReturnsToIdle` stops before each move, before recording,
+  after submit and after completion in both directions. Cancellation releases commands,
+  retired resources, leases, writes, scene storage, reservations and swap.
+- `SinglePhotoReturnsGpuBeforeEncodingAndCancellationLeavesNoOutput` commits a TIFF first.
+  Cancellation in the queue, after download and after encoding leaves only the readable TIFF.
+- `ManagedPeakStaysWithinTheEstimate` checks cold growth, reuse and final release. For the
+  masked Mixer, match changes by direction and capacity within each run of allocations or
+  releases. Compare every live total with the plan. Report the event, owner and bytes on a
+  mismatch. Equal-sized allocations in one run are interchangeable for this byte check.
+- `TransferredRenderPreservesMixerAndFilmInvariants` checks dimensions, finite values, range,
+  coverage and alpha. Compare the two live renders on the same device. Mask coverage must
+  match exactly and Film Print may differ by at most 0.00001. The dedicated buffer and R8
+  transfer tests check the bytes directly.
+
+**Reproduction and corrections**
+
+Use Windows MSVC with tests and Vulkan enabled. Use `$env:LINK='/CGTHREADS:2'` and the
+[verification commands](#verification). Add `vcpkg/installed/x64-windows/debug/bin` and
+`build/debug/vcpkg_installed/x64-windows/debug/bin` to PATH for Debug. Remove the
+`debug/` component before `bin` and use `build/release` for Release. Set
+`ALCEDO_VULKAN_DEVICE=RTX` unless stated otherwise. Both adapters used Vulkan validation.
+
+- In a separate shell, set `VK_DRIVER_FILES` and `VK_ICD_FILENAMES` to an absent manifest.
+  Run `build/debug/altraw/tests/edit/RenderMemoryPlanTest_runtime/RenderMemoryPlanTest.exe`.
+  All 50 tests passed in 37.05 s without a Vulkan driver (exit 0).
+- The first generated run failed on trial 715. The reduced example used an absent heap for
+  zero headroom. The simulator now occupies one byte in a one-byte heap. The first GPU run
+  counted normal staging as a transfer and charged a producer before planning it. Check only
+  completed transfer bands and fill the producer after placement.
+- The first group build stopped at `ExecutorSnapshotRenderTest` (exit 1). The Qt `slots`
+  macro changed a Vulkan declaration. Include the Vulkan renderer before Qt.
+- The first Windows Release run skipped MX6 because MSVC did not define `NDEBUG`.
+  Select the case by CMake configuration. The next run failed on the full 8256 × 5504
+  nested pair (CTest exit 8). The cold schedule had seven members and the warm schedule
+  had six. The peak remained 5,089,394,688 bytes after the pool returned a spare.
+  Compare the peak with the largest frame and the current bytes with the retained members.
+  Sample spare capacity outside the timed interval and check the allocation count separately.
+- `Test-RenderMemory 9` built all eight targets and discovered 192 cases. The run took
+  337.33 s. 183 passed, two failed, one skipped (Release MX6) and six were disabled (three
+  timing and three export cases). CTest exited 8 and the function threw (PowerShell exit 1).
+  The existing `FullResolutionExportStaysInTheSubmissionBudget` exceeded 8 ms once, at
+  9.536 ms. `ReopenedMixerReachesThumbnailAndExport` received an empty matrix from OpenCV
+  after successful export. Use the fixture's OpenImageIO reader for the TIFF. Verify the
+  native 16-bit type, dimensions and RGB data for both port orders. Decode the committed
+  file after cancellation too.
+- Build each affected caller again with the Debug build command below. Repeat discovery
+  and serial CTest with `$pattern='^(ExecutorSnapshotRenderTest|ExportServiceTest)\.'`.
+  Of 29 discovered, 26 passed and three were disabled (105.90 s, exit 0). No failures or skips.
+- Run `ctest --test-dir build/debug -j 1 -V --no-tests=error -R '^VulkanExportTest\..*FullResolutionExportStaysInTheSubmissionBudget$'`
+  alone, then repeat with `build/release`. The Debug rerun failed (one case, 7.15 s, exit 8).
+  Its three maxima were 6.819, 5.585 and 8.136 ms. Release passed (one case, 3.13 s, exit 0)
+  at 7.587, 7.837 and 6.443 ms. Neither run skipped or disabled a case. The Debug failure
+  remains open under [#1308](https://github.com/zidage/AltRaw/issues/1308). The 8 ms limit
+  and the split implementation did not change.
+- Repeat the same Debug build, discovery and serial CTest for `^GpuDagVulkanWorkspaceTest\.`.
+  All 38 discovered cases passed in 11.37 s (exit 0).
+- Use `ALCEDO_VULKAN_DEVICE=Iris` with
+  `ctest --test-dir build/debug -j 1 -V --no-tests=error -R '(ManagedPeakStaysWithinTheEstimate|TransferredRenderPreservesMixerAndFilmInvariants|InteractiveEditsDoNotAccumulateCopies|UnifiedMemoryNeverCopiesToCreateDeviceHeadroom)$'`.
+  All four matched and passed in 11.03 s (exit 0).
+- Run the Release export commands in [Verification](#verification) after MX6. Both cases
+  discovered and passed in 2.50 s (exit 0). No skips or disabled cases in these focused
+  Vulkan runs.
+
+**Release MX6 on RTX**
+
+Run the [original MX6 Release commands](scene_mixer_plan.md#verification) in a fresh shell.
+Build and discovery exited 0. One case discovered and passed, no failures, skips or disabled
+cases (220.25 s, exit 0). Keep the two full sensor inputs, 13 graphs and two views. Each
+workload includes a cold frame, five warm-ups and 30 measured edits. Across 1,560 measured
+edits, Vulkan reported zero new memory allocations, buffers or images. No injected limit.
+The table gives the range of workload medians and the largest workload p95 through the fence.
+
+| Render extent | Workloads | Median range (ms) | Largest p95 (ms) | Largest backend peak (bytes) |
+| --- | ---: | ---: | ---: | ---: |
+| 3000 × 2000 | 13 | 3.01–27.57 | 31.48 | 1,362,478,048 |
+| 6000 × 4000 | 13 | 9.76–91.45 | 100.11 | 4,260,887,488 |
+| 4128 × 2752 | 13 | 5.44–44.45 | 45.64 | 2,561,651,680 |
+| 8256 × 5504 | 13 | 17.22–355.52 | 569.46 | 7,270,609,888 |
+
+Full-frame parallel eight-branch median times were 85.68 and 355.52 ms. The larger nested
+pair peaked at seven work buffers and finished with six. MX6 measures the existing direct
+device workload. Its backend total spans allocations and does not measure local heap residency.
+The managed export checks below use the actual request and a separate estimate.
+
+**Measured exports and interaction**
+
+Use the Vulkan memory budget extension on Windows. The RTX 3080 Laptop (32.0.16.1062,
+Vulkan 1.4.341) reported a 7,600,078,848-byte budget. The Iris Xe (32.0.101.7092,
+Vulkan 1.4.323) reported 16,219,209,728. Keep the 512 MiB device and 2 GiB RAM reserves.
+For the 769 × 385 masked Mixer, set the tight limit one byte below the no-swap requirement.
+The following peaks matched the plan exactly. Times are single observations in ms. The first
+Film Print run includes cold setup. These pairs do not isolate the cost of a transfer.
+
+| Adapter and path | Device bytes | Staging peak | Host bound | Changes | Waits | Estimate / render (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| RTX Release GradeMix | 35,185,632 | 12,582,912 | 38,313,724 | 32 | 32 | 0.83 / 28.44 |
+| RTX Release GradeMix tight | 34,759,648 | 12,582,912 | 38,313,724 | 44 | 45 | 0.62 / 28.41 |
+| RTX Release FP6 | 36,923,184 | 17,825,792 | 59,274,944 | 51 | 47 | 233.50 / 927.92 |
+| RTX Release FP6 tight | 36,497,200 | 17,825,792 | 59,274,944 | 63 | 59 | 0.79 / 40.30 |
+| Iris Debug GradeMix | 34,038,272 | 12,582,912 | 63,410,352 | 32 | 32 | 3.14 / 51.81 |
+| Iris Debug FP6 | 34,677,952 | 17,825,792 | 85,021,552 | 51 | 47 | 1,018.30 / 1,625.33 |
+
+GradeMix holds AP1 (6,324,224 bytes on RTX) and six scene, adjusted Grade and contribution
+ranges of 4,737,040 each. FP6 holds display and halation (6,324,224 each), the print LUT
+(4,394,000) and working planes. Each test sums all peak contributors. Each tight RTX render
+removed 425,984 device bytes, held 297,232 bytes of padded swap and copied 296,065 bytes each
+way. Staging and swap peaks are separate. The sampled increase in physical host charges at
+cancellation checks was 297,232 bytes with swap and zero otherwise. Existing blocks can supply
+staging. These samples do not measure process RSS. Iris refused both tight requests with
+`DeviceLimit` before submission and held zero swap.
+
+The driver's before/after heap usage on RTX varied from 3,125,248 to 106,606,592 bytes
+across the four runs. On Iris the range was 221,184 to 102,440,960. Keep those readings
+separate from the managed changes. No unexplained byte or missed release in these traces.
+
+- A 257 × 129 export queue reached 4,817,568 bytes on RTX and 4,091,968 on Iris.
+  Second-frame bounds were 4,818,608 and 4,104,320 respectively. Both went from 15 allocations
+  and 25 waits to zero allocations, 14 reuses and five waits. Final device bytes returned to zero.
+- `InteractiveEditsDoNotAccumulateCopies` alternated masks, branch edits, zoom and region for
+  1,000 Debug frames per device. After 40 warm-ups both stayed within seven work members,
+  with 2,520 buffer or image creations, 960 waits and zero transfers. RTX reached 2,825,776
+  bytes in 6,232 ms and Iris reached 2,976,896 bytes in 5,789 ms.
+
+**Review and scope**
+
+The compiler supplies ranges and last reads to the planner. The executor binds the selected
+placement. A completed transfer band records payload bytes after its fence. A failed claim
+returns no placement actions. Export cleanup keeps the last committed file. The recorder is
+thread-local and covers the observed render thread only. Samples of driver usage include
+activity outside the measured allocations. Admission and successful rendering cannot establish
+physical residency. No full suite, manual UI, Linux, MoltenVK or physical cross-adapter
+inference run. #1737 owns UI work.
+
+The two existing C++ files above 1,000 lines retain their current responsibilities.
+The backend adds only observations at its two accounting sites. The service test extends
+the existing single-photo fixture so all cancellations share the same completed output.
+The generator and diagnostic storage have separate files. This plan keeps one record per step.
+
+The plan has 1,623 lines (+205, −5). RM9 changed 1,327 lines across 16 files.
+The stacked branch adds 4,065 lines relative to its base.
+
+<details><summary>RM9 line counts under altraw/ (total, added, removed)</summary>
+
+~~~text
+src/edit/runtime/vulkan/vulkan_backend.cpp                       1491 +3 -0
+src/edit/runtime/vulkan/vulkan_memory_transfer.cpp                373 +4 -0
+src/edit/runtime/vulkan/vulkan_staging_buffers.cpp                140 +3 -0
+src/include/edit/runtime/vulkan/vulkan_memory_events.hpp           51 +51 -0
+tests/app/executor_snapshot_render_test.cpp                       751 +5 -3
+tests/app/export_service_test.cpp                                1226 +30 -6
+tests/app/mixer_clients_test.cpp                                  495 +11 -4
+tests/edit/CMakeLists.txt                                         917 +11 -1
+tests/edit/runtime/mixer_cost_test.cpp                            192 +74 -5
+tests/edit/runtime/render_memory_plan_test.cpp                    355 +39 -0
+tests/edit/runtime/render_schedule_test.cpp                       231 +231 -0
+tests/edit/runtime/scene_cost_support.hpp                         157 +9 -3
+tests/edit/runtime/scene_memory_test.cpp                          545 +231 -0
+tests/edit/runtime/vulkan_export_test.cpp                         905 +343 -3
+tests/edit/runtime/vulkan_memory_transfer_test.cpp                595 +46 -1
+~~~
+
+</details>
+
+##### RM9 CI follow-up (2026-12-25)
+
+The [RM8 macOS job](https://github.com/zidage/AltRaw/actions/runs/51893066792/job/160438779020)
+failed 34 tests before cancellation. 31 reported `HostLimit`, including refusals at 4,096
+bytes. Two thumbnail tests reported missing output without the underlying error. The last
+failure was a kernel inventory mismatch. The [RM6 job](https://github.com/zidage/AltRaw/actions/runs/51882449325/job/160404893747)
+also reported RAM refusals and the same catalog failure.
+
+- Estimate available macOS RAM from free pages plus file cache capped by the inactive page
+  count. Subtract speculative pages from the file count because [XNU includes them in free
+  pages](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/kern/host.c)
+  and [counts them in file-backed pages](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/vm/vm_resident.c).
+  These counters bound an estimate. They do not identify the exact set of clean inactive pages.
+  Keep the 2 GiB reserve and check both limits on unified devices. Invalid samples remain unknown.
+- Share the four Mixer descriptors and their push constants between dispatch and the kernel
+  catalog. `EachCatalogKernelHasAPipeline` failed locally before registration and passed after it.
+- On Windows Debug, build each target with the command in [Verification](#verification).
+  Discover and run `ctest --test-dir build/debug -j 1 --no-tests=error --output-on-failure`
+  with `-R '^(VulkanComputePipelineCacheTest|RenderMemoryPlanTest|VulkanContextTest|VulkanBackendErrorTest|VulkanPrimaryGradeTest|CiRawWorkflowTest)\.'`.
+  RTX 3080 Laptop discovered 139 cases. 135 passed, none failed, two skipped (Release MX6 and
+  macOS display) and two were disabled (101.24 s, exit 0).
+- Move the page arithmetic checks into the CI context target. Rebuild the context and
+  planner tests and repeat with `-R '^(VulkanContextTest\.|RenderMemoryPlanTest\.RenderMemory\.)'`.
+  24 passed and the macOS display case skipped (4.60 s, exit 0). The tests cover overlap,
+  unavailable measurements, an exact fit, a one-byte excess and refusal at the RAM reserve.
+- Build `alcedo_gpu_check` and run `build/debug/altraw/src/alcedo-gpu-check.exe --vulkan` with
+  `ALCEDO_VULKAN_DEVICE` set to RTX and then Iris. Both created all 119 pipelines including
+  the four Mixer entries and completed Bayer Develop (exit 0). No local macOS, automation
+  end-to-end or full suite run. The next macOS job must verify actual memory availability.
 
 ## Verification
 

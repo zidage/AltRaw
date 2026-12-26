@@ -1255,6 +1255,23 @@ target_link_libraries(ThumbnailDiskCacheServiceTest ThumbnailDiskCacheService GT
 gtest_discover_tests(ThumbnailDiskCacheServiceTest TEST_PREFIX "ThumbnailDiskCacheServiceTest.")
 alcedo_register_test_target(ThumbnailDiskCacheServiceTest app)
 
+if(TARGET AlbumBackendLib)
+  add_executable(RenderMemoryServiceTest ${ALCEDO_TEST_ROOT}/app/render_memory_service_test.cpp)
+  target_include_directories(RenderMemoryServiceTest PRIVATE ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR})
+  target_link_libraries(RenderMemoryServiceTest PRIVATE RenderMemoryService AlbumBackendLib
+    EditRuntimeVulkanPasses GTest::gtest_main opencv_core)
+  add_dependencies(RenderMemoryServiceTest AlcedoVulkanKernels)
+  if(ALCEDO_FILM_PRINT_RESOURCE_DIR)
+    add_custom_command(TARGET RenderMemoryServiceTest POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
+        "${ALCEDO_FILM_PRINT_RESOURCE_DIR}"
+        "$<TARGET_FILE_DIR:RenderMemoryServiceTest>/config/film_print"
+      VERBATIM)
+  endif()
+  gtest_discover_tests(RenderMemoryServiceTest TEST_PREFIX "RenderMemoryServiceTest.")
+  alcedo_register_test_target(RenderMemoryServiceTest app)
+endif()
+
 add_executable(ExportServiceTest ${ALCEDO_TEST_ROOT}/app/export_service_test.cpp)
 target_include_directories(ExportServiceTest PUBLIC ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR})
 target_link_libraries(ExportServiceTest StorageInvariantsTestSupport ExportService ProjectService ImportService GTest::gtest_main ImageWriter ${ALCEDO_TEST_OPENCV_MIN_DEPS})

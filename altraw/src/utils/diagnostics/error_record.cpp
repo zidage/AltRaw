@@ -258,6 +258,9 @@ auto ErrorCategoryForVulkanResult(std::string_view operation, std::string_view r
 auto ErrorRecordFromMessage(std::string_view message, ErrorScope unclassified_scope)
     -> ErrorRecord {
   std::string detail(message);
+  if (Contains(message, "Render placement refused at ") ||
+      Contains(message, "refused (memory limit)"))
+    return MakeErrorRecord(ErrorCategory::GpuCallFailed, std::move(detail));
   if (const auto ai_denoise = AiDenoiseCategory(message)) {
     return MakeErrorRecord(*ai_denoise, std::move(detail));
   }

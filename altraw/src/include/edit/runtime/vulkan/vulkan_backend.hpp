@@ -509,6 +509,9 @@ class VulkanBackend {
 
   // ---- Memory ------------------------------------------------------------------------------
 
+  /// Match one idle block once during a queue inspection. No ownership changes.
+  auto               MatchKept(const VkMemoryRequirements& requirements, float priority,
+                               std::unordered_set<VmaAllocation>& used) const -> bool;
   /// Keep a spare only if the next frame image fits both current limits.
   [[nodiscard]] auto CanKeepSceneSpare(std::size_t bytes) const -> bool;
   /// Render thread only. A placement that releases capacity needs independently freeable blocks.
@@ -576,6 +579,15 @@ class VulkanBackend {
   }
   /// Bytes of the kept memory.
   [[nodiscard]] auto KeptMemoryBytes() const -> std::size_t { return kept_bytes_; }
+  /// Start an independent frame measurement without resetting the session diagnostics.
+  void               BeginFrameMeasurement() noexcept {
+    frame_peak_ = live_bytes_;
+    frame_swap_ = 0;
+  }
+  /// The transfer owner reports its approved simultaneous allocation before execution.
+  void               SetFrameSwapPeak(std::uint64_t bytes) noexcept { frame_swap_ = bytes; }
+  [[nodiscard]] auto FramePeak() const noexcept -> std::size_t { return frame_peak_; }
+  [[nodiscard]] auto FrameSwapPeak() const noexcept -> std::uint64_t { return frame_swap_; }
   /// The largest live bytes since the last @ref ResetPeakBytes; the kept memory counts.
   [[nodiscard]] auto PeakLiveBytes() const -> std::size_t { return peak_live_bytes_; }
   /// The largest live bytes without the kept memory since the last @ref ResetPeakBytes: the
@@ -695,8 +707,7 @@ class VulkanBackend {
   const VolkDeviceTable* functions_;
   VkDevice               device_;
   VmaAllocator           allocator_;
-  bool                   managed_ = false;
-  std::unordered_map<VmaAllocation, vulkan::RenderMemoryManager::Allocation> charges_;
+  bool                   managed_             = false;
   std::size_t            heap_bytes_          = 0;
   std::size_t            max_buffer_bytes_    = 0;
   std::uint32_t          max_image_dimension_ = 0;
@@ -710,6 +721,10 @@ class VulkanBackend {
 
   /// Memory of a resource that is given back, kept for the next resources (#1283).
   struct KeptMemory {
+    [[nodiscard]] auto Fits(const VkMemoryRequirements& r, float requested) const -> bool {
+      return priority == requested && (r.memoryTypeBits & (1U << memory_type)) && size >= r.size &&
+             size - r.size <= r.size / kKeptMemoryFitDivisor && offset % r.alignment == 0;
+    }
     VmaAllocation allocation  = VK_NULL_HANDLE;
     std::size_t   size        = 0;
     VkDeviceSize  offset      = 0;
@@ -742,6 +757,8 @@ class VulkanBackend {
   // Not cleared by ResetCounters: they describe the device memory, not a measurement window.
   std::size_t                       live_bytes_              = 0;
   std::uint64_t                     live_allocations_        = 0;
+  std::size_t                              frame_peak_              = 0;
+  std::uint64_t                            frame_swap_              = 0;
   std::size_t                       peak_live_bytes_         = 0;
   std::size_t                       peak_used_bytes_         = 0;
   bool                              first_allocation_logged_ = false;

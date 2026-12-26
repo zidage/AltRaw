@@ -8,6 +8,7 @@
 
 #include "decoders/processor/nn/utnet2_directml_session.hpp"
 #include "edit/input/ai_denoise_platform.hpp"
+#include "vulkan/vulkan_context.hpp"
 
 namespace altraw {
 namespace {
@@ -16,6 +17,9 @@ class DirectMlAiDenoisePlatform final : public AiDenoisePlatform {
  public:
   [[nodiscard]] auto DeviceKey() -> std::string override { return nn::DirectMlAdapterKey(); }
 
+  auto MemoryOwner(const std::string& device) -> vulkan::RenderMemoryManager* override {
+    return &vulkan::VulkanContext::Instance().ProviderMemory(device);
+  }
   auto ColdMemory() -> nn::DeviceMemoryState override { return nn::DirectMlColdMemory(); }
   auto TileMemory() const -> std::span<const nn::UtNet2TileMemory> override {
     return nn::UtNet2Spec::kDirectMlTileMemory;

@@ -19,6 +19,7 @@
 #include <string>
 #include <vector>
 
+#include "app/sidecar_memory.hpp"
 #include "sidecar_client/client.hpp"
 #include "sidecar_client/dto/runtime.hpp"
 
@@ -54,6 +55,7 @@ struct AiSidecarRuntimeStatusSnapshot {
   std::string                                 stderr_tail;
   std::optional<AiSidecarRuntimeModelInfo>    model_info;
   std::optional<AiSidecarRuntimeRemoteStatus> remote_status;
+  std::weak_ptr<SidecarMemory>                memory;
 };
 
 struct AiSidecarRuntimeOptions {
@@ -198,6 +200,7 @@ class AiSidecarRuntimeService final : public QObject {
   AiSidecarClientFactory                  client_factory_;
   std::shared_ptr<sidecar_client::Client> client_;
   QProcess                                process_;
+  std::shared_ptr<SidecarMemory>          memory_;
   AiSidecarRuntimeOptions                 options_;
   AiSidecarRuntimeStatusSnapshot          status_;
   // Bytes after the last newline of each stream; the next chunk completes the line.

@@ -7,11 +7,14 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
+#include "decoders/processor/nn/vulkan_demosaicnet.hpp"
 #include "edit/runtime/scene_memory.hpp"
 #include "edit/runtime/vulkan/vulkan_allocation_layout.hpp"
+#include "edit/runtime/vulkan/vulkan_memory_events.hpp"
 #include "edit/runtime/vulkan/vulkan_submission_split.hpp"
 #include "vulkan/vulkan_context.hpp"
 
@@ -41,7 +44,8 @@ auto SwapLayout(const InputAllocation& a) -> std::optional<VulkanSwapLayout> {
 /// Reuse the executor's cache decisions. No lookup here can change the active binding.
 auto InspectScene(VulkanMemoryTransfer::Workspace& workspace, const BoundScene& bound,
                   const ExecutionPlan& plan, const PipelineDocument& document,
-                  const PipelineApplyRequest& request) -> InputMemoryPlan {
+                  const PipelineApplyRequest& request, const PreparedRawInput& input)
+    -> InputMemoryPlan {
   SceneMemoryBindings bindings;
   bindings.masks = &workspace.MaskAssets();
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
@@ -64,48 +68,99 @@ auto InspectScene(VulkanMemoryTransfer::Workspace& workspace, const BoundScene& 
     }
     return {};
   };
-  auto result = DescribeSceneMemory(plan, document, request, VulkanInputRequirements, bindings,
-                                    workspace.LutResources());
+  // Cold frames include all Develop scratch and the upload. A warm render uses the
+  // actual compiled leases, including the unpublished brush raster.
+  const auto inspect = [&]() {
+    if (bound.Writes(plan.sensor_linear_output) &&
+        std::ranges::none_of(bound.Work().values, [](const auto& v) { return v.leased; })) {
+      const auto* models = static_cast<const VulkanDemosaicNetModels*>(
+          workspace.Device().GetAttachment(VulkanBackend::AttachmentSlot::NeuralDemosaicModels));
+      const auto variant = input.cfa_pattern.kind == RawCfaKind::XTrans6x6
+                               ? VulkanDemosaicNetVariant::XTrans
+                               : VulkanDemosaicNetVariant::Bayer;
+      return DescribePreparedFrame(plan, document, input, request, VulkanInputRequirements,
+                                   models && models->IsLoaded(variant),
+                                   workspace.Device().KeepsFreedMemory(), workspace.LutResources(),
+                                   bindings);
+    }
+    return DescribeSceneMemory(plan, document, request, VulkanInputRequirements, bindings,
+                               workspace.LutResources());
+  };
+  auto result = inspect();
   if (!result.plan)
-    throw std::runtime_error(std::string(result.stage) + " / " + std::string(result.owner) + ": " +
-                             result.reason);
+    throw std::runtime_error("Render placement refused at " + std::string(result.stage) + " / " +
+                             std::string(result.owner) + ": Unresolved, " + result.reason);
   return std::move(*result.plan);
 }
 }  // namespace
 
-auto PlanVulkanScene(const InputMemoryPlan& trace, std::optional<std::uint64_t> growth)
-    -> RenderMemoryPlan {
+auto PlanVulkanScene(const InputMemoryPlan& trace, std::optional<std::uint64_t> growth,
+                     const VulkanBackend* device) -> RenderMemoryPlan {
   auto&                                   context = vulkan::VulkanContext::Instance();
   const VkPhysicalDeviceMemoryProperties* memory;
   vmaGetMemoryProperties(context.PipelineAllocator(), &memory);
   std::vector<vulkan::RenderMemoryUsage> heaps;
   for (std::uint32_t i = 0; i < memory->memoryHeapCount; ++i)
     heaps.push_back(context.RenderMemory().Inspect(i));
+  return PlanVulkanSceneAtLimits(trace, heaps, growth, device);
+}
+
+auto PlanVulkanSceneAtLimits(const InputMemoryPlan&                     trace,
+                             std::span<const vulkan::RenderMemoryUsage> heaps,
+                             std::optional<std::uint64_t> growth, const VulkanBackend* device,
+                             std::optional<std::uint32_t> provider_heap, bool collect_stage_ranges)
+    -> RenderMemoryPlan {
   std::vector<bool> movable(trace.ranges.size());
   for (const auto& e : trace.events)
     if (e.movable && e.range) movable.at(*e.range) = true;
+  std::unordered_set<VmaAllocation> used;
+  std::vector<bool>                 reused(trace.ranges.size());
+  if (device && device->KeptMemoryBytes()) {
+    for (const auto& e : trace.events) {
+      if (e.action != InputAction::Acquire || !e.range) continue;
+      const auto& r    = trace.ranges[*e.range];
+      const auto& req  = r.requirements;
+      const auto  kind = r.allocation.storage;
+      if (!req.memory_types || req.dedicated || kind == InputStorage::Upload ||
+          kind == InputStorage::Download)
+        continue;
+      reused[r.backing] =
+          device->MatchKept({req.bytes, req.alignment, req.memory_types},
+                            r.allocation.cache_priority ? VulkanBackend::kCachePriority
+                                                        : VulkanBackend::kWorkingSetPriority,
+                            used);
+    }
+  }
   const auto resolve = [&](const InputRange& r) {
     const auto    kind      = r.allocation.storage;
+    if (kind == InputStorage::Provider) {
+      return RenderBacking{provider_heap, r.capacity};
+    }
     const auto    staging   = kind == InputStorage::Upload || kind == InputStorage::Download;
     const auto    placement = VulkanPlacementFor(r.requirements.memory_types, staging);
     const auto    index     = static_cast<std::size_t>(&r - trace.ranges.data());
-    RenderBacking backing{placement.heap, r.capacity, movable[index]};
-    if (backing.releasable && !heaps.at(placement.heap).unified) {
+    RenderBacking backing{placement.heap, reused[r.backing] ? 0 : r.capacity, movable[index]};
+    if (backing.releasable && placement.heap < heaps.size() && !heaps[placement.heap].unified) {
       if (const auto layout = SwapLayout(r.allocation))
         backing.copy = RenderCopyLayout{layout->capacity, 0, layout->heap};
     }
     return backing;
   };
-  return PlanRenderMemory(
-      {.trace = trace, .heaps = heaps, .resolve = resolve, .device_growth_limit = growth});
+  return PlanRenderMemory({.trace                = trace,
+                           .heaps                = heaps,
+                           .resolve              = resolve,
+                           .device_growth_limit  = growth,
+                           .collect_stage_ranges = collect_stage_ranges});
 }
 
 VulkanMemoryTransfer::VulkanMemoryTransfer(Workspace& workspace, VulkanCommandContext& command,
                                            const BoundScene& bound, const ExecutionPlan& plan,
                                            const PipelineDocument&     document,
-                                           const PipelineApplyRequest& request)
+                                           const PipelineApplyRequest& request,
+                                           const PreparedRawInput&     input)
     : VulkanMemoryTransfer(workspace, command, bound,
-                           InspectScene(workspace, bound, plan, document, request), request) {}
+                           InspectScene(workspace, bound, plan, document, request, input),
+                           request) {}
 
 VulkanMemoryTransfer::VulkanMemoryTransfer(Workspace& workspace, VulkanCommandContext& command,
                                            const BoundScene& bound, InputMemoryPlan trace,
@@ -115,12 +170,29 @@ VulkanMemoryTransfer::VulkanMemoryTransfer(Workspace& workspace, VulkanCommandCo
       bound_(bound),
       trace_(std::move(trace)),
       cancelled_(request.cancel_requested),
-      placement_(PlanVulkanScene(trace_, workspace.Device().GrowthLimit())) {
-  if (placement_.status != RenderPlacement::UsesSwap && placement_.status != RenderPlacement::Fits)
+      placement_(PlanVulkanScene(trace_, workspace.Device().GrowthLimit(), &workspace.Device())) {
+  if (workspace.Device().KeptMemoryBytes() && placement_.status != RenderPlacement::Fits) {
+    workspace.Device().ReleaseKeptMemory();
+    placement_ = PlanVulkanScene(trace_, workspace.Device().GrowthLimit());
+  }
+  if (placement_.status != RenderPlacement::UsesSwap &&
+      placement_.status != RenderPlacement::Fits) {
+    using enum RenderPlacement;
+    const auto  status = placement_.status;
+    const char* cause  = status == Busy          ? "Busy"
+                         : status == DeviceLimit ? "DeviceLimit"
+                         : status == HostLimit   ? "HostLimit"
+                         : status == SwapLimit   ? "SwapLimit"
+                                                 : "Unresolved";
     throw std::runtime_error("Render placement refused at " + std::string(placement_.stage) +
-                             " / " + std::string(placement_.owner) + ": " + placement_.reason +
-                             ", deficit " + std::to_string(placement_.deficit) + " bytes " +
-                             placement_.holder);
+                             " / " + std::string(placement_.owner) + ": " + cause + ", " +
+                             placement_.reason + ", deficit " + std::to_string(placement_.deficit) +
+                             " bytes" +
+                             (placement_.holder.empty() ? "" : " held by " + placement_.holder));
+  }
+  const auto& peak = placement_.peak;
+  workspace.Device().SetFrameSwapPeak(peak.swap.bytes);
+  vulkan::VulkanBlockRequest::ReserveFrame(peak.additional.bytes, peak.host.bytes, peak.swap.bytes);
   if (placement_.actions.empty()) return;
   for (const auto& a : placement_.actions) {
     const auto step = trace_.events.at(a.before).step;
@@ -291,6 +363,9 @@ void VulkanMemoryTransfer::Copy(const InputAllocation&                  allocati
     backend.SubmitRecording(command_);
     CheckCancellation();
     backend.SynchronizeRecordedWork(command_);
+    VulkanMemoryEvents::Record(
+        download ? VulkanMemoryEvent::Kind::Download : VulkanMemoryEvent::Kind::Restore,
+        mask ? count * width : count, backend.AllocationTotals().live_bytes);
     CheckCancellation();
     at += count;
   }
