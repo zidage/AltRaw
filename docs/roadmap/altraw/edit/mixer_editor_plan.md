@@ -1,0 +1,708 @@
+<!-- Copyright 2026 Yurun Zi -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# Edit parallel corrections in Nodes and Layers
+
+2026-12-25. **Planned.** [#1737](https://github.com/zidage/AltRaw/issues/1737), plan 3 of 3.
+Implementation progress **0/9**. Use `feature/mixer-editor` and one draft PR for all nine commits.
+Audit revision [a341f9054](https://github.com/zidage/AltRaw/commit/a341f90549efdacd68185ace78299cf4494788d2) on [#1743](https://github.com/zidage/AltRaw/pull/1743).
+This plan records the design. It contains no product test results.
+
+## Product decisions
+
+A photographer can adjust sky, mountain and water independently from one balanced image.
+Show the same edits as connections in Nodes and as groups in Layers.
+Keep one document, one selection and one history. Moving a card changes only its position.
+
+- Keep the vertical canvas in the existing left rail. Use compact, nearly square cards and curved connections.
+- Show the final mask coverage on each masked Grade. Keep mask operations in Layers and the Mask controls.
+- Offer three illustrated Add commands on right-click. Show the current shortcut on the right of each command.
+  Use the same commands from the header and keyboard. Create complete, connected branches in one edit.
+- Show Mixer controls on the right only for the selected Mixer or its group.
+  Keep adjustments, Mix, visibility and masks on the source Grades.
+- Keep Compare in the top left of the photograph. Use the existing Compare SVG without a text caption.
+- Put a small GPU indicator in the top toolbar beside the background task lamp.
+  Leave the photograph and tool rail free of GPU controls. Show memory figures only on inspection.
+
+### Prerequisites and boundaries
+
+| Plan | Dependency |
+| --- | --- |
+| [Scene graph compilation](scene_graph_compilation_plan.md), [#1724](https://github.com/zidage/AltRaw/issues/1724) | CG1–CG6 supply named connections and traversal. Keep the compiler and schedule unchanged. |
+| [Scene Mixers](scene_mixer_plan.md), [#1736](https://github.com/zidage/AltRaw/issues/1736) | MX1–MX6 supply both models, history, validation and Vulkan execution. Extend the editing commands only. |
+| [Render memory](render_memory_plan.md), [#1741](https://github.com/zidage/AltRaw/issues/1741) | RM1–RM9 supply inspection and shared limits. Add presentation and the user setting assigned to #1737. Keep placement and export decisions in the pipeline. |
+| [Nodes](node_mask_editor/phase_nm5_nodes_panel_plan.md) and [Mask Groups](node_mask_editor/phase_nm9_mask_group_panel_plan.md) | Replace the single chain layout and flat group order. Keep selection, locks, editing, history and mask identity. |
+| [Keyboard](../ui/configurable_keyboard_shortcut_registry_plan.md) and [Compare](../ui/editor_adjustment_comparison_plan.md) | Extend scoped commands. Change only the entry control for Compare. |
+
+The prerequisite plans record their own results on the stacked branches. Verify the base before each commit.
+Keep open platform checks separate from editor acceptance. Do not change document 7, batch 4 or the project format.
+Retain the first Mixer write rule for project version 0.19.0. Keep explicit transfer and preset errors.
+Do not flatten a group for copy, paste or save. Preserve serial projects and existing mask assets.
+Exclude new blend equations, image backends, disk swap, extra renders, export prompts and quality changes.
+
+## Interface
+
+```text
+[Library  Editor]  File  Settings                  [task activity] [GPU]   window controls
+ rail    Nodes                 Fit  +    | [Compare]                       | adjustment stack
+         Develop                          |                                 |
+           |                              |                                 |
+         Balance                          |                                 |
+        /    |    \                       |                                 |
+     Sky   Rock   Lake                    |           photograph            | Mixer
+        \    |    /                       |                                 | Parallel   Layer
+         Parallel                         |                                 | Inputs
+           |                              |                                 | Sky  Rock  Lake
+         DRT/Post                         |                                 |
+```
+
+The diagram shows connectivity. Draw cubic curves. The rail switches between Nodes and Layers.
+Keep both panels resizable. Keep the existing minimum width of the viewport.
+
+### Card geometry and navigation
+
+Use logical pixels. Add the new dimensions to AppTheme and [DESIGN.md](../../../../altraw/src/ui/alcedo_main/DESIGN.md) together.
+Use Basic controls, the existing UI family, body text, small corner radius and 1 px internal selection outline.
+Use `graphCanvasColor`, `cardSurfaceColor`, `graphNodeBorderColor` and `graphSelectionOutlineColor`.
+Keep the canvas uniform. Omit grids, shadows, animation on wires and blue selection frames.
+
+| Element | Geometry and content |
+| --- | --- |
+| Grade | 80 × 72. Center a 44 × 32 monochrome coverage thumbnail above one name line. Use the sliders icon for an unmasked Grade. Keep a small passive lock in the corner. |
+| Mixer | 80 × 72 for up to four inputs. Center the type SVG and localized type name. Show each input above and the single output below. |
+| Develop and DRT/Post | 80 × 32. Keep their names and only the valid port. |
+| Dense row | Use 66 × 66 branch cards when the normal row exceeds the available width. Keep names legible. Elide on the right. Expose full names on hover and to assistive technology. |
+| Ports | Keep the hollow green 8 px squares against the card. Keep at least 16 px between centers and a 16 px pointer target. Center the row. Widen a Mixer to at least 16 × input count plus 8 px. Never hide an input. |
+| Wires | Use the existing neutral 2 px stroke. Use the candidate ink for a proposed edge. Brighten the relevant path on hover or keyboard focus. Keep all other paths visible. |
+
+1. Compute rank from the longest incoming path. Place all readers below their producers.
+   Place sibling branches in input order. Center a join below the occupied span. Allocate nested spans inside out.
+   Reserve one position per shared producer. Put detached Grades outside the connected span.
+2. Measure the board after padding. Start with 16 px horizontal gaps and 56 px vertical gaps between branch rows.
+   Three normal cards need 272 px. Three dense cards with 8 px gaps need 214 px.
+   Use dense rows for four branches at 320 px. Keep four normal cards at 460 px when they fit.
+   For wider graphs, preserve card sizes and allow panning. Fit changes the view on request.
+3. Keep user positions, pan and zoom by project, image and Version in `EditorNodeLayoutStore`.
+   Place new nodes in free slots near the affected edge. Never rearrange manual positions on reorder, mode change or resize.
+   Do not write geometry to history. Reopening from disk restores the graph and computes initial positions.
+4. Start the curve at the output boundary. End it at the actual input boundary.
+   For downward edges use vertical tangents of length `max(14, 0.55 × vertical separation)`.
+   For a return edge route two cubic segments past the nearer free side of both cards.
+   Keep aligned ports aligned. Use the same geometry for drawing, hover, right-click and the live connector.
+   Recompute after drag, zoom, dock movement and port changes. Hit test in view pixels within 6 px of the curve.
+   Prefer a port over its card, then a card over an edge. Resolve equal edge distances by stable edge identity.
+5. Reuse the group result from `thumbnailUrl(nodeId, "")`. A loading mask keeps its reserved space.
+   Show a thumbnail error on failure. Never represent missing coverage as a valid black image or an unmasked Grade.
+   Remove the expandable mask list from the card. Keep mask selection and removal in Layers.
+   Clicking a card selects its owner. Dragging does not submit edits or start renders.
+
+### Right-click menus and shortcuts
+
+Use `AppContextMenu` and `AppIconMenuItem`. Show the three Add rows directly, in this order.
+Left align the SVG and localized label. Right align `KeyCapCombo` in one column.
+Use the primary effective binding. Leave unbound rows without caps. Refresh open menus after a binding or language change.
+Keep complete labels and caps at 260 px. Let the popup use the window overlay and clamp it to the window.
+Use the 16 px icon gutter. Put caps at the trailing edge. Keep one text baseline across the row.
+Use the following English layout for the default Windows bindings. The first column names each SVG.
+
+```text
+sliders       Add Serial Node        Alt + S
+join          Add Parallel Node      Alt + P
+stack         Add Layer Node         Alt + L
+```
+
+Place Fit or Rename and Delete below a separator where applicable. Do not create another menu style.
+
+| Command and proposed ID | Approved SVG | Windows and Linux | macOS | Result for a selected connected Grade |
+| --- | --- | --- | --- | --- |
+| Add Serial Node, `nodes.addSerial` | [adjustments.svg](../../../../altraw/src/config/panel_icons/adjustments.svg) | Alt+S | Option+S | Insert a clean Grade after the selected node. |
+| Add Parallel Node, `nodes.addParallel` | [Tabler arrows-join-2](https://tabler.io/icons/icon/arrows-join-2) | Alt+P | Option+P | Add a sibling Grade with equal priority. Create or extend a Parallel Mixer. |
+| Add Layer Node, `nodes.addLayer` | [Tabler stack-2](https://tabler.io/icons/icon/stack-2) | Alt+L | Option+L | Add a foreground Grade. Create or extend a Layer Mixer. |
+
+Blackmagic documents these Windows and macOS commands in *The Colorist Guide to DaVinci Resolve 20*,
+[serial](https://documents.blackmagicdesign.com/UserManuals/DaVinci-Resolve-20-Colorist-Guide.pdf#page=78),
+[parallel](https://documents.blackmagicdesign.com/UserManuals/DaVinci-Resolve-20-Colorist-Guide.pdf#page=225)
+and [layer](https://documents.blackmagicdesign.com/UserManuals/DaVinci-Resolve-20-Colorist-Guide.pdf#page=228).
+Linux uses the AltRaw Windows defaults. The action rules below specify AltRaw behavior.
+Keep the existing `nodes.addColorGrade` bindings, including Ctrl+Plus, for a detached Grade.
+Expose that distinct action below the three commands on the canvas. Do not change saved bindings.
+
+**Choose the target before changing the graph.**
+
+| Invocation | Target rule |
+| --- | --- |
+| Right-click a Grade | Select it if outside the current selection. A press inside a set preserves the set. For a single-node Add use the pressed node. Keep batch Delete explicit. |
+| Right-click a curve | Capture both node IDs and both port IDs. Insert Serial on this edge. For Parallel or Layer use its source Grade and only this consumer. |
+| Blank canvas | Retain the selection. With no usable anchor, enter a visible pick mode for a source or connection. Place the new card near the canvas point. Esc cancels. |
+| Header plus or keyboard | Open the same Add choices from plus. A chord executes its command directly on the focused selection. Ask for a target in the canvas when ambiguous. |
+| Several consumers | List the destination names and port positions before insertion. On a curve use that exact consumer. Never choose the first edge by storage order. |
+| Develop or a Mixer output | Insert Serial on the chosen outgoing edge. For a new group split that output into two clean Grades and replace only that edge. On a matching Mixer offer Add Input for a new sibling. |
+| DRT/Post | Use its incoming edge for insertion before DRT. Never add an output. |
+| Unconnected Grade or unfinished draft | Keep Connect, Cancel and existing draft tools available. Explain why connected Add needs a complete path. Do not silently attach to another node. |
+
+For `R → A → D`, Serial makes `R → A → B → D`. Parallel and Layer keep `R → A`.
+They add `R → B`, bind A and B to M, then replace `A → D` with `M → D`.
+Here D identifies one destination port. Select B. For two new Grades select the second.
+If A already feeds the requested Mixer directly, append B from that group's resolved split.
+Repeated Add then creates a third input. A different Mixer type inserts a nested group on that connection.
+Never convert the enclosing group implicitly. Label the action outcome in its tooltip.
+A new Layer input is the last saved input. An enabled identity layer can cover earlier work.
+Explain this in the Layer tooltip. Never change Mix, masks or visibility on existing Grades.
+
+Use the same eligibility check on open and activation. Capture graph identities and the insertion point in graph coordinates.
+On target removal, a changed connection, photo change or Version switch, dismiss the menu and reject the obsolete action.
+An empty or loading session shows its existing message. Disable structural edits during publication, read-only operation or an incompatible tool.
+Show a specific reason for unavailable actions. Hover, opening a menu and dismissal create no edits.
+
+**Focus and conflict policy.** Register all three actions with `RegisterNodesPanelShortcuts`.
+Resolve them through `commandIdForKey("editor.nodes", ...)`. Ignore auto-repeat.
+Alt+P already toggles `editor.toggleColorProbe`. The editor and Nodes scopes can overlap.
+Default validation, rebinding and saved binding checks must use the same narrow rule.
+
+- Compare the command pair and the individual conflicting chord. Allow only Add Parallel and Toggle Color Probe to share Alt+P.
+  Keep the general scope overlap rules intact. Check every binding in each list.
+  On upgrade, keep a previously valid custom binding that occupies a new default.
+  Leave the conflicting new command unbound and explain the conflict in Settings.
+  Never overwrite a saved entry or change conflict handling for unrelated commands.
+- When the graph owns keyboard focus, reserve the shared Alt+P chord for Add Parallel.
+  Accept the matching shortcut override before Qt activates the window shortcut. Dispatch once on key press.
+  If the target is invalid, show the node reason. Do not toggle the probe.
+- Outside the canvas keep the probe binding. Merely opening Nodes does not take the chord.
+  Release the reservation when either command no longer shares Alt+P. Respect custom bindings and unbinding.
+  Keep other conflicts illegal. Explain this focus rule in Keyboard settings.
+  Check Shift extension only on navigation commands. Do not turn Alt+Shift+P into Alt+P by stripping Shift.
+- Keep native text editing, shortcut capture, dialogs, Mask editing and Compare ahead of graph input.
+  Let an open menu own arrows, Enter and Escape. Support the keyboard context menu at the focused node.
+  Escape dismisses the innermost action first. Restore focus without opening a second menu.
+- Keep Home, End, Fit, F2, Delete and extended selection. Use Up and Down along the active path.
+  Use Left and Right for sibling inputs in declared order. C starts a connection.
+  Let keyboard users select the destination input before Enter. Register new navigational keys through the same registry.
+  Give each port an accessible producer, destination, position and applicable priority.
+
+### Layers and the contextual card
+
+Build rows from the same validated topology as Nodes. Show DRT/Post first and Develop last in the connected section.
+Walk from output to input. Emit each Mixer as a collapsible group. Stop each branch at its resolved split.
+Show the split once below its group. A branch with several Grades lists its output first.
+Collapse inner groups independently. A direct reference shows its source name with a reference action.
+Represent a repeated producer by a reference to its owner. Never duplicate editable state.
+Show detached Grades separately. Keep the existing path to locate unfinished nodes in Nodes.
+
+- Parallel shows declaration order. Give all inputs equal visual weight. Omit mode and priority controls.
+- Layer displays the reverse of saved order. The top row is foreground.
+  Map visible index `i` to `n - 1 - i`. Move the whole input by drag or accessible Move Up and Move Down actions.
+  Submit the full permutation of existing PortIds. Disable boundary moves. No-op drops create no history.
+  Reject drops across group boundaries. Keep serial moves inside one unambiguous segment.
+- Select the group with its name. The chevron changes expansion only. Selecting a hidden descendant in Nodes reveals its ancestors.
+  Keep expansion local to the layout. Preserve scroll and focus on content updates. Keep Grade locks, eye, Mix and mask actions.
+  Clicking a reference selects the original owner. Use occurrence paths for row identity and NodeId for selection.
+- A single selected Mixer opens the transient Mixer page in the adjustment stack.
+  Use a two-way Parallel and Layer selector. List sources with type or coverage icon and name.
+  Show one Composite Mode selector for Layer. Offer Normal, Color, Luminosity, Multiply, Add, Screen, Soft Light and Difference.
+  Switching to Layer starts with Normal. Switching to Parallel removes the mode. Undo restores the exact prior mode.
+- Add Input can create a clean Grade at the split or connect an existing valid producer.
+  Reconnect replaces one named input. Show its proposed source before committing. Preserve its port ID.
+  Keep at least two inputs. When removing an input, preserve other consumers.
+  For an exclusive Grade chain, detach its Grades by removing only its exclusive connections. Retain every Grade and mask.
+  Reject any edit that would strand a Mixer. Identify the blocking group.
+- Remove Mixer requires an explicit surviving producer for each consumer. Show the proposed bypass and any detached Grades.
+  Commit only the complete valid change. Cancel leaves the graph intact. Reject implicit Grade deletion.
+  Keep protected Grade and mask deletion checks. In Nodes preserve draft deletion. In Layers bridge only a valid serial segment.
+- Selecting a source switches to its controls. Remove the Mixer page on deselection, multiple selection or change of kind away from Mixer.
+  Finish an active Mask edit through its owner before switching. Compare takes temporary priority.
+  On return, resolve the current selection again. Never send a Mixer selection to Tone or an arbitrary Grade.
+  A Mixer has no mask action, Mix, independent eye or Grade fields. Loading controls sends no command.
+
+### Compare and GPU status
+
+Replace the Compare text control with `IconActionButton` and the existing
+[compare.svg](../../../../altraw/src/config/panel_icons/compare.svg). Keep the compact 40 px target and 8 px viewport inset.
+Preserve visibility, refusal reasons, accessibility, the Compare session and the before/after action.
+
+Use the approved [Lucide gpu](https://lucide.dev/icons/gpu) and
+[Tabler exclamation-mark](https://tabler.io/icons/icon/exclamation-mark) as separate resources.
+Place the 16 px glyph immediately after `BackgroundTaskBar` and before the window controls.
+Reserve 28 × 28 px for inspection, including space for the exclamation mark.
+Keep the center fixed as the task bar expands left. Show it only in the editor with an active photo.
+Use no button fill, label, permanent numbers, pulsing, toast or click action.
+Keep the existing task lamp independent. A failed background task must never turn the GPU red.
+
+| Input, in priority order | Appearance | Information on inspection |
+| --- | --- | --- |
+| Full forecast reports DeviceLimit, HostLimit or SwapLimit | Red GPU and visible exclamation mark | State that full-resolution export cannot fit the reported limits. Identify device memory, host RAM or the swap allowance. Show known deficit, stage and limiting owner. |
+| Current swap is positive, the matching last frame used swap, or the full forecast reports UsesSwap | Yellow GPU | Distinguish current use, last frame and projected export. State which operation needs system RAM. Keep a separate forecast failure reason if present. |
+| Busy, Unresolved, missing report or scheduling refusal without observed swap | Muted gray GPU | Show the holder or the reason the estimate is unavailable. Never claim a fit. |
+| Fits without any of those pressures | Muted gray GPU | Show measured and estimated figures separately. |
+
+These are advisory results. A prediction cannot disable export, queueing, saving or editing.
+Only the real request can fail. Keep the normal export error path. Add no memory check to export.
+
+1. Open on pointer dwell or keyboard focus. Keep the report open across the short pointer gap.
+   Close on exit, blur, Escape, photo change or workspace exit. Clamp to the window.
+   Place the most useful reason first. Expose the same status to assistive technology.
+2. Show **Current edit** with measured device use, retained subset, current swap and the last frame peak.
+   Mark an earlier measurement when `matches_preview` is false. Distinguish a pending request from measured usage.
+3. Show **Full-resolution export** for the live preview with document crop, rotation and display transform.
+   Show extent, peak with and without swaps, available capacity, swap demand and effective allowance when known.
+   Distinguish headroom from total capacity. Keep provider heaps separate. Never sum shared physical memory twice.
+4. Show the largest contributors with their stage and node where available. Use a compact disclosure for details.
+   Label estimates and lower bounds correctly. A failed placement has no planned peak.
+   Preserve the original reason. Never use zero for a missing number. Format binary units with locale-aware values.
+5. Under Settings, use the existing editor preferences area for **System RAM for GPU swap**.
+   Offer Automatic or a whole MiB limit. Zero disables swap. Use checked conversion to unsigned bytes.
+   Keep Automatic distinct from zero. Show the effective restriction for unified memory.
+   Save on Apply only. Cancel discards pending edits. A failed write keeps the old policy and reports the error.
+   The application owns this preference. No project field, export control or per-photo override is required.
+
+### Resources and localization
+
+Reuse the approved source geometry above. Use the same type icon in menus, unmasked cards, group rows and type selectors.
+Use 24 × 24 source coordinates and 1.5 px strokes for the menu set. Keep the GPU legible at 16 px.
+Use `ColorImage` and theme ink. Keep the exclamation distinct at native scale.
+Register new files in [resource.qrc](../../../../altraw/src/config/resource.qrc) under `panel_icons/`.
+Record the upstream name, URL and license. Preserve attribution and update notices where necessary.
+Use the existing Compare and adjustment resources once. Do not draw substitute paths.
+Include English and Simplified Chinese in each UI commit. Give the three Add actions distinct localized verbs or nouns.
+Translate tooltips, accessible names, scope descriptions, reason strings and input positions.
+Keep names supplied by photographers unchanged. Use the existing native key formatter.
+
+## Source audit and ownership
+
+Paths below start at [altraw/src](../../../../altraw/src/).
+`UI` means [ui/alcedo_main](../../../../altraw/src/ui/alcedo_main/).
+`Backend` means its `album_backend/` directory. Headers mirror the source directories under `include/`.
+Apply the same file map to the phase steps. Proposed names below describe new work.
+
+| Area | Current owner and evidence | Required change |
+| --- | --- | --- |
+| Scene | [scene_topology.hpp](../../../../altraw/src/include/edit/graph/scene_topology.hpp) exposes `TraverseScene`, `VisitSceneInputs` and `ResolveMixerSplit`. | Use the original split before hidden nodes disappear. Never infer a split from layout. |
+| Edits | [mixer_edit.cpp](../../../../altraw/src/app/mixer_edit.cpp) builds one topology change. Create and Add take existing producers. `CheckBindings` assumes the edited Mixer ID for removals. | Support new Grades and all affected edges together. Check actual removed IDs. |
+| History | [editor_session_service.cpp](../../../../altraw/src/app/editor_session_service.cpp) runs `EditMixer` on the owner and calls `EditNodeGraph`. | Preserve one command and the existing history publication. |
+| Draft | [editor_node_graph_draft.cpp](../../../../altraw/src/app/editor_node_graph_draft.cpp) indexes one outgoing edge. Connect displaces both ends. Validity requires a chain of image ports. | Track named inputs and all readers. Validate complete changes with the graph owner. |
+| Projection | [editor_node_graph_projection.cpp](../../../../altraw/src/app/editor_node_graph_projection.cpp) already publishes Mixer types, input IDs, mode and edge endpoints. `BuildMaskGroups` emits a flat Grade list. | Add structural rows to the existing projection. Keep payloads on their owners. |
+| Selection | Backend `editor_node_controller.cpp` owns selection and draft promotion. `SameTopology` omits declared input order. Group moves assume one chain. | Include order changes. Distinguish mode-only edits. Scope moves by branch. |
+| Canvas | Backend `alcedo_qan_graph.cpp` keys edges by all endpoints but inserts single image ports. `qan_delegate_library.cpp` selects Grade or endpoint. | Use named inputs, shared outputs and a Mixer component. Preserve QuickQanava ownership. |
+| Layout | Backend `editor_node_layout_store.cpp` uses drawer heights. `EditorNodeEdgeDelegate.qml` selects Straight. `EditorNodesPanel.qml` has canvas Fit and node Rename and Delete. | Replace drawer geometry and paths. Extend both menus and wire picking. |
+| Layers | `EditorWorkspaceRail.qml` already shares one controller between Nodes and `EditorMaskGroupsPanel.qml`. `EditorMaskGroupDelegate.qml` reads final coverage. | Reuse the panel, controller, thumbnail coordinator and mask rows. |
+| Adjustments | `app/editor_adjustment_context.cpp` returns empty panel sets for Mixers. `editor_session_controller.cpp` normalizes page keys. `EditorAdjustmentStack.qml` has transient Mask and Compare pages. | Add a transient Mixer capability. Keep the field rejection. |
+| Keys | UI `shortcut_registration.cpp` registers Nodes and the probe. `shortcut_registry.cpp` rejects coactive conflicts. `Main.qml` enables the probe window shortcut. | Resolve only the focused overlap. Reuse `AppIconMenuItem.qml`, `KeyCapCombo.qml` and live settings. |
+| Inspection | Backend `application_module_host.cpp` constructs the scheduler. `editor_session_render_scheduler_port.cpp` runs `ScheduleMemoryInspection` on its worker. | Bind that instance to a GUI receiver. Keep the callback off QML objects. |
+| Memory | [render_memory_service.hpp](../../../../altraw/src/include/app/render_memory_service.hpp) exposes both reports. `vulkan/vulkan_context.cpp` creates one static host with Automatic policy. | Present typed results. Change the cap through the same host under its existing lock. |
+| Shell | `TopToolbar.qml` ends with task activity and the Library inspector. `EditorWorkspace.qml` uses a text Compare button. | Keep the window drag area, task expansion and comparison availability intact. |
+| Build | [UI CMake](../../../../altraw/src/ui/alcedo_main/CMakeLists.txt) registers `AlcedoQanGraph`, `AlbumBackendLib` and `ALCEDO_MAIN_QML_FILES`. [App tests](../../../../altraw/tests/app/CMakeLists.txt) and [UI tests](../../../../altraw/tests/ui/CMakeLists.txt) register the suites below. | Add sources to the owning targets. Keep production QML and test resources consistent. |
+
+### Publication and lifetime
+
+- `PipelineDocument` owns all graph data. Use session operations for writes. Send identities and the requested delta only.
+  Never serialize the document to populate a menu. Reuse the existing projections and draft.
+- The session owner validates the live document and constructs the complete reversible change.
+  Apply once through history. Preserve original indices, port IDs, name counter, primary Grade and mask ownership.
+  Validate every affected consumer. A rejected operation emits no changed document or preview.
+- On success install Nodes and Layers data for the same document before either view observes selection changes.
+  Resolve the current selected identity once. Publish to the stack and canvas. Refresh the normal preview.
+  If only presentation fails after commit, show the error and rebuild from committed data. Never issue the command twice.
+- GUI state belongs to `EditorNodeController` and `EditorNodeLayoutStore`. A menu keeps its target only while open.
+  The adjustment page reads the selected projection. A closed Loader owns no selection, document or pending render.
+  Preserve fold and scroll state per live layout. Rebuild after a real photo or Version change.
+- Keep one accepted memory inspection at a time. Request it after the first presented frame and settled preview changes.
+  Refresh on inspection, policy changes and release of relevant task claims. Coalesce repeated requests.
+  Do no work per paint or per pointer move. Keep the newest outstanding need when a frame arrives during inspection.
+  Do not block the GUI on the executor lock.
+- The worker returns an optional `EditorMemoryReport`. Move it to the GUI through a lifetime-bound queued delivery.
+  Use existing session, image and preview ownership. Clear obsolete facts immediately on replacement.
+  A worker can finish for A before the GUI switches to B, then deliver A after the switch.
+  Drive that order in a test. Also change the preview on the same image before delivery.
+  Reuse the existing owner identity or withdraw the obsolete result on the observed change. Do not introduce another counter.
+  Release the pending slot on refusal, empty completion and shutdown. Do not wait for GUI delivery from the worker.
+
+## Implementation sequence
+
+Read [AGENTS.md](../../../../AGENTS.md) and the applicable skills again before implementation.
+Read the current design, architecture, code style and build rules. Use the phase execution and QML skills.
+Keep all commits on #1737. Update the phase record, issue and draft PR after each commit.
+The estimates include additions and deletions across source, tests, resources, registration and documentation.
+Keep each commit below 2,000 changed lines. Track cumulative additions against the PR limit of 10,000.
+Recheck the estimate before starting each step. Split oversized work into smaller commits on this PR.
+Reduce duplication if the PR estimate grows. Never drop tests to meet the limit.
+
+Reserve 8,690 additions for implementation, tests and phase records. Count the plan itself separately.
+Check the cumulative diff against the immediate base after each commit. Reallocate unused lines between steps if necessary.
+
+| Step | Deliverable | Estimated lines | Addition budget | Reason for the boundary |
+| --- | --- | ---: | ---: | --- |
+| ME1 | Atomic connected edits | 850–1,250 | 1,000 | Prove history before UI routing. |
+| ME2 | Port-aware drafts and projection | 900–1,350 | 1,100 | Replace the chain assumptions once. |
+| ME3 | Canvas, ports and curves | 1,050–1,550 | 1,250 | Prove geometry independently of menu actions. |
+| ME4 | Add menus, input commands and shortcuts | 950–1,400 | 1,160 | Test keyboard and pointer dispatch together. |
+| ME5 | Grouped Layers | 800–1,250 | 1,000 | Keep row structure separate from graph interaction. |
+| ME6 | Mixer card and priority | 800–1,200 | 960 | Check selection and ownership across pages. |
+| ME7 | GPU report and Compare | 750–1,150 | 940 | Separate inspection from resource policy. |
+| ME8 | Swap preference | 450–800 | 650 | Test the shared limit independently of display. |
+| ME9 | Integrated acceptance | 400–750 | 630 | Prove recovery, real inputs and cost. |
+
+Each test name below specifies a proposed case in the listed target group.
+Use the numbered command in [Verification](#verification) for the phase. Run all direct callers affected by the actual diff.
+Put each result in the corresponding record. No phase is complete on the strength of this plan.
+
+### ME1 — Create and change a complete group
+
+**Input and output.** Start from MX2. Extend `app/mixer_edit.cpp`, its header and `app/editor_session_service.cpp`.
+Deliver one undoable edit for one user action. Keep the existing `MixerEdit` variants for operations they already cover.
+
+1. Add a typed request for connected insertion. Carry the action, source and consumer port identity.
+   Resolve the exact edge again on the session owner. Reject a changed target before allocating IDs.
+2. Use the clean Grade factory and existing name allocator. Reserve names within the change.
+   Generate opaque IDs once. Retain them in the existing topology change for Redo.
+3. Implement insertion, sibling creation, extension and nesting from the target table.
+   Use `TraverseScene` to find the common input. Reject duplicate tips and partial overlaps.
+   Keep the explicit input API for edits to the same Mixer. Preserve every unrelated edge.
+4. Extend the existing change builder for several node insertions and removals.
+   Validate the final delta through `CheckTopologyDelta`. Preserve indices for inverse replay.
+   Do not publish a detached intermediate Grade or send consecutive history commands.
+5. Resolve removal and bypass on the owner. Check deletion protection before any destructive edit.
+   Keep detached Grades independent. Reject a partially connected island.
+
+**Success.** Session command → live edge lookup → one topology change → `EditNodeGraph` → history → published preview.
+**Failure.** Invalid binding or history refusal → original graph, selection, counters and preview → specific rejection.
+
+Run `Test-MixerEditor 1`. Extend `PipelineGraphTopologyDeltaTest` and `EditorSessionNodeCommandTest`.
+
+- `OneAddCreatesTwoInputsAndUndoesInOneStep` checks both kinds, saved IDs, indices and the name counter.
+- `AddingAgainExtendsOnlyTheChosenGroup` checks a third input, a nested group and an unaffected second consumer.
+- `RefusedHistoryWriteKeepsTheSourceGraph` injects a write failure and checks the entire prior edit.
+
+- [ ] Forward and inverse replay preserve exact bindings. One action creates one history entry.
+
+**Record ME1** — Planned. Use the [record format](#record-format).
+
+### ME2 — Preserve every reader and project the group structure
+
+**Input and output.** Use ME1 in `app/editor_node_graph_draft.cpp` and `app/editor_node_graph_projection.cpp`.
+Extend their public types and the existing Backend `editor_node_controller.cpp` publication path.
+
+1. Index incoming edges by destination node and port. Track all consumers of each output.
+   Update construction, reversal, deletion, unfinished-node reporting, equality, delta calculation and promotion together.
+2. Change Connect to address an exact input. Preserve the original serial move when the user moves one serial edge.
+   Replacing an input never silently removes another reader. Preserve the chosen source when reconnecting another port.
+3. Validate draft completeness with the shared topology rules. Keep incomplete edits local to Nodes.
+   Restore the previous draft and affected adapter entries after a rejected mutation.
+   Discard a cancelled draft without publishing it. Keep existing detached Grade support.
+4. Extend the existing group projection with structural row kinds, owning IDs, branch ports and nesting.
+   Reuse one traversal and index bindings once. Emit references for shared owners.
+   Keep mask values in existing Grade rows. Never store duplicate Grade payloads for references.
+5. Update `SameTopology` for input order. Install both projections before emitting change notifications.
+   A mode-only edit refreshes controls without replacing the layout.
+
+**Success.** Committed document → one traversal → Nodes and Layers projections → restored selection.
+**Failure.** Invalid draft → local error and unfinished node list → existing committed Layers and preview.
+
+Run `Test-MixerEditor 2`. Extend `EditorNodeGraphDraftTest` and `EditorNodeGraphProjectionTest`.
+
+- `ReconnectKeepsTheOtherReaders` checks fan-out, a named input, reverse mutation and duplicate rejection.
+- `NestedGroupsStopAtTheirSplit` checks direct references, detached Grades, hidden inputs and one editable owner.
+- `PortOnlyMoveRefreshesBothViews` permutes inputs without changing the edge array.
+
+- [ ] Both views resolve identical owners. Existing serial creation, removal and draft recovery still pass.
+
+**Record ME2** — Planned. Use the [record format](#record-format).
+
+### ME3 — Draw the compact graph
+
+**Input and output.** Consume ME2 in Backend `alcedo_qan_graph.cpp`, `qan_delegate_library.cpp` and `editor_node_layout_store.cpp`.
+Update `EditorNodeDelegate.qml`, `EditorEndpointNodeDelegate.qml`, `EditorNodePortDock.qml`,
+`EditorNodePortDelegate.qml`, `EditorNodeEdgeDelegate.qml` and `EditorNodesPanel.qml`.
+Add the proposed `EditorMixerNode.qml`. Update AppTheme, resources, DESIGN.md and QML registration.
+
+1. Bind each input by PortId in declaration order. Keep inputs single and allow multiple output readers.
+   Update initial construction, incremental changes, rollback and connector events. Keep all four fields of the edge key.
+2. Register the approved type assets. Use the Mixer component for both Mixer kinds.
+   Remove the obsolete canvas drawer and its registration after migrating its callers.
+   Keep the separate Layers controls and existing thumbnail cache. Request only visible coverage.
+3. Implement the rank, span and compact metrics above. Preserve stored positions across component recreation.
+   Keep all input hit targets disjoint at normal scale. Provide the ordered input list for precise keyboard targeting.
+4. Use a single cubic path definition for the edge item and connector preview.
+   Keep QuickQanava endpoints authoritative. Map the curve into scene coordinates for picking.
+   Test the actual stroke away from its chord. Avoid a full-canvas repaint for one dragged node.
+5. Update attached edges on all dock changes. Map hover to the same port in the Mixer list.
+   Do not let a hover change selection or trigger a preview.
+
+**Success.** Published ports → adapter items → layout → dock endpoints → curves and selection outline.
+**Failure.** Component or port creation fails → remove partial items → report the failure → restore the committed projection.
+
+Run `Test-MixerEditor 3`. Extend `AlcedoQanGraphTest`, `EditorNodeSelectionLayoutTest` and `EditorNodeDelegateQmlTest`.
+
+- `ThreeBranchesFitBothPanelWidths` measures bounds at 260, 320 and 460 px. Check four and eight inputs too.
+- `CurveHitFollowsTheMovingDock` checks both endpoints, a return edge, empty chord space and the candidate stroke.
+- `CoverageAndLockDoNotChangeCardHeight` checks empty, multi-mask, AI and locked Grades.
+
+- [ ] Every visible port reaches its correct edge. A drag changes no document, frame request or history entry.
+
+**Record ME3** — Planned. Use the [record format](#record-format).
+
+### ME4 — Add by menu or keyboard
+
+**Input and output.** Connect ME1–ME3 to `EditorNodesPanel.qml`, Backend `editor_node_controller.cpp`
+and `editor_session_controller.cpp`. Extend UI `shortcut_registry.hpp`, `shortcut_registry.cpp`,
+`shortcut_registration.cpp` and `Main.qml`. Use the existing menu and key cap components.
+
+1. Implement one Add action table with command IDs, icons, translated labels and eligibility.
+   Reuse it for the header, blank canvas, node and curve. Detect the hit before showing a popup.
+   Consume each right press once. Account for pan, zoom, menu bounds and right-click on thumbnail content.
+2. Preserve existing Fit, Rename, Delete and detached creation. Add a keyboard-accessible destination list and pick mode.
+   Keep no model pointers across a popup. Invalidate its context when its target changes.
+3. Register the chords from the shortcut table. Implement the narrow overlap check in the registry.
+   Apply it to defaults, edits, reset and restart. Check the focused path before window dispatch.
+   Use the registry for key caps and repeat policy. Never match translated labels.
+   Handle the shared chord in the graph's shortcut override and `dispatchGraphKey` paths.
+   Use `ShortcutRegistry.shortcutKeyCaps` through the menu row. Keep portable settings serialization.
+4. Route menu and key activation through the same controller action. Check user state and active command before submitting.
+   Select the new Grade only after success. Preserve pending input handling and focus on rejection.
+5. Route keyboard and pointer reconnect through the same target IDs. Use `ReconnectMixerInput` for an existing Mixer port.
+   Keep preview wires temporary. Reject a stale port and show its owner and reason.
+
+**Success.** Menu row or key → eligible target → session controller → ME1 → new selection and focus.
+**Failure.** Cancel, repeated key, obsolete context or invalid input → no command or one rejection → original selection and graph.
+
+Run `Test-MixerEditor 4`. Extend `ShortcutRegistryTest`, `EditorNodeSelectionLayoutTest` and `EditorNodesPanelQmlTest`.
+
+- `FocusedParallelAndGlobalProbeNeverBothFire` tests focused graph, inactive panel, text, Mask, Compare and capture.
+- `NewDefaultsPreserveExistingCustomBindings` loads old settings, checks the effective caps and reloads after reset.
+- `AddRowsFollowRebindClearAndReset` checks SVG sources, cap order, saved custom keys, no binding and language changes.
+- `EdgeMenuChangesOnlyThePressedInput` checks multi-reader selection, pointer coordinates, escape and replacement during a popup.
+- `AddChordAndMenuProduceTheSameConnections` checks all three actions and repeat suppression.
+
+- [ ] The probe still works outside Nodes. All three actions work without a pointer. No other overlap becomes legal.
+
+**Record ME4** — Planned. Use the [record format](#record-format).
+
+### ME5 — Navigate and edit the same group in Layers
+
+**Input and output.** Use ME2–ME4 in `EditorWorkspaceRail.qml`, `EditorMaskGroupsPanel.qml`,
+`EditorMaskGroupDelegate.qml` and Backend `editor_node_controller.cpp`. Add a proposed `EditorMixerGroupRow.qml`.
+Use the shared editor list visuals and the same node controller.
+
+1. Present the existing Mask Groups page as Layers. Keep its internal page key and rail action.
+   Render structural rows with indentation and disclosure. Preserve the Grade mask editor and thumbnail actions.
+2. Key expansion by group occurrence under the current layout. Keep disclosure separate from selection.
+   Reveal the selected occurrence when switching views. Avoid rebuilding the whole list on highlight changes.
+3. Show the top Layer input as foreground. Move complete inputs by stable ID and translate to saved order once.
+   Reuse `ReorderMixerInputs`. Keep mask operand reorder within its Grade.
+4. Replace global chain moves with edits confined to a legal serial segment.
+   Revalidate Add at top, bridge deletion, locks and unfinished drafts in a branched document.
+   Keep a reference row free of independent edit state.
+
+**Success.** Select, expand or move → resolve owner and port → local display or one ordered edit → both views agree.
+**Failure.** Cross-group drop or protected deletion → restore source position and focus → explain the refusal.
+
+Run `Test-MixerEditor 5`. Extend `EditorNodeSelectionLayoutTest` and `EditorHistoryVersionsRailLifecycleQmlTest`.
+
+- `ForegroundMoveReversesExactlyOnce` checks saved [A,B,C], displayed [C,B,A], then moving A to the top gives saved [B,C,A].
+- `CollapsedNestedSelectionRevealsOneOwner` checks a shared source, independent folds and view reopening.
+- `MovingAMaskKeepsItsBranchAndNeighbors` checks owner identity, lock refusal and sibling order.
+
+- [ ] Keyboard, drag and Undo agree. Switching views preserves selection without changing processing.
+
+**Record ME5** — Planned. Use the [record format](#record-format).
+
+### ME6 — Show the Mixer card only for its owner
+
+**Input and output.** Use ME5 in `app/editor_adjustment_context.cpp`, Backend `editor_session_controller.cpp`,
+`editor_node_controller.cpp`, `EditorAdjustmentStack.qml` and proposed `EditorMixerPanel.qml`.
+
+1. Declare the Mixer panel in `SupportedAdjustmentPanels` and `DefaultAdjustmentPanel` for both kinds.
+   Extend `NormalizeAdjustmentPanel` and the stack together. Keep field lookup unavailable.
+   Exclude the transient page from persisted ordinary panel preferences.
+2. Resolve the selection through `ApplySelectedAdjustmentNode`. Preserve the last applicable regular page.
+   Suppress all mask creation paths for a Mixer, including keyboard and viewport actions.
+3. Bind the controls directly to declared inputs and optional mode. Keep type changes explicit.
+   Use `ConvertMixer`, `SetLayerMode` and the shared port operations. Reject duplicate or unchanged submissions.
+4. Show the consequence of removing an input or group before submission. Resolve surviving producers by ID.
+   Keep list and card priority edits on the same operation. Select a surviving owner on successful removal.
+5. Update selected controls on Undo, Redo, checkout, session replacement and Loader recreation.
+   Loading a value cannot trigger a write. Restore after Compare only if selection still qualifies.
+
+**Success.** Select Mixer → capability → contextual card → one typed command → published input order and mode.
+**Failure.** Rejected conversion or removal → retain prior kind, mode, bindings and focus → show the service reason.
+
+Run `Test-MixerEditor 6`. Extend `EditorAdjustmentContextTest` and `EditorAdjustmentSnapshotQmlTest`.
+
+- `OnlyMixerSelectionExposesMixerControls` checks both views, multi-selection, Mask exit, Compare, Grade and endpoints.
+- `ConversionRestoresModeAndBindingsOnUndo` covers every mode and an intervening load without a write.
+- `RemovalRequiresEveryOutputReplacement` checks a protected shared source and all affected consumers.
+
+- [ ] No Grade controls leak onto a Mixer. No Mixer page remains after its owner disappears.
+
+**Record ME6** — Planned. Use the [record format](#record-format).
+
+### ME7 — Inspect memory and simplify Compare
+
+**Input and output.** Use RM8 and ME6. Bind the existing scheduler in Backend `application_module_host.cpp`.
+Add a proposed `EditorMemoryIndicator` QObject in Backend and `EditorMemoryIndicator.qml` in UI.
+Update `TopToolbar.qml`, `EditorWorkspace.qml`, AppTheme, DESIGN.md, resources and build registration.
+
+1. Deliver the worker result under the lifetime rules above. Move the owned report once.
+   Expose severity and a short accessible reason. Format detail rows only when inspected.
+2. Implement the precedence table using typed placement results. Use the correct heap and actual trace event.
+   Keep missing measurements independent of missing forecasts. Never parse exception strings to infer severity.
+3. Place the indicator immediately to the right of the task control. Leave the shell drag strip functional.
+   Use a focusable readout and a hover popup. Keep report content inside the available window.
+4. Replace the Compare entry with the existing SVG. Call `openBeforeAfter()` once.
+   Preserve disabled reasons, return selection and keyboard access.
+5. Register proposed `EditorMemoryIndicatorTest` in `altraw/tests/ui/CMakeLists.txt` with its matching test prefix.
+   Drive the receiver with controlled completions and the production scheduler service tests.
+
+**Success.** Settled edit → scheduler worker → inspection under render lock → queued GUI presentation → hover reads details.
+**Failure.** Refusal or missing data → release pending work → show only valid facts. Close cannot leave a callback touching a destroyed view.
+
+Run `Test-MixerEditor 7`. Extend the new target and `EditorComparisonControllerTest`.
+
+- `LimitOverridesSwapAndBusyDoesNotClaimFailure` checks every status, both swap sources, matching frames and optional values.
+- `ReplacementBeforeGuiDeliveryDropsTheOldReport` covers photo, same-image edit, Version, close and shutdown with a queued callback.
+- `TaskExpansionKeepsTheIndicatorFixed` checks position, reading order and no persistent figures.
+- `CompareIconPreservesBeforeAfterAndRefusal` checks enabled, disabled, open and return states.
+
+- [ ] The indicator causes no render, reservation or export decision. Hover reads current facts without triggering work per move.
+
+**Record ME7** — Planned. Use the [record format](#record-format).
+
+### ME8 — Apply the shared RAM allowance
+
+**Input and output.** Use ME7 and the existing RM7 shared host. Extend Backend `editor_behavior_preferences.cpp`,
+`SettingDialog.qml`, `vulkan/render_memory_manager.cpp` and `vulkan/vulkan_context.cpp`.
+Expose the policy through an app operation in `app/render_memory_service.cpp` and its public header.
+
+1. Give the shared host an operation to change its optional cap under the existing accounting lock.
+   Keep one host for all adapters. Preserve existing reservations. Reject new excess demand under the new limit.
+   If holdings exceed the new cap, report zero additional allowance until enough memory returns.
+2. Load the application preference before the first render reservation. Use an absent preference for Automatic.
+   Retain the measured policy of the host. Do not reproduce the automatic formula in QML.
+3. Validate a pending whole MiB value in C++. Reject negative, fractional and overflowing values.
+   Save through the existing settings owner. Check storage errors before publishing a change.
+   Update future requests and refresh inspection without restarting or changing the current photo.
+4. Cover startup, cancellation and device sharing. Keep the user limit separate from available RAM and unified memory restrictions.
+
+**Success.** Apply → validated preference → shared host → fresh report and subsequent placement.
+**Failure.** Invalid value or storage failure → unchanged active limit → actionable settings error.
+
+Run `Test-MixerEditor 8`. Extend `RenderMemoryPlanTest` and `EditorMemoryIndicatorTest`.
+
+- `LowerCapKeepsOutstandingClaimsAndStopsNewGrowth` checks concurrent clients, release and the next reservation.
+- `AutomaticZeroAndCustomLimitsSurviveRestart` verifies persistence, cancellation and failed writes.
+- `UnifiedHeapReportsNoUsefulSwap` checks that the UI preserves the lower effective limit.
+
+- [ ] Settings and the report agree. A policy change never revokes live work or lowers render quality.
+
+**Record ME8** — Planned. Use the [record format](#record-format).
+
+### ME9 — Verify the complete editing session
+
+**Input and output.** Use ME1–ME8 with the actual editor, test project and Vulkan renderer.
+Extend the existing session, graph and UI tests in `altraw/tests/app` and `altraw/tests/ui`.
+Record the evidence below. Keep the earlier phase results intact.
+
+1. Run the acceptance matrix. Drive real owner commands and history in automated cases.
+   Use the normal application for pointer, focus, menu positioning and visual checks.
+2. Exercise both Mixer kinds on a real RAW with the default tone curve. Include masks and a nested group.
+   Compare editable identities and properties before and after reopen. Measure the actual export through the existing render tests.
+3. Inject a rejected topology change, failed history write and failed first project metadata write.
+   Inspect the live edit, durable state, preview, menu, selection and recovery path separately.
+   Preserve the previous durable state on persistence failure. Report unsaved work accurately.
+4. Count submissions, preview requests, scene traversals, thumbnail requests and inspections for the workload below.
+   Record the build, device, image extent, branch count, median and p95 time for each measured operation.
+5. Check actual translated resources and keyboard navigation. Record results by platform and identify any unavailable check.
+
+**Success.** Add from menu → edit branch → reorder → convert → Undo and Redo → save → reopen → export.
+**Failure.** Rejected edit or failed write → specific error → original valid state or explicit unsaved state → corrected request succeeds once.
+
+Run `Test-MixerEditor 9`. Add `BranchedSessionReopensWithItsOriginalPorts` to `EditorSessionHistoryPortTest`.
+Add `SelectingAndMovingNodesDoesNotEditOrRender` to `EditorNodeSelectionLayoutTest`.
+Check `ExecutorSnapshotRenderTest` and `ExportServiceTest` for real outputs and diagnostics.
+
+- [ ] Every matrix row has evidence or an explicit gap. Required missing evidence keeps the phase open.
+- [ ] All nine records agree with the shared issue and PR. No product implementation claim relies on the mock.
+
+**Record ME9** — Planned. Use the [record format](#record-format).
+
+## Acceptance matrix
+
+| Exercise | Observable result |
+| --- | --- |
+| A serial project without Mixers | Existing edits, history, detached Grades and shortcuts work. Viewing creates no project upgrade. |
+| Add Serial, Parallel and Layer by all three commands | Menu and key produce equivalent topology. Each action is one edit. Repeated Add extends the matching group. |
+| Two, three, four and eight branches, including a nested group | Every named input is reachable. Follow a selected curve through its exact destination. No shared source disappears. |
+| Reconnect one of several readers, then cancel a second reconnect | Only the specified port changes. Its ID survives. Cancel leaves no candidate. |
+| Cycle, duplicate tip, stale port, one remaining input or partial overlap | Identify the failed edit. Publish no incomplete change. Keep history and the visible graph consistent. |
+| Reorder Layer, move its card, switch to Parallel and Undo | Foreground follows the port order only. Parallel hides priority and mode. Undo restores the original mode. |
+| Masked Grade, hidden Grade, direct reference, locked Grade and visible identity input | Correct owner and coverage. No implicit mask creation, unlock, hide or deletion. |
+| Mask edit, Compare, multi-selection, photo switch and Version checkout | Only the appropriate transient page appears. No controls write during loading. |
+| Failed save, recovery, reopen, copy and preset application | Preserve the project version rule, durable graph and explicit errors for unsupported transfers. |
+| 260, 320 and 460 px, 100% and 150% scaling, both languages | Readable names, icons and key caps. Keyboard reaches all menu rows, ports and group controls. No clipped popup. |
+| Task idle, running and failed with all GPU states | Stable indicator, no permanent numbers, clear exclamation mark. Active inspection survives task animation. |
+| Low memory, no source, changed preview and concurrent export | Distinguish observed swap, forecast and refusal. A later real render can succeed after a failed forecast. |
+
+Run 100 layout moves, 100 selection changes and 100 slider updates separately on the same eight-branch scene.
+Use an unmasked selection for the navigation count. Exclude the initial frame and explicit preview actions.
+Expect zero history writes and image renders for layout alone. Do not rebuild the UI topology for slider changes.
+Count the memory planner's forecast work separately from canvas layout.
+Measure inspection frequency during the drag and after release. Require at most one outstanding request and an updated final report.
+Compare against the same build with the pointer outside the popup. Investigate repeat work before closing the step.
+Do not hash pixels, serialize a document or traverse all graph edges for each slider update.
+For Vulkan results check extent, finite values, range and the operation's invariants. Use no stored pixel reference.
+
+## Verification
+
+Run from the repository root. Use [build and test rules](../../../dev/build_and_test.md).
+Configure after build registration changes. Keep existing cache options for unrelated modules.
+Use the following PowerShell commands on Windows. Build one target at a time. Limit linker threads.
+Do not start a full suite. Check each required case in discovery before recording success.
+
+```powershell
+$env:_LINK_ = '/CGTHREADS:2'
+cmd /c scripts\msvc_env.cmd --preset win_debug -DALCEDO_BUILD_TESTS=ON -DALCEDO_ENABLE_VULKAN=ON -DALCEDO_ENABLE_BRUSH_MASK=ON
+if ($LASTEXITCODE) { throw 'Configure failed' }
+$env:PATH = "$PWD/build/debug/vcpkg_installed/x64-windows/debug/bin;$env:PATH"
+
+function Test-MixerEditor([ValidateRange(1,9)][int]$Step) {
+    $groups = @{
+        1 = 'PipelineGraphTopologyDeltaTest EditorSessionNodeCommandTest EditorSessionHistoryPortTest PipelineHistoryApplierTest PipelineEditBatchTest PipelineDocumentDefaultNameTest GpuDagModelGraphTest'
+        2 = 'EditorNodeGraphDraftTest EditorNodeGraphProjectionTest EditorNodeSelectionLayoutTest EditorSessionNodeCommandTest PipelineGraphTopologyDeltaTest AlcedoQanGraphTest'
+        3 = 'AlcedoQanGraphTest QanDelegateLibraryTest EditorNodeDelegateQmlTest EditorNodeSelectionLayoutTest EditorNodesPanelQmlTest MaskThumbnailCoordinatorTest MaskThumbnailServiceTest QuickQanavaProductionIntegrationTest'
+        4 = 'ShortcutRegistryTest RegisteredShortcutQmlTest ShortcutSettingsQmlTest EditorNodesPanelQmlTest EditorNodeSelectionLayoutTest EditorSessionNodeCommandTest AlcedoQanGraphTest'
+        5 = 'EditorNodeGraphProjectionTest EditorNodeSelectionLayoutTest EditorHistoryVersionsRailLifecycleQmlTest EditorNodesPanelQmlTest EditorMasksPanelQmlTest MaskThumbnailCoordinatorTest'
+        6 = 'EditorAdjustmentContextTest EditorPanelProjectionTest EditorAdjustmentSnapshotQmlTest EditorAdjustmentHeaderQmlTest EditorNodeSelectionLayoutTest EditorSessionNodeCommandTest EditorComparisonControllerTest'
+        7 = 'EditorMemoryIndicatorTest RenderMemoryServiceTest EditorSessionRenderSchedulerPortTest EditorComparisonControllerTest EditorComparisonViewQmlTest EditorWorkspaceNavigationQmlTest ExportServiceTest'
+        8 = 'EditorMemoryIndicatorTest RenderMemoryPlanTest RenderMemoryServiceTest VulkanContextTest EditorSessionRenderSchedulerPortTest ExportServiceTest'
+        9 = 'EditorSessionHistoryPortTest EditorSessionCheckpointStoreTest EditorSessionNodeCommandTest EditorNodeSelectionLayoutTest DocumentTransferTest AdjustmentTransferServiceTest ExecutorSnapshotRenderTest ExportServiceTest EditorMemoryIndicatorTest EditorWorkspaceSwitchQmlTest'
+    }
+    $targets = $groups[$Step].Split(' ')
+    foreach ($target in ($targets + @('alcedo_main'))) {
+        cmd /c scripts\msvc_env.cmd --build --preset win_debug --parallel 4 --target $target
+        if ($LASTEXITCODE) { throw "Build failed for $target" }
+    }
+    foreach ($target in $targets) {
+        $pattern = '^' + [regex]::Escape($target) + '\.'
+        ctest --test-dir build/debug -N -R $pattern
+        if ($LASTEXITCODE) { throw "Discovery failed for $target" }
+        ctest --test-dir build/debug -j 1 -R $pattern --no-tests=error --output-on-failure
+        if ($LASTEXITCODE) { throw "Tests failed for $target" }
+    }
+}
+```
+
+Use `Test-MixerEditor 1` through `Test-MixerEditor 9` only for the corresponding changes.
+`EditorMemoryIndicatorTest` is new in ME7. Use `ProductionBinaryLoadsQuickQanavaModule` after ME3 and ME9.
+Run `ctest --test-dir build/debug -j 1 -R '^ProductionBinaryLoadsQuickQanavaModule$' --no-tests=error --output-on-failure`.
+For timing, configure `win_release` with the same flags. Build the application with the same wrapper and four jobs.
+Check native keys and display scaling on Windows, macOS and Linux. Use the existing platform presets and Vulkan.
+Do not treat synthetic offscreen input as proof of pointer or focus behavior.
+Run owner tests and record any skipped QML checks. Keep temporary evidence under `build/tmp/mixer_editor/`.
+Record measurements before removing temporary files. If a dependency changes, revise its phase before implementation.
+
+## Record format
+
+Replace each planned record with the date, revision, branch, status, actual modules and measured diff size.
+List the implemented behavior and any omissions. Trace success and failure through the real owners.
+Record commands, exit codes, discovered, passed, failed, disabled and skipped counts.
+Separate automated results, manual checks and unavailable platforms. Include resource measurements where applicable.
+Link durable evidence. Record defects and corrections with the affected step in #1737.
+Keep the issue open until all required results exist and its single PR merges.
