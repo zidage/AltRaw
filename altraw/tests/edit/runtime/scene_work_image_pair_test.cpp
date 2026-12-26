@@ -156,6 +156,24 @@ TEST(SceneWorkImagePool, AMemberThatWasGivenBackComesAgainAfterEnsure) {
   EXPECT_EQ(backend.create_count, 3U);
 }
 
+TEST(SceneWorkImagePool, PreparingOneDestinationKeepsOtherRetiredSlotsInaccessible) {
+  HostSceneWorkBackend backend;
+  Pair                 pool;
+  pool.Ensure(backend, {16, 8});
+  const auto a = SceneWorkMember{0}, b = SceneWorkMember{1}, c = SceneWorkMember{2};
+  const auto prior = pool.Member(a).ResourceId();
+  const auto live  = pool.Member(b).ResourceId();
+  (void)pool.Member(c);
+  pool.ReleaseExcept({false, true, false});
+  pool.PrepareWrite(a);
+  EXPECT_EQ(pool.Capacity(a), 0U);
+  EXPECT_EQ(pool.MemberCount(), 1U);
+  EXPECT_EQ(pool.Member(b).ResourceId(), live);
+  EXPECT_NE(pool.Member(a).ResourceId(), prior);
+  EXPECT_THROW((void)pool.Member(c), std::runtime_error);
+  EXPECT_EQ(pool.MemberCount(), 2U);
+}
+
 TEST(FrameSceneBinding, LaterSlotsKeepTheirIdentityAndEarlierAddresses) {
   HostSceneWorkBackend backend;
   Pair                 pool;

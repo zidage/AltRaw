@@ -26,6 +26,9 @@ struct RenderHeapBudget {
   std::optional<uint64_t> usage;
   uint64_t                reserve    = kDeviceReserveBytes;
   bool                    shares_ram = false;
+  /// VMA totals from DeviceLocalBudget. A returned range can leave its block allocated.
+  uint64_t                allocator_bytes = 0;
+  uint64_t                block_bytes     = 0;
 
   /// Usable heap size after one device reserve.
   [[nodiscard]] auto      Limit() const noexcept -> uint64_t;
@@ -124,6 +127,8 @@ class RenderMemoryManager {
       -> Result;
   /// Sample usage and current commitments without reserving space. Unknown heaps lack headroom.
   [[nodiscard]] auto Inspect(uint32_t heap) const -> RenderMemoryUsage;
+  /// Include outstanding client claims when deciding whether to retain idle device capacity.
+  [[nodiscard]] auto InspectDeviceLocal() const -> RenderMemoryUsage;
   /// VMA measurements for the existing backend diagnostics and allocation checks.
   [[nodiscard]] auto DeviceLocalBudget() const noexcept -> RenderHeapBudget;
 

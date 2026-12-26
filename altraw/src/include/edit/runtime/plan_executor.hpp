@@ -148,10 +148,7 @@ class PlanExecutor {
           workspace.PersistsResult(plan.geometry_output),
           point_sample && point_sample->stage == PipelineSampleStage::DevelopCameraRgb);
       const bool retain_masks =
-          (!exact_release && persistence == ResultPersistenceScope::AllCurrentResults) ||
-          std::ranges::any_of(plan.frame_reads.roots, [](const FrameRead& r) {
-            return r.kind == FrameReadKind::Thumbnail;
-          });
+          !exact_release && persistence == ResultPersistenceScope::AllCurrentResults;
       const bool decode_in_drt =
           PassEncoder<Backend, GpuPassKind::DiffusionFilter>::DecodeInDrt(document);
       const BoundScene bound(
@@ -160,9 +157,7 @@ class PlanExecutor {
           [&](const CompiledPassOutput& output) {
             const auto& id   = output.value;
             const bool  mask = output.kind == CompiledValueKind::Mask;
-            if (!mask && id != plan.sensor_linear_output && id != plan.develop_output &&
-                id != plan.display_output && (id != plan.geometry_output || geometry_with_color))
-              return false;
+            if (!BoundScene::CanBind(plan, output, geometry_with_color)) return false;
             return BindOrMiss(workspace, invalidation, id,
                               id == plan.sensor_linear_output ? sensor_extent : geometry_extent,
                               completed, stats, mask ? TextureFormat::R8 : kResultFormat);
@@ -301,7 +296,13 @@ class PlanExecutor {
         workspace.Textures().ReleaseUnleased();
       }
       workspace.EnsureSceneWorkImages(geometry_extent);
-      workspace.SceneWork().Trim(bound.SlotCount() + 1);
+      auto& pool       = workspace.SceneWork();
+      bool  keep_spare = !exact_release;
+      if constexpr (requires { workspace.Device().CanKeepSceneSpare(plan.scene_bytes); }) {
+        if (keep_spare && pool.Capacity(SceneWorkMember{bound.SlotCount()}))
+          keep_spare = workspace.Device().CanKeepSceneSpare(plan.scene_bytes);
+      }
+      pool.Trim(bound.SlotCount() + keep_spare);
       const auto& work         = bound.Work();
       const auto& steps        = work.steps;
       int         grade_index  = 0;
@@ -340,7 +341,8 @@ class PlanExecutor {
           interval.SetState(diag::PreviewExecutionState::Skipped);
           ++stats.mask_skip;
         }
-        if (held.contains(grade.mask_output)) {
+        if (held.contains(grade.mask_output) &&
+            !(bound.CachedRelation() && probe && probe->probe.grade_id == grade.node_id)) {
           diag::PreviewPassInterval interval(grade.node_id.Value(),
                                              diag::PreviewPassKind::MaskUnion);
           interval.SetState(diag::PreviewExecutionState::Skipped);
@@ -349,6 +351,7 @@ class PlanExecutor {
       }
       if (!grade_count) ++stats.primary_grade_skip;
       MixerDispatch<Backend> mixers;
+      bool                   retired = false;
       for (std::size_t position = 0; position < steps.size(); ++position) {
         const auto& step  = steps[position];
         const auto& pass  = plan.passes[step.pass];
@@ -358,6 +361,11 @@ class PlanExecutor {
              pass.kind == GpuPassKind::MaskEvaluate || pass.kind == GpuPassKind::MaskUnion))
           throw std::runtime_error("Missing Grade for " + std::string{pass.owner.Value()});
         const bool requested = probe && probe->probe.grade_id == pass.owner;
+        if (retired) {
+          for (auto write : step.writes)
+            if (work.values[write].resource.storage == WorkStorage::Buffer)
+              pool.PrepareWrite(bound.Member(write));
+        }
         switch (pass.kind) {
           case GpuPassKind::MaskEvaluate: {
             if (!MaskSourceIsEnabled(document, pass.owner, pass.instance.mask_id)) continue;
@@ -380,9 +388,7 @@ class PlanExecutor {
             auto*                     relation =
                 requested && probe->probe.target == MaskCoverageTarget::Relation ? probe : nullptr;
             // A cached union still needs the selected intermediate expression.
-            const bool cached =
-                relation && BindOrMiss(workspace, invalidation, grade->mask_output, geometry_extent,
-                                       completed, stats, TextureFormat::R8);
+            const bool            cached = relation && bound.CachedRelation();
             GpuWorkSample<Device> gpu(device);
             const auto            result = PassEncoder<Backend, GpuPassKind::MaskUnion>::Encode(
                 device, plan, input, document, *grade, relation, cached);
@@ -445,17 +451,26 @@ class PlanExecutor {
           }
           case GpuPassKind::Drt: {
             report_display();
+            const auto            live = bound.DisplayInputs(position);
+            const SceneWorkMember scratch{
+                static_cast<std::size_t>(std::ranges::find(live, false) - live.begin())};
+            const auto before = pool.MemberCount();
             if (exact_release) {
               if (!mixers.Complete(device, plan))
                 workspace.Device().SynchronizeRecordedWork(device.CommandContext());
+              pool.ReleaseExcept(live);
+              retired = true;
+              pool.PrepareWrite(scratch);
               workspace.Textures().ReleaseUnleased();
               workspace.TransientBuffers().Reset();
             }
+            stats.drt_entry_scene_members   = pool.MemberCount();
+            stats.drt_entry_scene_bytes     = pool.CurrentBytes();
+            stats.drt_entry_retired_members = before - pool.MemberCount();
             diag::PreviewPassInterval interval(pass.owner.Value(), diag::PreviewPassKind::Drt);
             GpuWorkSample<Device>     gpu(device);
             PassEncoder<Backend, GpuPassKind::Drt>::Encode(device, plan, input, document,
-                                                           bound.Input(pass, step),
-                                                           bound.DisplayScratch(position));
+                                                           bound.Input(pass, step), scratch);
             Record(device, invalidation, plan.display_output, geometry_extent);
             ++stats.drt_execute;
             break;
@@ -469,9 +484,9 @@ class PlanExecutor {
         }
         // Returning an unpublished texture lease does not destroy its storage. The next
         // dispatch on this queue waits for all earlier accesses before it can reuse it.
-        for (const auto read : step.reads) {
-          const auto& value = work.values[read.value];
-          if (value.last == position && value.resource.storage == WorkStorage::Image &&
+        for (const auto index : step.last_reads) {
+          const auto& value = work.values[index];
+          if (value.resource.storage == WorkStorage::Image &&
               (exact_release || !workspace.PersistsResult(value.id)))
             workspace.ReleaseConsumedImage(value.id);
         }

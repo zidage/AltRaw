@@ -271,6 +271,13 @@ auto VulkanBackend::MaxTransientBytes() const -> std::size_t {
   return (std::max)(heap_bytes_ - heap_bytes_ / 4, kMinTransientLimitBytes);
 }
 
+auto VulkanBackend::CanKeepSceneSpare(std::size_t bytes) const -> bool {
+  if (memory_limit_bytes_ && AllocationExcess(live_bytes_, bytes, memory_limit_bytes_))
+    return false;
+  const auto usage = context_->RenderMemory().InspectDeviceLocal();
+  return usage.headroom && *usage.headroom >= bytes;
+}
+
 auto VulkanBackend::QueryDeviceMemory() const -> GpuDeviceMemorySnapshot {
   const auto              budget = context_->RenderMemory().DeviceLocalBudget();
   GpuDeviceMemorySnapshot snapshot;

@@ -391,6 +391,7 @@ void RecordVulkanFilmPrint(VulkanRenderDevice& device, const ExecutionPlan& plan
   const bool exact_arena = workspace.TransientBuffers().allocation_policy() ==
                            TransientAllocationPolicy::ExactRelease;
   const bool late_output = exact_arena && display.IsWorkImage() &&
+                           workspace.SceneWork().Capacity(display.member) != 0 &&
                            !(scene.IsWorkImage() && scene.member == display.member);
   if (late_output) {
     workspace.Device().SynchronizeRecordedWork(device.CommandContext());
@@ -398,7 +399,7 @@ void RecordVulkanFilmPrint(VulkanRenderDevice& device, const ExecutionPlan& plan
   }
   const auto bind_display = [&] {
     if (late_output) {
-      workspace.EnsureSceneWorkImages({width, height});
+      workspace.SceneWork().PrepareWrite(display.member);
     }
     const auto view = VulkanBindScene(device, display);
     if (view.width != width || view.height != height) {

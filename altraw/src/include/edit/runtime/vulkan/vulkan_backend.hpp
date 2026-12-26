@@ -513,6 +513,8 @@ class VulkanBackend {
 
   // ---- Memory ------------------------------------------------------------------------------
 
+  /// Keep a spare only if the next frame image fits both current limits.
+  [[nodiscard]] auto CanKeepSceneSpare(std::size_t bytes) const -> bool;
   /// The application memory limit of this backend; zero removes it.
   void               SetMemoryLimitBytes(std::size_t bytes) { memory_limit_bytes_ = bytes; }
   /// Budget and usage of the device-local heap (`VK_EXT_memory_budget`), as free and total bytes.

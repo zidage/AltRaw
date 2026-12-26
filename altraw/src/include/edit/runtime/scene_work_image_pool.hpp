@@ -10,6 +10,7 @@
 #include <optional>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 #include "edit/runtime/content_key.hpp"
 #include "edit/runtime/scene_work_member.hpp"
@@ -35,7 +36,22 @@ class SceneWorkImagePool {
     extent_  = extent;
   }
 
-  /// Drop a completed buffer. Access before the next Ensure is an error.
+  /// Read retained capacity without allocating a slot or changing its extent.
+  [[nodiscard]] auto Capacity(SceneWorkMember member) const -> std::size_t {
+    const auto i = static_cast<std::size_t>(member);
+    return i < slots_.size() && slots_[i].image ? slots_[i].image->Bytes() : 0;
+  }
+
+  /// After device completion, retire every member without a current or later reader.
+  void ReleaseExcept(const std::vector<bool>& live) {
+    for (std::size_t i = 0; i < slots_.size(); ++i)
+      if (i >= live.size() || !live[i]) ReleaseMember(SceneWorkMember{i});
+  }
+
+  /// Permit a new first write to this member only. Allocation stays lazy.
+  void PrepareWrite(SceneWorkMember member) { Lookup(member).released = false; }
+
+  /// Drop a completed buffer. Reads fail until PrepareWrite or a new frame.
   void ReleaseMember(SceneWorkMember member) {
     auto& slot = Lookup(member);
     Destroy(slot);

@@ -282,10 +282,12 @@ auto RenderMemoryManager::DeviceLocalBudget() const noexcept -> RenderHeapBudget
   std::array<VmaBudget, VK_MAX_MEMORY_HEAPS> budgets{};
   vmaGetHeapBudgets(a.allocator, budgets.data());
   const auto& budget = budgets[a.local_heap];
-  return {.size       = a.local_size,
-          .budget     = budget.budget,
-          .usage      = budget.usage,
-          .shares_ram = a.unified};
+  return {.size            = a.local_size,
+          .budget          = budget.budget,
+          .usage           = budget.usage,
+          .shares_ram      = a.unified,
+          .allocator_bytes = budget.statistics.allocationBytes,
+          .block_bytes     = budget.statistics.blockBytes};
 }
 
 RenderMemoryManager::Reservation::Reservation(std::shared_ptr<Block> block)
@@ -304,6 +306,10 @@ auto RenderMemoryManager::Reservation::Commit() -> Allocation {
   std::erase(host.pending, &block);
   block.committed = true;
   return std::move(block_);
+}
+
+auto RenderMemoryManager::InspectDeviceLocal() const -> RenderMemoryUsage {
+  return Inspect(adapter_->local_heap);
 }
 
 auto RenderMemoryManager::Inspect(uint32_t heap) const -> RenderMemoryUsage {
