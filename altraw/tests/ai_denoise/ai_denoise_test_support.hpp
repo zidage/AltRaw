@@ -187,6 +187,7 @@ inline auto MakeDarkBayerInput(std::uint32_t width, std::uint32_t height) -> Pre
 
 /// What the test platform and its sessions record.
 struct TestPlatformRecord {
+  std::uint64_t             held_bytes = 0;
   std::atomic<int>          sessions_created{0};
   std::atomic<int>          sessions_alive{0};
   std::atomic<int>          tile_runs{0};
@@ -251,7 +252,9 @@ class TestTileSession final : public nn::UtNet2TileSession {
   }
 
   [[nodiscard]] auto DeviceMemory() const -> nn::DeviceMemoryState override {
-    return {.budget_bytes = std::uint64_t{8} << 30};
+    return {.budget_bytes = std::uint64_t{8} << 30,
+            .usage_bytes  = record_->held_bytes,
+            .held_bytes   = record_->held_bytes};
   }
 
   [[nodiscard]] auto TileMemory() const -> std::span<const nn::UtNet2TileMemory> override {
@@ -267,6 +270,13 @@ class TestPlatform final : public AiDenoisePlatform {
   explicit TestPlatform(std::shared_ptr<TestPlatformRecord> record) : record_(std::move(record)) {}
 
   [[nodiscard]] auto DeviceKey() -> std::string override { return record_->device_key; }
+
+  auto               ColdMemory() -> nn::DeviceMemoryState override {
+    return {.budget_bytes = std::uint64_t{8} << 30};
+  }
+  auto TileMemory() const -> std::span<const nn::UtNet2TileMemory> override {
+    return nn::UtNet2Spec::kDirectMlTileMemory;
+  }
 
   void               CheckRuntime() override {
     ++record_->runtime_checks;

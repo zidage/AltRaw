@@ -16,6 +16,9 @@
 
 namespace altraw::nn {
 
+/// Read the product adapter's memory without loading the graph or creating a session.
+[[nodiscard]] auto        CoreMlColdMemory() -> DeviceMemoryState;
+
 /// The identity of the device of a Core ML session: the Neural Engine of the chip, for example
 /// "Apple M4 Neural Engine". Creates no session. Throws `std::runtime_error` when the chip name
 /// cannot be read.

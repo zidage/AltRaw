@@ -20,6 +20,9 @@ namespace altraw {
  */
 class RawInputLoader {
  public:
+  /// Geometry of the denoised output for a full Bayer CFA. Leaves the pixel allocation empty.
+  [[nodiscard]] static auto DenoisedLayout(const PreparedRawInput& cfa) -> PreparedRawInput;
+
   /**
    * @brief Open encoded bytes, unpack CFA or already-demosaiced RGB, downsample, then recycle
    *        LibRaw.

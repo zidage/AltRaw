@@ -29,7 +29,14 @@
 #include "edit/runtime/mixer_dispatch.hpp"
 #include "edit/runtime/pass_encoder.hpp"
 #include "edit/runtime/pass_kind.hpp"
+#include "edit/runtime/pipeline_apply_request.hpp"
 #include "edit/runtime/pipeline_point_sample.hpp"
+#ifdef HAVE_VULKAN
+#include <optional>
+#include <type_traits>
+
+#include "edit/runtime/vulkan/vulkan_memory_transfer.hpp"
+#endif
 #include "edit/runtime/render_progress.hpp"
 #include "edit/runtime/result_persistence.hpp"
 #include "edit/runtime/runtime_invalidation.hpp"
@@ -79,6 +86,7 @@ class PlanExecutor {
    *        such Grade, `recorded` stays false. It changes no result key and no photo pixel.
    * @param join Optional encoder for a registered operation. It receives the declared port
    *        order and a distinct destination. The caller owns its resources through completion.
+   * @param request Live request for memory planning and cancellation, borrowed through recording.
    * @return Display GraphValueId of the compiled plan.
    * @throws std::exception from encode, upload, or submit after CancelRender.
    */
@@ -92,7 +100,8 @@ class PlanExecutor {
       CurveInputHistogramRecord* histogram = nullptr, RenderProgressReporter* progress = nullptr,
       PipelinePointSampleRecord*                           point_sample = nullptr,
       const std::function<void(Device&, const GpuPassDesc&, std::span<const FrameSceneBinding>,
-                               const FrameSceneBinding&)>& join         = {}) -> GraphValueId {
+                               const FrameSceneBinding&)>& join         = {},
+      const PipelineApplyRequest*                          request      = nullptr) -> GraphValueId {
     try {
       const int  grade_count = static_cast<int>(plan.grade_nodes.size());
       const int  group_count = DevelopGroupCount(grade_count);
@@ -143,15 +152,12 @@ class PlanExecutor {
       const auto publishes_before = workspace.Images().PersistentPublishCount();
 
       const bool        raster           = plan.Contains(GpuPassKind::DisplayToAp1);
-      const bool        geometry_with_color =
-          !raster && plan.encode_geometry_resample &&
-          (exact_release || !workspace.PersistsResult(plan.geometry_output)) &&
-          !(point_sample && point_sample->stage == PipelineSampleStage::DevelopCameraRgb);
+      const bool        geometry_with_color = CombineGeometryAndCamera(
+          raster, plan.encode_geometry_resample, exact_release,
+          workspace.PersistsResult(plan.geometry_output),
+          point_sample && point_sample->stage == PipelineSampleStage::DevelopCameraRgb);
       const bool retain_masks =
-          (!exact_release && persistence == ResultPersistenceScope::AllCurrentResults) ||
-          std::ranges::any_of(plan.frame_reads.roots, [](const FrameRead& r) {
-            return r.kind == FrameReadKind::Thumbnail;
-          });
+          !exact_release && persistence == ResultPersistenceScope::AllCurrentResults;
       const bool decode_in_drt =
           PassEncoder<Backend, GpuPassKind::DiffusionFilter>::DecodeInDrt(document);
       const BoundScene bound(
@@ -160,15 +166,20 @@ class PlanExecutor {
           [&](const CompiledPassOutput& output) {
             const auto& id   = output.value;
             const bool  mask = output.kind == CompiledValueKind::Mask;
-            if (!mask && id != plan.sensor_linear_output && id != plan.develop_output &&
-                id != plan.display_output && (id != plan.geometry_output || geometry_with_color))
-              return false;
+            if (!BoundScene::CanBind(plan, output, geometry_with_color)) return false;
             return BindOrMiss(workspace, invalidation, id,
                               id == plan.sensor_linear_output ? sensor_extent : geometry_extent,
                               completed, stats, mask ? TextureFormat::R8 : kResultFormat);
           });
       if (!join && bound.Runs(plan, GpuPassKind::SceneJoin))
         throw std::runtime_error("Missing scene join encoder");
+#ifdef HAVE_VULKAN
+      std::optional<VulkanMemoryTransfer> moves;
+      if constexpr (std::is_same_v<Backend, VulkanBackend>) {
+        if (request && !bound.Work().steps.empty())
+          moves.emplace(workspace, device.CommandContext(), bound, plan, document, *request);
+      }
+#endif
       report_group(DevelopGroup::Sensor, 0);
       bool sensor_developed = false;
       {
@@ -301,7 +312,13 @@ class PlanExecutor {
         workspace.Textures().ReleaseUnleased();
       }
       workspace.EnsureSceneWorkImages(geometry_extent);
-      workspace.SceneWork().Trim(bound.SlotCount() + 1);
+      auto& pool       = workspace.SceneWork();
+      bool  keep_spare = !exact_release;
+      if constexpr (requires { workspace.Device().CanKeepSceneSpare(plan.scene_bytes); }) {
+        if (keep_spare && pool.Capacity(SceneWorkMember{bound.SlotCount()}))
+          keep_spare = workspace.Device().CanKeepSceneSpare(plan.scene_bytes);
+      }
+      pool.Trim(bound.SlotCount() + keep_spare);
       const auto& work         = bound.Work();
       const auto& steps        = work.steps;
       int         grade_index  = 0;
@@ -340,7 +357,8 @@ class PlanExecutor {
           interval.SetState(diag::PreviewExecutionState::Skipped);
           ++stats.mask_skip;
         }
-        if (held.contains(grade.mask_output)) {
+        if (held.contains(grade.mask_output) &&
+            !(bound.CachedRelation() && probe && probe->probe.grade_id == grade.node_id)) {
           diag::PreviewPassInterval interval(grade.node_id.Value(),
                                              diag::PreviewPassKind::MaskUnion);
           interval.SetState(diag::PreviewExecutionState::Skipped);
@@ -349,7 +367,17 @@ class PlanExecutor {
       }
       if (!grade_count) ++stats.primary_grade_skip;
       MixerDispatch<Backend> mixers;
+      const auto             advance = [&](std::size_t position) {
+#ifdef HAVE_VULKAN
+        if (moves && moves->Due(position)) {
+          mixers.Complete(device, plan);
+          moves->Advance(position);
+        }
+#endif
+      };
+      bool                   retired = false;
       for (std::size_t position = 0; position < steps.size(); ++position) {
+        advance(position);
         const auto& step  = steps[position];
         const auto& pass  = plan.passes[step.pass];
         const auto* grade = plan.FindGrade(pass.owner);
@@ -358,6 +386,11 @@ class PlanExecutor {
              pass.kind == GpuPassKind::MaskEvaluate || pass.kind == GpuPassKind::MaskUnion))
           throw std::runtime_error("Missing Grade for " + std::string{pass.owner.Value()});
         const bool requested = probe && probe->probe.grade_id == pass.owner;
+        if (retired) {
+          for (auto write : step.writes)
+            if (work.values[write].resource.storage == WorkStorage::Buffer)
+              pool.PrepareWrite(bound.Member(write));
+        }
         switch (pass.kind) {
           case GpuPassKind::MaskEvaluate: {
             if (!MaskSourceIsEnabled(document, pass.owner, pass.instance.mask_id)) continue;
@@ -380,9 +413,7 @@ class PlanExecutor {
             auto*                     relation =
                 requested && probe->probe.target == MaskCoverageTarget::Relation ? probe : nullptr;
             // A cached union still needs the selected intermediate expression.
-            const bool cached =
-                relation && BindOrMiss(workspace, invalidation, grade->mask_output, geometry_extent,
-                                       completed, stats, TextureFormat::R8);
+            const bool            cached = relation && bound.CachedRelation();
             GpuWorkSample<Device> gpu(device);
             const auto            result = PassEncoder<Backend, GpuPassKind::MaskUnion>::Encode(
                 device, plan, input, document, *grade, relation, cached);
@@ -445,17 +476,26 @@ class PlanExecutor {
           }
           case GpuPassKind::Drt: {
             report_display();
+            const auto            live = bound.DisplayInputs(position);
+            const SceneWorkMember scratch{
+                static_cast<std::size_t>(std::ranges::find(live, false) - live.begin())};
+            const auto before = pool.MemberCount();
             if (exact_release) {
               if (!mixers.Complete(device, plan))
                 workspace.Device().SynchronizeRecordedWork(device.CommandContext());
+              pool.ReleaseExcept(live);
+              retired = true;
+              pool.PrepareWrite(scratch);
               workspace.Textures().ReleaseUnleased();
               workspace.TransientBuffers().Reset();
             }
+            stats.drt_entry_scene_members   = pool.MemberCount();
+            stats.drt_entry_scene_bytes     = pool.CurrentBytes();
+            stats.drt_entry_retired_members = before - pool.MemberCount();
             diag::PreviewPassInterval interval(pass.owner.Value(), diag::PreviewPassKind::Drt);
             GpuWorkSample<Device>     gpu(device);
             PassEncoder<Backend, GpuPassKind::Drt>::Encode(device, plan, input, document,
-                                                           bound.Input(pass, step),
-                                                           bound.DisplayScratch(position));
+                                                           bound.Input(pass, step), scratch);
             Record(device, invalidation, plan.display_output, geometry_extent);
             ++stats.drt_execute;
             break;
@@ -469,13 +509,14 @@ class PlanExecutor {
         }
         // Returning an unpublished texture lease does not destroy its storage. The next
         // dispatch on this queue waits for all earlier accesses before it can reuse it.
-        for (const auto read : step.reads) {
-          const auto& value = work.values[read.value];
-          if (value.last == position && value.resource.storage == WorkStorage::Image &&
+        for (const auto index : step.last_reads) {
+          const auto& value = work.values[index];
+          if (value.resource.storage == WorkStorage::Image &&
               (exact_release || !workspace.PersistsResult(value.id)))
             workspace.ReleaseConsumedImage(value.id);
         }
       }
+      advance(steps.size());
       if (display_valid) {
         report_display();
         diag::PreviewPassInterval interval(plan.drt.node_id.Value(), diag::PreviewPassKind::Drt);

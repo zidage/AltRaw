@@ -162,6 +162,11 @@ using UtNet2SteadyClock  = std::function<std::chrono::steady_clock::time_point()
                                         std::uint64_t available_bytes,
                                         std::uint64_t reserve_bytes = 0) -> int;
 
+/// Select the run size from the provider sample and the existing session retention policy.
+[[nodiscard]] auto SelectRunTileSize(const DeviceMemoryState&          memory,
+                                     std::span<const UtNet2TileMemory> table,
+                                     const UtNet2TileLoopOptions&      options) -> int;
+
 /// Denoises `mosaic` into `output` (3, 2 mosaic.height, 2 mosaic.width) with `session`.
 ///
 /// The loop selects the tile size (options), plans the overlap tiles (`PlanOverlapTiles`), and

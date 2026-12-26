@@ -3,6 +3,7 @@
 
 #include "edit/input/ai_denoise_model_session.hpp"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -11,6 +12,7 @@
 #include <fstream>
 #include <iterator>
 #include <span>
+#include <stdexcept>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -184,6 +186,33 @@ auto DenoiseModelSession::Denoise(const PreparedRawInput& cfa, std::string_view 
     ALCEDO_LOG_ERROR(Render) << "AI Denoise: " << error.what();
     throw AiDenoiseError(AiDenoiseErrorKind::RunFailed, error.what());
   }
+}
+
+auto DenoiseModelSession::InspectRun(std::string_view        model_version,
+                                     const DenoiseRunMemory& memory) const
+    -> DenoiseMemoryEstimate {
+  std::scoped_lock lock(run_mutex_);
+  if (!platform_) throw std::runtime_error("No AI Denoise provider");
+  const auto device = platform_->DeviceKey();
+  if (device.empty() || model_version.empty())
+    throw std::runtime_error("Unknown denoise device or model");
+  const bool reuse  = session_ && session_device_ == device && session_version_ == model_version;
+  const auto sample = reuse ? session_->DeviceMemory() : platform_->ColdMemory();
+  const auto table  = reuse ? session_->TileMemory() : platform_->TileMemory();
+  if (!sample.budget_bytes || table.empty())
+    throw std::runtime_error("Missing provider memory data for " + device);
+  auto options                = options_;
+  options.reserve_bytes       = session_ && memory.keep_held_tile_size ? 0 : memory.reserve_bytes;
+  options.keep_held_tile_size = memory.keep_held_tile_size;
+  const auto size             = nn::SelectRunTileSize(
+      sample, options.tile_memory.empty() ? table : options.tile_memory, options);
+  const auto match = std::ranges::find(table, size, &nn::UtNet2TileMemory::tile_size);
+  if (match == table.end() || !match->device_bytes || size <= 0)
+    throw std::runtime_error("Missing provider bound for tile " + std::to_string(size) + " on " +
+                             device);
+  if (match->device_bytes > nn::AvailableTileMemory(sample))
+    throw std::runtime_error("Selected tile exceeds available provider memory on " + device);
+  return {device, *match, sample.held_bytes, reuse};
 }
 
 void DenoiseModelSession::Release() {

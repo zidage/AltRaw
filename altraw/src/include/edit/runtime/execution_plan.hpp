@@ -334,6 +334,8 @@ struct FrameReads {
   std::vector<GraphValueId>            held;
   /// Disabled mask leaves are absent from the expression and have no physical binding.
   std::vector<GraphValueId>            disabled_masks;
+  /// A relation still evaluates intermediate operands when its final union is cached.
+  bool                                 cached_relation = false;
   /// The first display dispatch decodes ACEScc directly from the connected scene.
   bool                                 decode_in_drt = false;
   /// Largest accumulated support on a requested path, before rounding and border clipping.

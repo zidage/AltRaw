@@ -78,6 +78,7 @@ auto ReadFeatures(VkPhysicalDevice physical_device, uint32_t api_version,
   }
   if (has_13) {
     result.synchronization2 = features13.synchronization2 == VK_TRUE;
+    result.maintenance4     = features13.maintenance4 == VK_TRUE;
   }
   return result;
 }

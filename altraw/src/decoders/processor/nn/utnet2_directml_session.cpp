@@ -636,20 +636,38 @@ auto UtNet2DirectMlSession::TileMemory() const -> std::span<const UtNet2TileMemo
   return UtNet2Spec::kDirectMlTileMemory;
 }
 
-auto UtNet2DirectMlSession::DeviceMemory() const -> DeviceMemoryState {
+namespace {
+auto ReadDeviceMemory(IDXGIAdapter3* adapter, std::uint64_t local_bytes,
+                      AdapterLocalUsageCounter* counter) -> DeviceMemoryState {
   DXGI_QUERY_VIDEO_MEMORY_INFO info{};
   if (const HRESULT result =
-          impl_->adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info);
+          adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info);
       FAILED(result)) {
     throw std::runtime_error("DXGI: QueryVideoMemoryInfo failed (" + HresultText(result) + ")");
   }
   DeviceMemoryState state{.budget_bytes = info.Budget, .usage_bytes = info.CurrentUsage};
-  if (impl_->adapter_local_usage) {
-    if (const auto usage = impl_->adapter_local_usage->Read(); usage.has_value()) {
-      state.adapter_local_bytes       = impl_->adapter_local_bytes;
+  if (counter) {
+    if (const auto usage = counter->Read(); usage.has_value()) {
+      state.adapter_local_bytes       = local_bytes;
       state.adapter_local_usage_bytes = *usage;
     }
   }
+  return state;
+}
+}  // namespace
+
+auto DirectMlColdMemory() -> DeviceMemoryState {
+  const auto         adapter = SelectAdapter(DirectMlAdapterPreference::HighPerformance);
+  DXGI_ADAPTER_DESC1 description{};
+  if (IsUmaAdapter(adapter.Get()) || FAILED(adapter->GetDesc1(&description)))
+    return ReadDeviceMemory(adapter.Get(), 0, nullptr);
+  AdapterLocalUsageCounter counter(description.AdapterLuid);
+  return ReadDeviceMemory(adapter.Get(), description.DedicatedVideoMemory, &counter);
+}
+
+auto UtNet2DirectMlSession::DeviceMemory() const -> DeviceMemoryState {
+  auto state = ReadDeviceMemory(impl_->adapter.Get(), impl_->adapter_local_bytes,
+                                impl_->adapter_local_usage.get());
   if (impl_->session) {
     for (const auto& entry : UtNet2Spec::kDirectMlTileMemory) {
       if (entry.tile_size <= impl_->largest_tile_side) {

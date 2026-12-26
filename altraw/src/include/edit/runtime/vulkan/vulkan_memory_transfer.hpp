@@ -1,0 +1,66 @@
+//  Copyright 2026 Yurun Zi
+//  SPDX-License-Identifier: Apache-2.0
+
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+
+#include "edit/runtime/basic_render_workspace.hpp"
+#include "edit/runtime/bound_scene.hpp"
+#include "edit/runtime/render_memory_plan.hpp"
+#include "edit/runtime/vulkan/vulkan_backend.hpp"
+#include "edit/runtime/vulkan/vulkan_swap_range.hpp"
+
+namespace altraw {
+
+/// Resolve transfer and heap requirements on the active device. Inspect only, no reservations.
+[[nodiscard]] auto PlanVulkanScene(const InputMemoryPlan&       trace,
+                                   std::optional<std::uint64_t> growth) -> RenderMemoryPlan;
+
+/// Single render-thread execution of a replayed placement. The workspace, recording, bound
+/// scene and cancellation callback outlive the moves. Advance before each encoder and once
+/// before observations. On error the caller cancels the render without publishing its writes.
+class VulkanMemoryTransfer {
+ public:
+  using Workspace = BasicRenderWorkspace<VulkanBackend>;
+  VulkanMemoryTransfer(Workspace& workspace, VulkanCommandContext& command, const BoundScene& bound,
+                       const ExecutionPlan& plan, const PipelineDocument& document,
+                       const PipelineApplyRequest& request);
+  /// Take ownership of an inspected trace for this binding. Plan against current limits.
+  VulkanMemoryTransfer(Workspace& workspace, VulkanCommandContext& command, const BoundScene& bound,
+                       InputMemoryPlan trace, const PipelineApplyRequest& request);
+  ~VulkanMemoryTransfer();
+  VulkanMemoryTransfer(const VulkanMemoryTransfer&)                                  = delete;
+  auto               operator=(const VulkanMemoryTransfer&) -> VulkanMemoryTransfer& = delete;
+
+  /// True only at a split. Finish pending Mixer status reads before Advance.
+  [[nodiscard]] auto Due(std::size_t position) const -> bool;
+  void               Advance(std::size_t position);
+  [[nodiscard]] auto Placement() const -> const RenderMemoryPlan& { return placement_; }
+
+ private:
+  struct Saved {
+    std::shared_ptr<VulkanSwapRange> ram;
+    std::uint64_t                    handle = 0;
+  };
+  void       Apply(const RenderMemoryAction& action);
+  void       CheckCancellation() const;
+  void       Copy(const InputAllocation& allocation, const std::shared_ptr<VulkanSwapRange>& ram,
+                  VulkanBackend::Buffer* buffer, VulkanBackend::Texture2D* mask, bool download);
+  auto       MaskHandle(const RenderMemoryAction& action) const -> std::uint64_t;
+  Workspace& workspace_;
+  VulkanCommandContext&        command_;
+  const BoundScene&            bound_;
+  InputMemoryPlan              trace_;
+  const std::function<bool()>& cancelled_;
+  RenderMemoryPlan             placement_;
+  std::size_t                  next_ = 0;
+  std::map<std::size_t, Saved> saved_;
+};
+
+}  // namespace altraw

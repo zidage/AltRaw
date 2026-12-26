@@ -312,13 +312,19 @@ auto BakeLmtCompositeTable(const PackedGradeLut& source, const ColorEncoding& in
   return composite;
 }
 
+auto UsesLmtComposite(const PackedGradeLut& source, std::string_view input, std::string_view output)
+    -> bool {
+  const auto& in  = RequireEncoding(input);
+  const auto& out = RequireEncoding(output);
+  return !(IsWorkingSpace(in) && IsWorkingSpace(out) && HasUnitDomain(source));
+}
+
 auto ResolveLmtSampledTable(std::shared_ptr<const PackedGradeLut> source,
                             std::string_view input_encoding_id, std::string_view output_encoding_id)
     -> std::shared_ptr<const PackedGradeLut> {
   const auto& input  = RequireEncoding(input_encoding_id);
   const auto& output = RequireEncoding(output_encoding_id);
-  if (source == nullptr ||
-      (IsWorkingSpace(input) && IsWorkingSpace(output) && HasUnitDomain(*source))) {
+  if (source == nullptr || !UsesLmtComposite(*source, input_encoding_id, output_encoding_id)) {
     return source;
   }
   CompositeKey key;

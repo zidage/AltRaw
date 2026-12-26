@@ -14,6 +14,7 @@
 #include "edit/runtime/curve_input_histogram.hpp"
 #include "edit/runtime/execution_plan.hpp"
 #include "edit/runtime/gpu_node_pass_stats.hpp"
+#include "edit/runtime/pipeline_apply_request.hpp"
 #include "edit/runtime/pipeline_point_sample.hpp"
 #include "edit/runtime/plan_executor.hpp"
 #include "edit/runtime/render_progress.hpp"
@@ -158,14 +159,15 @@ class BasicRenderDevice {
       ResultPersistenceScope            persistence = ResultPersistenceScope::AllCurrentResults,
       MaskCoverageProbeRecord<Backend>* probe       = nullptr,
       CurveInputHistogramRecord* histogram = nullptr, RenderProgressReporter* progress = nullptr,
-      PipelinePointSampleRecord* point_sample = nullptr) -> GraphValueId {
+      PipelinePointSampleRecord*  point_sample = nullptr,
+      const PipelineApplyRequest* request      = nullptr) -> GraphValueId {
     // Backends with an isolated submission stream (OpenCL dedicated queue)
     // bind it to this thread for the encode so shared helpers that resolve a
     // queue through the global context land on the render-local stream.
     auto queue_scope = EnterThreadQueueScope();
     return PlanExecutor<Backend>::Execute(*this, plan, input, document, publish_on_success,
                                           transient_policy, persistence, probe, histogram, progress,
-                                          point_sample);
+                                          point_sample, {}, request);
   }
 
  private:
