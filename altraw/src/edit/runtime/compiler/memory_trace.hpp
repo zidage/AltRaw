@@ -40,7 +40,9 @@ inline auto Align(Bytes value, Bytes alignment) -> Bytes {
 /// permits destruction are separate events. No command context or live binding is touched.
 class InputTrace {
  public:
-  InputTrace(const InputRequirementQuery& query, bool keep) : query_(query), keep_(keep) {}
+  InputTrace(const InputRequirementQuery& query, bool keep) : InputTrace(query, keep, keep) {}
+  InputTrace(const InputRequirementQuery& query, bool keep, bool banded)
+      : query_(query), keep_(keep), banded_(banded) {}
   InputMemoryPlan   plan;
   std::vector<Id>   activations;
   std::string_view  stage = "Input";
@@ -114,7 +116,7 @@ class InputTrace {
     return Allocate(name, Size(extent, 16), Rgba32f, extent);
   }
 
-  auto Banded() const -> bool { return keep_; }
+  auto Banded() const -> bool { return banded_; }
 
   void Drop(Id id) {
     const auto& range = plan.ranges[id];
@@ -158,7 +160,7 @@ class InputTrace {
   void Stage(Bytes bytes) {
     using Pool = VulkanStagingBuffers;
     owner      = "Upload staging";
-    if (keep_ && bytes > kVulkanUploadBandBytes) {
+    if (banded_ && bytes > kVulkanUploadBandBytes) {
       plan.banded_upload_bound = true;
       const auto units         = Align(bytes, kVulkanUploadBandBytes) / kVulkanUploadBandBytes;
       const auto id =
@@ -200,7 +202,7 @@ class InputTrace {
     return kind == Host || kind == Upload || kind == Download ? held_.host : held_.device;
   }
   const InputRequirementQuery& query_;
-  bool                         keep_;
+  bool                         keep_, banded_;
   InputBytes                   held_;
   std::vector<Id>              pending_, free_, recording_, idle_;
   Bytes                        used_ = 0;

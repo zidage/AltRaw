@@ -214,7 +214,8 @@ auto Schedule::Check(const Use& u) const -> Failure {
     if (!u.heaps[i]) continue;
     const auto& h        = request.heaps[i];
     auto        capacity = *h.headroom;
-    if (ignore_pending && h.reconciled) capacity = Excess(h.heap.Limit(), *h.reconciled);
+    if (ignore_pending && h.reconciled)
+      capacity = h.heap_without_pending.value_or(Excess(h.heap.Limit(), *h.reconciled));
     if (u.heaps[i] > capacity)
       return {DeviceLimit, u.heaps[i] - capacity, "Device heap limit", h.heap_holder};
   }

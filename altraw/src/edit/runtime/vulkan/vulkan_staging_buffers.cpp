@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "vulkan/vulkan_api_counters.hpp"
+#include "vulkan/vulkan_context.hpp"
 #include "vulkan/vulkan_result.hpp"
 
 namespace altraw {
@@ -99,8 +100,9 @@ auto VulkanStagingBuffers::CreateChunk(VkDeviceSize bytes) -> Chunk {
                                : VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT);
   Chunk             chunk;
   VmaAllocationInfo result{};
-  vulkan::ThrowIfVulkanError(vmaCreateBuffer(allocator_, &buffer_info, &allocation_info,
-                                             &chunk.buffer, &chunk.allocation, &result),
+  vulkan::ThrowIfVulkanError(vulkan::VulkanBlockRequest("vmaCreateBuffer (staging)")
+                                 .Check(vmaCreateBuffer(allocator_, &buffer_info, &allocation_info,
+                                                        &chunk.buffer, &chunk.allocation, &result)),
                              "vmaCreateBuffer (staging)");
   chunk.mapped = static_cast<std::byte*>(result.pMappedData);
   chunk.size   = bytes;

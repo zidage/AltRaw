@@ -274,13 +274,17 @@ TEST_F(VulkanExportTest, ThumbnailRenderIsNotSplit) {
 // #1283: an export keeps the device memory it gives back, the next export of the same size takes
 // it instead of new memory, and the release of the binding at the end of the queue gives it back.
 // A render of another quality gives it back at its start.
-TEST_F(VulkanExportTest, ExportKeepsItsMemoryForTheNextExportUntilTheBindingIsReleased) {
+TEST_F(VulkanExportTest, QueueReusesCompatibleBlocksAndReturnsThemAtEnd) {
   const auto       input = LoadExportInput("raw/street/_DSC0155.NEF");
   PipelineExecutor executor(ExecutorRole::Batch);
   executor.SetAcceleratorBackendPreference(AcceleratorBackendPreference::Vulkan);
   const cv::Mat first   = Render(executor, input, MakeExportRequest());
   auto&         backend = executor.DebugVulkanBatchRenderer()->Device().Workspace().Device();
   EXPECT_TRUE(backend.KeepsFreedMemory());
+  auto&      manager  = vulkan::VulkanContext::Instance().RenderMemory();
+  const auto retained = manager.InspectDeviceLocal();
+  EXPECT_EQ(retained.pending, 0u);
+  EXPECT_GT(retained.committed, 0u);
   const auto kept = backend.KeptMemoryBytes();
   EXPECT_GT(kept, std::size_t{0});
 
@@ -298,6 +302,12 @@ TEST_F(VulkanExportTest, ExportKeepsItsMemoryForTheNextExportUntilTheBindingIsRe
   EXPECT_LT(backend.MallocCount() * 4, first_allocations);
   ASSERT_EQ(first.size(), second.size());
   EXPECT_EQ(cv::norm(first, second, cv::NORM_INF), 0.0);
+  EXPECT_EQ(manager.InspectDeviceLocal().pending, 0u);
+  auto resized                         = MakeExportRequest();
+  resized.geometry.resolution.max_edge = 768;
+  const auto smaller                   = Render(executor, input, resized);
+  EXPECT_LT(smaller.total(), first.total());
+  EXPECT_EQ(manager.InspectDeviceLocal().pending_host, 0u);
 
   {
     std::unique_lock lock(executor.GetRenderLock());

@@ -333,7 +333,9 @@ void VulkanBackend::CheckMemoryLimit(const char* operation, std::size_t bytes) c
   }
   const auto budget = context_->RenderMemory().DeviceLocalBudget();
   const auto limit  = budget.Limit();
-  if (AllocationExcess(*budget.usage, bytes, limit)) {
+  // Only reject blocks larger than the whole limit here. VMA can reuse committed space.
+  // The allocator checks incremental physical growth against current usage and other claims.
+  if (bytes > limit) {
     std::ostringstream message;
     message << operation << " refused (memory limit): " << bytes
             << " bytes exceed the available budget on the device-local heap with " << *budget.usage
@@ -415,31 +417,22 @@ auto VulkanBackend::CreateBufferWithPriority(std::size_t bytes, float priority) 
     VmaAllocationCreateInfo allocation_info{};
     allocation_info.usage    = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
     allocation_info.priority = priority;
-    vulkan::RenderMemoryManager::Reservation claim;
+    vulkan::VulkanBlockRequest block(kOperation);
     if (managed_) {
       const auto requirements = IndependentBlock(&buffer_info, nullptr);
       CheckMemoryLimit(kOperation, requirements.size);
-      const auto placement = VulkanPlacementFor(requirements.memoryTypeBits, false);
-      claim = ReserveRenderAllocation(kOperation, placement.heap, requirements.size, false);
+      const auto placement           = VulkanPlacementFor(requirements.memoryTypeBits, false);
       allocation_info.flags          = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
       allocation_info.memoryTypeBits = 1u << placement.type;
     }
     VmaAllocationInfo result{};
-    if (const VkResult status = vmaCreateBuffer(allocator_, &buffer_info, &allocation_info, &buffer,
-                                                &allocation, &result);
+    if (const VkResult status = block.Check(vmaCreateBuffer(
+            allocator_, &buffer_info, &allocation_info, &buffer, &allocation, &result));
         status != VK_SUCCESS) {
       std::ostringstream message;
       message << kOperation << ": vmaCreateBuffer failed: " << vulkan::VulkanResultName(status)
               << " size=" << bytes;
       ThrowAllocationFailure(kOperation, bytes, message.str());
-    }
-    if (claim) {
-      try {
-        charges_.emplace(allocation, claim.Commit());
-      } catch (...) {
-        vmaDestroyBuffer(allocator_, buffer, allocation);
-        throw;
-      }
     }
     NoteAllocation(static_cast<std::size_t>(result.size));
   }
@@ -516,31 +509,22 @@ auto VulkanBackend::CreateTexture2DWithPriority(std::uint32_t width, std::uint32
     VmaAllocationCreateInfo allocation_info{};
     allocation_info.usage    = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
     allocation_info.priority = priority;
-    vulkan::RenderMemoryManager::Reservation claim;
+    vulkan::VulkanBlockRequest block(kOperation);
     if (managed_) {
       const auto requirements = IndependentBlock(nullptr, &image_info);
       CheckMemoryLimit(kOperation, requirements.size);
-      const auto placement = VulkanPlacementFor(requirements.memoryTypeBits, false);
-      claim = ReserveRenderAllocation(kOperation, placement.heap, requirements.size, false);
+      const auto placement           = VulkanPlacementFor(requirements.memoryTypeBits, false);
       allocation_info.flags          = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
       allocation_info.memoryTypeBits = 1u << placement.type;
     }
     VmaAllocationInfo result{};
-    if (const VkResult status =
-            vmaCreateImage(allocator_, &image_info, &allocation_info, &image, &allocation, &result);
+    if (const VkResult status = block.Check(vmaCreateImage(
+            allocator_, &image_info, &allocation_info, &image, &allocation, &result));
         status != VK_SUCCESS) {
       std::ostringstream message;
       message << kOperation << ": vmaCreateImage failed: " << vulkan::VulkanResultName(status)
               << " size=" << width << "x" << height << " format=" << TextureFormatName(format);
       ThrowAllocationFailure(kOperation, bytes, message.str());
-    }
-    if (claim) {
-      try {
-        charges_.emplace(allocation, claim.Commit());
-      } catch (...) {
-        vmaDestroyImage(allocator_, image, allocation);
-        throw;
-      }
     }
     NoteAllocation(static_cast<std::size_t>(result.size));
   }
@@ -662,17 +646,26 @@ void VulkanBackend::DestroyCompletedRetired() noexcept {
   context_->FreeCompletedMemory();
 }
 
+auto VulkanBackend::MatchKept(const VkMemoryRequirements& requirements, float priority,
+                              std::unordered_set<VmaAllocation>& used) const -> bool {
+  const KeptMemory* best = nullptr;
+  for (const auto& memory : kept_) {
+    if (!used.contains(memory.allocation) && memory.Fits(requirements, priority) &&
+        (!best || memory.size < best->size))
+      best = &memory;
+  }
+  if (!best) return false;
+  used.insert(best->allocation);
+  return true;
+}
+
 auto VulkanBackend::AcquireKeepableMemory(const VkMemoryRequirements& requirements, float priority,
                                           const char* operation) -> VmaAllocation {
   // The smallest kept memory that holds the requirements and is at most 1 / kKeptMemoryFitDivisor
   // larger than them.
   auto best = kept_.end();
   for (auto it = kept_.begin(); it != kept_.end(); ++it) {
-    const bool fits = it->priority == priority &&
-                      (requirements.memoryTypeBits & (1U << it->memory_type)) != 0 &&
-                      it->size >= requirements.size &&
-                      it->size <= requirements.size + requirements.size / kKeptMemoryFitDivisor &&
-                      it->offset % requirements.alignment == 0;
+    const bool fits = it->Fits(requirements, priority);
     if (fits && (best == kept_.end() || it->size < best->size)) {
       best = it;
     }
@@ -698,8 +691,9 @@ auto VulkanBackend::AcquireKeepableMemory(const VkMemoryRequirements& requiremen
   allocation_info.priority      = priority;
   VmaAllocation     allocation  = VK_NULL_HANDLE;
   VmaAllocationInfo result{};
-  if (const VkResult status =
-          vmaAllocateMemory(allocator_, &allocated, &allocation_info, &allocation, &result);
+  vulkan::VulkanBlockRequest block(operation);
+  if (const VkResult status = block.Check(
+          vmaAllocateMemory(allocator_, &allocated, &allocation_info, &allocation, &result));
       status != VK_SUCCESS) {
     std::ostringstream message;
     message << operation << ": vmaAllocateMemory failed: " << vulkan::VulkanResultName(status)
@@ -728,7 +722,6 @@ void VulkanBackend::FreeAllocation(VmaAllocation allocation) noexcept {
   VmaAllocationInfo info{};
   vmaGetAllocationInfo(allocator_, allocation, &info);
   context_->FreeMemoryAfterQueuedWork(allocation);
-  charges_.erase(allocation);
   live_bytes_ -= std::min(live_bytes_, static_cast<std::size_t>(info.size));
   --live_allocations_;
   ++free_count_;
@@ -777,8 +770,8 @@ void VulkanBackend::MakeRoomForAllocation(std::size_t bytes) noexcept {
     return;
   }
   // The bytes that the allocation would be above a limit: the larger value of the two limits.
-  const auto budget = context_->RenderMemory().DeviceLocalBudget();
-  auto       excess = AllocationExcess(*budget.usage, bytes, budget.Limit());
+  auto excess = AllocationExcess(
+      0, bytes, context_->RenderMemory().InspectDeviceLocal().headroom.value_or(0));
   if (memory_limit_bytes_ != 0) {
     excess = std::max(excess, AllocationExcess(live_bytes_, bytes, memory_limit_bytes_));
   }

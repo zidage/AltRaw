@@ -452,14 +452,23 @@ auto AiSidecarRuntimeImageEmbeddingClient::EmbedText(const std::string&        r
     return result;
   }
   const auto session = runtime_->ClientSession();
-  if (!session || runtime_->Status().state != AiSidecarRuntimeState::kReady) {
+  const auto status  = runtime_->Status();
+  if (!session || status.state != AiSidecarRuntimeState::kReady) {
     SemanticEmbeddingResult result;
     result.request_id = request_id;
     result.ok         = false;
     result.error      = "semantic runtime is not ready";
     return result;
   }
-  return session->semantic().EmbedText(request_id, text, timeout);
+  try {
+    auto memory = status.memory.lock();
+    if (!memory || !status.model_info)
+      throw std::runtime_error("Semantic process or model unavailable");
+    auto use = memory->Semantic(*status.model_info, 1, true);
+    return session->semantic().EmbedText(request_id, text, timeout);
+  } catch (const std::exception& error) {
+    return {.request_id = request_id, .error = error.what()};
+  }
 }
 
 auto AiSidecarRuntimeImageEmbeddingClient::EmbedTextBatch(
@@ -478,7 +487,8 @@ auto AiSidecarRuntimeImageEmbeddingClient::EmbedTextBatch(
     return results;
   }
   const auto session = runtime_->ClientSession();
-  if (!session || runtime_->Status().state != AiSidecarRuntimeState::kReady) {
+  const auto status  = runtime_->Status();
+  if (!session || status.state != AiSidecarRuntimeState::kReady) {
     std::vector<SemanticEmbeddingResult> results;
     results.reserve(requests.size());
     for (const auto& request : requests) {
@@ -490,7 +500,18 @@ auto AiSidecarRuntimeImageEmbeddingClient::EmbedTextBatch(
     }
     return results;
   }
-  return session->semantic().EmbedTextBatch(requests, timeout);
+  try {
+    auto memory = status.memory.lock();
+    if (!memory || !status.model_info)
+      throw std::runtime_error("Semantic process or model unavailable");
+    auto use = memory->Semantic(*status.model_info, requests.size(), true);
+    return session->semantic().EmbedTextBatch(requests, timeout);
+  } catch (const std::exception& error) {
+    std::vector<SemanticEmbeddingResult> errors;
+    for (const auto& request : requests)
+      errors.push_back({.request_id = request.request_id, .error = error.what()});
+    return errors;
+  }
 }
 
 void AiSidecarRuntimeImageEmbeddingClient::EmbedImageBatch(
@@ -520,7 +541,7 @@ void AiSidecarRuntimeImageEmbeddingClient::EmbedImageBatch(
     requests.reserve(inputs.size());
     for (auto& input : inputs) {
       SemanticImageEmbeddingRequest request;
-      request.request_id  = std::move(input.request_id);
+      request.request_id  = input.request_id;
       request.rgba8_image = std::move(input.rgba8_image);
       request.format_hint = std::move(input.format_hint);
       requests.push_back(std::move(request));
@@ -528,17 +549,29 @@ void AiSidecarRuntimeImageEmbeddingClient::EmbedImageBatch(
 
     const auto session = runtime->ClientSession();
     std::vector<SemanticEmbeddingResult> runtime_results;
-    if (!session || runtime->Status().state != AiSidecarRuntimeState::kReady) {
-      runtime_results.reserve(requests.size());
-      for (const auto& request : requests) {
+    const auto                           status = runtime->Status();
+    auto                                 memory = status.memory.lock();
+    std::string                          failure;
+    if (!session || status.state != AiSidecarRuntimeState::kReady || !memory || !status.model_info)
+      failure = "semantic runtime is not ready";
+    else {
+      try {
+        auto use        = memory->Semantic(*status.model_info, requests.size(), false);
+        runtime_results = session->semantic().EmbedImageBatch(std::move(requests), timeout);
+      } catch (const std::exception& error) {
+        failure = error.what();
+      }
+    }
+    if (!failure.empty()) {
+      // The RPC takes ownership of requests. Keep identifiers for failures after dispatch.
+      runtime_results.reserve(inputs.size());
+      for (const auto& input : inputs) {
         SemanticEmbeddingResult result;
-        result.request_id = request.request_id;
+        result.request_id = input.request_id;
         result.ok         = false;
-        result.error      = "semantic runtime is not ready";
+        result.error      = failure;
         runtime_results.push_back(std::move(result));
       }
-    } else {
-      runtime_results = session->semantic().EmbedImageBatch(std::move(requests), timeout);
     }
     results.reserve(runtime_results.size());
     for (size_t i = 0; i < runtime_results.size(); ++i) {

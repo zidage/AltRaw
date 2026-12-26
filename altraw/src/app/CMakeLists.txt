@@ -381,11 +381,16 @@ target_include_directories(SemanticProto PUBLIC
 )
 target_link_libraries(SemanticProto PUBLIC puerhlab::grpc++ puerhlab::protobuf AiProto)
 
+def_library(SidecarMemory
+    SOURCES "${ALCEDO_APP_ROOT}/sidecar_memory.cpp"
+    PUBLIC_DEPS VulkanContext SidecarClient
+)
+
 def_library(AiSidecarRuntimeService
     SOURCES
         "${ALCEDO_APP_ROOT}/ai_sidecar_runtime_service.cpp"
         "${ALCEDO_INCLUDE_ROOT}/app/ai_sidecar_runtime_service.hpp"
-    PUBLIC_DEPS Qt6::Core Qt6::Network SidecarClient
+    PUBLIC_DEPS Qt6::Core Qt6::Network SidecarClient SidecarMemory
     PRIVATE_DEPS AppDiagnostics
 )
 
@@ -394,7 +399,7 @@ def_library(AiMaskSegmentationService
     SOURCES
         "${ALCEDO_APP_ROOT}/ai_mask_segmentation_service.cpp"
         "${ALCEDO_INCLUDE_ROOT}/app/ai_mask_segmentation_service.hpp"
-    PUBLIC_DEPS SidecarClient
+    PUBLIC_DEPS SidecarClient SidecarMemory
 )
 
 # AI Mask edit session (SM5.2): the session step history, the model outputs of its steps, the

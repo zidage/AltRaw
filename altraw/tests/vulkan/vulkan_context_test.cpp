@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
+#include <format>
 #include <iostream>
 #include <optional>
 #include <stdexcept>
@@ -279,6 +281,54 @@ TEST_F(VulkanContextTest, ClientsShareReservationsOnTheSelectedDevice) {
     return;
   }
   FAIL() << "Missing device-local heap";
+}
+
+#ifdef _WIN32
+TEST_F(VulkanContextTest, DirectMlResolvesThePhysicalDeviceAndSharesHostReservations) {
+  auto&       context = VulkanContext::Create(OptionsOfThisRun());
+  auto&       render  = context.RenderMemory();
+  const auto& luid    = context.Capabilities().luid;
+  uint64_t    id      = 0;
+  ASSERT_TRUE(luid);
+  std::memcpy(&id, luid->data(), sizeof(id));
+  ASSERT_NE(id, 0u);
+  EXPECT_EQ(&context.ProviderMemory(std::format("adapter (LUID 0x{:016X})", id)), &render);
+  auto& provider = context.ProviderMemory("directml:0");
+  auto  claim    = provider.ReserveLocal("sidecar", 4096, 8192);
+  EXPECT_EQ(provider.InspectDeviceLocal().pending, 4096u);
+  EXPECT_EQ(render.InspectDeviceLocal().pending, &provider == &render ? 4096u : 0u);
+  EXPECT_EQ(render.InspectDeviceLocal().pending_host, provider.InspectDeviceLocal().pending_host);
+  EXPECT_GE(render.InspectDeviceLocal().pending_host, 8192u);
+  EXPECT_THROW((void)context.ProviderMemory("directml:9999"), std::runtime_error);
+  EXPECT_THROW((void)context.ProviderMemory("unknown"), std::runtime_error);
+}
+#endif
+
+TEST_F(VulkanContextTest, FrameClaimPaysForVmaGrowthUntilThePhysicalBlockIsFreed) {
+  auto&              context = VulkanContext::Create(OptionsOfThisRun());
+  auto&              manager = context.RenderMemory();
+  constexpr uint64_t bytes   = 4ULL << 20;
+  VulkanBlockRequest frame("Export");
+  VulkanBlockRequest::ReserveFrame(bytes, 0, 0);
+  ASSERT_EQ(manager.InspectDeviceLocal().pending, bytes);
+  VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+  info.size  = bytes;
+  info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+  VmaAllocationCreateInfo allocation{};
+  allocation.requiredFlags     = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+  allocation.flags             = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+  VkBuffer           buffer    = VK_NULL_HANDLE;
+  VmaAllocation      memory    = nullptr;
+  const auto         allocator = context.PipelineAllocator();
+  VulkanBlockRequest block("Export buffer");
+  ASSERT_EQ(block.Check(vmaCreateBuffer(allocator, &info, &allocation, &buffer, &memory, nullptr)),
+            VK_SUCCESS);
+  const auto usage = manager.InspectDeviceLocal();
+  EXPECT_EQ(usage.pending, 0u);
+  EXPECT_GE(usage.committed, bytes);
+  EXPECT_EQ(usage.committed, manager.DeviceLocalBudget().block_bytes);
+  vmaDestroyBuffer(allocator, buffer, memory);
+  EXPECT_EQ(manager.InspectDeviceLocal().committed, 0u);
 }
 
 TEST_F(VulkanContextTest, DeviceNameFilterSelectsTheMatchingDevice) {

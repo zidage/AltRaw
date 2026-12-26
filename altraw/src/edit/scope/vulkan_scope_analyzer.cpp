@@ -78,9 +78,11 @@ auto CreateReadback(std::size_t bytes, std::size_t row_bytes)
   allocation_info.flags =
       VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
   VmaAllocationInfo info{};
-  vulkan::ThrowIfVulkanError(vmaCreateBuffer(readback->allocator, &buffer_info, &allocation_info,
-                                             &readback->buffer, &readback->allocation, &info),
-                             "vmaCreateBuffer(scope readback)");
+  vulkan::ThrowIfVulkanError(
+      vulkan::VulkanBlockRequest("vmaCreateBuffer(scope readback)")
+          .Check(vmaCreateBuffer(readback->allocator, &buffer_info, &allocation_info,
+                                 &readback->buffer, &readback->allocation, &info)),
+      "vmaCreateBuffer(scope readback)");
   readback->mapped     = info.pMappedData;
   readback->size_bytes = bytes;
   readback->row_bytes  = row_bytes;
@@ -590,9 +592,11 @@ class VulkanScopeAnalyzerImpl final : public IScopeAnalyzer {
     allocation_info.flags =
         VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
     VmaAllocationInfo info{};
-    vulkan::ThrowIfVulkanError(vmaCreateBuffer(resource->allocator, &buffer_info, &allocation_info,
-                                               &resource->buffer, &resource->allocation, &info),
-                               "vmaCreateBuffer(scope probe image)");
+    vulkan::ThrowIfVulkanError(
+        vulkan::VulkanBlockRequest("vmaCreateBuffer(scope probe image)")
+            .Check(vmaCreateBuffer(resource->allocator, &buffer_info, &allocation_info,
+                                   &resource->buffer, &resource->allocation, &info)),
+        "vmaCreateBuffer(scope probe image)");
     resource->mapped     = info.pMappedData;
     resource->size_bytes = bytes;
     VkBufferDeviceAddressInfo address_info{};

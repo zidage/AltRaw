@@ -15,6 +15,47 @@
 namespace altraw::vulkan::test {
 namespace {
 
+TEST(RenderMemory, ExportAndMaskCannotSpendTheSameHeadroom) {
+  SimulatedAdapter gpu;
+  auto             claim = gpu.manager.ReserveLocal("Export", 80);
+  auto             mask  = gpu.Reserve("AI Mask", {{0, 35}});
+  EXPECT_EQ(mask.status, MemoryStatus::Busy);
+  EXPECT_EQ(mask.holder, "Export");
+  EXPECT_EQ(mask.deficit, 15);
+  EXPECT_EQ(gpu.Reserve("AI Mask", {{0, 101}}).status, MemoryStatus::DeviceLimit);
+  RenderMemoryDemand demand{0, 64};
+  auto allocation = gpu.manager.TryReserve("physical block", {&demand, 1}, claim.Pending());
+  ASSERT_TRUE(allocation.reservation);
+  auto block = allocation.reservation.Commit();
+  gpu.ExpectHeap(0, 16, 64, 20);
+  claim = {};
+  gpu.ExpectHeap(0, 0, 64, 36);
+  auto external = gpu.manager.ReserveLocal("AI Mask", 32).CommitExternal();
+  gpu.ExpectHeap(0, 0, 64, 12);
+  // The budget now reflects the other process. Only the stricter ceiling applies.
+  gpu.Report(0, 96, 68);
+  gpu.ExpectHeap(0, 0, 64, 12);
+  EXPECT_EQ(gpu.Reserve("request", {{0, 13}}).status, MemoryStatus::DeviceLimit);
+  external.reset();
+  gpu.ExpectHeap(0, 0, 64, 12);
+}
+
+TEST(RenderMemory, DifferentAdaptersShareOnlyTheHostLimit) {
+  auto             host = RenderMemoryManager::CreateHost();
+  SimulatedAdapter first(host), second(host);
+  auto             claim = first.manager.ReserveLocal("Export", 100, 120);
+  EXPECT_EQ(second.manager.InspectDeviceLocal().headroom, 100u);
+  EXPECT_EQ(second.manager.InspectDeviceLocal().host_headroom, 8u);
+  auto mask = second.Reserve("AI Mask", {{0, 100}, {std::nullopt, 9, 1, HostUse::Normal}});
+  EXPECT_EQ(mask.status, MemoryStatus::Busy);
+  EXPECT_EQ(mask.holder, "Export");
+  EXPECT_EQ(second.Reserve("unknown", {{std::nullopt, 100}}).status, MemoryStatus::Unresolved);
+  claim       = {};
+  auto loaded = second.manager.ReserveLocal("AI Mask", 100, 120).CommitExternal();
+  EXPECT_EQ(first.manager.InspectDeviceLocal().headroom, 100u);
+  EXPECT_EQ(first.manager.InspectDeviceLocal().host_headroom, 8u);
+}
+
 TEST(RenderMemory, TwoClientsCannotReserveTheSameLastBlock) {
   SimulatedAdapter         gpu;
   std::barrier             start(2);

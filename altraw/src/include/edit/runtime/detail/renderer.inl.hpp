@@ -33,6 +33,7 @@
 #include "utils/diagnostics/error_record.hpp"
 #include "utils/diagnostics/preview_performance.hpp"
 #include "utils/logging/log.hpp"
+#include "vulkan/vulkan_context.hpp"
 
 namespace altraw {
 namespace detail {
@@ -517,6 +518,12 @@ auto Renderer<Backend>::RenderImageOnce(const PipelineGraphSnapshot&        snap
     // Each display target keeps the results of its own viewport (#1498). A frame without a sink
     // (a point sample) reads the results of the target that rendered last.
     render_device->Workspace().SetResultView(reinterpret_cast<std::uintptr_t>(request.sink));
+  }
+  std::optional<vulkan::VulkanBlockRequest> budget;
+  if constexpr (requires { requires Backend::kEnforcesDeviceMemoryLimit; }) {
+    budget.emplace(interactive ? "Interactive render"
+                   : request.geometry.resolution.quality == RenderQuality::Export ? "Export"
+                                                                                  : "Batch render");
   }
   GradeThumbnailBatch<Backend> batch;
   GraphValueId output_id;

@@ -66,6 +66,8 @@ struct RenderMemoryUsage {
   uint64_t                pending   = 0;
   std::optional<uint64_t> reconciled;
   std::optional<uint64_t> headroom;
+  std::optional<uint64_t> heap_without_pending;
+  uint64_t                external     = 0;  ///< Other processes, outside Vulkan process usage.
   bool                    unified      = false;
   uint64_t                held_host    = 0;
   uint64_t                pending_host = 0;
@@ -110,8 +112,12 @@ class RenderMemoryManager {
     /// Internal construction. Dropping an uncommitted reservation cancels the entire request.
     explicit Reservation(std::shared_ptr<Block> block);
     [[nodiscard]] explicit operator bool() const noexcept { return block_ != nullptr; }
+    /// Opaque reference valid only while this claim is pending.
+    auto                   Pending() const -> Block* { return block_.get(); }
     /// Convert once after successful acquisition. Empty after cancellation or a prior commit.
     [[nodiscard]] auto     Commit() -> Allocation;
+    /// Keep sidecar residency separate from the calling process's Vulkan budget.
+    [[nodiscard]] auto     CommitExternal() -> Allocation;
 
    private:
     std::shared_ptr<Block> block_;
@@ -124,11 +130,21 @@ class RenderMemoryManager {
     std::optional<uint32_t> heap;
     uint64_t                deficit = 0;
     Reservation             reservation;
+    /// Describe a refusal without reporting a driver fault.
+    [[nodiscard]] auto      Diagnostic() const -> std::string;
   };
 
   /// Check incremental backing on every affected heap and RAM together. Failure changes no claim.
-  [[nodiscard]] auto TryReserve(std::string owner, std::span<const RenderMemoryDemand> demand)
-      -> Result;
+  [[nodiscard]] auto TryReserve(std::string owner, std::span<const RenderMemoryDemand> demand,
+                                Block* allowance = nullptr) -> Result;
+  /// Claim the selected local heap and normal RAM in one operation. Throws the diagnostic on
+  /// refusal.
+  [[nodiscard]] auto ReserveLocal(std::string owner, uint64_t device_bytes, uint64_t host_bytes = 0)
+      -> Reservation;
+  /// Local heap index for adapter-specific requests.
+  [[nodiscard]] auto LocalHeap() const -> uint32_t;
+  /// The RAM policy shared by physical devices in this process.
+  [[nodiscard]] auto SharedHost() const -> std::shared_ptr<Host>;
   /// Sample usage and current commitments without reserving space. Unknown heaps lack headroom.
   [[nodiscard]] auto Inspect(uint32_t heap) const -> RenderMemoryUsage;
   /// Include outstanding client claims when deciding whether to retain idle device capacity.

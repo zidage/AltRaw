@@ -20,7 +20,8 @@ namespace altraw {
 
 /// Resolve transfer and heap requirements on the active device. Inspect only, no reservations.
 [[nodiscard]] auto PlanVulkanScene(const InputMemoryPlan&       trace,
-                                   std::optional<std::uint64_t> growth) -> RenderMemoryPlan;
+                                   std::optional<std::uint64_t> growth,
+                                   const VulkanBackend* device = nullptr) -> RenderMemoryPlan;
 
 /// Single render-thread execution of a replayed placement. The workspace, recording, bound
 /// scene and cancellation callback outlive the moves. Advance before each encoder and once
@@ -30,7 +31,7 @@ class VulkanMemoryTransfer {
   using Workspace = BasicRenderWorkspace<VulkanBackend>;
   VulkanMemoryTransfer(Workspace& workspace, VulkanCommandContext& command, const BoundScene& bound,
                        const ExecutionPlan& plan, const PipelineDocument& document,
-                       const PipelineApplyRequest& request);
+                       const PipelineApplyRequest& request, const PreparedRawInput& input);
   /// Take ownership of an inspected trace for this binding. Plan against current limits.
   VulkanMemoryTransfer(Workspace& workspace, VulkanCommandContext& command, const BoundScene& bound,
                        InputMemoryPlan trace, const PipelineApplyRequest& request);

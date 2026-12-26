@@ -424,7 +424,8 @@ TEST_F(VulkanMoves, CancelledMixerTransferKeepsThePreviousDisplayLease) {
   request.role                        = ExecutorRole::Batch;
   request.geometry.resolution.quality = RenderQuality::Export;
   const auto plan  = GraphCompiler::Compile(doc, input.CompileSource(), request.geometry);
-  const auto trace = DescribeSceneMemory(plan, doc, request, VulkanInputRequirements);
+  const auto trace = DescribePreparedFrame(plan, doc, input, request, VulkanInputRequirements,
+                                           false, false, *DefaultLutResourceResolver(), {});
   ASSERT_TRUE(trace.plan) << trace.reason;
   const auto full = PlanVulkanScene(*trace.plan, {});
   ASSERT_EQ(full.status, RenderPlacement::Fits);
@@ -461,7 +462,8 @@ TEST_F(VulkanMoves, DelayedMaskConsumerReadsTheRestoredCoverageAfterDisplay) {
   MaskCoverageProbeRecord<VulkanBackend> probe{*request.mask_coverage_probe};
   auto plan = GraphCompiler::Compile(doc, input.CompileSource(), request.geometry);
   GraphCompiler::BindFrameGeometry(plan, doc, request.geometry, {.probe = &probe.probe});
-  const auto trace = DescribeSceneMemory(plan, doc, request, VulkanInputRequirements);
+  const auto trace = DescribePreparedFrame(plan, doc, input, request, VulkanInputRequirements,
+                                           false, false, *DefaultLutResourceResolver(), {});
   ASSERT_TRUE(trace.plan) << trace.reason;
   const auto full = PlanVulkanScene(*trace.plan, {});
   ASSERT_EQ(full.status, RenderPlacement::Fits);
@@ -508,7 +510,8 @@ TEST_F(VulkanMoves, NestedMixerCompletesAfterPlannedTransfers) {
   request.role                        = ExecutorRole::Batch;
   request.geometry.resolution.quality = RenderQuality::Export;
   const auto plan   = GraphCompiler::Compile(doc, input.CompileSource(), request.geometry);
-  const auto result = DescribeSceneMemory(plan, doc, request, VulkanInputRequirements);
+  const auto result = DescribePreparedFrame(plan, doc, input, request, VulkanInputRequirements,
+                                            false, false, *DefaultLutResourceResolver(), {});
   ASSERT_TRUE(result.plan) << result.reason;
   const auto full = PlanVulkanScene(*result.plan, {});
   ASSERT_EQ(full.status, RenderPlacement::Fits) << full.reason;
@@ -532,12 +535,7 @@ TEST_F(VulkanMoves, NestedMixerCompletesAfterPlannedTransfers) {
   device.WaitIdle();
   EXPECT_GT(peak, 0u);
   EXPECT_LE(backend.PeakLiveBytes(), limit);
-  const auto develop = DescribeInputMemory(doc, input, request, VulkanInputRequirements);
-  ASSERT_TRUE(develop.plan) << develop.reason;
-  const auto& ranges = develop.plan->ranges;
-  const auto  table  = std::ranges::find(ranges, "DNG profile", &InputRange::owner);
-  ASSERT_NE(table, ranges.end());
-  EXPECT_EQ(backend.PeakLiveBytes(), tight.peak.planned.bytes + table->capacity);
+  EXPECT_EQ(backend.PeakLiveBytes(), tight.peak.planned.bytes);
   EXPECT_EQ(peak, tight.peak.swap.bytes);
   EXPECT_EQ(Limits().held_swap, 0u);
   EXPECT_EQ(ws.SceneWork().CurrentBytes(), 0u);

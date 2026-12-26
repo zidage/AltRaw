@@ -509,6 +509,9 @@ class VulkanBackend {
 
   // ---- Memory ------------------------------------------------------------------------------
 
+  /// Match one idle block once during a queue inspection. No ownership changes.
+  auto               MatchKept(const VkMemoryRequirements& requirements, float priority,
+                               std::unordered_set<VmaAllocation>& used) const -> bool;
   /// Keep a spare only if the next frame image fits both current limits.
   [[nodiscard]] auto CanKeepSceneSpare(std::size_t bytes) const -> bool;
   /// Render thread only. A placement that releases capacity needs independently freeable blocks.
@@ -695,8 +698,7 @@ class VulkanBackend {
   const VolkDeviceTable* functions_;
   VkDevice               device_;
   VmaAllocator           allocator_;
-  bool                   managed_ = false;
-  std::unordered_map<VmaAllocation, vulkan::RenderMemoryManager::Allocation> charges_;
+  bool                   managed_             = false;
   std::size_t            heap_bytes_          = 0;
   std::size_t            max_buffer_bytes_    = 0;
   std::uint32_t          max_image_dimension_ = 0;
@@ -710,6 +712,10 @@ class VulkanBackend {
 
   /// Memory of a resource that is given back, kept for the next resources (#1283).
   struct KeptMemory {
+    [[nodiscard]] auto Fits(const VkMemoryRequirements& r, float requested) const -> bool {
+      return priority == requested && (r.memoryTypeBits & (1U << memory_type)) && size >= r.size &&
+             size - r.size <= r.size / kKeptMemoryFitDivisor && offset % r.alignment == 0;
+    }
     VmaAllocation allocation  = VK_NULL_HANDLE;
     std::size_t   size        = 0;
     VkDeviceSize  offset      = 0;

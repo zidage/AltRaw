@@ -45,11 +45,11 @@ class FakeSegmentationClient final : public sidecar_client::SegmentationClient {
   }
   auto UnloadModels(std::chrono::milliseconds /*timeout*/) -> SegmentationCallStatus override {
     log_->push_back("unload");
-    return Ok();
+    return fail_unload_ ? Failed("unload timed out") : Ok();
   }
   auto GetStatus(std::chrono::milliseconds /*timeout*/) -> SegmentationStatus override {
     log_->push_back("status");
-    return SegmentationStatus{.status = Ok()};
+    return status_;
   }
   auto StartSession(const SegmentationRgb8Image& image, const std::string& image_key,
                     std::chrono::milliseconds /*timeout*/) -> SegmentationSessionResult override {
@@ -101,6 +101,12 @@ class FakeSegmentationClient final : public sidecar_client::SegmentationClient {
     return SegmentationTaskResult{.status = Ok(), .found = true};
   }
 
+  bool                                   fail_unload_ = false;
+  SegmentationStatus                     status_{.status       = Ok(),
+                                                 .loaded       = true,
+                                                 .model_set_id = "alcedo-ai-mask-v1",
+                                                 .device       = "directml:0",
+                                                 .backend      = "onnxruntime-directml"};
   bool        fail_start_       = false;
   bool        fail_end_         = false;
   /// Decode and RunTask fail, as after a failed model load in the sidecar.
@@ -120,7 +126,7 @@ struct ServiceUnderTest {
   FakeSegmentationClient*                    client = nullptr;
   std::unique_ptr<AiMaskSegmentationService> service;
 
-  ServiceUnderTest() {
+  explicit ServiceUnderTest(std::shared_ptr<SidecarMemory> memory = {}) {
     auto fake                           = std::make_unique<FakeSegmentationClient>(log);
     client                              = fake.get();
     // The lease deleter writes into the same log, so the test sees when the lease is released.
@@ -129,7 +135,8 @@ struct ServiceUnderTest {
       delete token;
       log_for_lease->push_back("lease released");
     });
-    service = std::make_unique<AiMaskSegmentationService>(std::move(lease), std::move(fake));
+    service = std::make_unique<AiMaskSegmentationService>(
+        std::move(lease), std::move(fake), AiMaskSegmentationTimeouts{}, std::move(memory));
   }
 };
 
@@ -139,6 +146,193 @@ auto Image(uint32_t width) -> SegmentationRgb8Image {
   image.height = 4;
   image.pixels.assign(static_cast<size_t>(width) * 4 * 3, 0);
   return image;
+}
+
+class SidecarClaims : public ::testing::Test {
+ protected:
+  static constexpr uint64_t      MiB = 1ULL << 20;
+  vulkan::RenderMemoryBudget     limits;
+  vulkan::RenderMemoryManager    manager{vulkan::RenderMemoryManager::CreateHost(), limits};
+  std::shared_ptr<SidecarMemory> process = std::make_shared<SidecarMemory>(
+      [&](const std::string& device) -> vulkan::RenderMemoryManager& {
+        if (device != "directml:0") throw std::runtime_error("unknown adapter");
+        return manager;
+      });
+  ServiceUnderTest tool{process};
+  void             SetUp() override {
+    limits.heaps[0] = {.size = 8192 * MiB, .budget = 8192 * MiB, .usage = 0};
+    limits.host     = {.physical = 16384 * MiB, .available = 8192 * MiB};
+    ASSERT_TRUE(tool.service->LoadModels("models").ok);
+    ASSERT_TRUE(tool.service->StartImage({4, 4, std::vector<uint8_t>(48)}).status.ok);
+  }
+  auto Usage() { return manager.InspectDeviceLocal(); }
+};
+
+TEST_F(SidecarClaims, SubjectThenPeopleChargesOnlyNewModels) {
+  auto&      service = *tool.service;
+  const auto run     = [&](SegmentationTask task) { return service.RunTask(task, {}).status.ok; };
+  ASSERT_TRUE(run(SegmentationTask::kSubject));
+  EXPECT_EQ(Usage().external, 400 * MiB);
+  ASSERT_TRUE(run(SegmentationTask::kPeople));
+  EXPECT_EQ(Usage().external, 704 * MiB);
+  ASSERT_TRUE(run(SegmentationTask::kPeople));
+  EXPECT_EQ(Usage().external, 704 * MiB);
+  ASSERT_TRUE(run(SegmentationTask::kSky));
+  EXPECT_EQ(Usage().external, 800 * MiB);
+  ASSERT_TRUE(service.Decode({}).status.ok);
+  EXPECT_EQ(Usage().external, 1344 * MiB);
+  EXPECT_EQ(Usage().pending, 0u);
+  const auto host = Usage().held_host;
+  ASSERT_TRUE(service.EndImage().ok);
+  EXPECT_LT(Usage().held_host, host);
+  EXPECT_EQ(Usage().external, 1344 * MiB);
+  ASSERT_TRUE(service.Close().ok);
+  EXPECT_EQ(Usage().external, 0u);
+  EXPECT_EQ(Usage().held_host, 0u);
+}
+
+TEST_F(SidecarClaims, UnifiedMaskResidencyChargesHostMemoryOnce) {
+  limits.unified     = true;
+  const auto initial = Usage().held_host;
+  ASSERT_TRUE(tool.service->RunTask(SegmentationTask::kSubject, {}).status.ok);
+  EXPECT_EQ(Usage().external, 608 * MiB);
+  EXPECT_EQ(Usage().held_host, initial + 608 * MiB);
+  ASSERT_TRUE(tool.service->RunTask(SegmentationTask::kPeople, {}).status.ok);
+  EXPECT_EQ(Usage().external, 1056 * MiB);
+  EXPECT_EQ(Usage().held_host, initial + 1056 * MiB);
+  ASSERT_TRUE(tool.service->Close().ok);
+  EXPECT_EQ(Usage().held_host, 0u);
+}
+
+TEST_F(SidecarClaims, NewImageReservesScratchEvenWithSubjectResident) {
+  auto& service = *tool.service;
+  ASSERT_TRUE(service.RunTask(SegmentationTask::kSubject, {}).status.ok);
+  tool.client->status_.cached_image_count = 1;
+  ASSERT_TRUE(service.StartImage(Image(8), "next").status.ok);
+  auto job = manager.ReserveLocal("Export", 6700 * MiB);
+  EXPECT_FALSE(service.RunTask(SegmentationTask::kSubject, {}).status.ok);
+  EXPECT_EQ(Usage().external, 400 * MiB);
+  EXPECT_TRUE(service.HasSession());
+  job = {};
+  EXPECT_TRUE(service.RunTask(SegmentationTask::kSubject, {}).status.ok);
+  const auto cached = Usage().held_host;
+  ASSERT_TRUE(service.EndImage().ok);
+  EXPECT_EQ(Usage().held_host, cached);
+  ASSERT_TRUE(service.StartImage(Image(8), "next").status.ok);
+  EXPECT_EQ(Usage().held_host, cached);
+  ASSERT_TRUE(service.Close().ok);
+  EXPECT_EQ(Usage().held_host, 0u);
+}
+
+TEST_F(SidecarClaims, FailedLoadKeepsOnlyReportedRolesUntilConfirmedProcessExit) {
+  tool.client->fail_model_calls_ = true;
+  tool.client->status_.models.push_back({"encoder", "directml:0"});
+  EXPECT_FALSE(tool.service->RunTask(SegmentationTask::kPeople, {}).status.ok);
+  EXPECT_EQ(Usage().external, 240 * MiB);
+  EXPECT_EQ(Usage().pending, 0u);
+  EXPECT_TRUE(tool.service->HasSession());
+  tool.client->fail_unload_ = true;
+  EXPECT_FALSE(tool.service->Close().ok);
+  EXPECT_EQ(Usage().external, 240 * MiB);
+  process.reset();
+  EXPECT_EQ(Usage().external, 0u);
+  EXPECT_EQ(Usage().held_host, 0u);
+}
+
+TEST_F(SidecarClaims, LostStatusKeepsThePossibleLoadAndScratchUntilUnload) {
+  tool.client->fail_model_calls_ = true;
+  tool.client->status_.status    = Failed("status unavailable");
+  EXPECT_FALSE(tool.service->Decode({}).status.ok);
+  EXPECT_EQ(Usage().external, 784 * MiB);
+  EXPECT_EQ(Usage().pending, 832 * MiB);
+  EXPECT_TRUE(tool.service->HasSession());
+  const auto before = tool.client->timeouts_.size();
+  EXPECT_FALSE(tool.service->Decode({}).status.ok);
+  EXPECT_EQ(tool.client->timeouts_.size(), before);
+  ASSERT_TRUE(tool.service->Close().ok);
+  EXPECT_EQ(Usage().external, 0u);
+  EXPECT_EQ(Usage().pending, 0u);
+  EXPECT_EQ(Usage().held_host, 0u);
+}
+
+TEST_F(SidecarClaims, AdmissionFailureKeepsTheSessionAndDoesNotDispatch) {
+  auto       busy   = manager.ReserveLocal("Export", 7000 * MiB);
+  const auto calls  = tool.log->size();
+  const auto result = tool.service->RunTask(SegmentationTask::kSubject, {});
+  EXPECT_FALSE(result.status.ok);
+  EXPECT_NE(result.status.error.find("Export"), std::string::npos);
+  EXPECT_EQ(tool.log->size(), calls);
+  EXPECT_EQ(Usage().pending, 7000 * MiB);
+  busy = {};
+  EXPECT_TRUE(tool.service->RunTask(SegmentationTask::kSubject, {}).status.ok);
+  EXPECT_EQ(Usage().external, 400 * MiB);
+}
+
+TEST_F(SidecarClaims, SemanticSessionGrowsOnceAndReturnsAfterIdleUnload) {
+  AiSidecarRuntimeModelInfo model{
+      .profile_id = "mobileclip2-s2-en", .image_size = 256, .provider = "directml:0"};
+  AiSidecarRuntimeRemoteStatus idle{.encoders = {{"image", false}}};
+  {
+    auto use = process->Semantic(model, 1, false);
+    EXPECT_EQ(Usage().external, 368 * MiB);
+  }
+  {
+    auto use = process->Semantic(model, 64, false);
+    EXPECT_EQ(Usage().external, 3392 * MiB);
+  }
+  {
+    auto use = process->Semantic(model, 1, false);
+    EXPECT_EQ(Usage().external, 3392 * MiB);
+  }
+  ASSERT_FALSE(process->ReadStatus(idle, [] { return false; }));
+  EXPECT_EQ(Usage().external, 3392 * MiB);
+  ASSERT_TRUE(process->ReadStatus(idle, [] { return true; }));
+  EXPECT_EQ(Usage().external, 0u);
+  model.provider = "directml:7";
+  EXPECT_THROW((void)process->Semantic(model, 1, false), std::runtime_error);
+  model.provider = "directml:0";
+  EXPECT_THROW((void)process->Semantic(model, 65, false), std::runtime_error);
+  EXPECT_EQ(Usage().external, 0u);
+}
+
+TEST_F(SidecarClaims, UnifiedSemanticEncoderChargesItsSharedHeapOnce) {
+  limits.unified                   = true;
+  const auto                before = Usage().held_host;
+  AiSidecarRuntimeModelInfo model{
+      .profile_id = "siglip2-b32-256-multilingual", .image_size = 256, .provider = "directml:0"};
+  {
+    auto use = process->Semantic(model, 32, false);
+  }
+  EXPECT_EQ(Usage().external, 1152 * MiB);
+  EXPECT_EQ(Usage().held_host, before + 1152 * MiB);
+  AiSidecarRuntimeRemoteStatus idle{.encoders = {{"image", false}}};
+  ASSERT_TRUE(process->ReadStatus(idle, [] { return true; }));
+  EXPECT_EQ(Usage().held_host, before);
+}
+
+TEST_F(SidecarClaims, MultimodalTextChecksTheWholeBatchBeforeLoading) {
+  AiSidecarRuntimeModelInfo model{
+      .profile_id = "jina-clip-v2-int8-multilingual", .image_size = 512, .provider = "directml:0"};
+  EXPECT_THROW((void)process->Semantic(model, 64, true), std::runtime_error);
+  EXPECT_EQ(Usage().external, 0u);
+  {
+    auto use = process->Semantic(model, 8, true);
+  }
+  EXPECT_EQ(Usage().external, 4992 * MiB);
+  {
+    auto use = process->Semantic(model, 4, false);
+  }
+  EXPECT_EQ(Usage().external, 4992 * MiB);
+}
+
+TEST_F(SidecarClaims, ColdModelShortageDoesNotReportItsOwnWorkspaceAsBusy) {
+  limits.heaps[0].size   = 1400 * MiB;
+  limits.heaps[0].budget = 1400 * MiB;
+  const auto result      = tool.service->RunTask(SegmentationTask::kSubject, {});
+  EXPECT_FALSE(result.status.ok);
+  EXPECT_NE(result.status.error.find("DeviceLimit"), std::string::npos);
+  EXPECT_EQ(Usage().external, 0u);
+  EXPECT_EQ(Usage().pending, 0u);
 }
 
 TEST(AiMaskSegmentationServiceTest, StartImageEndsPreviousSession) {

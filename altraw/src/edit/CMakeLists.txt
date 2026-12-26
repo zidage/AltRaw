@@ -133,7 +133,7 @@ def_library(EditInput
         ${ALCEDO_SRC_ROOT}/edit/input/raw_sensor_layout.cpp
         ${ALCEDO_SRC_ROOT}/edit/input/ai_denoise_model_session.cpp
         ${EDIT_INPUT_AI_DENOISE_PLATFORM_SRC}
-    PUBLIC_DEPS EditGeometry JSON libraw::raw_r opencv_core Image UtNet2TileLoop
+    PUBLIC_DEPS EditGeometry JSON libraw::raw_r opencv_core Image UtNet2TileLoop VulkanContext
     PRIVATE_DEPS OpenImageIO::OpenImageIO libjpeg-turbo::turbojpeg lcms2::lcms2 Sha256Digest AlcedoLog
 )
 if(TARGET UtNet2DirectMl)

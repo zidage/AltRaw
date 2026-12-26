@@ -847,6 +847,70 @@ auto VulkanContext::ExportMetalTexture(VkImage image) const -> void* {
 #endif
 }
 
+namespace {
+thread_local VulkanBlockRequest* current_request = nullptr;
+}
+
+VulkanBlockRequest::VulkanBlockRequest(const char* name, bool is_swap)
+    : operation(name), swap(is_swap), previous_(current_request) {
+  current_request = this;
+}
+VulkanBlockRequest::~VulkanBlockRequest() { current_request = previous_; }
+auto VulkanBlockRequest::Check(VkResult status) const -> VkResult {
+  if (status != VK_SUCCESS && error) std::rethrow_exception(error);
+  return status;
+}
+
+void VulkanBlockRequest::ReserveFrame(uint64_t local, uint64_t host, uint64_t swap) {
+  if (!current_request || (!local && !host && !swap)) return;
+  auto&            manager = VulkanContext::Instance().RenderMemory();
+  const auto       shared  = manager.InspectDeviceLocal().unified ? local : 0;
+  const auto       normal  = host - swap;
+  const std::array demand{
+      RenderMemoryDemand{manager.LocalHeap(), local},
+      RenderMemoryDemand{{}, normal - (std::min)(normal, shared), 1, HostUse::Normal},
+      RenderMemoryDemand{{}, swap, 1, HostUse::Swap}};
+  auto result = manager.TryReserve(current_request->operation, demand);
+  if (!result.reservation) throw std::runtime_error(result.Diagnostic());
+  current_request->frame = std::move(result.reservation);
+}
+
+/// Intercept physical growth only. Reusing a suballocation incurs no new charge.
+VKAPI_ATTR VkResult VKAPI_CALL VulkanContext::AllocateBlock(VkDevice                     device,
+                                                            const VkMemoryAllocateInfo*  info,
+                                                            const VkAllocationCallbacks* callbacks,
+                                                            VkDeviceMemory*              memory) {
+  auto* request = current_request;
+  try {
+    auto&                                   context   = Instance();
+    const auto&                             functions = context.PipelineDeviceFunctions();
+    const VkPhysicalDeviceMemoryProperties* properties;
+    vmaGetMemoryProperties(context.PipelineAllocator(), &properties);
+    const auto               heap = properties->memoryTypes[info->memoryTypeIndex].heapIndex;
+    const RenderMemoryDemand demand{heap, info->allocationSize, 1,
+                                    request && request->swap ? HostUse::Swap : HostUse::None};
+    auto                     claim = context.RenderMemory().TryReserve(
+        request ? request->operation : "Vulkan block", std::span(&demand, 1),
+        request && request->Parent() ? request->Parent()->frame.Pending() : nullptr);
+    if (!claim.reservation) throw std::runtime_error(claim.Diagnostic());
+    if (request) request->error = nullptr;
+    const auto result = functions.vkAllocateMemory(device, info, callbacks, memory);
+    if (result != VK_SUCCESS) return result;
+    try {
+      std::lock_guard lock(context.block_mutex_);
+      context.blocks_.emplace(*memory, claim.reservation.Commit());
+    } catch (...) {
+      functions.vkFreeMemory(device, *memory, callbacks);
+      *memory = VK_NULL_HANDLE;
+      throw;
+    }
+    return VK_SUCCESS;
+  } catch (...) {
+    if (request) request->error = std::current_exception();
+    return VK_ERROR_UNKNOWN;
+  }
+}
+
 void VulkanContext::CreatePipelineAllocator() {
   VmaAllocatorCreateInfo create_info{};
   create_info.flags =
@@ -862,12 +926,18 @@ void VulkanContext::CreatePipelineAllocator() {
   VmaVulkanFunctions functions{};
   ThrowIfVulkanError(vmaImportVulkanFunctionsFromVolk(&create_info, &functions),
                      "vmaImportVulkanFunctionsFromVolk");
+  functions.vkAllocateMemory   = AllocateBlock;
   create_info.pVulkanFunctions = &functions;
   // Device memory blocks that VMA takes from and returns to the driver (Vulkan API counters).
   VmaDeviceMemoryCallbacks memory_callbacks{};
   memory_callbacks.pfnAllocate = [](VmaAllocator, uint32_t, VkDeviceMemory, VkDeviceSize size,
                                     void*) { NoteVulkanMemoryAllocation(size); };
-  memory_callbacks.pfnFree     = [](VmaAllocator, uint32_t, VkDeviceMemory, VkDeviceSize, void*) {
+  memory_callbacks.pUserData   = this;
+  memory_callbacks.pfnFree     = [](VmaAllocator, uint32_t, VkDeviceMemory memory, VkDeviceSize,
+                                void* user) {
+    auto&           context = *static_cast<VulkanContext*>(user);
+    std::lock_guard lock(context.block_mutex_);
+    context.blocks_.erase(memory);
     NoteVulkanMemoryFree();
   };
   create_info.pDeviceMemoryCallbacks = &memory_callbacks;
@@ -1044,8 +1114,8 @@ void VulkanContext::Release() noexcept {
     queue_timeline_ = VK_NULL_HANDLE;
   }
   if (pipeline_allocator_ != VK_NULL_HANDLE) {
-    render_memory_.reset();
     vmaDestroyAllocator(pipeline_allocator_);
+    render_memory_.reset();
     pipeline_allocator_ = VK_NULL_HANDLE;
   }
   if (pipeline_queue_.device != VK_NULL_HANDLE) {

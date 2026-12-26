@@ -82,9 +82,11 @@ void CreateBoundPipelineImage(VulkanContext& context, VulkanSharedFrameImage& im
   allocate.allocationSize = requirements.size;
   allocate.memoryTypeIndex =
       context.FindMemoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+  auto claim = context.RenderMemory().ReserveLocal("Display frame", requirements.size);
   ThrowIfVulkanError(
       pipeline.vkAllocateMemory(pipeline_device, &allocate, nullptr, &image.pipeline_memory),
       "vkAllocateMemory (frame image, " + std::to_string(requirements.size) + " bytes)");
+  image.charge = claim.Commit();
   ThrowIfVulkanError(
       pipeline.vkBindImageMemory(pipeline_device, image.pipeline_image, image.pipeline_memory, 0),
       "vkBindImageMemory (frame image, pipeline device)");
@@ -237,9 +239,11 @@ auto CreateVulkanSharedFrameImage(VulkanContext& context, std::uint32_t width, s
     allocate.allocationSize = requirements.size;
     allocate.memoryTypeIndex =
         context.FindMemoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    auto claim = context.RenderMemory().ReserveLocal("Display frame", requirements.size);
     ThrowIfVulkanError(
         pipeline.vkAllocateMemory(pipeline_device, &allocate, nullptr, &image.pipeline_memory),
         "vkAllocateMemory (frame image, " + std::to_string(requirements.size) + " bytes)");
+    image.charge = claim.Commit();
     ThrowIfVulkanError(
         pipeline.vkBindImageMemory(pipeline_device, image.pipeline_image, image.pipeline_memory, 0),
         "vkBindImageMemory (frame image, pipeline device)");

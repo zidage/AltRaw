@@ -46,6 +46,7 @@
 #include "utils/clock/time_provider.hpp"
 #include "utils/profiler/profiler.hpp"
 #include "utils/string/convert.hpp"
+#include "vulkan/vulkan_context.hpp"
 
 namespace altraw {
 namespace {
@@ -994,6 +995,83 @@ auto HandoffTask(sl_element_id_t element_id, image_id_t image_id, const std::fil
   return task;
 }
 }  // namespace
+
+TEST_F(ExportServiceTests, ExportForwardsPipelineFailureWithoutMemoryInspection) {
+  ProjectService project(db_path_, meta_path_);
+  auto           pipelines = std::make_shared<PipelineMgmtService>(project.GetStorage(),
+                                                                   test::kDefaultDocumentRenderBackend);
+  const auto     ids       = ImportOnePhoto(
+      project, pipelines, std::filesystem::path(TEST_IMG_PATH) / "raw/linear_dng/mfzoty.dng");
+  ASSERT_TRUE(ids);
+  ExportService service(project.GetSleeveService(), project.GetImagePoolService(), pipelines);
+  const auto    path = temp_dir_ / "refused.tif";
+  service.EnqueueExportTask(HandoffTask(ids->first, ids->second, path));
+  auto& manager = vulkan::VulkanContext::InstanceOrCreate(
+                      vulkan::VulkanInitializationOptions::FromEnvironment())
+                      .RenderMemory();
+  const auto usage = manager.InspectDeviceLocal();
+  const auto free  = usage.unified ? std::min(usage.headroom, usage.host_headroom) : usage.headroom;
+  ASSERT_TRUE(free && *free > (8u << 20));
+  auto job = manager.ReserveLocal("AI Mask workspace", *free - (8u << 20));
+  std::promise<std::shared_ptr<std::vector<ExportResult>>> done;
+  auto                                                     future = done.get_future();
+  int                                                      starts = 0, downloads = 0;
+  std::string                                              message, stage;
+  service.ExportAll(
+      [&](const ExportProgress& p) {
+        if (p.task_started_) ++starts;
+        if (p.task_finished_) {
+          message = p.task_message_;
+          stage   = p.task_failed_stage_;
+        }
+      },
+      [&](auto r) { done.set_value(r); }, [&] { ++downloads; });
+  ASSERT_EQ(future.wait_for(180s), std::future_status::ready);
+  const auto result = future.get();
+  ASSERT_EQ(result->size(), 1u);
+  EXPECT_FALSE(result->front().success_);
+  EXPECT_EQ(starts, 1);
+  EXPECT_EQ(downloads, 0);
+  EXPECT_EQ(stage, "render");
+  EXPECT_EQ(result->front().message_, message);
+  EXPECT_NE(message.find("AI Mask workspace"), std::string::npos) << message;
+  EXPECT_NE(message.find("deficit"), std::string::npos);
+  const auto record = ExportErrorRecord(false, stage, message);
+  EXPECT_EQ(record.category, ErrorCategory::GpuCallFailed) << message;
+  EXPECT_EQ(record.detail, message);
+  EXPECT_FALSE(std::filesystem::exists(path));
+  EXPECT_EQ(manager.InspectDeviceLocal().pending, *free - (8u << 20));
+}
+
+TEST_F(ExportServiceTests, BatchStartsWithoutAResourceForecast) {
+  ProjectService project(db_path_, meta_path_);
+  auto           pipelines = std::make_shared<PipelineMgmtService>(project.GetStorage(),
+                                                                   test::kDefaultDocumentRenderBackend);
+  const auto     ids       = ImportOnePhoto(
+      project, pipelines, std::filesystem::path(TEST_IMG_PATH) / "raw/linear_dng/mfzoty.dng");
+  ASSERT_TRUE(ids);
+  ExportService service(project.GetSleeveService(), project.GetImagePoolService(), pipelines);
+  const auto    output  = temp_dir_ / "valid.tif";
+  const auto    blocked = temp_dir_ / "occupied.tif";
+  std::filesystem::create_directory(blocked);
+  service.EnqueueExportTask(HandoffTask(ids->first, ids->second, blocked));
+  service.EnqueueMissingPhotoTask(0, 0);
+  service.EnqueueExportTask(HandoffTask(ids->first, ids->second, output));
+  std::promise<std::shared_ptr<std::vector<ExportResult>>> done;
+  auto                                                     future = done.get_future();
+  service.ExportAll([&](auto results) { done.set_value(results); });
+  ASSERT_EQ(future.wait_for(180s), std::future_status::ready);
+  const auto results = future.get();
+  ASSERT_EQ(results->size(), 3u);
+  EXPECT_EQ(results->at(0).failed_stage_, "commit") << results->at(0).message_;
+  EXPECT_TRUE(std::filesystem::is_directory(blocked));
+  EXPECT_TRUE(results->at(1).source_missing_);
+  EXPECT_TRUE(results->at(2).success_) << results->at(2).message_;
+  AssertReadableNonEmptyImageFile(output);
+  const auto usage = vulkan::VulkanContext::Instance().RenderMemory().InspectDeviceLocal();
+  EXPECT_EQ(usage.pending, 0u);
+  EXPECT_EQ(usage.pending_host, 0u);
+}
 
 TEST_F(ExportServiceTests, SinglePhotoReturnsGpuBeforeEncodingAndCancellationLeavesNoOutput) {
   const auto path = std::filesystem::path(TEST_IMG_PATH) / "raw" / "linear_dng" / "mfzoty.dng";
