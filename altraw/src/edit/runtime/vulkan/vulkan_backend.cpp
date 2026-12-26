@@ -15,6 +15,7 @@
 #include <utility>
 
 #include "edit/runtime/vulkan/vulkan_allocation_layout.hpp"
+#include "edit/runtime/vulkan/vulkan_memory_events.hpp"
 #include "edit/runtime/vulkan/vulkan_swap_range.hpp"
 #include "utils/diagnostics/preview_performance.hpp"
 #include "utils/logging/log.hpp"
@@ -355,6 +356,7 @@ void VulkanBackend::NotePeakBytes() noexcept {
 void VulkanBackend::NoteAllocation(std::size_t bytes) {
   ++malloc_count_;
   live_bytes_ += bytes;
+  VulkanMemoryEvents::Record(VulkanMemoryEvent::Kind::Allocate, bytes, live_bytes_);
   ++live_allocations_;
   NotePeakBytes();
   if (!first_allocation_logged_) {
@@ -724,6 +726,7 @@ void VulkanBackend::FreeAllocation(VmaAllocation allocation) noexcept {
   vmaGetAllocationInfo(allocator_, allocation, &info);
   context_->FreeMemoryAfterQueuedWork(allocation);
   live_bytes_ -= std::min(live_bytes_, static_cast<std::size_t>(info.size));
+  VulkanMemoryEvents::Record(VulkanMemoryEvent::Kind::Release, info.size, live_bytes_);
   --live_allocations_;
   ++free_count_;
 }

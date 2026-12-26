@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "edit/runtime/vulkan/vulkan_memory_events.hpp"
 #include "vulkan/vulkan_api_counters.hpp"
 #include "vulkan/vulkan_context.hpp"
 #include "vulkan/vulkan_result.hpp"
@@ -106,6 +107,7 @@ auto VulkanStagingBuffers::CreateChunk(VkDeviceSize bytes) -> Chunk {
                              "vmaCreateBuffer (staging)");
   chunk.mapped = static_cast<std::byte*>(result.pMappedData);
   chunk.size   = bytes;
+  VulkanMemoryEvents::Record(VulkanMemoryEvent::Kind::Stage, chunk.size, 0);
   ++created_count_;
   vulkan::NoteVulkanBufferCreation();
   return chunk;
@@ -113,6 +115,7 @@ auto VulkanStagingBuffers::CreateChunk(VkDeviceSize bytes) -> Chunk {
 
 void VulkanStagingBuffers::DestroyChunk(Chunk& chunk) noexcept {
   if (chunk.buffer != VK_NULL_HANDLE) {
+    VulkanMemoryEvents::Record(VulkanMemoryEvent::Kind::FreeStage, chunk.size, 0);
     vmaDestroyBuffer(allocator_, chunk.buffer, chunk.allocation);
     vulkan::NoteVulkanResourceDestruction();
   }

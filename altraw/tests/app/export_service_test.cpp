@@ -1084,11 +1084,26 @@ TEST_F(ExportServiceTests, SinglePhotoReturnsGpuBeforeEncodingAndCancellationLea
   const auto     ids       = ImportOnePhoto(project, pipelines, path);
   ASSERT_TRUE(ids);
   ExportService service(project.GetSleeveService(), project.GetImagePoolService(), pipelines);
-  for (bool cancel : {true, false}) {
-    const auto        output = temp_dir_ / (cancel ? "cancelled.tif" : "completed.tif");
+  const auto    folder = temp_dir_ / "cancel";
+  std::filesystem::create_directory(folder);
+  const auto completed = folder / "completed.tif";
+  enum class Stop { None, Queued, Downloaded, Encoded };
+  for (auto stop : {Stop::None, Stop::Queued, Stop::Downloaded, Stop::Encoded}) {
+    const bool        cancel = stop != Stop::None;
+    const auto        output = cancel ? folder / "cancelled.tif" : completed;
     auto              task   = HandoffTask(ids->first, ids->second, output);
-    std::atomic<bool> cancelled{false};
-    task.cancel_requested_ = [&] { return cancelled.load(); };
+    std::atomic<bool> downloaded{false}, encoded{false};
+    task.cancel_requested_ = [&] {
+      if (stop == Stop::Encoded && downloaded.load()) {
+        for (const auto& file : std::filesystem::directory_iterator(folder)) {
+          if (file.path().filename().string().starts_with("cancelled.alcedo-export-") &&
+              file.file_size() > 0)
+            encoded.store(true);
+        }
+        return encoded.load();
+      }
+      return stop == Stop::Queued || (stop == Stop::Downloaded && downloaded.load());
+    };
     service.EnqueueExportTask(task);
     std::promise<std::shared_ptr<std::vector<ExportResult>>> done;
     auto                                                     future   = done.get_future();
@@ -1098,15 +1113,24 @@ TEST_F(ExportServiceTests, SinglePhotoReturnsGpuBeforeEncodingAndCancellationLea
         [&] {
           ++releases;
           EXPECT_FALSE(std::filesystem::exists(output));
-          cancelled.store(cancel);
+          downloaded.store(true);
         });
     ASSERT_EQ(future.wait_for(180s), std::future_status::ready);
     const auto results = future.get();
     ASSERT_EQ(results->size(), 1u);
-    EXPECT_EQ(releases, 1);
+    EXPECT_EQ(releases, stop == Stop::Queued ? 0 : 1);
+    EXPECT_EQ(encoded.load(), stop == Stop::Encoded);
     EXPECT_EQ(results->front().success_, !cancel) << results->front().message_;
     EXPECT_EQ(std::filesystem::exists(output), !cancel);
     if (cancel) EXPECT_EQ(results->front().failed_stage_, "cancelled");
+    for (const auto& file : std::filesystem::directory_iterator(folder))
+      EXPECT_EQ(file.path(), completed);
+    AssertReadableNonEmptyImageFile(completed);
+    ASSERT_FALSE(ReadExportRgb8(completed).empty());
+    const auto usage = vulkan::VulkanContext::Instance().RenderMemory().InspectDeviceLocal();
+    EXPECT_EQ(usage.pending, 0u);
+    EXPECT_EQ(usage.pending_host, 0u);
+    EXPECT_EQ(usage.held_swap, 0u);
   }
 }
 

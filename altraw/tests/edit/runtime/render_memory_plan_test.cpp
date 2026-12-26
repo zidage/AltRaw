@@ -312,5 +312,44 @@ TEST(RenderMemory, ReverseCommitOrderUsesTheLowerObservedBase) {
   gpu.ExpectHeap(0, 0, 0, 96);
 }
 
+TEST(RenderMemory, BudgetDropsDuringCopyAndRestoreKeepBothSourcesCharged) {
+  constexpr auto   owner = "Mixer";
+  SimulatedAdapter gpu;
+  auto             frame  = gpu.manager.ReserveLocal(owner, 60);
+  auto             source = gpu.Grow(40);
+  gpu.Submit(source);
+  source.reset();
+  // The same frame claim is still pending when the driver withdraws one byte.
+  gpu.Report(0, 119, 4);
+  RenderMemoryDemand growth{0, 60};
+  const auto         denied = gpu.manager.TryReserve(owner, {&growth, 1}, frame.Pending());
+  EXPECT_EQ(denied.status, MemoryStatus::DeviceLimit);
+  EXPECT_EQ(denied.deficit, 1u);
+  EXPECT_FALSE(denied.reservation);
+  gpu.ExpectHeap(0, 60, 40, 0);
+  frame     = {};
+  auto copy = gpu.Reserve(owner, {{1, 40, 1, HostUse::Swap}}).reservation.Commit();
+  ASSERT_TRUE(copy);
+  gpu.Report(1, 40, 0);
+  EXPECT_EQ(gpu.Reserve(owner, {{1, 1, 1, HostUse::Swap}}).status, MemoryStatus::DeviceLimit);
+  gpu.ExpectHeap(1, 0, 40, 0);
+  gpu.ExpectHeap(0, 0, 40, 59);
+  gpu.Complete();
+  gpu.Report(0, 59, 4);
+  const auto restore = gpu.Reserve(owner, {{0, 40}});
+  EXPECT_EQ(restore.status, MemoryStatus::DeviceLimit);
+  EXPECT_EQ(restore.deficit, 1u);
+  gpu.ExpectHeap(0, 0, 0, 39);
+  EXPECT_EQ(gpu.manager.Inspect(1).held_swap, 40u);
+  gpu.Report(0, 60, 4);
+  auto restored = gpu.Grow(40);
+  gpu.ExpectHeap(0, 0, 40, 0);
+  copy.reset();
+  restored.reset();
+  gpu.ExpectHeap(0, 0, 0, 40);
+  gpu.ExpectHeap(1, 0, 0, 40);
+  gpu.ExpectHost(0, 0, 0, 0, 128, 64);
+}
+
 }  // namespace
 }  // namespace altraw::vulkan::test

@@ -37,6 +37,11 @@
 #include <utility>
 #include <vector>
 
+#ifdef HAVE_VULKAN
+// Read the Vulkan declarations before Qt defines its slots macro.
+#include "edit/runtime/vulkan/vulkan_renderer.hpp"
+#endif
+
 #include "../support/default_document_render_backend.hpp"
 #include "app/pipeline_service.hpp"
 #include "app/project_service.hpp"
@@ -60,9 +65,6 @@
 #include "support/test_temp_directory.hpp"
 #include "type/type.hpp"
 #include "utils/clock/time_provider.hpp"
-#ifdef HAVE_VULKAN
-#include "edit/runtime/vulkan/vulkan_renderer.hpp"
-#endif
 
 namespace altraw {
 namespace {

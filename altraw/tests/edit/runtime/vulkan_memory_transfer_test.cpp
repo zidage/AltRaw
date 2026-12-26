@@ -144,7 +144,8 @@ TEST_F(VulkanMoves, RestoredBufferUsesItsNewDeviceAddress) {
                                   g.command);
     ExpectFiniteImage("restored branch", result, kWidth, kHeight);
     ExpectInRange("restored branch", result, -4, 1);
-    EXPECT_EQ(result, pixels);
+    EXPECT_TRUE(
+        std::ranges::equal(std::as_bytes(std::span(result)), std::as_bytes(std::span(pixels))));
   }
   EXPECT_EQ(g.command.SubmittedBatchCount(), 0U);
   std::printf("Buffer swap %llu bytes, address %llu -> %llu\n", moves.Placement().peak.swap.bytes,
@@ -183,6 +184,50 @@ TEST_F(VulkanMoves, R8RowsSurvivePaddedChunkBoundaries) {
   g.backend.DownloadTexture2D(other.Texture(), actual, g.command);
   EXPECT_EQ(actual, pixels);
   std::printf("R8 swap %llu bytes for %zu pixels\n", held, pixels.size());
+}
+
+/// A single band in each direction has a check before the action, before recording,
+/// after submission and after its fence. Cancel at each check on a fresh workspace.
+TEST_F(VulkanMoves, CancellationAtEveryBoundaryReturnsToIdle) {
+  if (Limits().unified) GTEST_SKIP() << "No transfer on unified memory";
+  for (unsigned stop = 1; stop <= 8; ++stop) {
+    SCOPED_TRACE(stop);
+    unsigned checks = 0;
+    {
+      Gap g;
+      g.request.cancel_requested = [&] {
+        ++checks;
+        if (checks != stop) return false;
+        EXPECT_EQ(g.command.SubmittedBatchCount(), stop % 4 == 3 ? 1u : 0u);
+        EXPECT_EQ(Limits().held_swap != 0, stop != 1);
+        return true;
+      };
+      try {
+        VulkanMemoryTransfer moves(g.ws, g.command, g.bound, std::move(g.trace), g.request);
+        g.backend.FillBufferRange(g.Buffer(), 0, g.Buffer().Bytes(), 0, g.command);
+        moves.Advance(1);
+        moves.Advance(2);
+        FAIL() << "Missing cancellation check";
+      } catch (const std::runtime_error& error) {
+        EXPECT_STREQ(error.what(), "Render cancelled during Vulkan transfer");
+        EXPECT_EQ(checks, stop);
+      }
+      g.device.CancelRender();
+      EXPECT_FALSE(g.ws.IsRendering());
+      EXPECT_FALSE(g.command.IsRecording());
+      EXPECT_EQ(g.command.SubmittedBatchCount(), 0u);
+      EXPECT_EQ(g.ws.Images().UnpublishedWriteCount(), 0u);
+      EXPECT_EQ(g.ws.Textures().LeasedBytes(), 0u);
+      EXPECT_EQ(g.ws.SceneWork().CurrentBytes(), 0u);
+      EXPECT_EQ(g.backend.RetiredResourceCount(), 0u);
+      EXPECT_EQ(Limits().held_swap, 0u);
+    }
+    const auto usage = Limits();
+    EXPECT_EQ(usage.pending, 0u);
+    EXPECT_EQ(usage.pending_host, 0u);
+    EXPECT_EQ(usage.pending_swap, 0u);
+    EXPECT_EQ(usage.held_swap, 0u);
+  }
 }
 
 TEST_F(VulkanMoves, PendingDownloadPreventsEarlyReuse) {

@@ -14,6 +14,7 @@
 #include "decoders/processor/nn/vulkan_demosaicnet.hpp"
 #include "edit/runtime/scene_memory.hpp"
 #include "edit/runtime/vulkan/vulkan_allocation_layout.hpp"
+#include "edit/runtime/vulkan/vulkan_memory_events.hpp"
 #include "edit/runtime/vulkan/vulkan_submission_split.hpp"
 #include "vulkan/vulkan_context.hpp"
 
@@ -362,6 +363,9 @@ void VulkanMemoryTransfer::Copy(const InputAllocation&                  allocati
     backend.SubmitRecording(command_);
     CheckCancellation();
     backend.SynchronizeRecordedWork(command_);
+    VulkanMemoryEvents::Record(
+        download ? VulkanMemoryEvent::Kind::Download : VulkanMemoryEvent::Kind::Restore,
+        mask ? count * width : count, backend.AllocationTotals().live_bytes);
     CheckCancellation();
     at += count;
   }
