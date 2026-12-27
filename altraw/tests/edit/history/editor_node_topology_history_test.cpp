@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -217,6 +218,86 @@ TEST(NodeGraphTopologyHistory, ConnectedInsertionSurvivesAppendFailureUndoAndReo
   EXPECT_EQ(reopened.Working()->Document().ToJson(), before);
   ASSERT_TRUE(reopened.history().Redo(reopened.handle(), &error)) << error;
   EXPECT_EQ(reopened.Working()->Document().ToJson(), after);
+}
+
+TEST(NodeGraphTopologyHistory, BranchedSessionReopensWithItsOriginalPorts) {
+  TemporaryProject    project;
+  const auto&         paths = project.paths();
+  const NodeId        mix{"mix"};
+  std::string         error;
+  head_commit_hash_t  head;
+  nlohmann::json      layered, parallel;
+  std::vector<PortId> order;
+  {
+    PersistentEditor editor(paths, ProjectOpenMode::kCreateNew, kElementId);
+    editor.ReleaseAndSaveMetadata();
+    const auto metadata = [&] { return nlohmann::json::parse(std::ifstream(paths.metadata)); };
+    const auto serial   = metadata();
+    ASSERT_TRUE(editor.Open(&error)) << error;
+    EXPECT_EQ(metadata(), serial);
+    ASSERT_NE(serial.at("project_file_version"), "0.19.0");
+    const auto insert = test::CreateGroup(MixerKind::Layer);
+    const auto submit = [&](const MixerEdit& edit) {
+      auto change = MakeMixerChange(editor.Working()->Document(), edit);
+      return editor.history().EditNodeGraph(editor.handle(), std::move(change.topology), &error);
+    };
+#ifdef _WIN32
+    // Windows permits reads through this handle but refuses QSaveFile's replacement.
+    {
+      const auto    original = editor.Working()->Document().ToJson();
+      const auto    reason   = editor.history().LastPublishedRenderReason();
+      const auto    prior    = editor.Head();
+      std::ifstream held(paths.metadata);
+      ASSERT_TRUE(held);
+      EXPECT_FALSE(submit(insert));
+      EXPECT_NE(error.find("Failed to write project metadata"), std::string::npos) << error;
+      EXPECT_EQ(metadata(), serial);
+      EXPECT_FALSE(std::filesystem::exists(paths.journal));
+      EXPECT_EQ(editor.Head(), prior);
+      EXPECT_EQ(editor.Graph()->CommitCount(), 0u);
+      EXPECT_EQ(editor.history().LastPublishedRenderReason(), reason);
+      EXPECT_EQ(editor.Working()->Document().ToJson(), original);
+    }
+#endif
+    ASSERT_TRUE(submit(insert)) << error;
+    ASSERT_EQ(editor.Graph()->CommitCount(), 1u);
+    EXPECT_EQ(metadata().at("project_file_version"), "0.19.0");
+    order = test::MixerPorts(editor.Working()->Document());
+    ASSERT_EQ(order.size(), 2u);
+    auto nested = MakeMixerChange(
+        editor.Working()->Document(),
+        MixerEdit::Insert(ConnectedNodeAction::Parallel,
+                          {NodeId{"grade.primary"}, PortId{"image"}, mix, order[0]}));
+    ASSERT_TRUE(editor.history().EditNodeGraph(editor.handle(), std::move(nested.topology), &error))
+        << error;
+    const auto mask = grade_mask_test::MakeRadialMask(MaskId{"sky"});
+    ASSERT_TRUE(editor.history().AddMask(editor.handle(), nested.inserted_grade, mask, 0, &error))
+        << error;
+    std::swap(order[0], order[1]);
+    ASSERT_TRUE(submit({mix, ReorderMixerInputs{order}})) << error;
+    ASSERT_TRUE(submit({mix, SetLayerMode{LayerMode::Difference}})) << error;
+    layered = editor.Working()->Document().ToJson();
+    ASSERT_TRUE(submit({mix, ConvertMixer{MixerKind::Parallel}})) << error;
+    parallel = editor.Working()->Document().ToJson();
+    EXPECT_NE(parallel, layered);
+    EXPECT_EQ(parallel.at("edges"), layered.at("edges"));
+    head = editor.Head();
+    ASSERT_TRUE(editor.history().Undo(editor.handle(), &error)) << error;
+    EXPECT_EQ(editor.Working()->Document().ToJson(), layered);
+    ASSERT_TRUE(editor.history().Redo(editor.handle(), &error)) << error;
+    ASSERT_TRUE(editor.MaterializeCheckpoint(&error)) << error;
+    editor.ReleaseAndSaveMetadata();
+  }
+  PersistentEditor reopened(paths, ProjectOpenMode::kLoadExisting, kElementId);
+  ASSERT_TRUE(reopened.Open(&error)) << error;
+  EXPECT_EQ(reopened.Head(), head);
+  ASSERT_EQ(reopened.Graph()->CommitCount(), 6u);
+  ASSERT_EQ(reopened.Working()->Document().ToJson(), parallel);
+  EXPECT_EQ(test::MixerPorts(reopened.Working()->Document()), order);
+  ASSERT_TRUE(reopened.history().Undo(reopened.handle(), &error)) << error;
+  EXPECT_EQ(reopened.Working()->Document().ToJson(), layered);
+  ASSERT_TRUE(reopened.history().Redo(reopened.handle(), &error)) << error;
+  EXPECT_EQ(reopened.Working()->Document().ToJson(), parallel);
 }
 
 TEST(NodeGraphTopologyHistory, RemovingAGroupKeepsTheDetachedGradeAndItsLockedMask) {

@@ -3,11 +3,11 @@
 
 # Edit parallel corrections in Nodes and Layers
 
-2026-12-26. **In progress.** [#1737](https://github.com/zidage/AltRaw/issues/1737), plan 3 of 3.
-Implementation progress **9/10**. Keep all ten steps on `feature/mixer-editor` in [PR #1744](https://github.com/zidage/AltRaw/pull/1744).
+2026-12-26. **Implementation complete on Windows.** [#1737](https://github.com/zidage/AltRaw/issues/1737), plan 3 of 3.
+Implementation progress **10/10** on `feature/mixer-editor` in [PR #1744](https://github.com/zidage/AltRaw/pull/1744).
 ME5a covers the two views. ME5b covers changes to the graph from Layers. Keep ME6–ME9 in their original order.
 Audit revision [a341f9054](https://github.com/zidage/AltRaw/commit/a341f90549efdacd68185ace78299cf4494788d2) on [#1743](https://github.com/zidage/AltRaw/pull/1743).
-ME1 through ME8 are complete. Each record includes the Windows test results.
+See [ME9](#me9-completion-record-2026-12-26) for Windows results, failures and unavailable platform checks.
 
 [CLI automation for nodes and masks, #1745](https://github.com/zidage/AltRaw/issues/1745) uses the ME1 and ME2 editing operations.
 Its three phases cover named graph connections, masks on a specific Grade and repeatable tests through the CLI.
@@ -1383,10 +1383,134 @@ Run `Test-MixerEditor 9`. Add `BranchedSessionReopensWithItsOriginalPorts` to `E
 Add `SelectingAndMovingNodesDoesNotEditOrRender` to `EditorNodeSelectionLayoutTest`.
 Check `ExecutorSnapshotRenderTest` and `ExportServiceTest` for real outputs and diagnostics.
 
-- [ ] Every matrix row has evidence or an explicit gap. Required missing evidence keeps the phase open.
-- [ ] All ten records agree with the shared issue and PR. No product implementation claim relies on the mock.
+- [x] Every matrix row has evidence or an explicit gap. Required missing evidence keeps the phase open.
+- [x] All ten records agree with the shared issue and PR. No product implementation claim relies on the mock.
 
-**Record ME9** — Planned. Use the [record format](#record-format).
+#### ME9 completion record (2026-12-26)
+
+**Windows implementation complete.** On `feature/mixer-editor`, parent `45441a5f6`, base `ffa345add`.
+This commit adds 559 lines and removes 17 in six files. The PR adds 10,887 lines under the approved exception.
+The only product change is in `EditorNodePortDock.qml`. While QuickQanava attaches or removes a card,
+a missing card could assign null to either boolean state condition. Both conditions now stay false.
+The native test checks the warnings by source. It found 196 dock warnings before the change and zero after it.
+
+**Save and recovery.** In `editor_node_topology_history_test.cpp`,
+`BranchedSessionReopensWithItsOriginalPorts` opens a serial project without changing its metadata.
+On Windows an open read handle prevents replacement of the metadata file on the first Layer edit.
+The caller receives the metadata error. The document, history head, render reason and file stay
+unchanged. No journal appears. Closing the handle and repeating the command creates exactly one
+commit and sets project version 0.19.0. Insert Parallel on one port, mask its Grade, reverse the
+outer inputs, select Difference, convert to Parallel, Undo and Redo. Materialize the checkpoint
+and reopen. All six commits, the head, ordered port IDs and serialized document survive.
+Undo restores the complete Layer document after reopening. Redo restores Parallel.
+
+**Output.** In `mixer_clients_test.cpp`, `ReopenedRawKeepsMaskedParallelInputsAndExportsInLayerOrder`
+imports `mfzoty.dng`. The committed snapshot after reopen has the same head and document, the
+default `cl_digital` curve, a radial mask and Parallel inside Layer. `ExportService` writes 6000 × 4000
+16-bit TIFFs. OpenImageIO reads the RGB samples as floats. All values are finite and in range.
+Reversing the two named Layer inputs reduces all three means from (0.289, 0.324, 0.198) to
+(0.157, 0.176, 0.105). The assertion checks the direction only. The isolated Debug run took
+2.99 s and 2.91 s for the two exports, one observation per order.
+
+**Acceptance evidence.** The earlier records supply the checks named by phase. The new tests
+exercise the same production owners in separate fixtures. No single test drives every operation.
+
+| Acceptance rows | Evidence |
+| --- | --- |
+| Serial projects and the three Add commands | `BranchedSessionReopensWithItsOriginalPorts` checks metadata before the first edit. ME3–ME4 cover detached Grades, shortcut conflicts and menu equivalence. |
+| Two to eight inputs and nested groups | `EveryDeclaredInputHasOneVisibleBranchInPriorityOrder` checks both kinds. The native test follows eight siblings into the Mixer. ME3 checks the curve hit regions. |
+| Hidden selection and ambiguous Layers | `CollapsedNestedSelectionRevealsOneOwner` and `OnlyACompleteNamedConnectionPublishesLayers` cover disclosure and recovery. |
+| Reconnect, cancel and invalid topology | ME2 and ME4 cover other readers and cancellation. `ChangedConsumerRejectsTheCapturedEdgeBeforeHistory` and `OnlyAnAcceptedPermutationPublishesAndRendersOnce` check publication. |
+| Layer order, conversion and owners | The reopened RAW test checks output priority. `ConversionAndUndoRetainConnectionsAndMode` checks mode. `RemovingAGroupKeepsTheDetachedGradeAndItsLockedMask` checks ownership. |
+| Transient controls | ME6 checks Compare, Mask, multiple selection and photo replacement. The history tests check Version checkout. |
+| Save, recovery and transfer | The Windows metadata test and `ConnectedInsertionSurvivesAppendFailureUndoAndReopen` exercise different failures. `MixerTransferFailsBeforeAssetWrites` and ME1 cover copy and presets. |
+| Width, scale and language | See the native runs below. ME5b and ME6 cover the Layer grips and replacement controls. |
+| Task activity and pressure | `TaskExpansionKeepsTheIndicatorFixed` and `LimitOverridesSwapAndBusyDoesNotClaimFailure` check animation and status. ME7–ME8 cover missing measurements, competing claims, failure and a successful retry. |
+
+**Windows desktop.** `EditorRealRawGpuE2eTest.EightBranchesKeepTheirLayoutAndOneCommitPerDrag`
+uses the application host, QuickQanava, production Main.qml and Vulkan in a visible window.
+Run the executable in its runtime directory with `QT_QPA_PLATFORM=windows`,
+`ALCEDO_RUN_BRANCH_EDIT=1` and `--gtest_filter=*EightBranches*`. On the 200% display use
+`QT_SCALE_FACTOR=0.5` and `0.75`. For Chinese set `ALCEDO_TEST_TRANSLATION` to the built
+`alcedo_main_zh_CN.qm`. Set `ALTRAW_MENU_CAPTURE` to a path prefix to save each menu.
+Debug passed at 100% in English. All four Release runs passed (exit 0). The window reported
+scales 1 and 1.5. Each language and scale covered 260, 320 and 460 px. The twelve captures
+include the key caps. Inspection of representative captures showed readable labels and icons.
+The test checks all three labels, row widths, window bounds and key caps. Escape closes the
+first two popups. Enter starts Parallel. Six Alt+P commands extend it to eight Grades in seven
+commits. A right click near the lower visible corner opens the canvas menu. Escape returns
+focus. Right visits all eight siblings and Down opens the Mixer controls. The test uses the
+intersection of the clipping ancestors because the full graph can extend below the window.
+
+**Work per input.** Windows Release, RTX 3080 Laptop GPU (8 GiB), Vulkan 1.4.341.
+The English 100% run used the Sony DSC00830 ARW, eight unmasked Parallel inputs and a
+420 × 460 viewport. Interactive frames were 2048 × 1364 and the settled frame was 4096 × 2728.
+Each row measures 100 synchronous calls with 12 ms of event processing between calls.
+Times exclude the event wait and GPU completion. Each slider run commits on its last call.
+Frame counts include settlement and exclude startup and opening the popup.
+
+| Operation | Median / p95 (µs) | Scheduler requests / submitted frames | Commits | Scene walks for edit / forecast |
+| --- | ---: | ---: | ---: | ---: |
+| Move a node | 300.95 / 383.5 | 0 / 0 | 0 | 0 / 0 |
+| Select with the curve histogram visible | 466.6 / 623.2 | 24 / 24 | 0 | 0 / 0 |
+| Select with the histogram hidden | 506 / 692.3 | 0 / 0 | 0 | 0 / 1 |
+| Exposure, pointer outside | 38.65 / 82.6 | 77 / 77 | 1 | 1 / 1 |
+| Exposure, pointer over indicator | 30.5 / 54.9 | 79 / 79 | 1 | 1 / 1 |
+
+All 24 visible requests had reason `CurveInputHistogramRequested`. The preceding preview's
+settle timer ran once during quiet selection. `SelectingAndMovingNodesDoesNotEditOrRender`
+also checks 100 moves and 100 selection signals on an eight-input Layer with a direct Develop
+input. No history, render, boundary or projection change occurred there.
+
+Temporary counters at `TraverseScene`, `EditorNodeGraphProjection::Build`, `PipelineDocument::ToJson`,
+thumbnail submission and scheduler inspection entry, execution and completion separated this work.
+No mask thumbnail or document serialization occurred in these five intervals. The first 99
+exposure writes caused no scene walk. Each final history change built one projection for
+`PublishDocument`. `SameProjectionContent` stopped publication. Topology revision and completed
+canvas applications stayed fixed. Both drags had zero inspections during input and one completed
+forecast after release, with at most one pending. Opening the popup separately requested one
+report. The final reading included full resolution. Request totals vary with scheduling.
+The counters were removed after measurement.
+
+**Windows checks.** MSVC, Vulkan and Brush enabled. Use the two presets with the commands below,
+`--parallel 4` and `/CGTHREADS:2`. The existing Debug configuration already had all three flags.
+Release configure and both application builds returned 0. The Release commands were
+`cmd /c scripts\msvc_env.cmd --preset win_release -DALCEDO_BUILD_TESTS=ON -DALCEDO_ENABLE_VULKAN=ON -DALCEDO_ENABLE_BRUSH_MASK=ON`
+and `cmd /c scripts\msvc_env.cmd --build --preset win_release --parallel 4 --target <target>`
+for `alcedo_main` and `EditorRealRawGpuE2eTest` separately.
+The targeted Debug run of the three new history, controller and output cases passed 3/3 (exit 0).
+
+- `Test-MixerEditor 9` built all ten targets and the application. History passed 155/156
+  (CTest 8, PowerShell stopped). `CheckoutAndPasteHashesAreUnchanged` reports the same
+  head and chain hashes as [#555](https://github.com/zidage/AltRaw/issues/555).
+- Ran the other nine targets and `ProductionBinaryLoadsQuickQanavaModule` together with
+  `ctest --test-dir build/debug -j 1 -R`, the same target prefixes and `--no-tests=error --output-on-failure`.
+  Discovery found 236. 224 passed, nine failed and three exports were disabled (exit 8).
+  The production module loaded. Four renders refused the retained download bands at the host
+  memory limit during Release linking. The same four passed in 67.47 s without the linker
+  (exit 0, unchanged settings). They cover executor reuse, the reopened RAW, ICC and batch start.
+- Five workspace tests failed. Four report QML warnings (#1133, #1673). The editor sidebar
+  also counts two size changes (#1402). `ReturnToEditorDoesNotWaitForDatabaseLock` reads 130
+  rows instead of 120 before it tests the lock. The isolated repeat failed again (exit 8,
+  [#1746](https://github.com/zidage/AltRaw/issues/1746)). Across both groups after the repeats,
+  383 of 392 passed, six failed, three were disabled and none skipped.
+- The extra Debug run used the same build loop and serial CTest options. 142/142 passed in
+  110.21 s (exit 0, none disabled or skipped). This includes a repeat of the metadata test,
+  38 AlcedoQanGraph, 26 node delegate, 29 graph draft, ten memory service and 12 translation
+  cases. The filters also selected six curve histogram tests, seven SceneMixer checkpoint
+  tests, the Mixer preset test and 12 Nodes panel tests. These cover menu equivalence,
+  rebind, reconnect, cancellation, keyboard navigation, nested moves and removal failure.
+- The final `alcedo_main` build excludes all probes. The Release check
+  `ctest --test-dir build/release -j 1 -R '^ProductionBinaryLoadsQuickQanavaModule$'`
+  passed 1/1 (exit 0).
+
+**Limits.** Automated Windows input and inspection of captures. The desktop exercise loads
+the real workspace in the test executable. There was no manual session in the standalone
+application, no native macOS or Linux run and no full suite. The scale checks cover the Add
+menu. They do not repeat every mask, port and group command at each scale. Offscreen results
+only establish owner state and geometry. The native log still reports Library, maintenance,
+photo strip width (#1747) and QuickQanava VisualConnector warnings. The latter reads width,
+height and z after its source port goes away. Track this with the ME9 results in #1737.
 
 ## Acceptance matrix
 

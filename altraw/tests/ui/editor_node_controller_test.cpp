@@ -1684,6 +1684,53 @@ TEST(EditorNodeController, GeometryWriteTargetsTheDocumentWhenColorGradeIsSelect
   EXPECT_TRUE(geometry->target.node_id.Empty());
 }
 
+TEST(EditorNodeController, SelectingAndMovingNodesDoesNotEditOrRender) {
+  using namespace altraw;
+  DocumentSessionBackend backend;
+  auto&                  doc = backend.Document();
+  test::EditGroup(doc, test::CreateGroup(MixerKind::Layer));
+  for (int i = 2; i < 8; ++i) test::EditGroup(doc, {NodeId{"mix"}, AddCleanMixerInput{}});
+  ASSERT_EQ(test::MixerPorts(doc).size(), 8u);
+  EditorSessionController session(&backend);
+  EditorNodeLayoutStore   layout;
+  EditorNodeController    nodes;
+  nodes.set_layout_store(&layout);
+  nodes.set_editor_session(&session);
+  const auto& grades = nodes.mask_group_snapshot().groups;
+  ASSERT_EQ(grades.size(), 7u);  // One input uses Develop directly.
+  const auto revision  = backend.history_revision();
+  const auto topology  = nodes.topology_revision();
+  const auto applies   = nodes.completed_projection_apply_count();
+  const auto original  = doc.ToJson();
+  const auto unchanged = [&] {
+    EXPECT_EQ(backend.history_revision(), revision);
+    EXPECT_EQ(backend.view_change_count(), 0);
+    EXPECT_EQ(backend.edit_node_graph_count(), 0);
+    EXPECT_EQ(backend.enqueue_count(), 0);
+    EXPECT_EQ(backend.boundary_count(), 0);
+    EXPECT_EQ(nodes.topology_revision(), topology);
+    EXPECT_EQ(nodes.completed_projection_apply_count(), applies);
+    EXPECT_EQ(doc.ToJson(), original);
+  };
+  const auto selection = nodes.selected_node_id();
+  for (int i = 0; i < 100; ++i) {
+    layout.setNodePosition("mix", 20 + i, 100 - i);
+    ASSERT_EQ(layout.nodePosition("mix"), QPointF(20 + i, 100 - i));
+  }
+  EXPECT_EQ(nodes.selected_node_id(), selection);
+  unchanged();
+  QSignalSpy selections(&nodes, &EditorNodeController::SelectionChanged);
+  int        index = grades.front().node_id == selection ? 1 : 0;
+  for (int i = 0; i < 100; ++i) {
+    const auto id = grades[index++ % grades.size()].node_id;
+    nodes.selectNode(NodeIdToQString(id));
+    ASSERT_EQ(nodes.selected_node_id(), id);
+    ASSERT_EQ(backend.last_projection_node(), id);
+  }
+  EXPECT_EQ(selections.count(), 100);
+  unchanged();
+}
+
 TEST(EditorNodeController, EmptySelectionDoesNotQueueBoundaryOrRender) {
   DocumentSessionBackend backend;
   ASSERT_TRUE(AddCleanColorGrade(backend.Document(), NodeId{"drt"}, NodeId{"grade.b"}).empty());

@@ -33,7 +33,7 @@ RowLayout {
     states: [
         State {
             name: "top"
-            when: hostNodeItem && dockType === Qan.NodeItem.Top
+            when: !!hostNodeItem && dockType === Qan.NodeItem.Top
             AnchorChanges {
                 target: root
                 anchors {
@@ -44,7 +44,7 @@ RowLayout {
         },
         State {
             name: "bottom"
-            when: hostNodeItem && dockType === Qan.NodeItem.Bottom
+            when: !!hostNodeItem && dockType === Qan.NodeItem.Bottom
             AnchorChanges {
                 target: root
                 anchors {
