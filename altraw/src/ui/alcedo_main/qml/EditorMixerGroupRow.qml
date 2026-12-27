@@ -233,14 +233,11 @@ Item {
                             ? "qrc:/panel_icons/nodes.svg" : "qrc:/panel_icons/columns-3.svg"
                     color: appTheme.textColor
                 }
-                Label {
+                EditorRowLabel {
                     Layout.fillWidth: true
-                    text: root.title
-                    font.family: appTheme.uiFontFamily
-                    font.pixelSize: appTheme.fontSizeBody
+                    displayText: root.title
                     font.weight: root.mixer ? appTheme.fontWeightStrong : appTheme.fontWeightRegular
                     color: appTheme.textColor
-                    elide: Text.ElideRight
                     ToolTip.visible: hovered.hovered && (truncated || root.reference)
                     ToolTip.text: header.Accessible.name
                 }

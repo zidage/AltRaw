@@ -130,10 +130,10 @@ void EditorMemoryIndicator::Receive(std::optional<EditorMemoryReport> report) {
 }
 
 int EditorMemoryIndicator::Severity() const {
-  if (report_) {
+  if (report_ && !busy_) {
     const auto& r      = *report_;
     const auto  status = r.full.status;
-    if (status == DeviceLimit || status == HostLimit || status == SwapLimit) return 2;
+    if (status == HostLimit || status == SwapLimit) return 2;
     if (status == UsesSwap || (r.interactive && (r.interactive->current_swap_bytes ||
                                                  (r.interactive->matches_preview &&
                                                   r.interactive->last_frame_swap_peak))))
@@ -143,10 +143,11 @@ int EditorMemoryIndicator::Severity() const {
 }
 
 QString EditorMemoryIndicator::Reason() const {
+  if (busy_) return swap_ ? tr("Editing is using swap") : tr("Checking memory");
+  if (report_ && report_->full.status == DeviceLimit)
+    return tr("Export may exceed the current GPU budget. Memory is checked again at export.");
   if (Severity() == 2) {
     switch (report_->full.status) {
-      case DeviceLimit:
-        return tr("Full export exceeds GPU memory");
       case HostLimit:
         return tr("Full export exceeds system RAM");
       default:
@@ -165,12 +166,11 @@ QString EditorMemoryIndicator::Reason() const {
                                       : tr("Estimate unavailable");
 }
 
-/// Format only on inspection. Bar segments share a scale, not a pool of available bytes.
+/// The toolbar needs only the two device readings. Format diagnostics on inspection.
 QVariantMap EditorMemoryIndicator::Reading() const {
-  if (!open_) return {};
   const QLocale locale;
   const auto    size = [&](std::uint64_t n) {
-    if (n > (std::numeric_limits<qint64>::max)())
+    if (std::cmp_greater(n, (std::numeric_limits<qint64>::max)()))
       return tr("%1 MiB").arg(locale.toString(static_cast<qulonglong>(n >> 20)));
     return locale.formattedDataSize(static_cast<qint64>(n), 1, QLocale::DataSizeIecFormat);
   };
@@ -180,11 +180,49 @@ QVariantMap EditorMemoryIndicator::Reading() const {
   double      scale = 0;
   const auto  bar   = [&](const char* key, std::uint64_t device, std::uint64_t swap,
                        std::uint64_t last) {
-    scale    = std::max(scale, double(device) + std::max(swap, last));
-    out[key] = QVariantMap{{"device", double(device)}, {"swap", double(swap)},
-                              {"last", double(last)},     {"deviceText", size(device)},
-                              {"swapText", size(swap)},   {"lastText", size(last)}};
+    scale = std::max(scale, double(device));
+    QVariantMap values{{"device", double(device)}, {"deviceText", size(device)}};
+    if (open_) {
+      values.insert("swap", double(swap));
+      values.insert("last", double(last));
+      values.insert("swapText", size(swap));
+      values.insert("lastText", size(last));
+    }
+    out.insert(key, values);
   };
+  const bool live = device_ || swap_;
+  out["pending"]  = busy_;
+  if (live) bar("edit", device_, swap_, 0);
+  if (report_) {
+    const auto& r = *report_;
+    const auto& f = r.full;
+    if (r.local_heap < r.heaps.size()) {
+      const auto& heap = r.heaps[r.local_heap];
+      scale            = std::max(scale, double(heap.heap.size));
+      // A separate inference device has its own budget. Never draw its limit on this heap.
+      if (heap.headroom && (!f.provider_heap || *f.provider_heap == r.local_heap))
+        out["headroom"] = double(*heap.headroom);
+    }
+    if (r.interactive) {
+      const auto& m = *r.interactive;
+      if (!live)
+        bar("edit", m.device_bytes, m.current_swap_bytes,
+            m.matches_preview ? m.last_frame_swap_peak : 0);
+      out["earlier"] = !live && !m.matches_preview;
+    }
+    if (f.peak && !busy_) {
+      const auto& p = *f.peak;
+      if (p.planned && (f.status == Fits || f.status == UsesSwap)) {
+        bar("full", p.planned->device.bytes, p.planned->swap.bytes, 0);
+      } else if ((f.status == DeviceLimit || f.status == HostLimit || f.status == SwapLimit) &&
+                 p.without_swap.bytes) {
+        bar("full", p.without_swap.bytes, 0, 0);
+        out["withoutSwap"] = true;
+      }
+    }
+  }
+  out["scale"] = report_ && report_->local_heap < report_->heaps.size() ? scale : 0;
+  if (!open_) return out;
   const auto top = [&](const auto& items) {
     const auto it = std::ranges::max_element(items, {}, &MemoryContributor::bytes);
     if (it != items.end())
@@ -194,8 +232,6 @@ QVariantMap EditorMemoryIndicator::Reading() const {
     if (!name.empty()) notes << tr("Stage: %1").arg(text(name));
     if (node) notes << tr("Node: %1").arg(text(std::string(node->Value())));
   };
-  out["pending"] = busy_;
-  if (device_ || swap_) bar("edit", device_, swap_, 0);
   if (!report_) {
     out["problem"] = tr("Estimate unavailable");
   } else {
@@ -203,7 +239,6 @@ QVariantMap EditorMemoryIndicator::Reading() const {
     const auto& f = r.full;
     if (r.local_heap < r.heaps.size()) {
       const auto& heap = r.heaps[r.local_heap];
-      scale            = std::max(scale, double(heap.heap.size));
       notes << tr("Device capacity: %1").arg(size(heap.heap.size));
       if (heap.headroom) {
         out["available"] = tr("Available GPU memory: %1").arg(size(*heap.headroom));
@@ -230,11 +265,7 @@ QVariantMap EditorMemoryIndicator::Reading() const {
       }
     }
     if (r.interactive) {
-      const auto& m    = *r.interactive;
-      const bool  live = device_ || swap_;
-      bar("edit", live ? device_ : m.device_bytes, live ? swap_ : m.current_swap_bytes,
-          m.matches_preview ? m.last_frame_swap_peak : 0);
-      out["earlier"] = !live && !m.matches_preview;
+      const auto& m = *r.interactive;
       notes << tr("Retained in measured use: %1").arg(size(m.retained_bytes))
             << tr("Last frame peak: %1").arg(size(m.last_frame_peak))
             << tr("Last frame swap: %1").arg(size(m.last_frame_swap_peak));
@@ -250,7 +281,6 @@ QVariantMap EditorMemoryIndicator::Reading() const {
       notes << tr("Without swap: %1").arg(size(p.without_swap.bytes));
       if (p.planned && (f.status == Fits || f.status == UsesSwap)) {
         const auto& plan = *p.planned;
-        bar("full", plan.device_at_combined, plan.combined.bytes - plan.device_at_combined, 0);
         notes << tr("Swap peak: %1").arg(size(plan.swap.bytes))
               << tr("Device peak: %1").arg(size(plan.device.bytes));
       } else
@@ -259,7 +289,7 @@ QVariantMap EditorMemoryIndicator::Reading() const {
       top(p.contributors);
     }
     QStringList problem;
-    if (Severity() == 2) {
+    if (Severity() == 2 || f.status == DeviceLimit) {
       if (f.deficit) problem << tr("Short by %1").arg(size(*f.deficit));
       if (!f.stage.empty()) problem << text(f.stage);
       if (!f.owner.empty()) problem << text(f.owner);
@@ -268,9 +298,9 @@ QVariantMap EditorMemoryIndicator::Reading() const {
     if (!f.holder.empty()) problem << tr("Reserved by %1").arg(text(f.holder));
     if (!f.reason.empty()) problem << text(f.reason);
     if (f.swap_witness) notes << tr("Feasible with %1 of swap").arg(size(*f.swap_witness));
+    if (out.contains("withoutSwap")) notes.append(problem);
     out["problem"] = problem.isEmpty() ? tr("Estimate unavailable") : problem.join('\n');
   }
-  out["scale"] = scale;
   if (scale > 0) out["range"] = tr("0 – %1").arg(size(static_cast<std::uint64_t>(scale)));
   out["details"] = notes.join('\n');
   return out;

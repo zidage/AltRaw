@@ -18,45 +18,41 @@ Qan.NodeItem {
     readonly property string displayName: parallel ? qsTr("Parallel Mixer") : qsTr("Layer Mixer")
     resizable: false
     minimumSize: Qt.size(inputIds.length * appTheme.graphPortHitSize + appTheme.spaceSm,
-                         appTheme.graphNameRowHeight)
+                         caption.height + appTheme.graphNameRowHeight)
     width: Math.max(cardWidth, minimumSize.width)
-    height: Math.max(appTheme.graphNameRowHeight, title.implicitHeight + appTheme.spaceXs)
+    height: caption.height + appTheme.graphNameRowHeight
     Accessible.role: Accessible.Grouping
     Accessible.name: displayName
     Accessible.description: inputIds.join(", ")
+    EditorRowLabel {
+        id: caption
+        z: 2
+        width: parent.width
+        caption: true
+        selected: root.selected
+        displayText: root.displayName
+        inputs: root.inputIds.length
+    }
+    HoverHandler { id: nameHover }
+    ToolTip.visible: nameHover.hovered && nameHover.point.position.y < caption.height + appTheme.graphNameRowHeight
+    ToolTip.delay: 400
+    ToolTip.text: root.displayName
+
     Rectangle {
         anchors.fill: parent
+        anchors.topMargin: caption.height
         z: 2
         color: appTheme.cardSurfaceColor
         border.width: appTheme.graphSelectionOutlineWidth
         border.color: root.selected ? appTheme.graphSelectionOutlineColor : appTheme.graphNodeBorderColor
         radius: appTheme.controlRadiusSmall
-        Row {
+        ColorImage {
             anchors.centerIn: parent
-            width: Math.min(parent.width - appTheme.spaceSm, icon.width + spacing + title.implicitWidth)
-            spacing: appTheme.spaceXs
-            ColorImage {
-                id: icon
-                anchors.verticalCenter: parent.verticalCenter
-                width: appTheme.iconOpticalSizeCompact
-                height: width
-                sourceSize: Qt.size(appTheme.iconSourceSizeCompact, appTheme.iconSourceSizeCompact)
-                source: root.parallel ? "qrc:/panel_icons/columns-3.svg" : "qrc:/panel_icons/nodes.svg"
-                color: appTheme.textColor
-            }
-            Label {
-                id: title
-                anchors.verticalCenter: parent.verticalCenter
-                width: Math.max(0, parent.width - icon.width - parent.spacing)
-                text: root.displayName
-                font.pixelSize: appTheme.fontSizeTitle
-                font.weight: appTheme.fontWeightStrong
-                color: appTheme.textColor
-                elide: Text.ElideRight
-            }
+            width: appTheme.iconOpticalSizeCompact
+            height: width
+            sourceSize: Qt.size(appTheme.iconSourceSizeCompact, appTheme.iconSourceSizeCompact)
+            source: root.parallel ? "qrc:/panel_icons/columns-3.svg" : "qrc:/panel_icons/nodes.svg"
+            color: appTheme.textColor
         }
-        HoverHandler { id: hover }
-        ToolTip.visible: hover.hovered && title.truncated
-        ToolTip.text: root.displayName
     }
 }

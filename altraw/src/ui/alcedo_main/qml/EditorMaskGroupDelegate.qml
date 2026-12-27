@@ -534,20 +534,16 @@ Item {
                         }
                     }
 
-                    Text {
+                    EditorRowLabel {
                         id: groupName
                         objectName: "editorMaskGroupName"
                         Layout.fillWidth: true
                         Layout.alignment: Qt.AlignVCenter
-                        text: root.displayName
+                        displayText: root.displayName
                         color: root.nameInkColor
-                        font.family: appTheme.uiFontFamily
-                        font.pixelSize: appTheme.fontSizeBody
                         font.weight: root.selected || root.ownerActive
                                      ? appTheme.fontWeightStrong
                                      : appTheme.fontWeightRegular
-                        elide: Text.ElideRight
-                        Accessible.ignored: true
                         ToolTip.visible: root.headerHovered && truncated
                         ToolTip.text: root.displayName
                     }

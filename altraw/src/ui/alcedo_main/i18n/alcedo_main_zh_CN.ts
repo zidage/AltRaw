@@ -12357,6 +12357,8 @@ The verified backup was restored and reopened.</source>
 </context>
 <context>
     <name>EditorNodeAddMenu</name>
+    <message><source>Expand All Masks</source><translation>全部展开蒙版</translation></message>
+    <message><source>Collapse All Masks</source><translation>全部收起蒙版</translation></message>
     <message>
         <source>Finish the active tool before changing connections</source>
         <translation>请先结束当前工具操作，再修改连接</translation>
@@ -12514,6 +12516,10 @@ The verified backup was restored and reopened.</source>
 </context>
 <context>
     <name>EditorMemoryIndicator</name>
+    <message><source>Edit</source><translation>编辑</translation></message>
+    <message><source>Export</source><translation>导出</translation></message>
+    <message><source>Estimate without swap</source><translation>按不使用交换估算</translation></message>
+    <message><source>Checking memory</source><translation>正在估算显存用量</translation></message>
     <message><source>GPU memory</source><translation>GPU 显存</translation></message>
     <message><source>Full-resolution export peak</source><translation>全分辨率导出峰值估算</translation></message>
     <message><source>Current edit</source><translation>当前编辑</translation></message>
@@ -12522,7 +12528,7 @@ The verified backup was restored and reopened.</source>
     <message><source>Measured</source><translation>实测</translation></message>
     <message><source>GPU</source><translation>显存</translation></message>
     <message><source>Last swap</source><translation>上帧交换</translation></message>
-    <message><source>Est. swap</source><translation>预计交换</translation></message>
+    <message><source>Peak swap</source><translation>交换峰值</translation></message>
     <message><source>Swap</source><translation>本次交换</translation></message>
     <message><source>No measured frame</source><translation>暂无已完成帧</translation></message>
     <message><source>Memory details</source><translation>用量明细</translation></message>
@@ -12542,7 +12548,7 @@ The verified backup was restored and reopened.</source>
     <message><source>Swap in use: %1</source><translation>已占用交换额度 %1</translation></message>
     <message><source>Swap reserved: %1</source><translation>已预留交换额度 %1</translation></message>
     <message><source>Available swap: 0 MiB (unified memory)</source><translation>可用交换额度 0 MiB（统一内存）</translation></message>
-    <message><source>Full export exceeds GPU memory</source><translation>预计全分辨率导出显存不足</translation></message>
+    <message><source>Export may exceed the current GPU budget. Memory is checked again at export.</source><translation>预计需求可能超出当前可用显存，导出时将重新检查。</translation></message>
     <message><source>Full export exceeds system RAM</source><translation>预计全分辨率导出系统内存不足</translation></message>
     <message><source>Full export exceeds the swap limit</source><translation>预计全分辨率导出超出交换额度</translation></message>
     <message><source>Editing is using swap</source><translation>正在使用系统内存交换</translation></message>

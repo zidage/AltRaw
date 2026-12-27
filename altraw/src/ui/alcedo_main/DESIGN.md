@@ -932,18 +932,16 @@ beside it so workspace routing remains available while the sidebar is folded.
 
 ### Editor GPU memory and Compare
 
-Keep a 28 px focus target (spaceLg + spaceMd) to the right of the task lamp. The Lucide
-gpu is spaceLg wide. Use textMutedColor, backgroundTaskWorkingColor for swap, or
-memoryLimitColor (#F17A70) with a separate Tabler exclamation-mark for a limit.
-The lamp keeps its own status. Hover or focus opens a bgDeepColor readout up to
-memoryReportWidth (352 px) with spaceLg padding. Put the status first and keep details folded.
+After the task lamp, show the GPU icon with two permanent rows for Edit and Export.
+Use a 200 × 40 px area (five compact targets). Keep both tracks on one byte scale.
+Use measured device bytes for the edit and the planned device peak for the export.
+Keep the two swap peaks and the current swap amount separate from the device tracks.
+An empty track with a dash means there is no reading. Mark the current headroom
+and hatch the part of the estimate above it. A device budget can change before export.
+Keep the estimate without swap visible and identify it when the planner reports a limit.
+Do not color the edit as a failed export. Show the full report on hover, click or focus.
+Keep detailed diagnostics in the disclosure and use Manrope tabular figures.
 
-Use a single spaceMd track for each operation. Both tracks use the same byte scale.
-Draw device bytes with editorSliderHandleColor. Draw last frame swap in yellow diagonal
-stripes, then current swap in solid yellow from the same origin. Only the part of the earlier
-peak beyond current use remains striped. A missed measurement has no segment. For export
-draw the simultaneous device and swap values at the largest combined footprint.
-Use Manrope tabular figures below the bar. Keep limits and separate peaks in the details.
 The upper left Compare entry uses the existing columns-2 icon and a compact IconActionButton
 at a spaceSm inset. Retain its keyboard action, tooltip and disabled reason.
 
@@ -1396,10 +1394,11 @@ Versions. Only one tool page can be open.
 
 Use one Nodes rail button for both views. Use the approved Tabler
 [sitemap](https://tabler.io/icons/icon/sitemap) icon (MIT, 1.5 px white stroke)
-on the rail and in the header. Place a two-item `SlidingIconNav` beside the
-title. Nodes comes first. Layers uses the existing `box-multiple.svg`.
-Keep the 18 px compact icons, 40 px targets, light selection thumb and dark ink.
-The switch stays available when Layers cannot show the connections in order.
+on the rail. Omit both panel titles. Use one 40 px icon action in the upper left.
+Show the destination glyph at 18 px, box-multiple for Layers or sitemap for Nodes.
+Keep the switch available when Layers cannot show the graph. Right-click the
+switch for Add actions. Right-click the canvas for Add and bulk Mask folding.
+Show both fold directions and disable each when it would change nothing.
 
 Show Develop above DRT/Post. A shared source and its Mixer have the same width.
 Inset both edges of each branch by `collectionsTreeIndentStep` per level.
@@ -1433,14 +1432,14 @@ confirm stays on `IconActionButton`.
 
 | Input | Focus | Result |
 | --- | --- | --- |
-| `Tab` / `Shift+Tab` | Add, graph, Masks headers | Move between those targets |
+| `Tab` / `Shift+Tab` | View switch, graph, Masks headers | Move between those targets |
 | `Up` / `Down` | Graph | Previous / next node on the active connection |
 | `Left` / `Right` | Graph | Previous / next sibling in Mixer input order |
 | `Menu` or `Shift+F10` | Graph | Open the context menu at the focused card |
 | `Alt+S` / `Alt+P` / `Alt+L` | Graph | Insert a serial, parallel or layer node |
 | `Home` / `End` | Graph | Select Develop / DRT/Post |
 | `Enter` / `Space` | Masks header | Open or close that drawer |
-| `Enter` / `Space` | Add | Show the three connected insertions |
+| `Enter` / `Space` | View switch | Switch between Nodes and Layers |
 | `F2` | Graph | Rename the selected Color Grade |
 | `Delete` | Graph | Delete the selected Color Grade |
 | `Ctrl++` | Graph | Add a disconnected Color Grade |
@@ -1449,7 +1448,7 @@ confirm stays on `IconActionButton`.
 | `Enter` | Graph, Connect active | Request the exclusive-port connection |
 | `Escape` | Graph | Cancel rename or Connect; otherwise keep graph focus |
 
-The header plus and the context menu show Serial, Parallel and Layer in that order.
+The switch and canvas context menus show Serial, Parallel and Layer in that order.
 Use the adjustment sliders, three columns and stack icons from the node cards.
 Align the current key caps on the right. A canvas menu also offers a detached Grade
 and Fit. A Grade keeps Rename and Delete. A Mixer offers Add Input.
@@ -1487,8 +1486,8 @@ Do not put raw graph colors in QML.
 | `graphNodeOriginX` | 48 | Detached staging column |
 | `graphNodeOriginY` | 24 | Top of the first rank |
 | `graphEndpointHeight` | 32 | Develop and DRT/Post height |
-| `graphNameRowHeight` | 36 | Grade and Mixer name row |
-| `graphNameRowDividerHeight` | 1 | Hairline between name row and Masks drawer |
+| `graphNameRowHeight` | 36 | Grade and Mixer icon row |
+| `graphNameRowDividerHeight` | 1 | Hairline between icon row and Masks drawer |
 | `graphMaskDrawerHeaderHeight` | 28 | `Masks` disclosure header |
 | `graphMaskRowHeight` | 28 | One Mask type row |
 | `graphPortSize` | 8 | Visible square port |
@@ -1816,7 +1815,12 @@ Line, rim, and inactive colors reuse `maskOverlayControlColor`,
 
 ### Color Grade node content
 
-Center the sliders (`adjustments.svg`) and name as a unit. Keep the passive lock on the right.
+Center the sliders (`adjustments.svg`) in the card. Keep the passive lock on the right.
+Reserve `lineHeightSection` (20 px) between the input ports and the card for the name.
+Center the complete plain text in `fontSizeCaption` (11 px). Hide a name that does not
+fit on one line. Keep its tooltip and accessible name. Keep input ports fixed and draw
+a short stem to the card in the empty space. Count the space in layout and hit testing.
+Use the same baseline reference for Latin, Chinese and mixed labels across each row.
 Use the same geometry for both Mixers. Show [Tabler columns-3](https://tabler.io/icons/icon/columns-3)
 for Parallel and `nodes.svg` for Layer. Use the approved compact optical size. The three equal
 columns indicate equal priority, independent of input count. Only the ports show the actual count.

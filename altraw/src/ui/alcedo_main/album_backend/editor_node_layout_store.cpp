@@ -30,7 +30,7 @@ auto            MetricsFromAppTheme() -> EditorNodeLayoutMetrics {
   metrics.row_gap              = theme.spaceSm();
   metrics.node_width           = theme.graphNodeWidth();
   metrics.endpoint_height      = theme.graphEndpointHeight();
-  metrics.name_row_height      = theme.graphNameRowHeight();
+  metrics.name_row_height      = theme.lineHeightSection() + theme.graphNameRowHeight();
   metrics.divider_height       = theme.graphNameRowDividerHeight();
   metrics.drawer_header_height = theme.graphMaskDrawerHeaderHeight();
   metrics.mask_row_height      = theme.graphMaskRowHeight();

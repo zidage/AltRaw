@@ -5,7 +5,7 @@ import QtQuick.Layouts
 import QuickQanava 2.0 as Qan
 import Alcedo.Main 1.0
 
-// Nodes page: header plus a navigable QuickQanava canvas. Product selection
+// Nodes page: a navigable QuickQanava canvas. Product selection
 // lives on EditorNodeController. Positions, zoom, view, and Mask drawers live
 // on EditorNodeLayoutStore. Product changes route through EditorNodeController.
 Item {
@@ -314,8 +314,8 @@ Item {
     }
 
     // Graph-scoped product keys. Command ids live on ShortcutRegistry.
-    // Masks header Enter/Space stay on EditorNodeMaskDrawer. Add Enter/Space
-    // stay on IconActionButton. Tab order is KeyNavigation on Add and GraphView.
+    // Masks header Enter/Space stay on EditorNodeMaskDrawer. Switch Enter/Space
+    // stay on IconActionButton. Tab order is KeyNavigation on the switch and GraphView.
     // dispatchGraphKey takes plain ints so tests can invoke it directly;
     // handleGraphKey only adapts the key event and marks it accepted.
     readonly property bool editingTool: renameVisible || maskCreation?.maskControlsActive === true
@@ -498,77 +498,6 @@ Item {
         spacing: appTheme.spaceMd
 
         RowLayout {
-            objectName: "editorNodesPanelHeader"
-            Layout.fillWidth: true
-            spacing: appTheme.spaceXs
-
-            Label {
-                objectName: "editorNodesPanelTitle"
-                Layout.fillWidth: true
-                text: qsTr("Nodes")
-                color: root.colText
-                font.family: appTheme.uiFontFamily
-                font.pixelSize: appTheme.fontSizeSection
-                font.weight: appTheme.fontWeightHeading
-                wrapMode: Text.WordWrap
-                Accessible.role: Accessible.StaticText
-                Accessible.name: qsTr("Nodes")
-            }
-
-            EditorGraphViewSwitch { session: root.editorSession }
-
-            AbstractButton {
-                id: foldMasks
-                readonly property var groups: root.nodeController
-                    ? root.nodeController.maskGroups.filter(group => group.masks.length > 0) : []
-                readonly property bool anyOpen: {
-                    if (!root.nodeLayoutStore) return false
-                    const revision = root.nodeLayoutStore.drawerRevision
-                    return groups.some(group => root.nodeLayoutStore.drawerOpen(group.nodeId))
-                }
-                visible: groups.length > 0
-                Layout.preferredWidth: Math.min(implicitWidth, appTheme.iconButtonHitSizeCompact + appTheme.spaceLg)
-                implicitWidth: contentItem.implicitWidth
-                Accessible.name: text
-                text: anyOpen ? qsTr("Collapse All") : qsTr("Expand All")
-                implicitHeight: appTheme.iconButtonHitSizeCompact
-                contentItem: Label {
-                    text: foldMasks.text
-                    wrapMode: Text.WordWrap
-                    horizontalAlignment: Text.AlignHCenter
-                    color: foldMasks.hovered ? root.colText : root.colMuted
-                    font.pixelSize: appTheme.fontSizeBody
-                    verticalAlignment: Text.AlignVCenter
-                }
-                onClicked: {
-                    const open = !anyOpen
-                    for (const group of groups)
-                        root.nodeLayoutStore.setDrawerOpen(group.nodeId, open)
-                }
-            }
-
-            IconActionButton {
-                id: addButton
-                objectName: "editorNodesAddButton"
-                compact: true
-                enabled: root.graphReady && root.nodeController
-                         && root.nodeController.canAddColorGrade
-                iconSrc: "qrc:/panel_icons/plus.svg"
-                iconColorDefault: root.colMuted
-                iconColorMuted: root.colMuted
-                fillIdle: root.colCardSurface
-                fillHover: appTheme.buttonHoveredFillColor
-                fillPressed: appTheme.buttonPressedFillColor
-                fillSelected: appTheme.buttonSelectedFillColor
-                focusRingColor: root.colText
-                actionName: qsTr("Add Node")
-                toolTipText: actionName
-                KeyNavigation.tab: graphView
-                onClicked: nodeMenu.showAt("header", {}, addButton.mapToItem(null, 0, height))
-            }
-        }
-
-        RowLayout {
             objectName: "editorNodeRenameRow"
             Layout.fillWidth: true
             Layout.preferredHeight: root.renameVisible ? appTheme.iconButtonHitSizeCompact : 0
@@ -737,7 +666,7 @@ Item {
                                         ? qsTr("Updating node graph")
                                         : ""
                 Accessible.ignored: !root.graphReady
-                KeyNavigation.backtab: addButton
+                KeyNavigation.backtab: viewSwitch
                 Keys.priority: Keys.BeforeItem
 
                 graph: Qan.Graph {
@@ -853,7 +782,20 @@ Item {
                 }
             }
 
+            EditorGraphViewSwitch {
+                id: viewSwitch
+                session: root.editorSession
+                layers: false
+                toolTipText: nodeMenu.visible ? "" : actionName
+                x: appTheme.spaceXs
+                y: appTheme.spaceXs
+                KeyNavigation.tab: graphView
+                onMenuRequested: if (root.graphReady)
+                    nodeMenu.showAt("header", {}, mapToItem(null, 0, height))
+            }
+
             EditorNodeAddMenu {
+                layoutStore: root.nodeLayoutStore
                 id: nodeMenu
                 editingTool: root.editingTool
                 controller: root.nodeController

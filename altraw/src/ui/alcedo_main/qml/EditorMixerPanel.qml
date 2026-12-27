@@ -238,13 +238,11 @@ ColumnLayout {
                                 Layout.preferredHeight: appTheme.iconOpticalSizeCompact
                                 Layout.preferredWidth: appTheme.iconOpticalSizeCompact
                             }
-                            Label {
+                            EditorRowLabel {
                                 id: name
                                 Layout.fillWidth: true
-                                text: row.modelData.label
+                                displayText: row.modelData.label
                                 color: appTheme.textColor
-                                font.pixelSize: appTheme.fontSizeBody
-                                elide: Text.ElideRight
                                 font.underline: source.visualFocus
                             }
                         }

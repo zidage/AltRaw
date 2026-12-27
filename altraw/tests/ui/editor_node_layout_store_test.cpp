@@ -341,7 +341,7 @@ TEST(EditorNodeLayoutStore, DefaultConstructorReadsMetricsFromAppTheme) {
   EXPECT_EQ(metrics.vertical_gap, theme.graphNodeVerticalGap());
   EXPECT_EQ(metrics.node_width, theme.graphNodeWidth());
   EXPECT_EQ(metrics.endpoint_height, theme.graphEndpointHeight());
-  EXPECT_EQ(metrics.name_row_height, theme.graphNameRowHeight());
+  EXPECT_EQ(metrics.name_row_height, theme.lineHeightSection() + theme.graphNameRowHeight());
   EXPECT_EQ(metrics.drawer_header_height, theme.graphMaskDrawerHeaderHeight());
   EXPECT_EQ(metrics.mask_row_height, theme.graphMaskRowHeight());
   EXPECT_EQ(metrics.divider_height, theme.graphNameRowDividerHeight());

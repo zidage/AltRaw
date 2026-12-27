@@ -225,8 +225,9 @@ TEST_F(EditorHistoryVersionsRailLifecycleQmlTest, OneRailEntryRestoresTheLastGra
   ProcessEvents();
   EXPECT_EQ(controller_.editor_tool_panel_page(), "maskgroups");
   EXPECT_TRUE(rail->property("selected").toBool());
-  ASSERT_NE(Find("editorShowLayers"), nullptr);
-  EXPECT_TRUE(Find("editorShowLayers")->property("selected").toBool());
+  EXPECT_EQ(Find("editorShowLayers"), nullptr);
+  ASSERT_NE(Find("editorShowNodes"), nullptr);
+  EXPECT_TRUE(Find("editorShowNodes")->property("iconSrc").toUrl().path().endsWith("/sitemap.svg"));
   EXPECT_EQ(Find("editorNodesPageBody"), nullptr);
   Click(window_, rail);
   EXPECT_TRUE(controller_.editor_tool_panel_page().isEmpty());

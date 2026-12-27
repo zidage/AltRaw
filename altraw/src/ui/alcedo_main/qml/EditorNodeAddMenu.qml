@@ -6,9 +6,10 @@ import QtQuick.Controls
 
 // Keep only product IDs across a popup. All positions are in the graph until popup placement.
 AppContextMenu {
-    id: menu
+    id: addMenu
     objectName: "editorNodesNodeMenu"
     required property bool editingTool
+    required property var layoutStore
     required property var controller
     required property var adapter
     required property Item view
@@ -43,6 +44,16 @@ AppContextMenu {
         {command: "nodes.addLayer", icon: "nodes", label: qsTr("Add Layer Node"),
          hint: qsTr("Add a foreground layer. It can cover earlier adjustments.")}
     ]
+    readonly property var drawers: controller?.maskGroups.filter(group => group.masks.length) ?? []
+    function canSetDrawers(open) {
+        if (!layoutStore) return false
+        const revision = layoutStore.drawerRevision
+        return drawers.some(group => layoutStore.drawerOpen(group.nodeId) !== open)
+    }
+    function setDrawers(open) {
+        for (const group of drawers) layoutStore.setDrawerOpen(group.nodeId, open)
+    }
+
     signal renameRequested()
     signal deleteRequested()
     signal fitRequested()
@@ -122,108 +133,128 @@ AppContextMenu {
     }
 
     Instantiator {
-        model: menu.actions
+        model: addMenu.actions
         delegate: AppIconMenuItem {
             required property var modelData
             objectName: modelData.command
             text: modelData.label
             iconSrc: "qrc:/panel_icons/" + modelData.icon + ".svg"
             commandId: modelData.command
-            enabled: !menu.refusal.length
-            toolTipText: menu.refusal || modelData.hint
-            onTriggered: menu.activate(commandId)
+            enabled: !addMenu.refusal.length
+            toolTipText: addMenu.refusal || modelData.hint
+            onTriggered: addMenu.activate(commandId)
         }
-        onObjectAdded: function(index, item) { menu.insertItem(index, item) }
-        onObjectRemoved: function(index, item) { menu.removeItem(item) }
-    }
-    AppMenuItem {
-        visible: menu.mixer
-        height: visible ? implicitHeight : 0
-        enabled: !menu.refusal.length
-        text: qsTr("Add Input")
-        onTriggered: menu.activate("input")
-    }
-    AppMenuItem {
-        visible: menu.refusal.length > 0
-        height: visible ? implicitHeight : 0
-        enabled: false
-        text: menu.refusal
+        onObjectAdded: function(index, item) { addMenu.insertItem(index, item) }
+        onObjectRemoved: function(index, item) { addMenu.removeItem(item) }
     }
     AppMenuSeparator {
-        visible: menu.editingGrade || menu.origin === "canvas" || menu.controller?.incompleteDraft === true
+        visible: addMenu.drawers.length > 0
+        height: visible ? implicitHeight : 0
+    }
+    AppMenuItem {
+        objectName: "expandAllMasks"
+        visible: addMenu.drawers.length > 0
+        height: visible ? implicitHeight : 0
+        text: qsTr("Expand All Masks")
+        enabled: addMenu.canSetDrawers(true)
+        onTriggered: addMenu.setDrawers(true)
+    }
+    AppMenuItem {
+        objectName: "collapseAllMasks"
+        visible: addMenu.drawers.length > 0
+        height: visible ? implicitHeight : 0
+        text: qsTr("Collapse All Masks")
+        enabled: addMenu.canSetDrawers(false)
+        onTriggered: addMenu.setDrawers(false)
+    }
+    AppMenuItem {
+        visible: addMenu.mixer
+        height: visible ? implicitHeight : 0
+        enabled: !addMenu.refusal.length
+        text: qsTr("Add Input")
+        onTriggered: addMenu.activate("input")
+    }
+    AppMenuItem {
+        visible: addMenu.refusal.length > 0
+        height: visible ? implicitHeight : 0
+        enabled: false
+        text: addMenu.refusal
+    }
+    AppMenuSeparator {
+        visible: addMenu.editingGrade || addMenu.origin === "canvas" || addMenu.controller?.incompleteDraft === true
         height: visible ? implicitHeight : 0
     }
     AppIconMenuItem {
         objectName: "editorNodesDetachedMenuItem"
-        visible: menu.origin === "canvas"
+        visible: addMenu.origin === "canvas"
         height: visible ? implicitHeight : 0
         text: qsTr("Add Detached Grade")
         commandId: "nodes.addColorGrade"
-        enabled: !menu.editingTool && menu.controller && menu.controller.canAddColorGrade
-        onTriggered: menu.detachedRequested()
+        enabled: !addMenu.editingTool && addMenu.controller && addMenu.controller.canAddColorGrade
+        onTriggered: addMenu.detachedRequested()
     }
     AppIconMenuItem {
         objectName: "editorNodesFitMenuItem"
-        visible: menu.origin === "canvas"
+        visible: addMenu.origin === "canvas"
         height: visible ? implicitHeight : 0
         text: qsTr("Fit")
         commandId: "nodes.fitGraph"
-        onTriggered: menu.fitRequested()
+        onTriggered: addMenu.fitRequested()
     }
     AppIconMenuItem {
         objectName: "editorNodesRenameMenuItem"
-        visible: menu.editingGrade
+        visible: addMenu.editingGrade
         height: visible ? implicitHeight : 0
         text: qsTr("Rename Color Grade")
         commandId: "nodes.renameColorGrade"
-        enabled: !menu.editingTool && menu.controller && menu.controller.canRenameSelectedColorGrade
-        onTriggered: menu.renameRequested()
+        enabled: !addMenu.editingTool && addMenu.controller && addMenu.controller.canRenameSelectedColorGrade
+        onTriggered: addMenu.renameRequested()
     }
     AppIconMenuItem {
         objectName: "editorNodesDeleteMenuItem"
-        visible: menu.editingGrade
+        visible: addMenu.editingGrade
         height: visible ? implicitHeight : 0
-        text: menu.controller && menu.controller.selectedNodeCount > 1
+        text: addMenu.controller && addMenu.controller.selectedNodeCount > 1
               ? qsTr("Delete Selected Nodes") : qsTr("Delete Color Grade")
         commandId: "nodes.deleteSelection"
-        enabled: !menu.editingTool && menu.controller && menu.controller.canDeleteSelectedNodes
-        onTriggered: menu.deleteRequested()
+        enabled: !addMenu.editingTool && addMenu.controller && addMenu.controller.canDeleteSelectedNodes
+        onTriggered: addMenu.deleteRequested()
     }
     AppIconMenuItem {
-        visible: menu.controller?.incompleteDraft === true
+        visible: addMenu.controller?.incompleteDraft === true
         height: visible ? implicitHeight : 0
         text: qsTr("Connect")
         commandId: "nodes.beginConnect"
-        onTriggered: menu.adapter.beginKeyboardConnect(menu.controller.selectedNodeId)
+        onTriggered: addMenu.adapter.beginKeyboardConnect(addMenu.controller.selectedNodeId)
     }
     AppMenuItem {
-        visible: menu.controller?.incompleteDraft === true
+        visible: addMenu.controller?.incompleteDraft === true
         height: visible ? implicitHeight : 0
         text: qsTr("Cancel Connections")
-        onTriggered: menu.controller.cancelDraft()
+        onTriggered: addMenu.controller.cancelDraft()
     }
 
     property AppContextMenu destinationsMenu: AppContextMenu {
         objectName: "editorNodesDestinations"
-        parent: menu.parent
+        parent: addMenu.parent
         fitRowWidth: true
         margins: appTheme.spaceXs
         onClosed: {
-            menu.adapter.highlightEdge({})
-            menu.view.forceActiveFocus()
+            addMenu.adapter.highlightEdge({})
+            addMenu.view.forceActiveFocus()
         }
         Instantiator {
-            model: menu.destinations
+            model: addMenu.destinations
             delegate: AppMenuItem {
                 required property var modelData
                 text: qsTr("%1    Input %2").arg(modelData.name).arg(modelData.position)
                 Accessible.description: modelData.destination + " " + modelData.input
-                onHighlightedChanged: if (highlighted) menu.adapter.highlightEdge(modelData)
-                onTriggered: if (menu.captured && menu.current === menu.captured)
-                    menu.controller.insertConnected(menu.pendingAction, modelData, menu.placement)
+                onHighlightedChanged: if (highlighted) addMenu.adapter.highlightEdge(modelData)
+                onTriggered: if (addMenu.captured && addMenu.current === addMenu.captured)
+                    addMenu.controller.insertConnected(addMenu.pendingAction, modelData, addMenu.placement)
             }
-            onObjectAdded: function(index, item) { menu.destinationsMenu.insertItem(index, item) }
-            onObjectRemoved: function(index, item) { menu.destinationsMenu.removeItem(item) }
+            onObjectAdded: function(index, item) { addMenu.destinationsMenu.insertItem(index, item) }
+            onObjectRemoved: function(index, item) { addMenu.destinationsMenu.removeItem(item) }
         }
     }
 }

@@ -80,14 +80,11 @@ Item {
         anchors.rightMargin: appTheme.spaceSm
         spacing: appTheme.spaceXs
 
-        Text {
+        EditorRowLabel {
             id: typeName
             Layout.fillWidth: true
-            text: root.typeLabel
+            displayText: root.typeLabel
             color: root.ink
-            font.pixelSize: appTheme.fontSizeBody
-            elide: Text.ElideRight
-            Accessible.ignored: true
         }
         Text {
             visible: text.length > 0

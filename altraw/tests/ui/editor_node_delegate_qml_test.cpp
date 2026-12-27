@@ -638,7 +638,8 @@ TEST_F(EditorNodeDelegateQml, EmptyOpenDrawerHasNoMaskRows) {
   EXPECT_TRUE(drawer->property("expanded").toBool());
   EXPECT_TRUE(MaskRows(item).isEmpty());
   EXPECT_FALSE(drawer->isVisible());
-  EXPECT_EQ(item->height(), ui::AppTheme::Instance().graphNameRowHeight());
+  EXPECT_EQ(item->height(), ui::AppTheme::Instance().lineHeightSection() +
+                                ui::AppTheme::Instance().graphNameRowHeight());
 }
 
 TEST_F(EditorNodeDelegateQml, NodeVisualTokensMatchAppThemeInBothThemes) {
@@ -828,7 +829,7 @@ TEST_F(EditorNodeDelegateQml, MaskDrawerHeaderWashKeepsCardBorderVisibleOnHover)
       << "hover wash must not paint over the card border row";
 }
 
-TEST_F(EditorNodeDelegateQml, LongTranslatedNameElidesInsideGraphNodeWidth) {
+TEST_F(EditorNodeDelegateQml, LongNameHidesWithoutChangingItsAccessibleText) {
   ui::AlcedoQanGraph adapter;
   auto               document = CreateDefaultPipelineDocument();
   auto*              grade    = document.PrimaryGrade();
@@ -843,12 +844,32 @@ TEST_F(EditorNodeDelegateQml, LongTranslatedNameElidesInsideGraphNodeWidth) {
   EXPECT_EQ(item->width(), ui::AppTheme::Instance().graphNodeWidth());
   EXPECT_LE(name->width(), ui::AppTheme::Instance().graphNodeWidth());
   EXPECT_EQ(name->property("wrapMode").toInt(), 0);
-  WaitFor([&] { return name->property("truncated").toBool(); });
-  EXPECT_LE(name->width() + ui::AppTheme::Instance().spaceSm() * 2,
-            ui::AppTheme::Instance().graphNodeWidth() + 1.0);
+  EXPECT_FALSE(name->isVisible());
+  EXPECT_EQ(AttachedName(item), name->property("text").toString());
 }
 
-TEST_F(EditorNodeDelegateQml, NameRowGrowsWithLargeTitleFontWithoutChangingCardWidth) {
+TEST_F(EditorNodeDelegateQml, MixedScriptNamesShareTheSameBaselineAndDoNotMoveTheLock) {
+  ui::AlcedoQanGraph adapter;
+  ApplyDefault(&adapter);
+  auto* item = adapter.NodeFor(NodeId{"grade.primary"})->getItem();
+  auto* name = FindDescendant(item, "editorNodeName");
+  auto* lock = FindDescendant(item, "editorNodeLockIcon");
+  ASSERT_TRUE(name && lock && lock->isVisible());
+  const auto baseline = [&] {
+    return name->mapToItem(item, QPointF(0, name->baselineOffset())).y();
+  };
+  const auto original = baseline();
+  const auto lock_pos = lock->mapToItem(item, QPointF{});
+  for (const auto& value : {"Sky", "AI 天空", "天空"}) {
+    ASSERT_TRUE(name->setProperty("text", QString::fromUtf8(value)));
+    QCoreApplication::processEvents();
+    ASSERT_TRUE(name->isVisible());
+    EXPECT_NEAR(baseline(), original, 0.01);
+    EXPECT_EQ(lock->mapToItem(item, QPointF{}), lock_pos);
+  }
+}
+
+TEST_F(EditorNodeDelegateQml, ExternalNameKeepsTheCardAndPortPositionsWhenItDoesNotFit) {
   ui::AlcedoQanGraph adapter;
   ApplyDefault(&adapter);
   auto* item = adapter.NodeFor(NodeId{"grade.primary"})->getItem();
@@ -857,12 +878,15 @@ TEST_F(EditorNodeDelegateQml, NameRowGrowsWithLargeTitleFontWithoutChangingCardW
   auto* name     = FindDescendant(item, QStringLiteral("editorNodeName"));
   ASSERT_NE(name_row, nullptr);
   ASSERT_NE(name, nullptr);
-  const qreal before_height = name_row->height();
-  const qreal before_width  = item->width();
-  auto        font          = name->property("font").value<QFont>();
-  font.setPixelSize(40);
-  ASSERT_TRUE(name->setProperty("font", QVariant::fromValue(font)));
-  ASSERT_TRUE(WaitFor([&] { return name_row->height() > before_height + 1.0; }));
+  ASSERT_TRUE(name->isVisible());
+  const auto before_height = item->height();
+  const auto before_width  = item->width();
+  EXPECT_LE(name->mapToItem(name_row, QPointF(0, name->height())).y(), 0);
+  ASSERT_TRUE(item->setProperty("cardWidth", ui::AppTheme::Instance().graphCompactWidth()));
+  ASSERT_TRUE(WaitFor([&] { return !name->isVisible(); }));
+  EXPECT_EQ(item->height(), before_height);
+  ASSERT_TRUE(item->setProperty("cardWidth", before_width));
+  ASSERT_TRUE(WaitFor([&] { return name->isVisible(); }));
   EXPECT_EQ(item->width(), before_width);
   EXPECT_EQ(item->width(), ui::AppTheme::Instance().graphNodeWidth());
 }

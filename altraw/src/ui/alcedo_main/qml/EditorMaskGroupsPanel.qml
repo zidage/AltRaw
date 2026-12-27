@@ -486,42 +486,20 @@ Item {
         anchors.margins: appTheme.spaceSm
         spacing: appTheme.spaceXs
 
-        RowLayout {
-            objectName: "editorMaskGroupsPanelHeader"
-            Layout.fillWidth: true
-            spacing: appTheme.spaceSm
-
-            Label {
-                objectName: "editorMaskGroupsPanelTitle"
-                Layout.fillWidth: true
-                text: qsTr("Layers")
-                color: root.colText
-                font.family: appTheme.uiFontFamily
-                font.pixelSize: appTheme.fontSizeSection
-                font.weight: appTheme.fontWeightHeading
-                wrapMode: Text.WordWrap
-                Accessible.role: Accessible.StaticText
-                Accessible.name: qsTr("Layers")
-            }
-
-            EditorGraphViewSwitch { session: root.editorSession }
-
-            IconActionButton {
-                id: addButton
-                objectName: "editorMaskGroupsAddButton"
-                compact: true
-                enabled: root.structureEditable
-                iconSrc: "qrc:/panel_icons/plus.svg"
-                iconColorDefault: root.colMuted
-                iconColorMuted: root.colMuted
-                fillIdle: root.colCardSurface
-                fillHover: appTheme.buttonHoveredFillColor
-                fillPressed: appTheme.buttonPressedFillColor
-                fillSelected: appTheme.buttonSelectedFillColor
-                focusRingColor: root.colText
-                actionName: qsTr("Add Grade before DRT/Post")
-                toolTipText: enabled ? actionName : root.structureDisabledReason
-                onClicked: root.addMaskGroup()
+        EditorGraphViewSwitch {
+            id: viewSwitch
+            session: root.editorSession
+            layers: true
+            toolTipText: layerMenu.visible ? "" : actionName
+            onMenuRequested: layerMenu.popup()
+            AppContextMenu {
+                id: layerMenu
+                AppMenuItem {
+                    objectName: "editorMaskGroupsAddItem"
+                    text: qsTr("Add Grade before DRT/Post")
+                    enabled: root.structureEditable
+                    onTriggered: root.addMaskGroup()
+                }
             }
         }
 
@@ -587,6 +565,12 @@ Item {
                 color: appTheme.bgBaseColor
                 border.width: 1
                 border.color: root.colCardBorder
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.RightButton
+                onClicked: mouse => layerMenu.popup(viewSwitch.mapFromItem(parent, mouse.x, mouse.y))
             }
 
             ListView {

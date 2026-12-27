@@ -22,7 +22,7 @@ Keep one document, one selection and one history. Moving a card changes only its
 - Keep the vertical canvas in the existing left rail. Use compact name rows and curved connections.
 - Show a Mask drawer below each masked Grade. Keep operation changes in Layers and the Mask controls.
 - Offer three illustrated Add commands on right-click. Show the current shortcut on the right of each command.
-  Use the same commands from the header and keyboard. Create complete, connected branches in one edit.
+  Use the same commands from the switch menu and keyboard. Create complete, connected branches in one edit.
 - Show Mixer controls on the right only for the selected Mixer or its group.
   Keep adjustments, Mix, visibility and masks on the source Grades.
 - Keep Compare in the top left of the photograph. Use the existing Compare SVG without a text caption.
@@ -63,11 +63,9 @@ Exclude new blend equations, image backends, disk swap, extra renders, export pr
 
 The diagram shows connectivity. Draw cubic curves. Give the left rail one Nodes entry.
 Use the same resizable panel for both views. Keep the existing minimum width of the viewport.
-Put a compact two-item `SlidingIconNav` beside the current view title. Put Nodes first and Layers second.
-Use [Tabler sitemap](https://tabler.io/icons/icon/sitemap) for both Nodes icons.
-Use [box-multiple.svg](../../../../altraw/src/config/panel_icons/box-multiple.svg) for Layers.
-Keep both icons visible at 18 px with 40 px hit areas. Use the light thumb and dark selected icon.
-Give both items translated names, tooltips, keyboard focus and an accessible selection state.
+Use one icon action without a panel title. Show the destination view with sitemap or
+box-multiple. Keep keyboard focus, accessible names and tooltips. Right-click the switch
+for insertion actions even when the canvas has no free space.
 
 ### Card geometry and navigation
 
@@ -78,11 +76,11 @@ Keep the canvas uniform. Omit grids, shadows, animation on wires and blue select
 
 | Element | Geometry and content |
 | --- | --- |
-| Grade | Place the sliders before the name. Use a 36 px name row and a passive lock when protected. Only masked Grades have a drawer. |
-| Mixer | Place the three equal columns before Parallel Mixer. Use the stack before Layer Mixer. Center the icon and name together. |
+| Grade | Center the sliders. Use a 36 px icon row and a passive lock when protected. Only masked Grades have a drawer. |
+| Mixer | Center the columns for Parallel or the stack for Layer. |
 | Develop and DRT/Post | 96 × 32. Keep their names and only the valid port. |
-| Branches | Use widths from 66 to 122 px. Elide long names on the right. Expose full names on hover and to assistive technology. |
-| Ports | Keep the hollow green 8 px squares against the card. Keep at least 16 px between centers and a 16 px pointer target. Center the row. Widen a Mixer to at least 16 × input count plus 8 px. Never hide an input. |
+| Branches | Use widths from 66 to 122 px. Reserve 20 px above each card for an 11 px name. Hide it if it does not fit. Expose full names on hover and to assistive technology. |
+| Ports | Keep the hollow green 8 px squares above the caption and below the card. Keep at least 16 px between centers and a 16 px pointer target. Center the row. Widen a Mixer to at least 16 × input count plus 8 px. Never hide an input. |
 | Wires | Use the existing neutral 2 px stroke. Use the candidate ink for a proposed edge. Brighten the relevant path on hover or keyboard focus. Keep all other paths visible. |
 
 1. Compute rank from the longest incoming path. Place all readers below their producers.
@@ -101,12 +99,12 @@ Keep the canvas uniform. Omit grids, shadows, animation on wires and blue select
    Keep aligned ports aligned. Use the same geometry for drawing, hover, right-click and the live connector.
    Recompute after drag, zoom, dock movement and port changes. Hit test in view pixels within 6 px of the curve.
    Prefer a port over its card, then a card over an edge. Resolve equal edge distances by stable edge identity.
-5. Show the name alone with its sliders when the Grade has no Masks. Start nonempty drawers open.
+5. Show only the caption and icon row when the Grade has no Masks. Start nonempty drawers open.
    Keep the header when folded. Show each source type on the left and the Layers operation diagram on the right.
    Use the Add diagram for the first operand. Keep group parentheses and the separate Invert icon.
    Reverse the ink on selected rows. Show the operation name on hover and to assistive technology.
    Click a Mask to select it. Move Delete into its context menu. Keep operation editing in Layers.
-   The Nodes header can expand or collapse all drawers. Do not render coverage on node cards.
+   The Nodes context menu can expand or collapse all drawers. Do not render coverage on node cards.
    Clicking a card selects its owner. Dragging does not submit edits or start renders.
 
 ### Right-click menus and shortcuts
@@ -147,7 +145,7 @@ Expose that distinct action below the three commands on the canvas. Do not chang
 | Right-click a Grade | Select it if outside the current selection. A press inside a set preserves the set. For a single-node Add use the pressed node. Keep batch Delete explicit. |
 | Right-click a curve | Capture both node IDs and both port IDs. Insert Serial on this edge. For Parallel or Layer use its source Grade and only this consumer. |
 | Blank canvas | Retain the selection. With no usable anchor, enter a visible pick mode for a source or connection. Place the new card near the canvas point. Esc cancels. |
-| Header plus or keyboard | Open the same Add choices from plus. A chord executes its command directly on the focused selection. Ask for a target in the canvas when ambiguous. |
+| Switch menu or keyboard | Right-click the switch to open the same Add choices. A chord executes its command directly on the focused selection. Ask for a target in the canvas when ambiguous. |
 | Several consumers | List the destination names and port positions before insertion. On a curve use that exact consumer. Never choose the first edge by storage order. |
 | Develop or a Mixer output | Insert Serial on the chosen outgoing edge. For a new group split that output into two clean Grades and replace only that edge. On a matching Mixer offer Add Input for a new sibling. |
 | DRT/Post | Use its incoming edge for insertion before DRT. Never add an output. |
@@ -262,26 +260,12 @@ Replace the Compare text control with `IconActionButton` and the existing
 [compare.svg](../../../../altraw/src/config/panel_icons/compare.svg). Keep the compact 40 px target and 8 px viewport inset.
 Preserve visibility, refusal reasons, accessibility, the Compare session and the before/after action.
 
-Use the approved [Lucide gpu](https://lucide.dev/icons/gpu) and
-[Tabler exclamation-mark](https://tabler.io/icons/icon/exclamation-mark) as separate resources.
-Place the 16 px glyph immediately after `BackgroundTaskBar` and before the window controls.
-Reserve 28 × 28 px for inspection, including space for the exclamation mark.
-Keep the center fixed as the task bar expands left. Show it only in the editor with an active photo.
-Use no button fill, label, permanent numbers, pulsing, toast or click action.
-Keep the existing task lamp independent. A failed background task must never turn the GPU red.
-
-| Input, in priority order | Appearance | Information on inspection |
-| --- | --- | --- |
-| Full forecast reports DeviceLimit, HostLimit or SwapLimit | Red GPU and visible exclamation mark | State that full-resolution export cannot fit the reported limits. Identify device memory, host RAM or the swap allowance. Show known deficit, stage and limiting owner. |
-| Current swap is positive, the matching last frame used swap, or the full forecast reports UsesSwap | Yellow GPU | Distinguish current use, last frame and projected export. State which operation needs system RAM. Keep a separate forecast failure reason if present. |
-| Busy, Unresolved, missing report or scheduling refusal without observed swap | Muted gray GPU | Show the holder or the reason the estimate is unavailable. Never claim a fit. |
-| Fits without any of those pressures | Muted gray GPU | Show measured and estimated figures separately. |
-
-Use one bar per operation and a common byte scale. Follow the device segment with swap.
-Start both swap amounts at the same point. Draw the previous frame in yellow diagonal stripes.
-Draw the current amount in solid yellow over it. Only the part above current use stays striped.
-For export, draw the two amounts at the instant when their sum is largest. Keep separate peaks in the details.
-Put short values under each bar. Show available device memory when the edit has no swap.
+After the task lamp, keep the GPU icon beside two rows. Show measured edit use and
+the estimated export peak, both in device bytes. Compare them on the same scale.
+Show swap separately. Mark current GPU headroom on the export bar. Hatch the excess.
+Show no segment for a missing reading. A DeviceLimit result describes the present
+budget. Keep the known no-swap peak visible and explain that export checks again.
+Keep RAM and swap limits distinct and retain their diagnostic details.
 
 These are advisory results. A prediction cannot disable export, queueing, saving or editing.
 Only the real request can fail. Keep the normal export error path. Add no memory check to export.
@@ -1553,6 +1537,58 @@ Windows Debug at 100% and Release at 150% each passed with no photo strip warnin
 separate viewport placeholder warning ([#1748](https://github.com/zidage/AltRaw/issues/1748))
 and the QuickQanava source port warnings. No manual, macOS, Linux or full-suite run.
 
+**Panel and memory revision (2026-12-27, #1737 and #1744).**
+The maintainer chose external names for all Grade and Mixer cards. This decision replaces
+the inline name and the header controls in ME3 through ME5. Reserve one 20 px row above
+the icon. Measure the full name at 11 px. Keep the row and hide the text when it does
+not fit. Keep the full name in the tooltip and accessible name. This keeps the lock,
+ports and adjacent nodes in place. A shared reference baseline aligns Chinese, Latin
+and mixed rows in Nodes, Layers, Mixer controls and the two GPU readings.
+
+The single icon shows the other view. A right click opens the commands for this view.
+The Nodes menu expands or collapses all Mask drawers through the layout store.
+The Layers menu adds a Grade before DRT/Post. Opening the menu leaves the graph intact.
+
+The two persistent bars replace the ME7 warning icon. The first shows measured device use.
+The second shows the full-resolution device peak. The tick marks the current budget
+when the forecast uses the same heap. Stripes show the part above that budget.
+Windows can change this budget before export. A device forecast keeps the estimate and
+explains that export checks again. The pipeline still decides whether the real request
+can proceed. The popup reports swap separately. Closing it removes the diagnostics
+and keeps the two readings.
+
+Windows Debug built `alcedo_main` and the affected tests with four build workers and
+one link at a time. `EditorRealRawGpuE2eTest` ran on the RTX 3080 Laptop GPU with
+`QT_QPA_PLATFORM=windows`. The branch test used `ALCEDO_RUN_BRANCH_EDIT=1`. It opened the
+switch menu at 260, 320 and 460 px. A capture at 320 px showed the entire external
+`Color Grade 1` and both readings. The first English capture cut the unit from
+`≈ 984.2 MiB`. Increasing the value column to 80 px fixed it in both languages.
+The toolbar kept its width. The regression test also checks a peak just below 1 GiB.
+
+| EightBranchesKeepTheirLayoutAndOneCommitPerDrag | Time | 100 layout moves | Exposure input p95 outside / inside the report |
+| --- | --- | --- | --- |
+| English at 100% | 55.30 s | 0 renders and 0 edits | 322 / 302 µs |
+| Simplified Chinese at 150% | 59.37 s | 0 renders and 0 edits | 335 / 382 µs |
+
+Each 100-update exposure drag made one commit. With `ALCEDO_RUN_MEMORY_REPORT=1`,
+`InspectingMemoryLeavesThePresentedRawFrameUnchanged` passed in 20.86 s. The report
+showed both readings. Escape removed the details. QuickQanava still logged the missing
+source port during teardown. The budget test changed the reported amount from 6000
+to 8000 MiB. It did not force DWM to release memory or perform a full export.
+Serial CTest (`ctest --test-dir build/debug -j 1 -R` with the seven target names)
+ran 308 enabled cases in 478.19 s. The first run passed 307. The canvas test still
+clicked the top left switch. Move its click to the empty top right corner and retain
+the original graph coordinates and cancellation checks. After the test rebuild, all
+six checks passed in 15.69 s. These covered that case, menu opening, drawer commands,
+shortcut equivalence, tab order and `ProductionBinaryLoadsQuickQanavaModule`.
+
+All enabled cases passed across these runs. The totals were 38 in `AlcedoQanGraphTest`,
+111 in `EditorNodeSelectionLayoutTest`, 27 in `EditorNodeDelegateQmlTest`, 103 in
+`EditorNodesPanelQmlTest`, nine in `EditorHistoryVersionsRailLifecycleQmlTest`,
+eight in `EditorMemoryIndicatorTest` and 12 in `SimplifiedChineseCatalogTest`.
+The Delete key case remains disabled. The old workspace shell test has no registered
+target. No manual desktop, Release, macOS, Linux or full-suite run for this revision.
+
 ## Acceptance matrix
 
 | Exercise | Observable result |
@@ -1568,7 +1604,7 @@ and the QuickQanava source port warnings. No manual, macOS, Linux or full-suite 
 | Mask edit, Compare, multi-selection, photo switch and Version checkout | Only the appropriate transient page appears. No controls write during loading. |
 | Failed save, recovery, reopen, copy and preset application | Preserve the project version rule, durable graph and explicit errors for unsupported transfers. |
 | 260, 320 and 460 px, 100% and 150% scaling, both languages | Readable names, icons and key caps. Keyboard reaches all menu rows, ports and group controls. No clipped popup. |
-| Task idle, running and failed with all GPU states | Stable indicator, no permanent numbers, clear exclamation mark. Active inspection survives task animation. |
+| Task idle, running and failed with all GPU states | Both GPU bars stay in place. Active inspection survives task animation. |
 | Low memory, no source, changed preview and concurrent export | Distinguish observed swap, forecast and refusal. A later real render can succeed after a failed forecast. |
 
 Run 100 layout moves, 100 selection changes and 100 slider updates separately on the same eight-branch scene.

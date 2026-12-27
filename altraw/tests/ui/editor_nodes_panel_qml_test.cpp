@@ -129,7 +129,7 @@ class NodesPanelTextExpander final : public QTranslator {
     const auto               text  = QString::fromUtf8(source);
     static const QStringList owned = {
         QStringLiteral("Nodes"),
-        QStringLiteral("Add Node"),
+        QStringLiteral("Layers"),
         QStringLiteral("Select an image to edit nodes"),
         QStringLiteral("Loading node graph"),
         QStringLiteral("Updating node graph"),
@@ -259,6 +259,13 @@ class EditorNodesPanelQmlTest : public RailQmlFixture {
   auto GroupDeleteButton(const QString& node_id) -> QQuickItem* {
     return MaskGroupChild(MaskGroupDelegateFor(node_id),
                           QStringLiteral("editorMaskGroupDeleteButton"));
+  }
+
+  void OpenViewMenu(const char* target = "editorShowLayers") {
+    auto* button = Find(target);
+    ASSERT_NE(button, nullptr);
+    QTest::mouseClick(window_, Qt::RightButton, Qt::NoModifier, SceneCenterOf(button));
+    ProcessEvents();
   }
 
   auto SceneCenterOf(QQuickItem* item) -> QPoint {
@@ -544,13 +551,13 @@ TEST_F(EditorNodesPanelQmlTest, ReduceMotionMakesRelatedFoldsImmediate) {
   EXPECT_NEAR(drawer->property("foldProgress").toReal(), 0.0, 0.001);
 }
 
-TEST_F(EditorNodesPanelQmlTest, HeaderOpensThreeConnectedChoicesWithoutEditing) {
+TEST_F(EditorNodesPanelQmlTest, SwitchContextMenuOffersConnectedChoicesWithoutEditing) {
   OpenNodesPage();
   WaitUntilGraphReady();
-  auto* add = Find("editorNodesAddButton");
-  ASSERT_NE(add, nullptr);
+  auto* toggle = Find("editorShowLayers");
+  ASSERT_NE(toggle, nullptr);
   const auto before = Controller()->snapshot();
-  Click(window_, add);
+  OpenViewMenu();
   auto* menu = window_->findChild<QObject*>("editorNodesNodeMenu");
   ASSERT_NE(menu, nullptr);
   EXPECT_TRUE(menu->property("visible").toBool());
@@ -562,6 +569,25 @@ TEST_F(EditorNodesPanelQmlTest, HeaderOpensThreeConnectedChoicesWithoutEditing) 
   }
   EXPECT_EQ(Controller()->snapshot(), before);
   EXPECT_EQ(backend_.edit_node_graph_count(), 0);
+}
+
+TEST_F(EditorNodesPanelQmlTest, BulkDrawerCommandsUseTheMenuAndLeaveHistoryAlone) {
+  backend_.AddMaskToPrimaryGrade(MakeMask(MaskId{"mask.radial"}, RadialMaskSource{}));
+  OpenNodesPage();
+  WaitUntilGraphReady();
+  auto*      grade  = Adapter()->NodeFor(NodeId{"grade.primary"})->getItem();
+  const auto before = backend_.history_revision();
+  for (bool open : {false, true}) {
+    OpenViewMenu();
+    auto* expand   = Find("expandAllMasks");
+    auto* collapse = Find("collapseAllMasks");
+    ASSERT_TRUE(expand && collapse);
+    EXPECT_EQ(expand->isEnabled(), open);
+    EXPECT_EQ(collapse->isEnabled(), !open);
+    Click(window_, open ? expand : collapse);
+    QTRY_VERIFY_WITH_TIMEOUT(grade->property("drawerOpen").toBool() == open, 2000);
+    EXPECT_EQ(backend_.history_revision(), before);
+  }
 }
 
 TEST_F(EditorNodesPanelQmlTest, AddChordAndMenuProduceTheSameConnections) {
@@ -586,7 +612,7 @@ TEST_F(EditorNodesPanelQmlTest, AddChordAndMenuProduceTheSameConnections) {
     const auto outputs = nodes->insertionTargets(chord);
     ASSERT_EQ(outputs.size(), 1);
     nodes->selectDrt();
-    Click(window_, Find("editorNodesAddButton"));
+    OpenViewMenu();
     auto* row = Find(id);
     ASSERT_NE(row, nullptr);
     Click(window_, row);
@@ -647,7 +673,8 @@ TEST_F(EditorNodesPanelQmlTest, CanvasPickCancelsWithoutAnEditAndKeepsGraphCoord
   ASSERT_NE(container, nullptr);
   view->setProperty("zoom", 0.75);
   container->setPosition(QPointF(-20, 12));
-  const QPoint  point    = view->mapToScene(QPointF(9, 9)).toPoint();
+  // The view switch occupies the upper left corner. Pick empty canvas on the right.
+  const QPoint  point    = view->mapToScene(QPointF(view->width() - 9, 9)).toPoint();
   const QPointF expected = container->mapFromScene(point);
   QTest::mouseClick(window_, Qt::RightButton, Qt::NoModifier, point);
   ProcessEvents();
@@ -906,7 +933,7 @@ TEST_F(EditorNodesPanelQmlTest, FailedReconnectKeepsPermanentEdgesAndShowsExactE
 TEST_F(EditorNodesPanelQmlTest, HeaderHasNoApplyOrCancelAction) {
   ASSERT_NE(window_, nullptr) << warnings_.join('\n').toStdString();
   OpenNodesPage();
-  EXPECT_NE(Find(QStringLiteral("editorNodesAddButton")), nullptr);
+  EXPECT_NE(Find(QStringLiteral("editorShowLayers")), nullptr);
   EXPECT_EQ(Find(QStringLiteral("editorNodesApplyButton")), nullptr);
   EXPECT_EQ(Find(QStringLiteral("editorNodesCancelButton")), nullptr);
 }
@@ -1288,16 +1315,16 @@ TEST_F(EditorNodesPanelQmlTest, NoImageShowsLocalizedEmptyCopyAndHidesTheGraph) 
   auto* empty   = Find(QStringLiteral("editorNodesEmptyState"));
   auto* loading = Find(QStringLiteral("editorNodesLoadingState"));
   auto* view    = Find(QStringLiteral("editorNodesGraphView"));
-  auto* add     = Find(QStringLiteral("editorNodesAddButton"));
+  auto* toggle  = Find(QStringLiteral("editorShowLayers"));
   ASSERT_NE(empty, nullptr);
   ASSERT_NE(loading, nullptr);
   ASSERT_NE(view, nullptr);
-  ASSERT_NE(add, nullptr);
+  ASSERT_NE(toggle, nullptr);
   EXPECT_TRUE(empty->isVisible());
   EXPECT_EQ(empty->property("text").toString(), QStringLiteral("Select an image to edit nodes"));
   EXPECT_FALSE(loading->isVisible());
   EXPECT_FALSE(view->isVisible());
-  EXPECT_FALSE(add->isEnabled());
+  EXPECT_TRUE(toggle->isEnabled());
   EXPECT_EQ(Find(QStringLiteral("editorNodesApplyButton")), nullptr);
   EXPECT_EQ(Find(QStringLiteral("editorNodesCancelButton")), nullptr);
 }
@@ -1470,7 +1497,7 @@ TEST_F(EditorNodesPanelQmlTest, EnterAndSpaceToggleTheFocusedMaskDrawerHeader) {
   EXPECT_EQ(AttachedName(header), QStringLiteral("Collapse Masks"));
 }
 
-TEST_F(EditorNodesPanelQmlTest, TabOrderWalksAddGraphAndMaskDrawerHeader) {
+TEST_F(EditorNodesPanelQmlTest, TabOrderWalksSwitchGraphAndMaskDrawerHeader) {
   ASSERT_NE(window_, nullptr) << warnings_.join('\n').toStdString();
   backend_.AddMaskToPrimaryGrade(MakeMask(MaskId{"mask.radial"}, RadialMaskSource{}));
   OpenNodesPage();
@@ -1478,27 +1505,27 @@ TEST_F(EditorNodesPanelQmlTest, TabOrderWalksAddGraphAndMaskDrawerHeader) {
   ASSERT_NE(adapter, nullptr);
   WaitUntilGraphReady();
   QTRY_VERIFY_WITH_TIMEOUT(adapter->NodeFor(NodeId{"grade.primary"}) != nullptr, 2000);
-  auto* add    = Find(QStringLiteral("editorNodesAddButton"));
+  auto* toggle = Find(QStringLiteral("editorShowLayers"));
   auto* view   = Find(QStringLiteral("editorNodesGraphView"));
   auto* header = adapter->NodeFor(NodeId{"grade.primary"})
                      ->getItem()
                      ->findChild<QQuickItem*>(QStringLiteral("editorNodeMaskDrawerHeader"));
-  ASSERT_NE(add, nullptr);
+  ASSERT_NE(toggle, nullptr);
   ASSERT_NE(view, nullptr);
   ASSERT_NE(header, nullptr);
   QTRY_VERIFY_WITH_TIMEOUT(view->isVisible() && view->activeFocusOnTab(), 2000);
-  EXPECT_TRUE(add->activeFocusOnTab());
+  EXPECT_TRUE(toggle->activeFocusOnTab());
   EXPECT_TRUE(header->activeFocusOnTab());
-  EXPECT_EQ(QQmlProperty(add, QStringLiteral("KeyNavigation.tab"), qmlContext(add))
+  EXPECT_EQ(QQmlProperty(toggle, QStringLiteral("KeyNavigation.tab"), qmlContext(toggle))
                 .read()
                 .value<QObject*>(),
             view);
   EXPECT_EQ(QQmlProperty(view, QStringLiteral("KeyNavigation.backtab"), qmlContext(view))
                 .read()
                 .value<QObject*>(),
-            add);
+            toggle);
 
-  add->forceActiveFocus();
+  toggle->forceActiveFocus();
   QTest::keyClick(window_, Qt::Key_Tab);
   ProcessEvents();
   EXPECT_TRUE(view->hasActiveFocus());
@@ -1508,20 +1535,20 @@ TEST_F(EditorNodesPanelQmlTest, AccessibleNamesCoverActionsAndOmitBannedNodeCopy
   ASSERT_NE(window_, nullptr) << warnings_.join('\n').toStdString();
   OpenNodesPage();
   auto* adapter = Adapter();
-  auto* add     = Find(QStringLiteral("editorNodesAddButton"));
+  auto* toggle  = Find(QStringLiteral("editorShowLayers"));
   auto* view    = Find(QStringLiteral("editorNodesGraphView"));
   auto* title   = Find(QStringLiteral("editorNodesPanelTitle"));
   ASSERT_NE(adapter, nullptr);
-  ASSERT_NE(add, nullptr);
+  ASSERT_NE(toggle, nullptr);
   ASSERT_NE(view, nullptr);
-  ASSERT_NE(title, nullptr);
+  EXPECT_EQ(title, nullptr);
   QTRY_VERIFY_WITH_TIMEOUT(adapter->NodeFor(NodeId{"grade.primary"}) != nullptr, 2000);
 
-  EXPECT_EQ(add->property("actionName").toString(), QStringLiteral("Add Node"));
-  EXPECT_EQ(title->property("text").toString(), QStringLiteral("Nodes"));
-  const auto add_name = AttachedName(add);
+  EXPECT_EQ(toggle->property("actionName").toString(), QStringLiteral("Layers"));
+  EXPECT_EQ(Find("editorNodesAddButton"), nullptr);
+  const auto add_name = AttachedName(toggle);
   if (!add_name.isEmpty()) {
-    EXPECT_EQ(add_name, QStringLiteral("Add Node"));
+    EXPECT_EQ(add_name, QStringLiteral("Layers"));
   }
   const auto view_name = AttachedName(view);
   if (!view_name.isEmpty()) {
@@ -1543,13 +1570,13 @@ TEST_F(EditorNodesPanelQmlTest, AccessibleNamesCoverActionsAndOmitBannedNodeCopy
   }
 
   if (QAccessible::isActive()) {
-    if (auto* iface = QAccessible::queryAccessibleInterface(add)) {
-      EXPECT_EQ(iface->text(QAccessible::Name), QStringLiteral("Add Node"));
+    if (auto* iface = QAccessible::queryAccessibleInterface(toggle)) {
+      EXPECT_EQ(iface->text(QAccessible::Name), QStringLiteral("Layers"));
     }
   }
 }
 
-TEST_F(EditorNodesPanelQmlTest, FortyPercentTextExpansionKeepsTitleWrappingInsideThePanel) {
+TEST_F(EditorNodesPanelQmlTest, LongActionNameKeepsTheIconTargetSquare) {
   ASSERT_NE(window_, nullptr) << warnings_.join('\n').toStdString();
   NodesPanelTextExpander expander;
   ASSERT_TRUE(QCoreApplication::installTranslator(&expander));
@@ -1559,14 +1586,14 @@ TEST_F(EditorNodesPanelQmlTest, FortyPercentTextExpansionKeepsTitleWrappingInsid
   ProcessEvents();
   auto* panel = Find(QStringLiteral("editorNodesPageBody"));
   auto* title = Find(QStringLiteral("editorNodesPanelTitle"));
-  auto* add   = Find(QStringLiteral("editorNodesAddButton"));
+  auto* toggle = Find(QStringLiteral("editorShowLayers"));
   ASSERT_NE(panel, nullptr);
-  ASSERT_NE(title, nullptr);
-  ASSERT_NE(add, nullptr);
-  EXPECT_TRUE(title->property("text").toString().endsWith(QLatin1Char('W')));
-  EXPECT_EQ(title->property("wrapMode").toInt(), 1);
-  EXPECT_LE(title->width() + add->width(), panel->width() + 1.0);
-  EXPECT_TRUE(add->isVisible());
+  EXPECT_EQ(title, nullptr);
+  ASSERT_NE(toggle, nullptr);
+  EXPECT_TRUE(toggle->property("actionName").toString().endsWith(QLatin1Char('W')));
+  EXPECT_EQ(toggle->width(), toggle->height());
+  EXPECT_LE(toggle->width(), panel->width());
+  EXPECT_TRUE(toggle->isVisible());
   QCoreApplication::removeTranslator(&expander);
   engine_.retranslate();
 }
@@ -1898,7 +1925,7 @@ TEST_F(EditorNodesPanelQmlTest, UnrepresentableRowsDisableOnlyLayers) {
   const auto views   = backend_.view_change_count();
   auto*      overlay = Find("editorLayersUnavailable");
   auto*      list    = Find("editorMaskGroupsList");
-  auto*      add     = Find("editorMaskGroupsAddButton");
+  auto*      add     = window_->findChild<QQuickItem*>("editorMaskGroupsAddItem");
   ASSERT_TRUE(overlay && list && add);
   EXPECT_FALSE(overlay->isVisible());
   auto changed =
@@ -1920,7 +1947,8 @@ TEST_F(EditorNodesPanelQmlTest, UnrepresentableRowsDisableOnlyLayers) {
   ASSERT_TRUE(nodes->refreshFromSession());
   ASSERT_TRUE(QTest::qWaitFor([&] { return !Find("editorLayersUnavailable")->isVisible(); }, 2000));
   EXPECT_EQ(Find("editorMaskGroupsList")->property("count").toInt(), 11);
-  EXPECT_TRUE(Find("editorMaskGroupsAddButton")->isEnabled());
+  ASSERT_NE(window_->findChild<QQuickItem*>("editorMaskGroupsAddItem"), nullptr);
+  EXPECT_TRUE(window_->findChild<QQuickItem*>("editorMaskGroupsAddItem")->isEnabled());
   EXPECT_EQ(backend_.history_revision(), history);
   EXPECT_EQ(backend_.view_change_count(), views);
   EXPECT_EQ(backend_.edit_node_graph_count(), 0);
@@ -1960,10 +1988,12 @@ TEST_F(EditorNodesPanelQmlTest, AddingBeforeDrtSelectsTheLastGradeWithoutOpening
   auto* nodes = Controller();
   ASSERT_NE(nodes, nullptr);
   QTRY_VERIFY_WITH_TIMEOUT(nodes->has_snapshot(), 2000);
-  auto* add = Find(QStringLiteral("editorMaskGroupsAddButton"));
+  auto* add = window_->findChild<QQuickItem*>("editorMaskGroupsAddItem");
   ASSERT_NE(add, nullptr);
   QTRY_VERIFY_WITH_TIMEOUT(add->isEnabled(), 2000);
 
+  OpenViewMenu("editorShowNodes");
+  ASSERT_TRUE(add->isVisible());
   Click(window_, add);
   EXPECT_EQ(backend_.insert_grade_count(), 1);
   const auto new_id = backend_.last_inserted_node_id();
@@ -2253,7 +2283,7 @@ TEST_F(EditorNodesPanelQmlTest, MaskGroupsDisableStructureActionsDuringIncomplet
   ASSERT_TRUE(nodes->incomplete_draft());
   ProcessEvents();
 
-  auto* add = Find(QStringLiteral("editorMaskGroupsAddButton"));
+  auto* add = window_->findChild<QQuickItem*>("editorMaskGroupsAddItem");
   ASSERT_NE(add, nullptr);
   EXPECT_FALSE(add->isEnabled());
   auto* notice = Find(QStringLiteral("editorMaskGroupsDraftNotice"));
@@ -3671,7 +3701,7 @@ class ScopedZhCnCatalog {
 TEST_F(EditorNodesPanelQmlTest, AddRowsFollowRebindClearAndReset) {
   OpenNodesPage();
   WaitUntilGraphReady();
-  Click(window_, Find("editorNodesAddButton"));
+  OpenViewMenu();
   auto* registry = engine_.singletonInstance<ShortcutRegistry*>("Alcedo.Main", "ShortcutRegistry");
   ASSERT_NE(registry, nullptr);
   const auto command = QStringLiteral("nodes.addParallel");
@@ -3729,7 +3759,7 @@ TEST_F(EditorNodesPanelQmlTest, FocusedParallelAndGlobalProbeNeverBothFire) {
   EXPECT_EQ(backend_.edit_node_graph_count(), 1);
   ASSERT_TRUE(reserved(Qt::AltModifier));
   EXPECT_FALSE(reserved(Qt::AltModifier | Qt::ShiftModifier));
-  Find("editorNodesAddButton")->forceActiveFocus();
+  Find("editorShowLayers")->forceActiveFocus();
   EXPECT_FALSE(reserved(Qt::AltModifier));
   QTest::keyClick(window_, Qt::Key_P, Qt::AltModifier);
   EXPECT_EQ(probes, 1);
@@ -3757,16 +3787,13 @@ TEST_F(EditorNodesPanelQmlTest, SimplifiedChineseCatalogRetranslatesNodesAndMask
   QTRY_VERIFY_WITH_TIMEOUT(MaskGroupDelegates().size() == 1, 2000);
   auto* body  = Find(QStringLiteral("editorMaskGroupsPageBody"));
   auto* title = Find(QStringLiteral("editorMaskGroupsPanelTitle"));
-  auto* add   = Find(QStringLiteral("editorMaskGroupsAddButton"));
+  auto* add   = window_->findChild<QQuickItem*>("editorMaskGroupsAddItem");
   ASSERT_NE(body, nullptr);
-  ASSERT_NE(title, nullptr);
+  EXPECT_EQ(title, nullptr);
   ASSERT_NE(add, nullptr);
   EXPECT_EQ(Find("editorMaskGroupsRailButton"), nullptr);
   EXPECT_EQ(AttachedName(Find("editorShowNodes")), QStringLiteral("节点"));
-  EXPECT_EQ(AttachedName(Find("editorShowLayers")), QStringLiteral("图层"));
-  EXPECT_EQ(title->property("text").toString(), QStringLiteral("图层"));
-  EXPECT_EQ(AttachedName(title), QStringLiteral("图层"));
-  EXPECT_EQ(add->property("actionName").toString(), QStringLiteral("在 DRT/Post 前添加调色"));
+  EXPECT_EQ(add->property("text").toString(), QStringLiteral("在 DRT/Post 前添加调色"));
   auto* primary = MaskGroupDelegateFor(QStringLiteral("grade.primary"));
   ASSERT_NE(primary, nullptr);
   auto* empty = primary->findChild<QQuickItem*>(QStringLiteral("editorMaskGroupEmpty"));
@@ -3777,16 +3804,13 @@ TEST_F(EditorNodesPanelQmlTest, SimplifiedChineseCatalogRetranslatesNodesAndMask
   ProcessEvents();
   EXPECT_EQ(Find(QStringLiteral("editorMaskGroupsPageBody")), body);
   EXPECT_EQ(AttachedName(Find("editorShowNodes")), "Nodes");
-  EXPECT_EQ(AttachedName(Find("editorShowLayers")), "Layers");
-  EXPECT_EQ(title->property("text").toString(), QStringLiteral("Layers"));
-  EXPECT_EQ(add->property("actionName").toString(), QStringLiteral("Add Grade before DRT/Post"));
+  EXPECT_EQ(add->property("text").toString(), QStringLiteral("Add Grade before DRT/Post"));
   EXPECT_EQ(primary->property("bodyHeight").toReal(), 0.0);
 
   zh.FlipToChinese();
   ProcessEvents();
   EXPECT_EQ(Find(QStringLiteral("editorMaskGroupsPageBody")), body);
-  EXPECT_EQ(title->property("text").toString(), QStringLiteral("图层"));
-  EXPECT_EQ(add->property("actionName").toString(), QStringLiteral("在 DRT/Post 前添加调色"));
+  EXPECT_EQ(add->property("text").toString(), QStringLiteral("在 DRT/Post 前添加调色"));
   EXPECT_EQ(primary->property("bodyHeight").toReal(), 0.0);
 }
 
@@ -3871,20 +3895,16 @@ TEST_F(EditorNodesPanelQmlTest,
 
   auto* panel = Find(QStringLiteral("editorNodesPageBody"));
   auto* title = Find(QStringLiteral("editorNodesPanelTitle"));
-  auto* add   = Find(QStringLiteral("editorNodesAddButton"));
+  auto* toggle = Find(QStringLiteral("editorShowLayers"));
   ASSERT_NE(panel, nullptr);
-  ASSERT_NE(title, nullptr);
-  ASSERT_NE(add, nullptr);
-  EXPECT_EQ(title->property("text").toString(), QStringLiteral("节点"));
-  EXPECT_EQ(add->property("actionName").toString(), QStringLiteral("添加节点"));
-
+  EXPECT_EQ(title, nullptr);
+  ASSERT_NE(toggle, nullptr);
+  EXPECT_EQ(toggle->property("actionName").toString(), QStringLiteral("图层"));
   for (const int width : {260, 320, 460}) {
     SetRailPanelWidth(width);
     ProcessEvents();
-    EXPECT_TRUE(title->isVisible()) << "width " << width;
-    EXPECT_TRUE(add->isVisible()) << "width " << width;
-    EXPECT_GT(title->width(), 0.0) << "width " << width;
-    EXPECT_LE(title->width() + add->width(), panel->width() + 1.0) << "width " << width;
+    EXPECT_TRUE(toggle->isVisible()) << "width " << width;
+    EXPECT_LE(toggle->width(), panel->width());
   }
 
   // Mask drawer (adjustment surface on the node card) shows the Chinese label.

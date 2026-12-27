@@ -1207,6 +1207,7 @@ set(ALCEDO_MAIN_QML_FILES
     "${ALCEDO_UI_SHELL_ROOT}/qml/FilmStockPicker.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/FilmSwatch.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/EditorNodeDelegate.qml"
+    "${ALCEDO_UI_SHELL_ROOT}/qml/EditorRowLabel.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/EditorMixerNode.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/EditorEndpointNodeDelegate.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/EditorNodeMaskDrawer.qml"

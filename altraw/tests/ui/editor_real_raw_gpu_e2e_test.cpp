@@ -273,7 +273,7 @@ void CheckBranchEditing(ApplicationModuleHost& host, QQuickWindow* window) {
     };
     return find(find, window->contentItem());
   };
-  ASSERT_TRUE(WaitUntil([&] { return ready() && item("editorNodesAddButton"); }, 30s));
+  ASSERT_TRUE(WaitUntil([&] { return ready() && item("editorShowLayers"); }, 30s));
   auto* layout = qobject_cast<EditorNodeLayoutStore*>(nodes->layout_store_object());
   auto* graph  = window->findChild<AlcedoQanGraph*>("editorNodesQanAdapter");
   auto* menu   = window->findChild<QObject*>("editorNodesNodeMenu");
@@ -289,10 +289,13 @@ void CheckBranchEditing(ApplicationModuleHost& host, QQuickWindow* window) {
   for (int width : {260, 320, 460}) {
     ASSERT_TRUE(window->setProperty("editorToolPanelWidth", width));
     ProcessEvents(300);
-    auto* button = item("editorNodesAddButton");
+    auto* button = item("editorShowLayers");
     ASSERT_TRUE(button && button->isVisible());
     ASSERT_TRUE(window->isActive());
-    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center(button));
+    if (qEnvironmentVariableIsSet("ALTRAW_MENU_CAPTURE") && width == 320)
+      EXPECT_TRUE(
+          window->grabWindow().save(qEnvironmentVariable("ALTRAW_MENU_CAPTURE") + "-nodes.png"));
+    QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, center(button));
     ASSERT_TRUE(WaitUntil([&] { return menu->property("opened").toBool(); }, 3s));
     ASSERT_TRUE(item("editorNodesPageBody"));
     ASSERT_TRUE(item("editorWorkspaceRail"));
@@ -412,7 +415,7 @@ void CheckBranchEditing(ApplicationModuleHost& host, QQuickWindow* window) {
   for (bool hover : {false, true}) {
     QTest::mouseMove(window, hover ? center(icon) : center(viewport));
     auto* memory = host.editor_memory();
-    ASSERT_TRUE(WaitUntil([&] { return memory->Reading().contains("full") == hover; }, 10s));
+    ASSERT_TRUE(WaitUntil([&] { return memory->Reading().contains("details") == hover; }, 10s));
     ProcessEvents(500);
     const auto previous = count();
     const auto head     = session->history_snapshot().active_head;
@@ -610,8 +613,11 @@ void EditorRealRawGpuE2eTest::RunWorkspace(Exercise exercise) {
             icon->mapToScene(QPointF(icon->width() / 2, icon->height() / 2)).toPoint();
         QTest::mouseMove(window, point);
         auto* memory = host.editor_memory();
-        ASSERT_TRUE(
-            WaitUntil([&] { return memory->Reading().contains("full"); }, std::chrono::seconds(15)))
+        ASSERT_TRUE(WaitUntil(
+            [&] {
+              return memory->Reading().contains("details") && memory->Reading().contains("full");
+            },
+            std::chrono::seconds(15)))
             << memory->Reason().toStdString()
             << memory->Reading()["problem"].toString().toStdString();
         EXPECT_GT(memory->Reading()["edit"].toMap()["device"].toDouble(), 0);
@@ -626,8 +632,8 @@ void EditorRealRawGpuE2eTest::RunWorkspace(Exercise exercise) {
         EXPECT_EQ(host.editor_session_scheduler()->last_scheduled().size(), count);
         EXPECT_EQ(viewport->lastPresentedRequestId(), presented);
         QTest::keyClick(window, Qt::Key_Escape);
-        EXPECT_TRUE(
-            WaitUntil([&] { return memory->Reading().isEmpty(); }, std::chrono::seconds(2)));
+        EXPECT_TRUE(WaitUntil([&] { return !memory->Reading().contains("details"); },
+                              std::chrono::seconds(2)));
         host.workspace_router()->OpenLibrary();
         ProcessEvents(500);
         return;

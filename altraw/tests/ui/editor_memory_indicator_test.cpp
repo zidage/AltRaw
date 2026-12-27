@@ -48,7 +48,7 @@ auto Report(RenderPlacement status) {
     p.planned     = PlannedMemoryPeaks{.device   = {6600 * mib},
                                        .swap     = {status == Fits ? 0 : 4000 * mib},
                                        .combined = {status == Fits ? 6600 * mib : 10200 * mib},
-                                       .device_at_combined = 6600 * mib};
+                                       .device_at_combined = status == Fits ? 6600 * mib : 6200 * mib};
   }
   return r;
 }
@@ -63,7 +63,7 @@ TEST(EditorMemoryIndicatorTest, LimitOverridesSwapAndBusyDoesNotClaimFailure) {
   model.Observe("photo", preview, false, true);
   auto publish = [&](EditorMemoryReport r) {
     model.inspect(false);
-    EXPECT_TRUE(model.Reading().isEmpty());
+    EXPECT_FALSE(model.Reading().contains("details"));
     model.inspect(true);
     finish(std::move(r));
     QCoreApplication::processEvents();
@@ -72,7 +72,7 @@ TEST(EditorMemoryIndicatorTest, LimitOverridesSwapAndBusyDoesNotClaimFailure) {
     auto report         = Report(status);
     report.full.deficit = 64 * mib;
     publish(std::move(report));
-    EXPECT_EQ(model.Severity(), 2);
+    EXPECT_EQ(model.Severity(), status == DeviceLimit ? 1 : 2);
     EXPECT_FALSE(model.Reading().contains("full"));
     EXPECT_TRUE(model.Reading()["problem"].toString().contains("64"));
   }
@@ -100,12 +100,45 @@ TEST(EditorMemoryIndicatorTest, LimitOverridesSwapAndBusyDoesNotClaimFailure) {
   publish(r);
   const auto data = model.Reading();
   EXPECT_EQ(data["scale"].toDouble(), 12288 * mib);
-  EXPECT_EQ(data["full"].toMap()["swap"].toDouble(), 3600 * mib);
+  EXPECT_EQ(data["full"].toMap()["device"].toDouble(), 6600 * mib);
+  EXPECT_EQ(data["full"].toMap()["swap"].toDouble(), 4000 * mib);
   EXPECT_EQ(data["edit"].toMap()["last"].toDouble(), 3200 * mib);
   r.full.status                       = Busy;
   r.interactive->last_frame_swap_peak = 0;
   publish(r);
   EXPECT_EQ(model.Severity(), 1);
+}
+
+TEST(EditorMemoryIndicatorTest, HigherBudgetChangesOnlyTheForecastAndPreservesTheEdit) {
+  auto                   preview = Preview();
+  EditorMemoryCompletion finish;
+  EditorMemoryIndicator  model([&](EditorMemoryCompletion cb) {
+    finish = std::move(cb);
+    return true;
+  });
+  model.Observe("photo", preview, false, true);
+  for (auto status : {DeviceLimit, Fits}) {
+    model.inspect(true);
+    auto report                              = Report(status);
+    report.interactive->current_swap_bytes   = 0;
+    report.interactive->last_frame_swap_peak = 0;
+    report.heaps[1].headroom                 = (status == DeviceLimit ? 6000 : 8000) * mib;
+    if (status == DeviceLimit) {
+      report.full.peak.emplace().without_swap.bytes = 6600 * mib;
+      report.full.deficit                           = 600 * mib;
+    }
+    finish(std::move(report));
+    QCoreApplication::processEvents();
+    model.inspect(false);
+    const auto data = model.Reading();
+    EXPECT_EQ(model.Severity(), 0);
+    EXPECT_EQ(model.Reason().contains("current GPU budget"), status == DeviceLimit);
+    EXPECT_EQ(data["withoutSwap"].toBool(), status == DeviceLimit);
+    EXPECT_EQ(data["edit"].toMap()["device"].toDouble(), 3600 * mib);
+    EXPECT_EQ(data["full"].toMap()["device"].toDouble(), 6600 * mib);
+    EXPECT_EQ(data["headroom"].toDouble(), (status == DeviceLimit ? 6000 : 8000) * mib);
+    EXPECT_FALSE(data.contains("details"));
+  }
 }
 
 TEST(EditorMemoryIndicatorTest, UnifiedHeapReportsNoUsefulSwap) {
@@ -248,8 +281,9 @@ TEST(EditorMemoryIndicatorTest, TaskExpansionKeepsTheIndicatorFixed) {
   auto                  preview = Preview();
   int                   count   = 0;
   EditorMemoryIndicator model([&](EditorMemoryCompletion cb) {
-    ++count;
-    cb(Report(UsesSwap));
+    auto report = Report(UsesSwap);
+    if (++count > 1) report.full.peak->planned->device.bytes = 1024 * mib - mib / 8;
+    cb(std::move(report));
     return true;
   });
   model.Observe("A", preview, false, true);
@@ -287,9 +321,17 @@ Window {
   ASSERT_TRUE(icon && task && popup);
   QTest::qWait(100);
   ASSERT_TRUE(icon->isVisible());
-  EXPECT_EQ(icon->width(), 28);
+  auto* edit = icon->findChild<QQuickItem*>("editPressure");
+  auto* full = icon->findChild<QQuickItem*>("exportPressure");
+  ASSERT_TRUE(edit && full);
+  ASSERT_TRUE(QTest::qWaitFor([&] { return full->property("used").toDouble() > 0; }));
+  EXPECT_TRUE(edit->isVisible() && full->isVisible());
+  EXPECT_LT(edit->mapToScene(QPointF{}).y(), full->mapToScene(QPointF{}).y());
+  EXPECT_EQ(edit->width(), full->width());
+  EXPECT_NEAR(edit->property("used").toDouble() / full->property("used").toDouble(), 3600. / 6600,
+              0.001);
   EXPECT_FALSE(popup->property("visible").toBool());
-  EXPECT_TRUE(model.Reading().isEmpty());
+  EXPECT_FALSE(model.Reading().contains("details"));
   const auto pos       = icon->mapToScene(QPointF{});
   const auto taskWidth = task->width();
   EXPECT_GE(pos.x(), task->mapToScene(QPointF{}).x() + taskWidth);
@@ -302,17 +344,21 @@ Window {
   EXPECT_EQ(icon->mapToScene(QPointF{}), pos);
   EXPECT_TRUE(popup->property("visible").toBool());
   EXPECT_EQ(count, inspections);
-  auto* swap = window->findChild<QQuickItem*>("currentSwap");
-  auto* last = window->findChild<QQuickItem*>("lastSwap");
-  ASSERT_TRUE(swap && last);
-  EXPECT_GT(swap->width(), 0);
-  EXPECT_EQ(swap->x(), last->x());
-  EXPECT_NEAR(swap->width() / last->width(), 1.2 / 3.2, 0.001);
+  EXPECT_EQ(model.Reading()["edit"].toMap()["swap"].toDouble(), 1200 * mib);
+  EXPECT_EQ(model.Reading()["edit"].toMap()["last"].toDouble(), 3200 * mib);
   if (qEnvironmentVariableIsSet("ALTRAW_MEMORY_CAPTURE"))
     EXPECT_TRUE(window->grabWindow().save(qEnvironmentVariable("ALTRAW_MEMORY_CAPTURE")));
   model.Observe("B", Preview(), false, true);
   QCoreApplication::processEvents();
   EXPECT_FALSE(popup->property("visible").toBool());
+  auto* value = icon->findChild<QQuickItem*>("exportReading");
+  ASSERT_TRUE(value);
+  ASSERT_TRUE(QTest::qWaitFor([&] {
+    return full->property("used").toDouble() > 0 &&
+           full->property("used").toDouble() < edit->property("used").toDouble();
+  }));
+  EXPECT_FALSE(value->property("truncated").toBool())
+      << value->property("displayText").toString().toStdString();
 }
 }  // namespace
 }  // namespace altraw::ui::test

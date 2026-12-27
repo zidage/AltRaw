@@ -10,16 +10,18 @@ Item {
     id: root
     objectName: "editorMemoryIndicator"
     required property var model
-    implicitWidth: appTheme.spaceLg + appTheme.spaceMd
-    implicitHeight: implicitWidth
+    implicitWidth: appTheme.iconButtonHitSizeCompact * 5
+    implicitHeight: appTheme.iconButtonHitSizeCompact
     activeFocusOnTab: true
-    readonly property var dataMap: model && popup.visible ? model.reading : ({})
+    readonly property var dataMap: model?.reading ?? ({})
     readonly property color gold: appTheme.backgroundTaskWorkingColor
     readonly property color ink: model?.severity === 2 ? appTheme.memoryLimitColor
                                  : model?.severity === 1 ? gold : appTheme.textMutedColor
     Accessible.role: Accessible.Indicator
     Accessible.name: qsTr("GPU memory")
-    Accessible.description: model?.reason ?? ""
+    Accessible.description: [qsTr("Edit"), dataMap.edit?.deviceText ?? "—",
+                             qsTr("Export"), dataMap.full?.deviceText ?? "—",
+                             model?.reason ?? ""].join(" ")
     onVisibleChanged: if (!visible) dismiss()
     Connections {
         target: root.Window.window
@@ -79,22 +81,53 @@ Item {
         border.color: appTheme.textMutedColor
         radius: appTheme.controlRadiusSmall
     }
-    ColorImage {
-        anchors.centerIn: parent
-        width: appTheme.spaceLg
-        height: width
-        source: "qrc:/panel_icons/gpu.svg"
-        color: root.ink
+    TapHandler { onTapped: popup.visible ? root.dismiss() : root.showReport() }
+    RowLayout {
+        anchors.fill: parent
+        spacing: appTheme.spaceSm
+        ColorImage {
+            Layout.preferredWidth: appTheme.spaceLg
+            Layout.preferredHeight: appTheme.spaceLg
+            source: "qrc:/panel_icons/gpu.svg"
+            color: appTheme.textMutedColor
+        }
+        Column {
+            Layout.fillWidth: true
+            CompactMeter { forecast: false }
+            CompactMeter { forecast: true }
+        }
     }
-    ColorImage {
-        objectName: "memoryLimitMark"
-        visible: root.model?.severity === 2
-        anchors.verticalCenter: parent.verticalCenter
-        x: parent.width - appTheme.spaceXs - width / 2
-        width: appTheme.iconOpticalSizeCompact
-        height: width
-        source: "qrc:/panel_icons/exclamation-mark.svg"
-        color: root.ink
+    component CompactMeter: RowLayout {
+        id: row
+        required property bool forecast
+        readonly property var values: forecast ? root.dataMap.full : root.dataMap.edit
+        width: parent.width
+        height: appTheme.lineHeightSection
+        spacing: appTheme.spaceSm
+        EditorRowLabel {
+            Layout.preferredWidth: appTheme.iconButtonHitSizeCompact - appTheme.spaceXs
+            font.pixelSize: appTheme.fontSizeCaption
+            displayText: row.forecast ? qsTr("Export") : qsTr("Edit")
+            color: appTheme.textColor
+        }
+        Track {
+            objectName: row.forecast ? "exportPressure" : "editPressure"
+            Layout.fillWidth: true
+            Layout.preferredHeight: appTheme.spaceXs
+            forecast: row.forecast
+            values: row.values
+        }
+        EditorRowLabel {
+            objectName: row.forecast ? "exportReading" : "editReading"
+            Layout.preferredWidth: appTheme.iconButtonHitSizeCompact * 2
+            horizontalAlignment: Text.AlignRight
+            font.family: appTheme.headlineFontFamily
+            font.features: ({ "tnum": 1 })
+            font.pixelSize: appTheme.fontSizeCaption
+            font.weight: appTheme.fontWeightStrong
+            color: !row.forecast && root.dataMap.earlier ? appTheme.textMutedColor : appTheme.textColor
+            displayText: row.values ? (row.forecast ? "≈ " : "") + row.values.deviceText : "—"
+        }
     }
 
     component Caption: Text {
@@ -109,19 +142,46 @@ Item {
         font.features: ({ "tnum": 1 })
         font.weight: appTheme.fontWeightStrong
     }
-    component Stripes: Item {
-        clip: true
-        Repeater {
-            model: parent.visible && parent.width > 0 ? Math.ceil(parent.width / appTheme.spaceSm) + 3 : 0
-            Rectangle {
-                required property int index
-                x: (index - 1) * appTheme.spaceSm
-                anchors.verticalCenter: parent.verticalCenter
-                width: appTheme.spaceXs
-                height: parent.height * 2
-                rotation: 35
-                color: root.gold
+    component Track: Rectangle {
+        id: track
+        required property var values
+        required property bool forecast
+        color: appTheme.controlBorderColor
+        readonly property real scaleBytes: root.dataMap.scale || 0
+        readonly property real used: scaleBytes ? width * (values?.device ?? 0) / scaleBytes : 0
+        readonly property bool hasLimit: forecast && !!values && scaleBytes > 0
+                                          && root.dataMap.headroom !== undefined
+        readonly property real limit: hasLimit ? width * root.dataMap.headroom / scaleBytes : width
+        Rectangle {
+            height: parent.height
+            width: Math.min(track.used, track.limit)
+            color: appTheme.editorSliderHandleColor
+        }
+        Item {
+            x: track.limit
+            width: Math.max(0, track.used - x)
+            height: parent.height
+            clip: true
+            Repeater {
+                model: parent.width > 0 ? Math.ceil(parent.width / appTheme.spaceXs) + 3 : 0
+                Rectangle {
+                    required property int index
+                    x: (index - 1) * appTheme.spaceXs
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 1
+                    height: parent.height * 2
+                    rotation: 35
+                    color: appTheme.editorSliderHandleColor
+                }
             }
+        }
+        Rectangle {
+            visible: track.hasLimit
+            x: Math.min(track.width - 1, Math.round(track.limit))
+            anchors.verticalCenter: parent.verticalCenter
+            width: 1
+            height: parent.height + appTheme.spaceXs
+            color: appTheme.textColor
         }
     }
     component Meter: Column {
@@ -135,58 +195,25 @@ Item {
             width: parent.width
             Caption {
                 Layout.fillWidth: true
+                Layout.alignment: Qt.AlignBaseline
                 font.pixelSize: appTheme.fontSizeTitle
                 font.weight: appTheme.fontWeightStrong
                 text: meter.forecast ? qsTr("Full-resolution export peak") : qsTr("Current edit")
             }
             Caption {
+                Layout.alignment: Qt.AlignBaseline
                 color: appTheme.textMutedColor
                 font.pixelSize: appTheme.fontSizeCaption
                 text: meter.forecast ? root.dataMap.extent ?? "" : root.dataMap.earlier
                       ? qsTr("Earlier frame") : root.dataMap.pending ? qsTr("Rendering") : meter.values ? qsTr("Measured") : ""
             }
         }
-        Rectangle {
-            id: track
+        Track {
             objectName: meter.forecast ? "exportMemoryBar" : "editMemoryBar"
-            visible: !!meter.values
             width: parent.width
-            height: appTheme.spaceMd
-            color: appTheme.controlBorderColor
-            function segment(bytes) {
-                const scale = root.dataMap.scale
-                return scale > 0 && bytes > 0 ? width * Math.min(1, bytes / scale) : 0
-            }
-            Rectangle {
-                id: gpu
-                height: parent.height
-                width: track.segment(meter.values?.device)
-                color: appTheme.editorSliderHandleColor
-            }
-            Stripes {
-                objectName: meter.forecast ? "exportHistory" : "lastSwap"
-                x: gpu.width
-                width: track.segment(meter.values?.last)
-                height: parent.height
-            }
-            Rectangle {
-                objectName: meter.forecast ? "exportSwap" : "currentSwap"
-                x: gpu.width
-                width: track.segment(meter.values?.swap)
-                height: parent.height
-                color: root.gold
-            }
-            Repeater {
-                model: 11
-                Rectangle {
-                    required property int index
-                    x: Math.round((index + 1) * track.width / 12)
-                    anchors.bottom: parent.bottom
-                    width: 1
-                    height: appTheme.spaceXs
-                    color: appTheme.bgDeepColor
-                }
-            }
+            height: appTheme.spaceSm
+            forecast: meter.forecast
+            values: meter.values
         }
         Flow {
             width: parent.width
@@ -198,27 +225,22 @@ Item {
                     required property string modelData
                     spacing: appTheme.spaceXs
                     visible: modelData === "device" || !!meter.values?.[modelData]
-                    Stripes {
-                        width: appTheme.spaceMd
-                        height: appTheme.spaceSm
-                        anchors.verticalCenter: parent.verticalCenter
-                        visible: parent.modelData === "last"
-                    }
                     Caption {
                         font.pixelSize: appTheme.fontSizeCaption
-                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.baseline: amount.baseline
                         text: parent.modelData === "device" ? qsTr("GPU") : parent.modelData === "last"
-                              ? qsTr("Last swap") : meter.forecast ? qsTr("Est. swap") : qsTr("Swap")
+                              ? qsTr("Last swap") : meter.forecast ? qsTr("Peak swap") : qsTr("Swap")
                     }
                     Value {
+                        id: amount
                         text: meter.values?.[parent.modelData + "Text"] ?? ""
                         color: parent.modelData === "device" ? appTheme.textColor : root.gold
                     }
                 }
             }
             Caption {
-                visible: !meter.forecast && !meter.values?.swap && !meter.values?.last && !!text
-                text: root.dataMap.available ?? ""
+                visible: meter.forecast && !!text
+                text: root.dataMap.headroom !== undefined ? root.dataMap.available ?? "" : ""
                 color: appTheme.textMutedColor
                 font.pixelSize: appTheme.fontSizeCaption
                 topPadding: (appTheme.fontSizeBody - font.pixelSize) / 2
@@ -226,8 +248,8 @@ Item {
         }
         Caption {
             width: parent.width
-            visible: !meter.values
-            text: meter.problem
+            visible: !meter.values || (meter.forecast && root.dataMap.withoutSwap === true)
+            text: meter.values ? qsTr("Estimate without swap") : meter.problem
             color: meter.forecast && root.model?.severity === 2 ? root.ink : appTheme.textColor
         }
     }
@@ -274,8 +296,7 @@ Item {
                     width: parent.width
                     Caption {
                         Layout.fillWidth: true
-                        text: root.model?.reason ?? ""
-                        color: root.model?.severity ? root.ink : appTheme.textColor
+                        text: qsTr("GPU memory")
                         font.pixelSize: appTheme.fontSizeSection
                         font.weight: appTheme.fontWeightHeading
                     }
@@ -290,7 +311,12 @@ Item {
                 Meter {
                     forecast: true
                     values: root.dataMap.full
-                    problem: root.dataMap.problem ?? ""
+                    problem: root.dataMap.pending ? qsTr("Checking memory") : root.dataMap.problem ?? ""
+                }
+                Caption {
+                    width: parent.width
+                    text: root.model?.reason ?? ""
+                    color: root.model?.severity ? root.ink : appTheme.textColor
                 }
                 Rectangle { width: parent.width; height: 1; color: appTheme.dividerColor }
                 RowLayout {

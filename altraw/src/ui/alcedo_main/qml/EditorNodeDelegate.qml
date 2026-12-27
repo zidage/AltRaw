@@ -32,9 +32,9 @@ Qan.NodeItem {
     resizable: false
     property real cardWidth: appTheme.graphNodeWidth
     readonly property bool hasMasks: masks && masks.length > 0
-    minimumSize: Qt.size(appTheme.graphCompactWidth, appTheme.graphNameRowHeight)
+    minimumSize: Qt.size(appTheme.graphCompactWidth, caption.height + appTheme.graphNameRowHeight)
     width: cardWidth
-    height: nameRow.height + (hasMasks ? divider.height + maskDrawer.height : 0)
+    height: caption.height + nameRow.height + (hasMasks ? divider.height + maskDrawer.height : 0)
     activeFocusOnTab: false
 
     Accessible.role: Accessible.Grouping
@@ -50,6 +50,19 @@ Qan.NodeItem {
     onHeightChanged: setDefaultBoundingShape()
     Component.onCompleted: setDefaultBoundingShape()
 
+    EditorRowLabel {
+        id: caption
+        z: 2
+        width: parent.width
+        caption: true
+        selected: root.selected
+        displayText: root.displayName
+    }
+    HoverHandler { id: nameHover }
+    ToolTip.visible: nameHover.hovered && nameHover.point.position.y < caption.height + appTheme.graphNameRowHeight
+    ToolTip.delay: 400
+    ToolTip.text: root.displayName
+
     Rectangle {
         id: card
         objectName: "editorNodeCard"
@@ -57,6 +70,7 @@ Qan.NodeItem {
         // whole node. Keep the card above it so Mask rows receive pointer input.
         z: 2
         anchors.fill: parent
+        anchors.topMargin: caption.height
         radius: appTheme.controlRadiusSmall
         color: appTheme.cardSurfaceColor
         border.width: appTheme.graphSelectionOutlineWidth
@@ -74,44 +88,16 @@ Qan.NodeItem {
                 id: nameRow
                 objectName: "editorNodeNameRow"
                 width: parent.width
-                height: Math.max(appTheme.graphNameRowHeight,
-                                 nameLabel.implicitHeight + appTheme.spaceXs)
-
-                Row {
+                height: appTheme.graphNameRowHeight
+                ColorImage {
+                    objectName: "editorGradeSymbol"
                     anchors.centerIn: parent
-                    width: Math.min(parent.width - appTheme.spaceXs * 2
-                                    - (lockIcon.visible ? lockIcon.width + appTheme.spaceXs : 0),
-                                    symbol.width + spacing + nameLabel.implicitWidth)
-                    anchors.horizontalCenterOffset: lockIcon.visible ? -lockIcon.width / 2 : 0
-                    spacing: appTheme.spaceXs
-                    ColorImage {
-                        id: symbol
-                        objectName: "editorGradeSymbol"
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: appTheme.iconOpticalSizeCompact
-                        height: width
-                        sourceSize: Qt.size(appTheme.iconSourceSizeCompact, appTheme.iconSourceSizeCompact)
-                        source: "qrc:/panel_icons/adjustments.svg"
-                        color: appTheme.textColor
-                    }
-                    Label {
-                        id: nameLabel
-                        objectName: "editorNodeName"
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: Math.max(0, parent.width - symbol.width - parent.spacing)
-                        text: root.displayName
-                        color: appTheme.textColor
-                        font.pixelSize: root.width < appTheme.graphEndpointWidth
-                                        ? appTheme.fontSizeBody : appTheme.fontSizeTitle
-                        font.weight: appTheme.fontWeightStrong
-                        elide: Text.ElideRight
-                        wrapMode: Text.NoWrap
-                        Accessible.ignored: true
-                    }
+                    width: appTheme.iconOpticalSizeCompact
+                    height: width
+                    sourceSize: Qt.size(appTheme.iconSourceSizeCompact, appTheme.iconSourceSizeCompact)
+                    source: "qrc:/panel_icons/adjustments.svg"
+                    color: appTheme.textColor
                 }
-                HoverHandler { id: nameHover }
-                ToolTip.visible: nameHover.hovered && nameLabel.truncated
-                ToolTip.text: root.displayName
 
                 // Passive lock indicator — lock toggling stays on the Mask
                 // Groups panel; the card only mirrors the committed state.
