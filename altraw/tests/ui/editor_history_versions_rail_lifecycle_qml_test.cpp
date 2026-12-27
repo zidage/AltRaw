@@ -44,7 +44,7 @@ TEST_F(EditorHistoryVersionsRailLifecycleQmlTest,
   auto* rail = Find(QStringLiteral("editorWorkspaceRail"));
   ASSERT_NE(rail, nullptr);
 
-  // Seed enough Versions that contentY is meaningful.
+  // Create enough Versions for the list to scroll.
   constexpr int kFillCount = 18;
   for (int i = 0; i < kFillCount; ++i) {
     controller_.CreateRootVersion(QStringLiteral("LifeFill%1").arg(i));
@@ -123,8 +123,7 @@ TEST_F(EditorHistoryVersionsRailLifecycleQmlTest,
   ASSERT_GT(rail_width, 0);
   ASSERT_GT(panel_width, 0);
 
-  // Harness Loader stretches the rail Item to the window; assert the layout
-  // contract (totalWidth / layoutExpanded), not scene width.
+  // The Loader stretches the rail to the window. Check totalWidth and layoutExpanded.
   ASSERT_TRUE(QMetaObject::invokeMethod(rail, "driveFoldProgress", Q_ARG(QVariant, QVariant(0.0))));
   ProcessEvents();
   EXPECT_NEAR(rail->property("totalWidth").toReal(), rail_width, 1.0);
@@ -166,14 +165,43 @@ TEST_F(EditorHistoryVersionsRailLifecycleQmlTest,
   QTRY_VERIFY_WITH_TIMEOUT(Find(QStringLiteral("editorHistoryList")) == nullptr, 2000);
 }
 
+TEST_F(EditorHistoryVersionsRailLifecycleQmlTest, OneRailEntryRestoresTheLastGraphView) {
+  ASSERT_NE(window_, nullptr) << warnings_.join('\n').toStdString();
+  EXPECT_EQ(Find("editorMaskGroupsRailButton"), nullptr);
+  auto* rail = Find("editorNodesRailButton");
+  ASSERT_NE(rail, nullptr);
+  EXPECT_TRUE(rail->property("iconSrc").toUrl().path().endsWith("/sitemap.svg"));
+  OpenNodesPage();
+  auto* layers = Find("editorShowLayers");
+  ASSERT_NE(layers, nullptr);
+  EXPECT_EQ(layers->width(), 40);
+  EXPECT_EQ(layers->property("opticalSize").toInt(), 18);
+  EXPECT_TRUE(layers->activeFocusOnTab());
+  layers->forceActiveFocus();
+  QTest::keyClick(window_, Qt::Key_Return);
+  ProcessEvents();
+  EXPECT_EQ(controller_.editor_tool_panel_page(), "maskgroups");
+  EXPECT_TRUE(rail->property("selected").toBool());
+  ASSERT_NE(Find("editorShowLayers"), nullptr);
+  EXPECT_TRUE(Find("editorShowLayers")->property("selected").toBool());
+  EXPECT_EQ(Find("editorNodesPageBody"), nullptr);
+  Click(window_, rail);
+  EXPECT_TRUE(controller_.editor_tool_panel_page().isEmpty());
+  Click(window_, rail);
+  EXPECT_EQ(controller_.editor_tool_panel_page(), "maskgroups");
+  ASSERT_NE(Find("editorShowNodes"), nullptr);
+  Click(window_, Find("editorShowNodes"));
+  EXPECT_EQ(controller_.editor_tool_panel_page(), "nodes");
+  EXPECT_EQ(Find("editorMaskGroupsPageBody"), nullptr);
+}
+
 TEST_F(EditorHistoryVersionsRailLifecycleQmlTest, RailButtonsShowFunctionLabelBelowIcon) {
   ASSERT_NE(window_, nullptr) << warnings_.join('\n').toStdString();
   auto* tool_rail = Find(QStringLiteral("editorToolRail"));
   ASSERT_NE(tool_rail, nullptr);
 
-  for (const char* name :
-       {"editorHistoryRailButton", "editorVersionsRailButton", "editorNodesRailButton",
-        "editorMaskGroupsRailButton", "editorBackgroundTasksRailButton"}) {
+  for (const char* name : {"editorHistoryRailButton", "editorVersionsRailButton",
+                           "editorNodesRailButton", "editorBackgroundTasksRailButton"}) {
     auto* button = Find(QString::fromUtf8(name));
     ASSERT_NE(button, nullptr) << name;
     EXPECT_FALSE(button->property("label").toString().isEmpty()) << name;

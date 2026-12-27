@@ -66,6 +66,7 @@ void EditorNodeLayoutStore::activate(const QString& project_id, quint64 element_
     return;
   }
   current_key_ = key;
+  emit layerLayoutChanged();
   ++drawer_revision_;
   emit LayoutChanged();
   emit drawerStateChanged();
@@ -178,6 +179,28 @@ QPointF EditorNodeLayoutStore::nodePosition(const QString& node_id) const {
 
 void EditorNodeLayoutStore::setDrawerOpen(const QString& node_id, bool open) {
   SetDrawerOpen(NodeIdFromQString(node_id), open);
+}
+
+qreal EditorNodeLayoutStore::layerScroll() const {
+  const auto it = values_.find(current_key_);
+  return it == values_.end() ? 0 : it->second.layer_scroll;
+}
+
+void EditorNodeLayoutStore::setLayerScroll(qreal y) {
+  MutableCurrent().layer_scroll = std::max(qreal{0}, y);
+}
+
+bool EditorNodeLayoutStore::mixerFolded(const QString& path) const {
+  const auto it = values_.find(current_key_);
+  return it != values_.end() && it->second.folded_mixers.contains(path);
+}
+
+void EditorNodeLayoutStore::setMixerFolded(const QString& path, bool folded) {
+  auto& paths = MutableCurrent().folded_mixers;
+  if (folded)
+    paths.insert(path);
+  else
+    paths.erase(path);
 }
 
 bool EditorNodeLayoutStore::drawerOpen(const QString& node_id) const {

@@ -98,14 +98,10 @@ and exclusion. The section reset clears both ranges and exclusions in one edit.
 
 ### `EditorWorkspaceRail.qml`
 
-- Use `qrc:/panel_icons/pipeline.svg` for the Nodes page. This is the
-  user-provided Tabler pipeline icon.
-- Use `qrc:/panel_icons/nodes.svg` for the Mask Groups page. Despite the legacy
-  filename, this asset is the approved Tabler `stack-2` layer icon.
-- Do not use `masks.svg` for the Mask Groups navigation entry. Reserve it for
-  individual Mask meaning and Mask previews.
-- Both entries use the existing compact rail hit, chrome, optical, tint, hover,
-  focus, and selected-outline treatment. Do not add per-icon geometry.
+- Use one Nodes rail button. Its `sitemap.svg` icon also identifies Nodes in
+  the header switch. Use `box-multiple.svg` for Layers in that switch.
+- Keep the rail selected in either view. Check the translated name, tooltip,
+  keyboard focus and inverted selected icon at the minimum panel width.
 
 ### Shared state language
 
@@ -128,8 +124,10 @@ blue fill, blue outline, side bar, glow, or thumbnail frame.
   ordered list of group delegates.
 - Use the existing panel, card, spacing, typography, and compact hit-area
   tokens. Do not introduce local color or size literals.
-- Present groups from downstream to upstream: the downstream Color Grade is at
-  the top and the upstream Color Grade is at the bottom.
+- Show rows from Develop to DRT/Post. Within a Layer Mixer show the foreground
+  first. Parallel inputs keep their declared order. Indent both edges equally.
+- Select the owner with the name or the link. Fold a Mixer with its chevron.
+  Check a nested group, a direct input and recovery from an ambiguous input.
 - Pass `graphSelectionOutlineColor` and `graphSelectionOutlineWidth` to group
   delegates. The panel does not paint a second selection layer.
 - Preserve list scroll while model data refreshes. Opening this page must not

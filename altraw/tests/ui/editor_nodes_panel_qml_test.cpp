@@ -24,6 +24,7 @@
 #include <optional>
 #include <vector>
 
+#include "../support/landscape_layers.hpp"
 #include "app/ai_sidecar_runtime_service.hpp"
 #include "app/editor_node_graph_projection.hpp"
 #include "edit/graph/grade_owned_mask_support.hpp"
@@ -159,6 +160,7 @@ class EditorNodesPanelQmlTest : public RailQmlFixture {
   }
 
   void TearDown() override {
+    if (HasFailure() && !warnings_.empty()) ADD_FAILURE() << warnings_.join('\n').toStdString();
     engine_.rootContext()->setContextProperty(QStringLiteral("appModules"), QVariant{});
     ProcessEvents();
   }
@@ -189,13 +191,26 @@ class EditorNodesPanelQmlTest : public RailQmlFixture {
 
   auto MaskAdapter() -> EditorMaskCreationAdapter* { return controller_.mask_creation(); }
 
-  auto MaskGroupDelegates() -> QList<QQuickItem*> {
-    auto* body = Find(QStringLiteral("editorMaskGroupsPageBody"));
-    if (body == nullptr) {
-      return {};
+  // ListView owns the visual rows. Loader-created cards need not be QObject children of the page.
+  auto LayerItems(const QString& name) -> QList<QQuickItem*> {
+    QList<QQuickItem*> items;
+    auto*              list = Find("editorMaskGroupsList");
+    auto* content           = list ? list->property("contentItem").value<QQuickItem*>() : nullptr;
+    if (content) {
+      for (auto* row : content->childItems()) {
+        if (row->objectName() != "editorLayerOccurrence" || !row->isVisible() ||
+            row->property("index").toInt() < 0)
+          continue;
+        if (auto* item = FindVisualItem(row, name)) items.append(item);
+      }
     }
-    return body->findChildren<QQuickItem*>(QStringLiteral("editorMaskGroupDelegate"));
+    std::sort(items.begin(), items.end(), [](auto* a, auto* b) {
+      return a->mapToScene(QPointF{}).y() < b->mapToScene(QPointF{}).y();
+    });
+    return items;
   }
+
+  auto MaskGroupDelegates() -> QList<QQuickItem*> { return LayerItems("editorMaskGroupDelegate"); }
 
   auto MaskGroupDelegateFor(const QString& node_id) -> QQuickItem* {
     const auto delegates = MaskGroupDelegates();
@@ -208,16 +223,7 @@ class EditorNodesPanelQmlTest : public RailQmlFixture {
   }
 
   auto MaskRowIn(QQuickItem* delegate, const QString& mask_id) -> QQuickItem* {
-    if (delegate == nullptr) {
-      return nullptr;
-    }
-    const auto rows = delegate->findChildren<QQuickItem*>(QStringLiteral("editorMaskGroupMaskRow"));
-    for (auto* row : rows) {
-      if (row->property("maskId").toString() == mask_id) {
-        return row;
-      }
-    }
-    return nullptr;
+    return VisualMaskRow(delegate, "editorMaskGroupMaskRow", mask_id);
   }
 
   /// The production Mask panel bound to the real adapter, on top of the rail in the test window.
@@ -1634,7 +1640,7 @@ TEST_F(EditorNodesPanelQmlTest, MaskGroupMoveRestacksTheCardsInChainOrder) {
   ASSERT_TRUE(b_before.has_value());
   ASSERT_LT(primary_before->y(), b_before->y());
 
-  // Layer order [grade.b, grade.primary] -> [grade.primary, grade.b]: primary moves downstream.
+  // Grade projection index zero is the output end. The panel shows it last.
   ASSERT_TRUE(nodes->moveMaskGroupToIndex(QStringLiteral("grade.primary"), 0));
   QTRY_VERIFY_WITH_TIMEOUT(nodes->backbone_node_ids().size() == 4 &&
                                nodes->backbone_node_ids()[1] == QStringLiteral("grade.b"),
@@ -1668,9 +1674,151 @@ TEST_F(EditorNodesPanelQmlTest, AddColorGradeAppearsWithoutReplacingQanTopology)
   EXPECT_LT(add_ms, 100);
 }
 
-// ── Mask Groups page: a second, flat projection of the same PipelineDocument
-// DAG. These tests open only the Mask Groups page — the Nodes page is never
-// loaded, proving the shared node controller drives both projections.
+TEST_F(EditorNodesPanelQmlTest, ThreeInputsKeepOneEditableSplit) {
+  ASSERT_NE(window_, nullptr);
+  altraw::test::AddLandscapeLayers(*backend_.document());
+  ASSERT_TRUE(Controller()->refreshFromSession());
+  OpenMaskGroupsPage();
+  auto* body = Find("editorMaskGroupsPageBody");
+  ASSERT_NE(body, nullptr);
+  const auto  rows = Controller()->layerPresentation().value("rows").toList();
+  QStringList order;
+  for (const auto& row : rows) order << row.toMap().value("nodeId").toString();
+  EXPECT_EQ(order, (QStringList{"develop", "grade.primary", "Sky", "Cloud detail", "Landscape",
+                                "Ridge", "Lake", "inner", "grade.primary", "outer", "drt"}));
+  ASSERT_EQ(rows.size(), 11);
+  EXPECT_EQ(rows[8].toMap().value("kind").toString(), "reference");
+  EXPECT_EQ(rows[8].toMap().value("displayName").toString(), "Balance");
+  EXPECT_FALSE(rows[8].toMap().contains("masks"));
+  for (int width : {260, 320}) {
+    SetRailPanelWidth(width);
+    ProcessEvents();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return MaskGroupDelegates().size() == 6; }, 2000));
+    ASSERT_EQ(LayerItems("editorLayerStructuralRow").size(), 5);
+    auto* balance   = MaskGroupDelegateFor("grade.primary");
+    auto* landscape = MaskGroupDelegateFor("Landscape");
+    auto* lake      = MaskGroupDelegateFor("Lake");
+    ASSERT_TRUE(balance && landscape && lake);
+    EXPECT_LT(lake->width(), landscape->width());
+    EXPECT_LT(landscape->width(), balance->width());
+    EXPECT_NEAR(SceneCenterOf(lake).x(), SceneCenterOf(balance).x(), 1);
+    const auto headers = LayerItems("editorLayerStructuralRow");
+    EXPECT_EQ(headers[1]->width(), landscape->width());
+    EXPECT_EQ(headers[3]->width(), balance->width());
+  }
+}
+
+TEST_F(EditorNodesPanelQmlTest, CollapsedNestedSelectionRevealsOneOwner) {
+  ASSERT_NE(window_, nullptr);
+  altraw::test::AddLandscapeLayers(*backend_.document());
+  backend_.AddMaskToGrade(NodeId{"Lake"}, MakeMask(MaskId{"water"}, RadialMaskSource{}));
+  auto* nodes = Controller();
+  ASSERT_TRUE(nodes->refreshFromSession());
+  OpenMaskGroupsPage();
+  const auto rows = nodes->layerPresentation().value("rows").toList();
+  ASSERT_EQ(rows.size(), 11);
+  const auto key     = [&](int n) { return rows[n].toMap().value("key").toString(); };
+  auto*      layout  = LayoutStore();
+  const auto history = backend_.history_revision();
+  const auto views   = backend_.view_change_count();
+  const auto patches = backend_.patch_count();
+  auto*      body    = Find("editorMaskGroupsPageBody");
+  ASSERT_NE(body, nullptr);
+  auto fold = [&](int i) {
+    const auto headers = LayerItems("editorLayerStructuralRow");
+    ASSERT_EQ(headers.size(), 5);
+    auto* arrow = FindVisualItem(headers[i == 7 ? 1 : 3], "editorMixerDisclosure");
+    ASSERT_NE(arrow, nullptr);
+    const auto selected = nodes->selected_node_id();
+    Click(window_, arrow);
+    EXPECT_EQ(nodes->selected_node_id(), selected);
+    ProcessEvents();
+    EXPECT_TRUE(layout->mixerFolded(key(i)));
+  };
+  fold(7);
+  EXPECT_EQ(MaskGroupDelegateFor("Lake"), nullptr);
+  fold(9);
+  ASSERT_TRUE(QTest::qWaitFor([&] { return MaskGroupDelegates().size() == 1; }, 2000));
+  layout->setMixerFolded("different occurrence", true);
+  OpenNodesPage();
+  EXPECT_EQ(backend_.history_revision(), history);
+  EXPECT_TRUE(backend_.mask_commands().empty());
+  nodes->selectNode("Lake");
+  MaskAdapter()->selectMask("Lake", "water");
+  backend_.CompleteMaskCommands();
+  ProcessEvents();
+  // CompleteMaskCommands also notifies history for a selection in this fixture.
+  const auto after_selection = backend_.history_revision();
+  layout->setDrawerOpen("Lake", false);
+  OpenMaskGroupsPage();
+  ASSERT_TRUE(QTest::qWaitFor([&] { return MaskGroupDelegateFor("Lake") != nullptr; }, 2000));
+  EXPECT_FALSE(layout->mixerFolded(key(7)));
+  EXPECT_FALSE(layout->mixerFolded(key(9)));
+  EXPECT_TRUE(layout->mixerFolded("different occurrence"));
+  EXPECT_TRUE(layout->drawerOpen("Lake"));
+  auto* lake = MaskGroupDelegateFor("Lake");
+  auto* mask = MaskRowIn(lake, "water");
+  ASSERT_NE(mask, nullptr) << lake->property("maskCount").toInt();
+  EXPECT_TRUE(mask->property("selected").toBool());
+  ASSERT_TRUE(QTest::qWaitFor([&] { return mask->hasActiveFocus(); }, 2000));
+  EXPECT_EQ(backend_.history_revision(), after_selection);
+  EXPECT_TRUE(backend_.mask_commands().empty());
+  EXPECT_EQ(backend_.view_change_count(), views);
+  EXPECT_EQ(backend_.patch_count(), patches);
+  const auto headers = LayerItems("editorLayerStructuralRow");
+  ASSERT_EQ(headers.size(), 5);
+  Click(window_, headers[2]);
+  EXPECT_EQ(nodes->selected_node_id(), NodeId{"grade.primary"});
+  auto* balance = MaskGroupDelegateFor("grade.primary");
+  ASSERT_NE(balance, nullptr);
+  ASSERT_TRUE(QTest::qWaitFor(
+      [&] { return FindVisualItem(balance, "editorMaskGroupHeader")->hasActiveFocus(); }, 2000));
+  Click(window_, headers[1]);
+  EXPECT_FALSE(layout->mixerFolded(key(7)));
+  EXPECT_EQ(lake, MaskGroupDelegateFor("Lake"));
+  OpenNodesPage();
+  EXPECT_EQ(nodes->selected_node_id(), NodeId{"inner"});
+  EXPECT_EQ(backend_.history_revision(), after_selection);
+  EXPECT_EQ(backend_.edit_node_graph_count(), 0);
+}
+
+TEST_F(EditorNodesPanelQmlTest, UnrepresentableRowsDisableOnlyLayers) {
+  ASSERT_NE(window_, nullptr);
+  altraw::test::AddLandscapeLayers(*backend_.document());
+  auto* nodes = Controller();
+  ASSERT_TRUE(nodes->refreshFromSession());
+  OpenMaskGroupsPage();
+  const auto history = backend_.history_revision();
+  const auto views   = backend_.view_change_count();
+  auto*      overlay = Find("editorLayersUnavailable");
+  auto*      list    = Find("editorMaskGroupsList");
+  auto*      add     = Find("editorMaskGroupsAddButton");
+  ASSERT_TRUE(overlay && list && add);
+  EXPECT_FALSE(overlay->isVisible());
+  auto changed =
+      EditorNodeGraphProjection::Build(*backend_.document(), nodes->snapshot().session_generation);
+  for (auto& node : changed.nodes)
+    if (node.node_id == NodeId{"outer"})
+      std::swap(node.mixer_inputs.front(), node.mixer_inputs.back());
+  ASSERT_TRUE(nodes->PublishSnapshot(std::move(changed)));
+  ASSERT_TRUE(QTest::qWaitFor([&] { return overlay->isVisible(); }, 2000));
+  EXPECT_EQ(Find("editorMaskGroupsPageBody")->property("problem").toString(), "outer");
+  EXPECT_EQ(list->property("count").toInt(), 0);
+  EXPECT_FALSE(list->isEnabled());
+  EXPECT_FALSE(add->isEnabled());
+  ASSERT_TRUE(Find("editorShowNodes")->isEnabled());
+  Click(window_, Find("editorShowNodes"));
+  ASSERT_NE(Find("editorNodesGraphView"), nullptr);
+  EXPECT_TRUE(Find("editorNodesGraphView")->isEnabled());
+  OpenMaskGroupsPage();
+  ASSERT_TRUE(nodes->refreshFromSession());
+  ASSERT_TRUE(QTest::qWaitFor([&] { return !Find("editorLayersUnavailable")->isVisible(); }, 2000));
+  EXPECT_EQ(Find("editorMaskGroupsList")->property("count").toInt(), 11);
+  EXPECT_TRUE(Find("editorMaskGroupsAddButton")->isEnabled());
+  EXPECT_EQ(backend_.history_revision(), history);
+  EXPECT_EQ(backend_.view_change_count(), views);
+  EXPECT_EQ(backend_.edit_node_graph_count(), 0);
+}
 
 TEST_F(EditorNodesPanelQmlTest, MaskGroupsPageRendersEveryBackboneGradeIncludingEmpty) {
   ASSERT_NE(window_, nullptr) << warnings_.join('\n').toStdString();
@@ -1678,7 +1826,7 @@ TEST_F(EditorNodesPanelQmlTest, MaskGroupsPageRendersEveryBackboneGradeIncluding
   EXPECT_EQ(controller_.editor_tool_panel_page(), QStringLiteral("maskgroups"));
   auto* body        = Find(QStringLiteral("editorMaskGroupsPageBody"));
   auto* list        = Find(QStringLiteral("editorMaskGroupsList"));
-  auto* rail_button = Find(QStringLiteral("editorMaskGroupsRailButton"));
+  auto* rail_button = Find(QStringLiteral("editorNodesRailButton"));
   ASSERT_NE(body, nullptr);
   ASSERT_NE(list, nullptr);
   ASSERT_NE(rail_button, nullptr);
@@ -1695,13 +1843,12 @@ TEST_F(EditorNodesPanelQmlTest, MaskGroupsPageRendersEveryBackboneGradeIncluding
   ASSERT_NE(primary, nullptr);
   ASSERT_NE(secondary, nullptr);
   auto* empty_label = secondary->findChild<QQuickItem*>(QStringLiteral("editorMaskGroupEmpty"));
-  ASSERT_NE(empty_label, nullptr);
-  EXPECT_LT(secondary->y(), primary->y());
-  EXPECT_TRUE(empty_label->isVisible());
-  EXPECT_EQ(empty_label->property("text").toString(), QStringLiteral("No masks"));
+  EXPECT_EQ(empty_label, nullptr);
+  EXPECT_LT(SceneCenterOf(primary).y(), SceneCenterOf(secondary).y());
+  EXPECT_EQ(secondary->property("bodyHeight").toReal(), 0.0);
 }
 
-TEST_F(EditorNodesPanelQmlTest, MaskGroupInsertAtTopSelectsNewGroupWithoutOpeningNodes) {
+TEST_F(EditorNodesPanelQmlTest, AddingBeforeDrtSelectsTheLastGradeWithoutOpeningNodes) {
   ASSERT_NE(window_, nullptr) << warnings_.join('\n').toStdString();
   OpenMaskGroupsPage();
   auto* nodes = Controller();
@@ -1716,7 +1863,7 @@ TEST_F(EditorNodesPanelQmlTest, MaskGroupInsertAtTopSelectsNewGroupWithoutOpenin
   const auto new_id = backend_.last_inserted_node_id();
   ASSERT_FALSE(new_id.Empty());
   QTRY_VERIFY_WITH_TIMEOUT(MaskGroupDelegates().size() == 2, 2000);
-  EXPECT_EQ(MaskGroupDelegates().constFirst()->property("nodeId").toString(),
+  EXPECT_EQ(MaskGroupDelegates().constLast()->property("nodeId").toString(),
             nodes->selected_node_id_string());
   EXPECT_EQ(nodes->selected_node_id(), new_id);
 }
@@ -1878,30 +2025,32 @@ TEST_F(EditorNodesPanelQmlTest, GroupHeaderSelectsGradeAndFinishesOpenMaskEdit) 
 TEST_F(EditorNodesPanelQmlTest, MaskGroupDeleteRoutesOwnerAndSelectsSuccessor) {
   ASSERT_NE(window_, nullptr) << warnings_.join('\n').toStdString();
   backend_.AddColorGradeBefore(NodeId{"drt"}, NodeId{"grade.secondary"});
+  ASSERT_TRUE(Controller()->setColorGradeDeletionProtected("grade.primary", false));
   OpenMaskGroupsPage();
   auto* nodes = Controller();
   ASSERT_NE(nodes, nullptr);
-  QTRY_VERIFY_WITH_TIMEOUT(MaskGroupDelegates().size() == 2, 2000);
+  ASSERT_TRUE(QTest::qWaitFor([&] { return MaskGroupDelegates().size() == 2; }, 2000));
   auto* primary = MaskGroupDelegateFor(QStringLiteral("grade.primary"));
   ASSERT_NE(primary, nullptr);
   auto* remove = primary->findChild<QQuickItem*>(QStringLiteral("editorMaskGroupDeleteButton"));
   ASSERT_NE(remove, nullptr);
-  QTRY_VERIFY_WITH_TIMEOUT(remove->isEnabled(), 2000);
+  ASSERT_TRUE(QTest::qWaitFor([&] { return remove->isEnabled(); }, 2000));
 
   Click(window_, remove);
-  EXPECT_EQ(backend_.remove_grade_count(), 1);
+  ASSERT_EQ(backend_.remove_grade_count(), 1) << nodes->last_error().toStdString();
   EXPECT_EQ(backend_.last_removed_group_node_id(), NodeId{"grade.primary"});
-  QTRY_VERIFY_WITH_TIMEOUT(MaskGroupDelegates().size() == 1, 2000);
+  ASSERT_TRUE(QTest::qWaitFor([&] { return MaskGroupDelegates().size() == 1; }, 2000));
   EXPECT_EQ(MaskGroupDelegateFor(QStringLiteral("grade.primary")), nullptr);
   EXPECT_EQ(nodes->selected_node_id(), NodeId{"grade.secondary"});
 }
 
 TEST_F(EditorNodesPanelQmlTest, MaskGroupDeleteFailureKeepsRowAndSelectionUntilRetry) {
   ASSERT_NE(window_, nullptr) << warnings_.join('\n').toStdString();
+  ASSERT_TRUE(Controller()->setColorGradeDeletionProtected("grade.primary", false));
   OpenMaskGroupsPage();
   auto* nodes = Controller();
   ASSERT_NE(nodes, nullptr);
-  QTRY_VERIFY_WITH_TIMEOUT(MaskGroupDelegates().size() == 1, 2000);
+  ASSERT_TRUE(QTest::qWaitFor([&] { return MaskGroupDelegates().size() == 1; }, 2000));
   nodes->selectNode(QStringLiteral("grade.primary"));
   ProcessEvents();
 
@@ -1910,6 +2059,8 @@ TEST_F(EditorNodesPanelQmlTest, MaskGroupDeleteFailureKeepsRowAndSelectionUntilR
   ASSERT_NE(primary, nullptr);
   auto* remove = primary->findChild<QQuickItem*>(QStringLiteral("editorMaskGroupDeleteButton"));
   ASSERT_NE(remove, nullptr);
+  ASSERT_TRUE(remove->isEnabled());
+  const auto original_y = SceneCenterOf(remove).y();
   Click(window_, remove);
   EXPECT_EQ(backend_.remove_grade_count(), 0);
   ProcessEvents();
@@ -1917,13 +2068,17 @@ TEST_F(EditorNodesPanelQmlTest, MaskGroupDeleteFailureKeepsRowAndSelectionUntilR
   EXPECT_EQ(nodes->selected_node_id(), NodeId{"grade.primary"});
   auto* error = Find(QStringLiteral("editorMaskGroupsCommandError"));
   ASSERT_NE(error, nullptr);
-  QTRY_VERIFY_WITH_TIMEOUT(error->isVisible(), 2000);
-  EXPECT_FALSE(error->property("text").toString().isEmpty());
+  ASSERT_TRUE(QTest::qWaitFor([&] { return error->isVisible(); }, 2000));
+  EXPECT_TRUE(error->property("text").toString().contains("journal"));
 
+  // Wait for the error badge to move the list before targeting the retry.
+  ASSERT_TRUE(QTest::qWaitFor([&] { return SceneCenterOf(remove).y() > original_y; }, 2000));
+  ASSERT_TRUE(remove->isEnabled());
   backend_.SetFailNodeCommands(false);
   Click(window_, remove);
-  EXPECT_EQ(backend_.remove_grade_count(), 1);
-  QTRY_VERIFY_WITH_TIMEOUT(MaskGroupDelegateFor(QStringLiteral("grade.primary")) == nullptr, 2000);
+  ASSERT_EQ(backend_.remove_grade_count(), 1) << nodes->last_error().toStdString();
+  ASSERT_TRUE(QTest::qWaitFor(
+      [&] { return MaskGroupDelegateFor(QStringLiteral("grade.primary")) == nullptr; }, 2000));
 }
 
 TEST_F(EditorNodesPanelQmlTest, LockedGroupDisablesDeleteWithReasonWithoutFiring) {
@@ -2030,7 +2185,7 @@ TEST_F(EditorNodesPanelQmlTest, MaskGroupsListDetachedGroupsUnderACaptionWithout
   EXPECT_TRUE(detached->property("showDetachedCaption").toBool());
   EXPECT_FALSE(detached->property("reorderEnabled").toBool());
   EXPECT_TRUE(detached->property("contentDimmed").toBool());
-  EXPECT_GT(detached->y(), primary->y());
+  EXPECT_GT(SceneCenterOf(detached).y(), SceneCenterOf(primary).y());
   auto* caption =
       detached->findChild<QQuickItem*>(QStringLiteral("editorMaskGroupDetachedCaption"));
   ASSERT_NE(caption, nullptr);
@@ -2047,7 +2202,10 @@ TEST_F(EditorNodesPanelQmlTest, MaskGroupsRestoreScrollAndExpansionAcrossLoaderT
   backend_.AddColorGradeBefore(NodeId{"drt"}, NodeId{"grade.b"});
   backend_.AddColorGradeBefore(NodeId{"drt"}, NodeId{"grade.c"});
   backend_.AddColorGradeBefore(NodeId{"drt"}, NodeId{"grade.d"});
+  for (int j = 0; j < 14; ++j)
+    backend_.AddColorGradeBefore(NodeId{"drt"}, NodeId{"extra." + std::to_string(j)});
   OpenMaskGroupsPage();
+  Controller()->selectNode("grade.c");
   auto* layout = LayoutStore();
   ASSERT_NE(layout, nullptr);
   layout->setDrawerOpen(QStringLiteral("grade.primary"), false);
@@ -2056,18 +2214,22 @@ TEST_F(EditorNodesPanelQmlTest, MaskGroupsRestoreScrollAndExpansionAcrossLoaderT
   auto* list = Find(QStringLiteral("editorMaskGroupsList"));
   ASSERT_NE(list, nullptr);
   const qreal target_y = 60.0;
+  ASSERT_TRUE(QTest::qWaitFor(
+      [&] { return list->property("contentHeight").toReal() >= list->height() + target_y; }, 2000));
   ASSERT_TRUE(list->setProperty("contentY", target_y));
   ProcessEvents();
   ASSERT_GT(list->property("contentY").toReal(), 0.0);
 
   controller_.set_editor_tool_panel_page(QString());
   ProcessEvents();
-  QTRY_VERIFY_WITH_TIMEOUT(Find(QStringLiteral("editorMaskGroupsPageBody")) == nullptr, 2000);
+  ASSERT_TRUE(QTest::qWaitFor([&] { return !Find("editorMaskGroupsPageBody"); }, 2000));
 
   OpenMaskGroupsPage();
   auto* restored = Find(QStringLiteral("editorMaskGroupsList"));
   ASSERT_NE(restored, nullptr);
-  QTRY_VERIFY_WITH_TIMEOUT(restored->property("contentY").toReal() > 0.0, 2000);
+  ASSERT_TRUE(
+      QTest::qWaitFor([&] { return restored->property("contentY").toReal() == target_y; }, 2000))
+      << restored->property("contentY").toReal();
   EXPECT_FALSE(layout->drawerOpen(QStringLiteral("grade.primary")));
   auto* primary = MaskGroupDelegateFor(QStringLiteral("grade.primary"));
   ASSERT_NE(primary, nullptr);
@@ -2696,9 +2858,7 @@ TEST_F(EditorNodesPanelQmlTest, MaskGroupDragReordersCardAndRewiresBackbone) {
   nodes->selectNode(QStringLiteral("grade.primary"));
   ProcessEvents();
 
-  // The stack is downstream-first: grade.secondary sits nearest DRT on top,
-  // grade.primary below it. Dragging primary's card onto secondary's header
-  // drops it into the top slot — one Nodes topology edit, one command.
+  // Drag the primary Grade below the next Grade in processing order.
   auto* secondary_name = MaskGroupChild(MaskGroupDelegateFor(QStringLiteral("grade.secondary")),
                                         QStringLiteral("editorMaskGroupName"));
   ASSERT_NE(secondary_name, nullptr);
@@ -2706,18 +2866,19 @@ TEST_F(EditorNodesPanelQmlTest, MaskGroupDragReordersCardAndRewiresBackbone) {
   ASSERT_NE(indicator, nullptr);
   EXPECT_FALSE(indicator->isVisible());
 
-  DragMaskGroupHeaderTo(QStringLiteral("grade.primary"), SceneCenterOf(secondary_name));
+  DragMaskGroupHeaderTo(QStringLiteral("grade.primary"),
+                        SceneCenterOf(secondary_name) + QPoint(0, 12));
 
   EXPECT_EQ(backend_.edit_node_graph_count(), 1);
   EXPECT_EQ(backend_.document()->Graph().ImageBackboneNodeIds(),
             (std::vector<NodeId>{NodeId{"develop"}, NodeId{"grade.secondary"},
                                  NodeId{"grade.primary"}, NodeId{"drt"}}));
   EXPECT_FALSE(indicator->isVisible());
-  // Delegates rebuild downstream-first; selection stays on the moved group.
+  // The moved Grade remains selected at the bottom.
   QTRY_VERIFY_WITH_TIMEOUT(
       [&] {
         const auto delegates = MaskGroupDelegates();
-        return delegates.size() == 2 && delegates.constFirst()->property("nodeId").toString() ==
+        return delegates.size() == 2 && delegates.constLast()->property("nodeId").toString() ==
                                             QStringLiteral("grade.primary");
       }(),
       2000);
@@ -2741,7 +2902,8 @@ TEST_F(EditorNodesPanelQmlTest, MaskGroupDragFromHeaderWithOpenMaskDrawerRewires
   auto* secondary_name = MaskGroupChild(MaskGroupDelegateFor(QStringLiteral("grade.secondary")),
                                         QStringLiteral("editorMaskGroupName"));
   ASSERT_NE(secondary_name, nullptr);
-  DragMaskGroupHeaderTo(QStringLiteral("grade.primary"), SceneCenterOf(secondary_name));
+  DragMaskGroupHeaderTo(QStringLiteral("grade.primary"),
+                        SceneCenterOf(secondary_name) + QPoint(0, 12));
 
   EXPECT_EQ(backend_.edit_node_graph_count(), 1);
   EXPECT_EQ(backend_.document()->Graph().ImageBackboneNodeIds(),
@@ -2749,20 +2911,18 @@ TEST_F(EditorNodesPanelQmlTest, MaskGroupDragFromHeaderWithOpenMaskDrawerRewires
                                  NodeId{"grade.primary"}, NodeId{"drt"}}));
 }
 
-TEST_F(EditorNodesPanelQmlTest, MaskGroupDragToBottomSlotRewiresBackboneTowardDevelop) {
+TEST_F(EditorNodesPanelQmlTest, MaskGroupDragToTopSlotRewiresBackboneTowardDevelop) {
   ASSERT_NE(window_, nullptr) << warnings_.join('\n').toStdString();
   backend_.AddColorGradeBefore(NodeId{"drt"}, NodeId{"grade.secondary"});
   OpenMaskGroupsPage();
   QTRY_VERIFY_WITH_TIMEOUT(MaskGroupDelegates().size() == 2, 2000);
 
-  // Dragging the top card below the bottom card's midpoint lands it in the
-  // last slot, directly above Develop.
+  // Dragging up puts the second Grade directly after Develop.
   auto* primary = MaskGroupDelegateFor(QStringLiteral("grade.primary"));
   ASSERT_NE(primary, nullptr);
-  const QPoint below_primary =
-      primary->mapToScene(QPointF(primary->width() / 2.0, primary->height() - 2.0)).toPoint();
+  const QPoint above_primary = primary->mapToScene(QPointF(primary->width() / 2.0, 2.0)).toPoint();
 
-  DragMaskGroupHeaderTo(QStringLiteral("grade.secondary"), below_primary);
+  DragMaskGroupHeaderTo(QStringLiteral("grade.secondary"), above_primary);
 
   EXPECT_EQ(backend_.edit_node_graph_count(), 1);
   EXPECT_EQ(backend_.document()->Graph().ImageBackboneNodeIds(),
@@ -2771,7 +2931,7 @@ TEST_F(EditorNodesPanelQmlTest, MaskGroupDragToBottomSlotRewiresBackboneTowardDe
   QTRY_VERIFY_WITH_TIMEOUT(
       [&] {
         const auto delegates = MaskGroupDelegates();
-        return delegates.size() == 2 && delegates.constFirst()->property("nodeId").toString() ==
+        return delegates.size() == 2 && delegates.constLast()->property("nodeId").toString() ==
                                             QStringLiteral("grade.primary");
       }(),
       2000);
@@ -2792,11 +2952,11 @@ TEST_F(EditorNodesPanelQmlTest, MaskGroupDragFromCardEdgeShowsEdgeSlotIndicators
   // Press on the header's left edge — the fold-arrow zone, well left of the
   // group name. The whole header is the card's drag surface, so the drag
   // must start even though the press never touched the name.
-  auto* secondary_header = MaskGroupChild(MaskGroupDelegateFor(QStringLiteral("grade.secondary")),
-                                          QStringLiteral("editorMaskGroupHeader"));
-  ASSERT_NE(secondary_header, nullptr);
+  auto* primary_header = MaskGroupChild(MaskGroupDelegateFor(QStringLiteral("grade.primary")),
+                                        QStringLiteral("editorMaskGroupHeader"));
+  ASSERT_NE(primary_header, nullptr);
   const QPoint start =
-      secondary_header->mapToScene(QPointF(8.0, secondary_header->height() / 2.0)).toPoint();
+      primary_header->mapToScene(QPointF(8.0, primary_header->height() / 2.0)).toPoint();
   QTest::mousePress(window_, Qt::LeftButton, Qt::NoModifier, start);
   ProcessEvents();
 
@@ -2807,7 +2967,7 @@ TEST_F(EditorNodesPanelQmlTest, MaskGroupDragFromCardEdgeShowsEdgeSlotIndicators
     QTest::mouseMove(window_, start + (above - start) * i / 6);
     ProcessEvents();
   }
-  auto* drag_body = MaskGroupChild(MaskGroupDelegateFor(QStringLiteral("grade.secondary")),
+  auto* drag_body = MaskGroupChild(MaskGroupDelegateFor(QStringLiteral("grade.primary")),
                                    QStringLiteral("editorMaskGroupDragBody"));
   ASSERT_NE(drag_body, nullptr);
   EXPECT_NE(drag_body->y(), 0.0);
@@ -2826,8 +2986,8 @@ TEST_F(EditorNodesPanelQmlTest, MaskGroupDragFromCardEdgeShowsEdgeSlotIndicators
   EXPECT_GE(indicator->y(), 0.0);
   EXPECT_LE(indicator->y() + indicator->height(), content_h);
 
-  // grade.secondary (top row) released at the bottom boundary moves below
-  // grade.primary — one topology command, issued from a non-name press.
+  // grade.primary (top row) released at the bottom boundary moves below
+  // grade.secondary — one topology command, issued from a non-name press.
   QTest::mouseRelease(window_, Qt::LeftButton, Qt::NoModifier, below);
   ProcessEvents();
   EXPECT_EQ(backend_.edit_node_graph_count(), 1);
@@ -2851,7 +3011,7 @@ TEST_F(EditorNodesPanelQmlTest, MaskGroupDragWithinOwnSlotDoesNotSubmitCommand) 
   ASSERT_NE(primary_name, nullptr);
   const QPoint start = SceneCenterOf(primary_name);
 
-  DragMaskGroupHeaderTo(QStringLiteral("grade.primary"), start + QPoint(0, 30));
+  DragMaskGroupHeaderTo(QStringLiteral("grade.primary"), start + QPoint(0, 16));
 
   EXPECT_EQ(backend_.edit_node_graph_count(), 0);
   EXPECT_EQ(layout->drawerOpen(QStringLiteral("grade.primary")), expanded_before);
@@ -2867,7 +3027,7 @@ TEST_F(EditorNodesPanelQmlTest, MaskGroupDragDoesNotStartWhileStructureLocked) {
   auto* nodes = Controller();
   ASSERT_NE(nodes, nullptr);
   QTRY_VERIFY_WITH_TIMEOUT(MaskGroupDelegates().size() == 2, 2000);
-  ASSERT_TRUE(nodes->addCleanColorGrade());
+  ASSERT_TRUE(nodes->deleteColorGrade("grade.secondary"));
   ASSERT_TRUE(nodes->incomplete_draft());
   ProcessEvents();
 
@@ -2876,14 +3036,15 @@ TEST_F(EditorNodesPanelQmlTest, MaskGroupDragDoesNotStartWhileStructureLocked) {
   auto* secondary_name = MaskGroupChild(MaskGroupDelegateFor(QStringLiteral("grade.secondary")),
                                         QStringLiteral("editorMaskGroupName"));
   ASSERT_NE(secondary_name, nullptr);
-  DragMaskGroupHeaderTo(QStringLiteral("grade.primary"), SceneCenterOf(secondary_name),
-                         /*card_follows_pointer=*/false);
+  DragMaskGroupHeaderTo(QStringLiteral("grade.primary"),
+                        SceneCenterOf(secondary_name) + QPoint(0, 12),
+                        /*card_follows_pointer=*/false);
 
   EXPECT_EQ(backend_.edit_node_graph_count(), 0);
   EXPECT_EQ(backend_.document()->Graph().ImageBackboneNodeIds(),
             (std::vector<NodeId>{NodeId{"develop"}, NodeId{"grade.primary"},
                                  NodeId{"grade.secondary"}, NodeId{"drt"}}));
-  EXPECT_EQ(MaskGroupDelegates().constFirst()->property("nodeId").toString(),
+  EXPECT_EQ(MaskGroupDelegates().constLast()->property("nodeId").toString(),
             QStringLiteral("grade.secondary"));
 }
 
@@ -2893,18 +3054,18 @@ TEST_F(EditorNodesPanelQmlTest, MaskGroupCtrlArrowMovesGroupOneStep) {
   OpenMaskGroupsPage();
   QTRY_VERIFY_WITH_TIMEOUT(MaskGroupDelegates().size() == 2, 2000);
 
-  // Keyboard parity for drag reorder: Ctrl+Up moves toward DRT, Ctrl+Down
-  // toward Develop. grade.primary starts as the bottom row (index 1).
+  // Keyboard parity for drag reorder: Ctrl+Down moves toward DRT, Ctrl+Up
+  // toward Develop. grade.primary starts as the first Grade.
   auto* primary_header = MaskGroupChild(MaskGroupDelegateFor(QStringLiteral("grade.primary")),
                                         QStringLiteral("editorMaskGroupHeader"));
   ASSERT_NE(primary_header, nullptr);
   primary_header->forceActiveFocus();
   ProcessEvents();
-  QTest::keyClick(window_, Qt::Key_Up, Qt::ControlModifier);
+  QTest::keyClick(window_, Qt::Key_Down, Qt::ControlModifier);
   EXPECT_EQ(backend_.edit_node_graph_count(), 1);
 
-  // The boundary clamps silently: Ctrl+Up on the new top row submits nothing.
-  QTRY_VERIFY_WITH_TIMEOUT(MaskGroupDelegates().constFirst()->property("nodeId").toString() ==
+  // The boundary clamps silently: Ctrl+Down on the new bottom row submits nothing.
+  QTRY_VERIFY_WITH_TIMEOUT(MaskGroupDelegates().constLast()->property("nodeId").toString() ==
                                QStringLiteral("grade.primary"),
                            2000);
   // The projection rebuild can recreate delegates; re-focus before each key.
@@ -2913,7 +3074,7 @@ TEST_F(EditorNodesPanelQmlTest, MaskGroupCtrlArrowMovesGroupOneStep) {
   ASSERT_NE(primary_header, nullptr);
   primary_header->forceActiveFocus();
   ProcessEvents();
-  QTest::keyClick(window_, Qt::Key_Up, Qt::ControlModifier);
+  QTest::keyClick(window_, Qt::Key_Down, Qt::ControlModifier);
   EXPECT_EQ(backend_.edit_node_graph_count(), 1);
 
   primary_header = MaskGroupChild(MaskGroupDelegateFor(QStringLiteral("grade.primary")),
@@ -2921,7 +3082,7 @@ TEST_F(EditorNodesPanelQmlTest, MaskGroupCtrlArrowMovesGroupOneStep) {
   ASSERT_NE(primary_header, nullptr);
   primary_header->forceActiveFocus();
   ProcessEvents();
-  QTest::keyClick(window_, Qt::Key_Down, Qt::ControlModifier);
+  QTest::keyClick(window_, Qt::Key_Up, Qt::ControlModifier);
   EXPECT_EQ(backend_.edit_node_graph_count(), 2);
   EXPECT_EQ(backend_.document()->Graph().ImageBackboneNodeIds(),
             (std::vector<NodeId>{NodeId{"develop"}, NodeId{"grade.primary"},
@@ -2938,7 +3099,8 @@ TEST_F(EditorNodesPanelQmlTest, MaskGroupDragFailureKeepsRowUntilRetry) {
   auto* secondary_name = MaskGroupChild(MaskGroupDelegateFor(QStringLiteral("grade.secondary")),
                                         QStringLiteral("editorMaskGroupName"));
   ASSERT_NE(secondary_name, nullptr);
-  DragMaskGroupHeaderTo(QStringLiteral("grade.primary"), SceneCenterOf(secondary_name));
+  DragMaskGroupHeaderTo(QStringLiteral("grade.primary"),
+                        SceneCenterOf(secondary_name) + QPoint(0, 12));
 
   EXPECT_EQ(backend_.edit_node_graph_count(), 0);
   EXPECT_EQ(backend_.document()->Graph().ImageBackboneNodeIds(),
@@ -2950,15 +3112,16 @@ TEST_F(EditorNodesPanelQmlTest, MaskGroupDragFailureKeepsRowUntilRetry) {
 
   // The row snaps back and stays put; the same drag succeeds after the
   // backend recovers.
-  EXPECT_EQ(MaskGroupDelegates().constFirst()->property("nodeId").toString(),
+  EXPECT_EQ(MaskGroupDelegates().constLast()->property("nodeId").toString(),
             QStringLiteral("grade.secondary"));
   backend_.SetFailNodeCommands(false);
-  DragMaskGroupHeaderTo(QStringLiteral("grade.primary"), SceneCenterOf(secondary_name));
+  DragMaskGroupHeaderTo(QStringLiteral("grade.primary"),
+                        SceneCenterOf(secondary_name) + QPoint(0, 12));
   EXPECT_EQ(backend_.edit_node_graph_count(), 1);
   QTRY_VERIFY_WITH_TIMEOUT(
       [&] {
         const auto delegates = MaskGroupDelegates();
-        return delegates.size() == 2 && delegates.constFirst()->property("nodeId").toString() ==
+        return delegates.size() == 2 && delegates.constLast()->property("nodeId").toString() ==
                                             QStringLiteral("grade.primary");
       }(),
       2000);
@@ -3492,29 +3655,33 @@ TEST_F(EditorNodesPanelQmlTest, SimplifiedChineseCatalogRetranslatesNodesAndMask
   ASSERT_NE(body, nullptr);
   ASSERT_NE(title, nullptr);
   ASSERT_NE(add, nullptr);
-  EXPECT_EQ(title->property("text").toString(), QStringLiteral("图层（蒙版组）"));
-  EXPECT_EQ(AttachedName(title), QStringLiteral("图层（蒙版组）"));
-  EXPECT_EQ(add->property("actionName").toString(), QStringLiteral("添加图层（蒙版组）"));
+  EXPECT_EQ(Find("editorMaskGroupsRailButton"), nullptr);
+  EXPECT_EQ(AttachedName(Find("editorShowNodes")), QStringLiteral("节点"));
+  EXPECT_EQ(AttachedName(Find("editorShowLayers")), QStringLiteral("图层"));
+  EXPECT_EQ(title->property("text").toString(), QStringLiteral("图层"));
+  EXPECT_EQ(AttachedName(title), QStringLiteral("图层"));
+  EXPECT_EQ(add->property("actionName").toString(), QStringLiteral("在 DRT/Post 前添加调色"));
   auto* primary = MaskGroupDelegateFor(QStringLiteral("grade.primary"));
   ASSERT_NE(primary, nullptr);
   auto* empty = primary->findChild<QQuickItem*>(QStringLiteral("editorMaskGroupEmpty"));
-  ASSERT_NE(empty, nullptr);
-  EXPECT_EQ(empty->property("text").toString(), QStringLiteral("暂无蒙版"));
+  EXPECT_EQ(empty, nullptr);
 
   // Retranslation updates the same loaded objects: no Loader teardown.
   zh.FlipToEnglish();
   ProcessEvents();
   EXPECT_EQ(Find(QStringLiteral("editorMaskGroupsPageBody")), body);
-  EXPECT_EQ(title->property("text").toString(), QStringLiteral("Mask Groups"));
-  EXPECT_EQ(add->property("actionName").toString(), QStringLiteral("Add Mask Group"));
-  EXPECT_EQ(empty->property("text").toString(), QStringLiteral("No masks"));
+  EXPECT_EQ(AttachedName(Find("editorShowNodes")), "Nodes");
+  EXPECT_EQ(AttachedName(Find("editorShowLayers")), "Layers");
+  EXPECT_EQ(title->property("text").toString(), QStringLiteral("Layers"));
+  EXPECT_EQ(add->property("actionName").toString(), QStringLiteral("Add Grade before DRT/Post"));
+  EXPECT_EQ(primary->property("bodyHeight").toReal(), 0.0);
 
   zh.FlipToChinese();
   ProcessEvents();
   EXPECT_EQ(Find(QStringLiteral("editorMaskGroupsPageBody")), body);
-  EXPECT_EQ(title->property("text").toString(), QStringLiteral("图层（蒙版组）"));
-  EXPECT_EQ(add->property("actionName").toString(), QStringLiteral("添加图层（蒙版组）"));
-  EXPECT_EQ(empty->property("text").toString(), QStringLiteral("暂无蒙版"));
+  EXPECT_EQ(title->property("text").toString(), QStringLiteral("图层"));
+  EXPECT_EQ(add->property("actionName").toString(), QStringLiteral("在 DRT/Post 前添加调色"));
+  EXPECT_EQ(primary->property("bodyHeight").toReal(), 0.0);
 }
 
 TEST_F(EditorNodesPanelQmlTest,
@@ -3577,7 +3744,7 @@ TEST_F(EditorNodesPanelQmlTest,
   for (const auto& phrase : phrases) {
     EXPECT_FALSE(phrase.contains(QStringLiteral(" · "))) << phrase.toStdString();
     EXPECT_FALSE(phrase.contains(QStringLiteral(" | "))) << phrase.toStdString();
-    const QString residue = QString(phrase).replace(QStringLiteral("图层（蒙版组）"), QString());
+    const QString residue = QString(phrase).replace(QStringLiteral("图层"), QString());
     EXPECT_FALSE(residue.contains(QStringLiteral("蒙版组"))) << phrase.toStdString();
     EXPECT_FALSE(residue.contains(QStringLiteral("遮罩"))) << phrase.toStdString();
   }

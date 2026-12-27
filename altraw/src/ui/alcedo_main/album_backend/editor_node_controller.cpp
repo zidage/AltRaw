@@ -1558,9 +1558,7 @@ bool EditorNodeController::moveMaskGroupToIndex(const QString& node_id, int targ
     SetLastError(tr("The node graph has no editable Mask Groups"));
     return false;
   }
-  // Backbone Color Grades in downstream-first order: the same order the Mask
-  // Groups panel displays above its detached groups, so the drop index maps
-  // directly onto this list. Detached groups are outside the order.
+  // Layers sends the original downstream-first Grade index. Detached Grades have no index.
   std::vector<NodeId> groups;
   groups.reserve(backbone.size());
   int source = -1;
@@ -1655,6 +1653,10 @@ auto EditorNodeController::unfinished_draft_node_ids() const -> QStringList {
 
 auto EditorNodeController::can_edit_mask_group_structure() const -> bool {
   return can_add_color_grade() && draft_ == nullptr;
+}
+
+QVariantMap EditorNodeController::layerPresentation() const {
+  return PresentLayers(snapshot_, mask_group_snapshot_, mask_groups());
 }
 
 auto EditorNodeController::mask_groups() const -> QVariantList {

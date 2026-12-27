@@ -227,9 +227,15 @@ class EditorNodeController : public QObject {
    * endpoints, non-Color-Grade ids, and any live draft.
    */
   Q_INVOKABLE bool removeMaskGroup(const QString& node_id);
+  /// Read committed Layers in display order, or the first ambiguous group without editable rows.
+  Q_INVOKABLE QVariantMap  layerPresentation() const;
+  /// Change a mask operation or its position within its Grade.
+  Q_INVOKABLE bool   editMaskRow(const QString& node_id, const QString& mask_id, int operation,
+                                 int destination);
+  Q_INVOKABLE void   previewMaskGroup(const QString& node_id);
   /**
    * @brief Mask Groups: move one Color Grade to @p target_index in the
-   * downstream-first group order the panel displays (0 = nearest DRT/Post).
+   * downstream-first Grade projection (0 = nearest DRT/Post).
    *
    * Converts the reordered backbone into the same NodeGraphTopologyChange used
    * by the Nodes page, then submits one history commit and one topology render
@@ -237,9 +243,6 @@ class EditorNodeController : public QObject {
    * index is an accepted no-op that submits nothing. Rejects endpoints,
    * non-Color-Grade ids, and any live draft.
    */
-  Q_INVOKABLE bool   editMaskRow(const QString& node_id, const QString& mask_id, int operation,
-                                 int destination);
-  Q_INVOKABLE void   previewMaskGroup(const QString& node_id);
   Q_INVOKABLE bool moveMaskGroupToIndex(const QString& node_id, int target_index);
   /**
    * @brief Switch the tool panel to the Nodes page and select @p node_id.

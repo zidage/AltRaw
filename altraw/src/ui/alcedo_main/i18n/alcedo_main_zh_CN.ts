@@ -5515,11 +5515,6 @@ Refresh the library afterwards; they are listed under the User category. Import 
         <translation>删除%1</translation>
     </message>
     <message>
-        <location line="+70"/>
-        <source>No masks</source>
-        <translation>暂无蒙版</translation>
-    </message>
-    <message>
         <source>Hide %1</source>
         <translation>隐藏%1</translation>
     </message>
@@ -5537,11 +5532,11 @@ Refresh the library afterwards; they are listed under the User category. Import 
     </message>
     <message>
         <source>Collapse group</source>
-        <translation>折叠蒙版组</translation>
+        <translation>折叠图层</translation>
     </message>
     <message>
         <source>Expand group</source>
-        <translation>展开蒙版组</translation>
+        <translation>展开图层</translation>
     </message>
 </context>
 <context>
@@ -5634,10 +5629,11 @@ Refresh the library afterwards; they are listed under the User category. Import 
 </context>
 <context>
     <name>EditorMaskGroupsPanel</name>
+    <message><source>Layers cannot show all connections at %1 in order. Use Nodes to edit this graph.</source><translation>图层无法按顺序显示 %1 处的全部连接。请切换到节点视图编辑。</translation></message>
     <message>
         <location filename="../qml/EditorMaskGroupsPanel.qml" line="+55"/>
-        <source>Open an image to edit Mask Groups</source>
-        <translation>打开图像以编辑图层（蒙版组）</translation>
+        <source>Open an image to edit Layers</source>
+        <translation>打开图像以编辑图层</translation>
     </message>
     <message>
         <location line="+5"/>
@@ -5657,13 +5653,13 @@ Refresh the library afterwards; they are listed under the User category. Import 
     <message>
         <location line="+314"/>
         <location line="+7"/>
-        <source>Mask Groups</source>
-        <translation>图层（蒙版组）</translation>
+        <source>Layers</source>
+        <translation>图层</translation>
     </message>
     <message>
         <location line="+16"/>
-        <source>Add Mask Group</source>
-        <translation>添加图层（蒙版组）</translation>
+        <source>Add Grade before DRT/Post</source>
+        <translation>在 DRT/Post 前添加调色</translation>
     </message>
     <message>
         <location line="+38"/>
@@ -5673,20 +5669,20 @@ Refresh the library afterwards; they are listed under the User category. Import 
     <message>
         <location line="+259"/>
         <location line="+8"/>
-        <source>Select an image to edit Mask Groups</source>
-        <translation>选择图像以编辑图层（蒙版组）</translation>
+        <source>Select an image to edit Layers</source>
+        <translation>选择图像以编辑图层</translation>
     </message>
     <message>
         <location line="+8"/>
         <location line="+8"/>
-        <source>Loading Mask Groups</source>
-        <translation>正在加载图层（蒙版组）</translation>
+        <source>Loading Layers</source>
+        <translation>正在加载图层</translation>
     </message>
     <message>
         <location line="+8"/>
         <location line="+8"/>
-        <source>No Mask Groups</source>
-        <translation>暂无图层（蒙版组）</translation>
+        <source>No Layers</source>
+        <translation>暂无图层</translation>
     </message>
 </context>
 <context>
@@ -7058,16 +7054,6 @@ Refresh the library afterwards; they are listed under the User category. Import 
         <translation>显示节点</translation>
     </message>
     <message>
-        <location line="+20"/>
-        <source>Hide Mask Groups</source>
-        <translation>隐藏图层（蒙版组）</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Show Mask Groups</source>
-        <translation>显示图层（蒙版组）</translation>
-    </message>
-    <message>
         <location line="+16"/>
         <source>Background Tasks</source>
         <translation>后台任务</translation>
@@ -7086,11 +7072,6 @@ Refresh the library afterwards; they are listed under the User category. Import 
         <location filename="../qml/EditorWorkspaceRail.qml" line="+0"/>
         <source>Nodes</source>
         <translation>节点</translation>
-    </message>
-    <message>
-        <location filename="../qml/EditorWorkspaceRail.qml" line="+0"/>
-        <source>Mask Groups</source>
-        <translation>图层</translation>
     </message>
     <message>
         <location filename="../qml/EditorWorkspaceRail.qml" line="+0"/>
@@ -12445,5 +12426,18 @@ The verified backup was restored and reopened.</source>
         <source>The graph is read-only</source>
         <translation>节点图只读</translation>
     </message>
+</context>
+<context>
+    <name>EditorMixerGroupRow</name>
+    <message><source>Layer Mixer</source><translation>图层混合</translation></message>
+    <message><source>Parallel Mixer</source><translation>并行混合</translation></message>
+    <message><source>Go to %1</source><translation>定位到%1</translation></message>
+    <message><source>Expand %1</source><translation>展开%1</translation></message>
+    <message><source>Collapse %1</source><translation>收起%1</translation></message>
+</context>
+<context>
+    <name>EditorGraphViewSwitch</name>
+    <message><source>Nodes</source><translation>节点</translation></message>
+    <message><source>Layers</source><translation>图层</translation></message>
 </context>
 </TS>

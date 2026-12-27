@@ -87,6 +87,8 @@ struct EditorNodeLayoutValue {
   NodeId                    selected_node_id;
   std::map<NodeId, QPointF> node_positions;
   std::map<NodeId, bool>    drawer_open;
+  std::set<QString>         folded_mixers;
+  qreal                     layer_scroll = 0;
   std::set<NodeId>          manual_positions;
   std::map<NodeId, qreal>   card_widths;
 };
@@ -125,6 +127,13 @@ class EditorNodeLayoutStore : public QObject {
    */
   Q_INVOKABLE void    activate(const QString& project_id, quint64 element_id, quint64 image_id,
                                const QString& version_id);
+
+  /// Remember the vertical offset across Layers Loader changes for this image and Version.
+  Q_INVOKABLE qreal   layerScroll() const;
+  Q_INVOKABLE void    setLayerScroll(qreal y);
+  /// Mixer disclosure belongs to this occurrence in the current layout, independent of Nodes.
+  Q_INVOKABLE bool    mixerFolded(const QString& path) const;
+  Q_INVOKABLE void    setMixerFolded(const QString& path, bool folded);
 
   [[nodiscard]] auto  current_key() const -> EditorNodeLayoutKey { return current_key_; }
   [[nodiscard]] auto  metrics() const -> const EditorNodeLayoutMetrics& { return metrics_; }
@@ -222,6 +231,8 @@ class EditorNodeLayoutStore : public QObject {
   void NodeHeightChanged();
   /// drawerRevision NOTIFY; see the property.
   void drawerStateChanged();
+  /// A different project, image or Version owns the displayed folds.
+  void layerLayoutChanged();
 
  private:
   [[nodiscard]] auto      MutableCurrent() -> EditorNodeLayoutValue&;

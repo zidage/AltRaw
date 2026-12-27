@@ -219,7 +219,9 @@ Rectangle {
                     enabled: root.controlsEnabled && entry.enabled !== false
                     selected: root.currentKey === String(entry.key || "")
                     showHoverFill: false
-                    showFocusRing: false
+                    Accessible.selectable: true
+                    Accessible.selected: selected
+                    showFocusRing: true
                     iconSrc: entry.icon || ""
                     actionName: entry.label || ""
                     iconColorDefault: selected ? root.selectedInkColor : root.idleIconColor

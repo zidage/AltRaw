@@ -4,9 +4,12 @@
 #pragma once
 
 #include <QString>
+#include <QVariantList>
+#include <QVariantMap>
 #include <string_view>
 
 #include "app/editor_node_graph_draft.hpp"
+#include "app/editor_node_graph_projection.hpp"
 
 namespace altraw::ui {
 
@@ -36,5 +39,10 @@ namespace altraw::ui {
     const EditorNodeGraphDraftMutation& mutation) -> QString {
   return PresentNodeGraphDraftIssue(mutation.issue, mutation.error);
 }
+
+/// Order the existing Grade maps and structural rows for Layers. Each input keeps its
+/// declared priority while the rows within it run from the split to the join.
+auto PresentLayers(const EditorNodeGraphSnapshot& graph, const EditorMaskGroupSnapshot& layers,
+                   const QVariantList& grades) -> QVariantMap;
 
 }  // namespace altraw::ui

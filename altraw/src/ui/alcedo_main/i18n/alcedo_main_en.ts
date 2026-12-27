@@ -3291,11 +3291,6 @@ Original source files on disk will be kept.</source>
         <source>Delete %1</source>
         <translation type="unfinished"></translation>
     </message>
-    <message>
-        <location line="+70"/>
-        <source>No masks</source>
-        <translation type="unfinished"></translation>
-    </message>
 </context>
 <context>
     <name>EditorMaskGroupMaskRow</name>
@@ -3365,9 +3360,10 @@ Original source files on disk will be kept.</source>
 </context>
 <context>
     <name>EditorMaskGroupsPanel</name>
+    <message><source>Layers cannot show all connections at %1 in order. Use Nodes to edit this graph.</source><translation>Layers cannot show all connections at %1 in order. Use Nodes to edit this graph.</translation></message>
     <message>
         <location filename="../qml/EditorMaskGroupsPanel.qml" line="+55"/>
-        <source>Open an image to edit Mask Groups</source>
+        <source>Open an image to edit Layers</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -3388,12 +3384,12 @@ Original source files on disk will be kept.</source>
     <message>
         <location line="+314"/>
         <location line="+7"/>
-        <source>Mask Groups</source>
+        <source>Layers</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <location line="+16"/>
-        <source>Add Mask Group</source>
+        <source>Add Grade before DRT/Post</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -3404,19 +3400,19 @@ Original source files on disk will be kept.</source>
     <message>
         <location line="+259"/>
         <location line="+8"/>
-        <source>Select an image to edit Mask Groups</source>
+        <source>Select an image to edit Layers</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <location line="+8"/>
         <location line="+8"/>
-        <source>Loading Mask Groups</source>
+        <source>Loading Layers</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <location line="+8"/>
         <location line="+8"/>
-        <source>No Mask Groups</source>
+        <source>No Layers</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -4396,16 +4392,6 @@ Original source files on disk will be kept.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+20"/>
-        <source>Hide Mask Groups</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Show Mask Groups</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <location line="+16"/>
         <source>Background Tasks</source>
         <translation type="unfinished">Background Tasks</translation>
@@ -4423,11 +4409,6 @@ Original source files on disk will be kept.</source>
     <message>
         <location filename="../qml/EditorWorkspaceRail.qml" line="+0"/>
         <source>Nodes</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../qml/EditorWorkspaceRail.qml" line="+0"/>
-        <source>Mask Groups</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -7864,5 +7845,18 @@ The verified backup was restored and reopened.</translation>
     <message><source>Decrease brush hardness</source><translation>Decrease brush hardness</translation></message>
     <message><source>Increase brush hardness</source><translation>Increase brush hardness</translation></message>
     <message><source>Show brush shortcuts</source><translation>Show brush shortcuts</translation></message>
+</context>
+<context>
+    <name>EditorMixerGroupRow</name>
+    <message><source>Layer Mixer</source><translation>Layer Mixer</translation></message>
+    <message><source>Parallel Mixer</source><translation>Parallel Mixer</translation></message>
+    <message><source>Go to %1</source><translation>Go to %1</translation></message>
+    <message><source>Expand %1</source><translation>Expand %1</translation></message>
+    <message><source>Collapse %1</source><translation>Collapse %1</translation></message>
+</context>
+<context>
+    <name>EditorGraphViewSwitch</name>
+    <message><source>Nodes</source><translation>Nodes</translation></message>
+    <message><source>Layers</source><translation>Layers</translation></message>
 </context>
 </TS>

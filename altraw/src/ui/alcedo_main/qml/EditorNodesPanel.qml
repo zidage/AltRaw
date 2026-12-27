@@ -135,6 +135,26 @@ Item {
         }
     }
 
+    // Preserve the existing pan while the selected card is visible.
+    function revealSelection() {
+        if (!graphView || !graphReady || !graphView.containerItem) return
+        graphView.forceActiveFocus(Qt.TabFocusReason)
+        const id = nodeController.selectedNodeId
+        if (!id || !nodeLayoutStore.hasNodePosition(id)) return
+        if (maskCreation?.selectedMaskId && maskCreation.selectedMaskNodeId === id)
+            nodeLayoutStore.setDrawerOpen(id, true)
+        const container = graphView.containerItem
+        const pos = qanAdapter.nodePosition(id)
+        const start = container.mapToItem(graphView, pos.x, pos.y)
+        const end = graphView.mapFromItem(null, qanAdapter.menuAnchor(id))
+        function shift(a, b, extent) {
+            if (a < 0 || b - a > extent) return -a
+            return Math.min(0, extent - b)
+        }
+        container.x += shift(start.x, end.x, graphView.width)
+        container.y += shift(start.y, end.y, graphView.height)
+    }
+
     function attachAdapter() {
         if (!root.nodeController || !qanAdapter) {
             return
@@ -459,6 +479,7 @@ Item {
     Component.onCompleted: {
         attachAdapter()
         restoreGraphView()
+        Qt.callLater(revealSelection)
         if (graphView.originCross) {
             graphView.originCross.visible = false
         }
@@ -473,15 +494,13 @@ Item {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: appTheme.spaceLg
-        anchors.leftMargin: appTheme.spaceMd
-        anchors.rightMargin: appTheme.spaceMd
+        anchors.margins: appTheme.spaceSm
         spacing: appTheme.spaceMd
 
         RowLayout {
             objectName: "editorNodesPanelHeader"
             Layout.fillWidth: true
-            spacing: appTheme.spaceSm
+            spacing: appTheme.spaceXs
 
             Label {
                 objectName: "editorNodesPanelTitle"
@@ -496,6 +515,8 @@ Item {
                 Accessible.name: qsTr("Nodes")
             }
 
+            EditorGraphViewSwitch { session: root.editorSession }
+
             AbstractButton {
                 id: foldMasks
                 readonly property var groups: root.nodeController
@@ -506,10 +527,15 @@ Item {
                     return groups.some(group => root.nodeLayoutStore.drawerOpen(group.nodeId))
                 }
                 visible: groups.length > 0
+                Layout.preferredWidth: Math.min(implicitWidth, appTheme.iconButtonHitSizeCompact + appTheme.spaceLg)
+                implicitWidth: contentItem.implicitWidth
+                Accessible.name: text
                 text: anyOpen ? qsTr("Collapse All") : qsTr("Expand All")
                 implicitHeight: appTheme.iconButtonHitSizeCompact
                 contentItem: Label {
                     text: foldMasks.text
+                    wrapMode: Text.WordWrap
+                    horizontalAlignment: Text.AlignHCenter
                     color: foldMasks.hovered ? root.colText : root.colMuted
                     font.pixelSize: appTheme.fontSizeBody
                     verticalAlignment: Text.AlignVCenter
@@ -629,17 +655,9 @@ Item {
             Accessible.name: text
         }
 
-        Label {
+        AlertBadge {
             objectName: "editorNodesCommandError"
-            Layout.fillWidth: true
-            visible: root.nodeController && root.nodeController.lastError.length > 0
             text: root.nodeController ? root.nodeController.lastError : ""
-            color: appTheme.dangerColor
-            wrapMode: Text.WordWrap
-            font.family: appTheme.uiFontFamily
-            font.pixelSize: appTheme.fontSizeCaption
-            Accessible.role: Accessible.StaticText
-            Accessible.name: text
         }
 
         Rectangle {

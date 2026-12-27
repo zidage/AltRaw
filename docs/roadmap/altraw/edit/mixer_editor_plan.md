@@ -4,9 +4,10 @@
 # Edit parallel corrections in Nodes and Layers
 
 2026-12-26. **In progress.** [#1737](https://github.com/zidage/AltRaw/issues/1737), plan 3 of 3.
-Implementation progress **4/9**. Use `feature/mixer-editor` and one draft PR for all nine commits.
+Implementation progress **5/10**. Keep all ten steps on `feature/mixer-editor` in [PR #1744](https://github.com/zidage/AltRaw/pull/1744).
+ME5a covers the two views. ME5b covers changes to the graph from Layers. Keep ME6–ME9 in their original order.
 Audit revision [a341f9054](https://github.com/zidage/AltRaw/commit/a341f90549efdacd68185ace78299cf4494788d2) on [#1743](https://github.com/zidage/AltRaw/pull/1743).
-ME1 through ME4 are complete. Each record includes the Windows test results.
+ME1 through ME5a are complete. Each record includes the Windows test results.
 
 [CLI automation for nodes and masks, #1745](https://github.com/zidage/AltRaw/issues/1745) uses the ME1 and ME2 editing operations.
 Its three phases cover named graph connections, masks on a specific Grade and repeatable tests through the CLI.
@@ -48,7 +49,7 @@ Exclude new blend equations, image backends, disk swap, extra renders, export pr
 
 ```text
 [Library  Editor]  File  Settings                  [task activity] [GPU]   window controls
- rail    Nodes                 Fit  +    | [Compare]                       | adjustment stack
+ Nodes   Nodes  [tree  layers]     +     | [Compare]                       | adjustment stack
          Develop                          |                                 |
            |                              |                                 |
          Balance                          |                                 |
@@ -60,8 +61,13 @@ Exclude new blend equations, image backends, disk swap, extra renders, export pr
          DRT/Post                         |                                 |
 ```
 
-The diagram shows connectivity. Draw cubic curves. The rail switches between Nodes and Layers.
-Keep both panels resizable. Keep the existing minimum width of the viewport.
+The diagram shows connectivity. Draw cubic curves. Give the left rail one Nodes entry.
+Use the same resizable panel for both views. Keep the existing minimum width of the viewport.
+Put a compact two-item `SlidingIconNav` beside the current view title. Put Nodes first and Layers second.
+Use [Tabler sitemap](https://tabler.io/icons/icon/sitemap) for both Nodes icons.
+Use [box-multiple.svg](../../../../altraw/src/config/panel_icons/box-multiple.svg) for Layers.
+Keep both icons visible at 18 px with 40 px hit areas. Use the light thumb and dark selected icon.
+Give both items translated names, tooltips, keyboard focus and an accessible selection state.
 
 ### Card geometry and navigation
 
@@ -188,12 +194,42 @@ Default validation, rebinding and saved binding checks must use the same narrow 
 
 ### Layers and the contextual card
 
-Build rows from the same validated topology as Nodes. Show DRT/Post first and Develop last in the connected section.
-Walk from output to input. Emit each Mixer as a collapsible group. Stop each branch at its resolved split.
-Show the split once below its group. A branch with several Grades lists its output first.
-Collapse inner groups independently. A direct reference shows its source name with a reference action.
-Represent a repeated producer by a reference to its owner. Never duplicate editable state.
+Read the same topology as Nodes. Show Develop first and DRT/Post last in both views.
+Keep the ME2 walk from output to input. Display each serial run in processing order.
+Keep the order of sibling inputs separate from the order inside each run.
+Show the common source once above its branches. Put the Mixer below them.
+Give the source and Mixer the same width. Inset the branches on both sides at each level.
+Connect each branch to the common source with a guide. Collapse nested groups independently.
+Use [link.svg](../../../../altraw/src/config/panel_icons/link.svg) to locate the sole editable owner of a direct or repeated source.
 Show detached Grades separately. Keep the existing path to locate unfinished nodes in Nodes.
+
+```text
+Nodes    Layers  [tree  layers]           +
+          Develop
+          Balance ------------------------
+            |  Sky
+            |  Cloud detail
+            |  Landscape ---------------
+            |    |  Ridge
+            |    |  Lake
+            |  Parallel Mixer ----------
+            |  [link] Balance
+          Layer Mixer --------------------
+          DRT/Post
+```
+
+Balance supplies three inputs through the sky branch, the landscape branch and a direct connection.
+Each branch contributes only its final output. Use Add Input to request another input on the Mixer.
+To build this example, use Add Layer Node on Balance. Name the new Grade Landscape.
+Drag the Balance output to the Landscape input. Keep the direct connection to the first Mixer port.
+Use Add Input on the Layer Mixer for Sky. Insert Cloud detail after Sky and Ridge after Landscape.
+Use Add Parallel Node on Ridge for Lake. Keep the existing Add commands and manual connections.
+
+Allow any input count that the Mixer accepts. A shared source or nested group alone cannot disable Layers.
+If the view cannot represent every connection and its priority, cover only the Layers content with a gray overlay.
+Explain the limitation. Keep the switch to Nodes available. Block all edits through the covered view.
+Restore Layers when the current graph permits it. Never flatten the graph or show stale editable rows.
+Keep graph validation unchanged. An invalid edit still follows the existing rejection path.
 
 - Parallel shows declaration order. Give all inputs equal visual weight. Omit mode and priority controls.
 - Layer displays the reverse of saved order. The top row is foreground.
@@ -332,7 +368,8 @@ Keep each commit below 2,000 changed lines. Track cumulative additions against t
 Recheck the estimate before starting each step. Split oversized work into smaller commits on this PR.
 Reduce duplication if the PR estimate grows. Never drop tests to meet the limit.
 
-Reserve 8,690 additions for implementation, tests and phase records. Count the plan itself separately.
+At `84068c9cc`, the branch has 5,009 additions against the local `feature/render-client-memory` base, including the plan.
+Reserve 4,780 more for ME5a through ME9. Count revisions to this plan against the remaining PR limit.
 Check the cumulative diff against the immediate base after each commit. Reallocate unused lines between steps if necessary.
 
 | Step | Deliverable | Estimated lines | Addition budget | Reason for the boundary |
@@ -341,7 +378,8 @@ Check the cumulative diff against the immediate base after each commit. Realloca
 | ME2 | Port-aware drafts and projection | 900–1,350 | 1,100 | Replace the chain assumptions once. |
 | ME3 | Canvas, ports and curves | 1,050–1,550 | 1,250 | Prove geometry independently of menu actions. |
 | ME4 | Add menus, input commands and shortcuts | 950–1,400 | 1,160 | Test keyboard and pointer dispatch together. |
-| ME5 | Grouped Layers | 800–1,250 | 1,000 | Keep row structure separate from graph interaction. |
+| ME5a | Shared view switch and grouped rows | 850–1,450 | 950 | Verify ownership and navigation before changing connections. |
+| ME5b | Layer input and branch edits | 600–1,050 | 650 | Verify each change and its reversal through history. |
 | ME6 | Mixer card and priority | 800–1,200 | 960 | Check selection and ownership across pages. |
 | ME7 | GPU report and Compare | 750–1,150 | 940 | Separate inspection from resource policy. |
 | ME8 | Swap preference | 450–800 | 650 | Test the shared limit independently of display. |
@@ -383,7 +421,7 @@ Run `Test-MixerEditor 1`. Extend `PipelineGraphTopologyDeltaTest` and `EditorSes
 ##### ME1 completion record (2026-12-26)
 
 **Complete** on `feature/mixer-editor` above `8e2594a7d`, based on `ffa345add` in #1743.
-[Draft PR #1744](https://github.com/zidage/AltRaw/pull/1744) tracks the nine steps.
+[Draft PR #1744](https://github.com/zidage/AltRaw/pull/1744) tracks the plan.
 
 **Commands and ownership**
 
@@ -563,7 +601,7 @@ The existing controller and Qan adapter exceed 1,000 lines. They keep publicatio
 ownership respectively. The draft owns connection rules and the projection owns row order.
 The other large files are the UI test list, translation catalogs and existing UI test suites.
 No manual pointer, focus, macOS, Linux or full-suite run. ME3 owns named ports on the canvas.
-ME5 owns the visible Layers groups.
+ME5a owns the visible Layers groups.
 
 ### ME3 — Draw the compact graph
 
@@ -679,7 +717,7 @@ its immediate base. Existing files above 1,000 lines keep their current responsi
 The Qan adapter owns visual identities. The controller applies the layout. AppTheme owns the
 metrics. The other large files are resource catalogs, design notes and existing test suites.
 No manual desktop input, display scaling, macOS, Linux, Release or full-suite run.
-ME4 owns the Add actions on the canvas and curves. ME5 owns the visible groups in Layers.
+ME4 owns the Add actions on the canvas and curves. ME5a owns the visible groups in Layers.
 
 ### ME4 — Add by menu or keyboard
 
@@ -813,38 +851,151 @@ These existing C++ files, the window, resource catalogs and several test suites 
 **Limits.** The Qt tests use the offscreen platform. No manual desktop, native macOS or Linux,
 display scaling, Release or full-suite run.
 
-### ME5 — Navigate and edit the same group in Layers
+### ME5a — Switch views and navigate the same graph
 
-**Input and output.** Use ME2–ME4 in `EditorWorkspaceRail.qml`, `EditorMaskGroupsPanel.qml`,
-`EditorMaskGroupDelegate.qml` and Backend `editor_node_controller.cpp`. Add a proposed `EditorMixerGroupRow.qml`.
-Use the shared editor list visuals and the same node controller.
+**Input and output.** Use ME2–ME4. ME2 already supplies `LayerRows` with owner IDs, parent rows and named ports.
+At `84068c9cc`, `EditorWorkspaceRail.qml` still has two entries. Both panels share one controller and layout store.
+Deliver the [approved layout](#layers-and-the-contextual-card) without changing graph commands. Estimate 850–1,450 changed lines.
 
-1. Present the existing Mask Groups page as Layers. Keep its internal page key and rail action.
-   Render structural rows with indentation and disclosure. Preserve the Grade mask editor and thumbnail actions.
-2. Key expansion by group occurrence under the current layout. Keep disclosure separate from selection.
-   Reveal the selected occurrence when switching views. Avoid rebuilding the whole list on highlight changes.
-3. Show the top Layer input as foreground. Move complete inputs by stable ID and translate to saved order once.
-   Reuse `ReorderMixerInputs`. Keep mask operand reorder within its Grade.
-4. Replace global chain moves with edits confined to a legal serial segment.
-   Revalidate Add at top, bridge deletion, locks and unfinished drafts in a branched document.
-   Keep a reference row free of independent edit state.
+1. Keep one Nodes entry in `EditorWorkspaceRail.qml`. Share the view selector across `EditorNodesPanel.qml` and `EditorMaskGroupsPanel.qml`.
+   Route existing requests for Mask Groups to Layers. Keep each view's scroll position and focus across Loader changes.
+   Register the tree SVG and proposed `EditorMixerGroupRow.qml`. Update `DESIGN.md` and both translations.
+2. In Backend `editor_node_graph_presentation.cpp`, derive visible rows from the existing projection.
+   Preserve the split, port order, direct references and detached Grades. Reuse `EditorMaskGroupDelegate.qml` and its thumbnails.
+   Keep one editable row per Grade. Keep the existing serial and mask actions within their valid scope.
+3. Keep selection in `EditorNodeController`. Keep folds by occurrence path in `EditorNodeLayoutStore`.
+   Select a Mixer by name. Use the chevron only for disclosure. Reveal the selected owner and its ancestors on view changes.
+   Keep unrelated folds intact. Avoid rebuilding the list for a highlight change.
+4. Check that each input maps to a complete branch or a reference with the correct owner.
+   Report the first ambiguous group to Layers. Disable all Layers content beneath the overlay for pointer and keyboard input.
+   Recheck on topology changes, Undo, Redo and checkout. Keep loading, empty and incomplete draft states distinct.
 
-**Success.** Select, expand or move → resolve owner and port → local display or one ordered edit → both views agree.
-**Failure.** Cross-group drop or protected deletion → restore source position and focus → explain the refusal.
+**Success.** Select Lake in Nodes → switch to Layers → expand its ancestors → reveal the same Grade and mask selection.
 
-Run `Test-MixerEditor 5`. Extend `EditorNodeSelectionLayoutTest` and `EditorHistoryVersionsRailLifecycleQmlTest`.
+**Failure.** An ambiguous projection shows the overlay. Nodes stays usable. A representable projection restores the rows without a document write.
 
-- `ForegroundMoveReversesExactlyOnce` checks saved [A,B,C], displayed [C,B,A], then moving A to the top gives saved [B,C,A].
-- `CollapsedNestedSelectionRevealsOneOwner` checks a shared source, independent folds and view reopening.
+Run `Test-MixerEditor 5a`. Extend the projection, selection, rail and panel suites in that group.
+
+- `ThreeInputsKeepOneEditableSplit` checks the Balance example, both widths, serial order and foreground order.
+- `CollapsedNestedSelectionRevealsOneOwner` checks references, independent folds, view reopening and selection in both directions.
+- `UnrepresentableRowsDisableOnlyLayers` supplies an ambiguous projection at the presentation boundary. Check recovery and zero writes.
+  Separately check that the graph owner still rejects invalid overlaps.
+
+- [x] Two, three, four and eight inputs remain usable. The rail has one entry in both languages.
+- [x] Switching views or folding rows alone requests no history change or image render.
+
+#### ME5a completion record (2026-12-26)
+
+**Complete** on `feature/mixer-editor` above `84068c9cc`, with #1743 as the base.
+The rail remembers the last view. Both headers use the same translated icon switch.
+Layers shows the common source once, the ordered inputs, the Mixer and the output.
+Detached Grades follow DRT/Post. Each reference takes focus to the editable owner.
+Only the serial list permits the existing Grade moves. ME5b owns whole input moves.
+
+**Selection.** Select Lake and its mask in Nodes → switch to Layers → `EditorNodeController::layerPresentation`
+→ `PresentLayers` reads the committed rows, graph and Grade cards → `EditorNodeLayoutStore` opens the enclosing
+paths and mask drawer → the list scrolls to the mask and restores focus. A name selects a Mixer.
+A chevron changes one occurrence. Neither a fold nor a view change issues a document or render command.
+
+**Failure.** A new projection changes a port or omits a branch → `PresentLayers` identifies the ambiguous
+Mixer and returns no rows → Layers disables the list and Add and shows the reason. Nodes stays available.
+Publishing matching rows removes the overlay. The graph owner still rejects overlapping branches.
+
+| Case | Target | Result |
+| --- | --- | --- |
+| `ThreeInputsKeepOneEditableSplit` | EditorNodeGraphProjectionTest and EditorNodesPanelQmlTest | Passed. Balance, serial order, foreground first and equal insets at 260 and 320 px. |
+| `CollapsedNestedSelectionRevealsOneOwner` | EditorNodesPanelQmlTest | Passed. Disclosure, independent paths, reference focus, selection, mask focus and unchanged edit counters. |
+| `UnrepresentableRowsDisableOnlyLayers` | EditorNodesPanelQmlTest | Passed. Recovery without a write. |
+| `EveryDeclaredInputHasOneVisibleBranchInPriorityOrder` and `IncompleteBranchesAndWrongReferencesIdentifyTheFirstAmbiguousMixer` | EditorNodeSelectionLayoutTest | Passed. Both kinds with 2, 3, 4 and 8 inputs and invalid rows. |
+| `OneRailEntryRestoresTheLastGraphView` | EditorHistoryVersionsRailLifecycleQmlTest | Passed. One button, keyboard, close and reopen. |
+| `OverlappingBranchesRejectOnlyTheLastChange` | EditorNodeGraphDraftTest | Passed. The draft retains the preceding edit. |
+
+**Windows Debug.** Used the [configuration and build commands](#verification) for 5a with Vulkan and Brush.
+Built the six targets, the draft and catalog tests and `alcedo_main` in sequence. Combined discovery and ran
+the panel in one process as in ME4. Used `QT_QPA_PLATFORM=offscreen` and `QT_QUICK_CONTROLS_STYLE=Basic`.
+
+```powershell
+$names = 'EditorNodeGraphProjectionTest EditorNodeSelectionLayoutTest EditorHistoryVersionsRailLifecycleQmlTest EditorNodesPanelQmlTest EditorMasksPanelQmlTest MaskThumbnailCoordinatorTest EditorNodeGraphDraftTest SimplifiedChineseCatalogTest'
+$pattern = '^(' + $names.Replace(' ','|') + ')\.'
+ctest --test-dir build/debug -N -R $pattern
+$pattern = $pattern.Replace('EditorNodesPanelQmlTest|','')
+ctest --test-dir build/debug -j 1 -R $pattern --no-tests=error --output-on-failure
+Push-Location build/debug/altraw/tests/ui/EditorNodesPanelQmlTest_runtime
+.\EditorNodesPanelQmlTest.exe '--gtest_filter=*'
+Pop-Location
+```
+
+Configure, builds, discovery and both final test commands returned 0. Of 286 discovered cases, 285 passed,
+none failed or skipped and the existing offscreen `DeleteKeyRemovesSelectedGradeAndSelectsItsSuccessor`
+remained disabled. CTest passed 185/185 in 53.85 seconds. The panel passed 100/100 in 243.68 seconds.
+
+| Suite | Passed |
+| --- | ---: |
+| EditorNodeGraphProjectionTest | 21 |
+| EditorNodeSelectionLayoutTest | 99 |
+| EditorHistoryVersionsRailLifecycleQmlTest | 8 |
+| EditorNodesPanelQmlTest | 100 |
+| EditorMasksPanelQmlTest | 6 |
+| MaskThumbnailCoordinatorTest | 10 |
+| EditorNodeGraphDraftTest | 29 |
+| SimplifiedChineseCatalogTest | 12 |
+
+The first panel run reported 98 passes and two failures. The default Grade was locked. A detached Grade
+alone left the document complete. The tests now unlock before deletion and break a connection by removing
+a Grade in the draft. The retry checks the journal error and waits for the button to move below the message.
+The scroll case uses an overflowing list and checks the exact 60 px offset after reopening.
+The tests find loaded rows in the visual tree. The new waits fail through GoogleTest on timeout (#526).
+The fixture also notifies history on explicit mask completion, so the test measures switching on each side
+of that command. The catalog check covers 375 messages. All seven focused panel cases passed on rerun.
+
+The 27 files add 1,415 lines and remove 535. The PR adds 6,374 lines over `ffa345add` and leaves 3,626 additions
+below 10,000. The view checks, fixtures and plan revision exceeded the estimate. Reuse these fixtures in
+ME5b and ME9. Keep the remaining steps within the measured space, including their records.
+The existing controller, build registration, design and plan, catalogs and two test files exceed 1,000 lines.
+The presentation helper owns ordering and validation. Separate QML components own the switch and group row.
+
+**Limits.** Older panel tests still use Qt waits that can return early (#526). Counts are runner results.
+No manual desktop, display scaling, Release, macOS, Linux or full-suite run.
+
+### ME5b — Edit whole inputs and preserve branch boundaries
+
+**Input and output.** Use the ME5a owner and port mapping in Backend `editor_node_controller.cpp`,
+`EditorMaskGroupsPanel.qml`, `EditorMixerGroupRow.qml` and `EditorMaskGroupDelegate.qml`.
+Reuse the ME1 edit operations and ME4 Add commands. Estimate 600–1,050 changed lines.
+
+1. Put one [grip-vertical.svg](../../../../altraw/src/config/panel_icons/grip-vertical.svg) handle on each Layer input.
+   Move the complete branch, including nested groups and references. Give Parallel inputs no priority handles.
+   Send drag and accessible Move Up or Move Down actions through the same controller operation.
+2. Resolve the current Mixer and port IDs on release. Translate displayed priority to saved order once.
+   Submit one complete permutation through `ReorderMixerInputs`. Ignore unchanged order. Reject stale ports and cross-group moves.
+3. Check Add at the top, explicit Add Input and manual reconnection against the current graph.
+   Preserve other readers. Keep serial moves and bridge deletion inside one unambiguous segment.
+   Check locks and incomplete drafts before submission. Keep mask moves inside the owning Grade.
+4. Refresh both views from the published edit. Restore focus by ID after Undo or Redo.
+   On cancellation or refusal, discard the drag position. Restore the source and focus. Explain any refusal.
+   Leave the right-hand Mixer controls and conversion to ME6.
+
+**Success.** Move an input → resolve its port → submit one edit → publish both views → Undo restores every binding.
+
+**Failure.** A protected deletion, invalid drop or rejected write preserves the prior order, selection, masks and history.
+
+Run `Test-MixerEditor 5b`. Extend the controller, session, history and panel suites in that group.
+
+- `ForegroundMoveReversesExactlyOnce` moves A to the top of displayed [C,B,A]. Check saved [B,C,A] and Undo to [A,B,C].
+- `MovingNestedInputKeepsItsBindings` compares drag and keyboard results. Check all inner edges and the direct Balance connection.
+- `AddingSkyPreservesTheDirectInput` checks the manual reconnection and the new third input from Balance.
 - `MovingAMaskKeepsItsBranchAndNeighbors` checks owner identity, lock refusal and sibling order.
+- `RejectedInputMoveKeepsOrderAndFocus` checks cancellation, stale ports, cross-group drops and a refused history write.
 
-- [ ] Keyboard, drag and Undo agree. Switching views preserves selection without changing processing.
+- [ ] Each accepted move makes one history entry. No-op and refused moves make none.
+- [ ] Drag, keyboard, Undo and Redo agree in both views. Check pointer behavior in the running editor.
 
-**Record ME5** — Planned. Use the [record format](#record-format).
+**Record ME5b** — Planned after ME5a. The local draft includes unverified move code.
+Review that code in ME5b. Use the [record format](#record-format).
 
 ### ME6 — Show the Mixer card only for its owner
 
-**Input and output.** Use ME5 in `app/editor_adjustment_context.cpp`, Backend `editor_session_controller.cpp`,
+**Input and output.** Use ME5a and ME5b in `app/editor_adjustment_context.cpp`, Backend `editor_session_controller.cpp`,
 `editor_node_controller.cpp`, `EditorAdjustmentStack.qml` and proposed `EditorMixerPanel.qml`.
 
 1. Declare the Mixer panel in `SupportedAdjustmentPanels` and `DefaultAdjustmentPanel` for both kinds.
@@ -957,7 +1108,7 @@ Add `SelectingAndMovingNodesDoesNotEditOrRender` to `EditorNodeSelectionLayoutTe
 Check `ExecutorSnapshotRenderTest` and `ExportServiceTest` for real outputs and diagnostics.
 
 - [ ] Every matrix row has evidence or an explicit gap. Required missing evidence keeps the phase open.
-- [ ] All nine records agree with the shared issue and PR. No product implementation claim relies on the mock.
+- [ ] All ten records agree with the shared issue and PR. No product implementation claim relies on the mock.
 
 **Record ME9** — Planned. Use the [record format](#record-format).
 
@@ -968,6 +1119,7 @@ Check `ExecutorSnapshotRenderTest` and `ExportServiceTest` for real outputs and 
 | A serial project without Mixers | Existing edits, history, detached Grades and shortcuts work. Viewing creates no project upgrade. |
 | Add Serial, Parallel and Layer by all three commands | Menu and key produce equivalent topology. Each action is one edit. Repeated Add extends the matching group. |
 | Two, three, four and eight branches, including a nested group | Every named input is reachable. Follow a selected curve through its exact destination. No shared source disappears. |
+| Switch views with a hidden selection, then supply an ambiguous projection | Reveal one owner. Only Layers shows the gray overlay. Restore the rows when the mapping is complete. |
 | Reconnect one of several readers, then cancel a second reconnect | Only the specified port changes. Its ID survives. Cancel leaves no candidate. |
 | Cycle, duplicate tip, stale port, one remaining input or partial overlap | Identify the failed edit. Publish no incomplete change. Keep history and the visible graph consistent. |
 | Reorder Layer, move its card, switch to Parallel and Undo | Foreground follows the port order only. Parallel hides priority and mode. Undo restores the original mode. |
@@ -1000,17 +1152,18 @@ cmd /c scripts\msvc_env.cmd --preset win_debug -DALCEDO_BUILD_TESTS=ON -DALCEDO_
 if ($LASTEXITCODE) { throw 'Configure failed' }
 $env:PATH = "$PWD/build/debug/vcpkg_installed/x64-windows/debug/bin;$env:PATH"
 
-function Test-MixerEditor([ValidateRange(1,9)][int]$Step) {
+function Test-MixerEditor([ValidateSet('1','2','3','4','5a','5b','6','7','8','9')][string]$Step) {
     $groups = @{
-        1 = 'PipelineGraphTopologyDeltaTest EditorSessionNodeCommandTest EditorSessionHistoryPortTest PipelineHistoryApplierTest PipelineEditBatchTest PipelineDocumentDefaultNameTest GpuDagModelGraphTest'
-        2 = 'EditorNodeGraphDraftTest EditorNodeGraphProjectionTest EditorNodeSelectionLayoutTest EditorSessionNodeCommandTest PipelineGraphTopologyDeltaTest AlcedoQanGraphTest'
-        3 = 'AlcedoQanGraphTest QanDelegateLibraryTest EditorNodeDelegateQmlTest EditorNodeSelectionLayoutTest EditorNodesPanelQmlTest MaskThumbnailCoordinatorTest MaskThumbnailServiceTest QuickQanavaProductionIntegrationTest'
-        4 = 'ShortcutRegistryTest RegisteredShortcutQmlTest ShortcutSettingsQmlTest EditorNodesPanelQmlTest EditorNodeSelectionLayoutTest EditorSessionNodeCommandTest AlcedoQanGraphTest'
-        5 = 'EditorNodeGraphProjectionTest EditorNodeSelectionLayoutTest EditorHistoryVersionsRailLifecycleQmlTest EditorNodesPanelQmlTest EditorMasksPanelQmlTest MaskThumbnailCoordinatorTest'
-        6 = 'EditorAdjustmentContextTest EditorPanelProjectionTest EditorAdjustmentSnapshotQmlTest EditorAdjustmentHeaderQmlTest EditorNodeSelectionLayoutTest EditorSessionNodeCommandTest EditorComparisonControllerTest'
-        7 = 'EditorMemoryIndicatorTest RenderMemoryServiceTest EditorSessionRenderSchedulerPortTest EditorComparisonControllerTest EditorComparisonViewQmlTest EditorWorkspaceNavigationQmlTest ExportServiceTest'
-        8 = 'EditorMemoryIndicatorTest RenderMemoryPlanTest RenderMemoryServiceTest VulkanContextTest EditorSessionRenderSchedulerPortTest ExportServiceTest'
-        9 = 'EditorSessionHistoryPortTest EditorSessionCheckpointStoreTest EditorSessionNodeCommandTest EditorNodeSelectionLayoutTest DocumentTransferTest AdjustmentTransferServiceTest ExecutorSnapshotRenderTest ExportServiceTest EditorMemoryIndicatorTest EditorWorkspaceSwitchQmlTest'
+        '1' = 'PipelineGraphTopologyDeltaTest EditorSessionNodeCommandTest EditorSessionHistoryPortTest PipelineHistoryApplierTest PipelineEditBatchTest PipelineDocumentDefaultNameTest GpuDagModelGraphTest'
+        '2' = 'EditorNodeGraphDraftTest EditorNodeGraphProjectionTest EditorNodeSelectionLayoutTest EditorSessionNodeCommandTest PipelineGraphTopologyDeltaTest AlcedoQanGraphTest'
+        '3' = 'AlcedoQanGraphTest QanDelegateLibraryTest EditorNodeDelegateQmlTest EditorNodeSelectionLayoutTest EditorNodesPanelQmlTest MaskThumbnailCoordinatorTest MaskThumbnailServiceTest QuickQanavaProductionIntegrationTest'
+        '4' = 'ShortcutRegistryTest RegisteredShortcutQmlTest ShortcutSettingsQmlTest EditorNodesPanelQmlTest EditorNodeSelectionLayoutTest EditorSessionNodeCommandTest AlcedoQanGraphTest'
+        '5a' = 'EditorNodeGraphProjectionTest EditorNodeSelectionLayoutTest EditorHistoryVersionsRailLifecycleQmlTest EditorNodesPanelQmlTest EditorMasksPanelQmlTest MaskThumbnailCoordinatorTest'
+        '5b' = 'EditorNodeGraphProjectionTest EditorNodeSelectionLayoutTest EditorNodesPanelQmlTest EditorMasksPanelQmlTest MaskThumbnailCoordinatorTest EditorSessionNodeCommandTest EditorSessionHistoryPortTest'
+        '6' = 'EditorAdjustmentContextTest EditorPanelProjectionTest EditorAdjustmentSnapshotQmlTest EditorAdjustmentHeaderQmlTest EditorNodeSelectionLayoutTest EditorSessionNodeCommandTest EditorComparisonControllerTest'
+        '7' = 'EditorMemoryIndicatorTest RenderMemoryServiceTest EditorSessionRenderSchedulerPortTest EditorComparisonControllerTest EditorComparisonViewQmlTest EditorWorkspaceNavigationQmlTest ExportServiceTest'
+        '8' = 'EditorMemoryIndicatorTest RenderMemoryPlanTest RenderMemoryServiceTest VulkanContextTest EditorSessionRenderSchedulerPortTest ExportServiceTest'
+        '9' = 'EditorSessionHistoryPortTest EditorSessionCheckpointStoreTest EditorSessionNodeCommandTest EditorNodeSelectionLayoutTest DocumentTransferTest AdjustmentTransferServiceTest ExecutorSnapshotRenderTest ExportServiceTest EditorMemoryIndicatorTest EditorWorkspaceSwitchQmlTest'
     }
     $targets = $groups[$Step].Split(' ')
     foreach ($target in ($targets + @('alcedo_main'))) {
@@ -1027,7 +1180,7 @@ function Test-MixerEditor([ValidateRange(1,9)][int]$Step) {
 }
 ```
 
-Use `Test-MixerEditor 1` through `Test-MixerEditor 9` only for the corresponding changes.
+Pass the step ID without the ME prefix. For ME5a use `Test-MixerEditor 5a`. For ME5b use `Test-MixerEditor 5b`.
 `EditorMemoryIndicatorTest` is new in ME7. Use `ProductionBinaryLoadsQuickQanavaModule` after ME3 and ME9.
 Run `ctest --test-dir build/debug -j 1 -R '^ProductionBinaryLoadsQuickQanavaModule$' --no-tests=error --output-on-failure`.
 For timing, configure `win_release` with the same flags. Build the application with the same wrapper and four jobs.

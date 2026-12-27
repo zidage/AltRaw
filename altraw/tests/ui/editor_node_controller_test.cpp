@@ -13,6 +13,7 @@
 #include <set>
 #include <vector>
 
+#include "../support/landscape_layers.hpp"
 #include "../support/mixer_edit_support.hpp"
 #include "app/editor_action_policy.hpp"
 #include "app/editor_adjustment_context.hpp"
@@ -863,6 +864,52 @@ TEST(EditorNodeController, OrdinaryDraftEditsDoNotCopyIntoTheCommittedSnapshot) 
   EXPECT_NE(controller.ActiveEdges(), committed.edges);
   EXPECT_EQ(controller.ActiveNodes().size(), committed.nodes.size());
   EXPECT_EQ(controller.completed_projection_apply_count(), applies_before);
+}
+
+TEST(EditorNodeController, EveryDeclaredInputHasOneVisibleBranchInPriorityOrder) {
+  using namespace altraw;
+  for (auto kind : {MixerKind::Layer, MixerKind::Parallel}) {
+    auto doc = CreateDefaultPipelineDocument();
+    test::EditGroup(doc, test::CreateGroup(kind));
+    EditorNodeController controller;
+    for (int count : {2, 3, 4, 8}) {
+      while (test::MixerPorts(doc).size() < count)
+        test::EditGroup(doc, {NodeId{"mix"}, AddCleanMixerInput{}});
+      ASSERT_TRUE(controller.PublishDocument(doc, 1));
+      const auto rows = controller.layerPresentation().value("rows").toList();
+      ASSERT_EQ(rows.size(), count + 3);
+      const auto ports = test::MixerPorts(doc);
+      for (int j = 0; j < count; ++j) {
+        const auto path = rows[j + 1].toMap().value("path").toList();
+        ASSERT_EQ(path.size(), 1);
+        const auto index = kind == MixerKind::Layer ? count - 1 - j : j;
+        EXPECT_EQ(path.front().toMap().value("port").toString().toStdString(),
+                  ports[index].Value());
+      }
+    }
+  }
+}
+
+TEST(EditorNodeController, IncompleteBranchesAndWrongReferencesIdentifyTheFirstAmbiguousMixer) {
+  using namespace altraw;
+  auto doc = CreateDefaultPipelineDocument();
+  test::AddLandscapeLayers(doc);
+  EditorNodeController controller;
+  ASSERT_TRUE(controller.PublishDocument(doc, 1));
+  const auto& graph    = controller.snapshot();
+  const auto  grades   = controller.mask_groups();
+  auto        rejected = [&](auto mutate, const char* mixer) {
+    auto layers = EditorNodeGraphProjection::BuildMaskGroups(doc);
+    mutate(layers.rows);
+    const auto view = altraw::ui::PresentLayers(graph, layers, grades);
+    EXPECT_EQ(view.value("problem").toString(), QString::fromLatin1(mixer));
+    EXPECT_TRUE(view.value("rows").toList().empty());
+  };
+  rejected([](auto& rows) { rows[6].branch_port = PortId{"ridge"}; }, "inner");
+  rejected([](auto& rows) { rows[8].node_id = NodeId{"Sky"}; }, "outer");
+  rejected([](auto& rows) { rows.erase(rows.begin() + 8); }, "outer");
+  rejected([](auto& rows) { rows[4].parent = 99; }, "inner");
+  EXPECT_EQ(controller.layerPresentation().value("rows").toList().size(), 11);
 }
 
 TEST(EditorNodeController, PortOnlyMoveRefreshesBothViews) {

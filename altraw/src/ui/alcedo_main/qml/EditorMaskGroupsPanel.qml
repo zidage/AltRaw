@@ -2,17 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Mask Groups page (layout option C — thumbnail-first). A second, flat
-// projection of the same PipelineDocument DAG: one group row per backbone
-// Color Grade plus its ordered Masks. This panel owns no layer or adjustment
-// state — group rows read EditorNodeController.maskGroups, expansion persists
-// on EditorNodeLayoutStore, and every command routes through the shared node
-// controller / Mask creation adapter so Nodes and Mask Groups stay two views
-// of one document.
-//
-// Scroll and expansion survive Loader teardown: contentY is exported through
-// listContentY / restoreListContentY for the rail, and group expansion lives
-// on the layout store keyed by NodeId, not on delegates.
+// Layers presents the committed graph in processing order. Folds are local to a layout.
+// The same controller and Mask editor own edits and selection in both views.
 Item {
     id: root
     objectName: "editorMaskGroupsPageBody"
@@ -29,15 +20,69 @@ Item {
                                                               : null
 
     property var groupsModel: []
-    // Backbone groups come first in groupsModel; detached groups follow.
-    readonly property int backboneGroupCount: {
-        var count = 0
-        for (var i = 0; i < root.groupsModel.length; ++i) {
-            if (root.groupsModel[i].detached !== true) {
-                ++count
+    property var allRows: []
+    property string problem: ""
+    property bool serial: false
+    readonly property bool blocked: graphReady && problem.length > 0
+    readonly property real indent: Math.min(appTheme.collectionsTreeIndentStep,
+        Math.max(0, (groupsList.width - 7 * appTheme.layerIconHitSize)
+                 / (2 * Math.max(1, depth))))
+    property int depth: 0
+    property string focusOwner: ""
+    property bool ready: false
+
+    function folded(key) { return !!nodeLayoutStore?.mixerFolded(key) }
+
+    function filterRows() {
+        groupsList.captureScrollBeforeReset()
+        groupsList.cancelGroupDrag()
+        groupsModel = allRows.filter(row => !row.path?.some(input => folded(input.mixerKey)))
+        groupsList.restoreScrollAfterReset()
+    }
+
+    function toggleMixer(row) {
+        nodeLayoutStore.setMixerFolded(row.key, !folded(row.key))
+        filterRows()
+        Qt.callLater(focusById, row.nodeId, "")
+    }
+
+    function focusById(id, mask) {
+        const i = groupsModel.findIndex(r => r.kind !== "reference" && r.nodeId === id)
+        if (!groupsList || i < 0 || blocked) return
+        const m = mask ? (groupsModel[i].masks || []).findIndex(r => r.maskId === mask) : -1
+        focusRow(i, m)
+    }
+
+    function revealOwner(id, focus) {
+        if (!ready || !id) return
+        const owner = allRows.find(r => r.nodeId === id && r.kind !== "reference")
+        if (!owner) return
+        let changed = false
+        for (const input of (owner.path || [])) {
+            if (folded(input.mixerKey)) {
+                nodeLayoutStore.setMixerFolded(input.mixerKey, false)
+                changed = true
             }
         }
-        return count
+        if (changed) filterRows()
+        Qt.callLater(function() {
+            if (!groupsList || id !== root.selectedNodeId) return
+            if (focus) {
+                const mask = root.selectedMaskNodeId === id ? root.selectedMaskId : ""
+                if (mask) root.nodeLayoutStore?.setDrawerOpen(id, true)
+                root.focusById(id, mask)
+            }
+            const i = root.groupsModel.findIndex(r => r.nodeId === id && r.kind !== "reference")
+            if (i < 0) return
+            const item = groupsList.itemAtIndex(i)
+            if (!item) groupsList.positionViewAtIndex(i, ListView.Contain)
+            else root.ensureItemVisible(item)
+            root.revealSelectedMask()
+        })
+    }
+
+    function canMove(a, b) {
+        return serial && a?.gradeIndex !== undefined && b?.gradeIndex !== undefined
     }
 
     readonly property color colText: theme ? theme.colText : appTheme.textColor
@@ -56,14 +101,15 @@ Item {
     readonly property bool noImage: !root.graphReady && !root.graphLoading
     readonly property bool incompleteDraft: root.nodeController
             && root.nodeController.incompleteDraft
-    readonly property bool structureEditable: root.graphReady
+    readonly property bool structureEditable: root.graphReady && !root.blocked
             && root.nodeController && root.nodeController.canEditMaskGroupStructure
 
     // One accurate reason per blocking state; surfaces on disabled tooltips
     // and the draft notice.
     readonly property string structureDisabledReason: {
+        if (root.blocked) return unavailableText.text
         if (!root.nodeController || !root.graphReady) {
-            return qsTr("Open an image to edit Mask Groups")
+            return qsTr("Open an image to edit Layers")
         }
         if (root.nodeController.incompleteDraft) {
             return root.nodeController.incompleteDraftInstruction.length > 0
@@ -111,37 +157,28 @@ Item {
             var maxY = Math.max(0, groupsList.contentHeight - groupsList.height)
             groupsList.contentY = Math.max(0, Math.min(groupsList.preservedContentY, maxY))
             groupsList.restoringContentY = false
+            root.revealOwner(root.selectedNodeId, true)
         })
     }
 
     function refreshGroupsModel() {
-        if (groupsList) {
-            groupsList.captureScrollBeforeReset()
-        }
         // A row move replaces the delegates. Restore keyboard focus by identity.
         const focused = root.Window.window ? root.Window.window.activeFocusItem : null
         const focusedMask = focused && focused.objectName === "editorMaskGroupMaskRow"
                             ? focused.maskId : ""
         const focusedGrade = focusedMask ? focused.nodeId : ""
-        root.groupsModel = root.nodeController ? root.nodeController.maskGroups : []
-        if (focusedMask) {
-            Qt.callLater(function () {
-                for (let g = 0; g < root.groupsModel.length; ++g) {
-                    const group = root.groupsModel[g]
-                    if (group.nodeId !== focusedGrade)
-                        continue
-                    for (let m = 0; m < group.masks.length; ++m) {
-                        if (group.masks[m].maskId === focusedMask) {
-                            root.focusRow(g, m)
-                            return
-                        }
-                    }
-                }
-            })
+        const view = graphReady ? nodeController.layerPresentation() : {}
+        problem = view.problem || ""
+        serial = !!view.serial
+        allRows = view.rows || []
+        depth = allRows.reduce((n, row) => Math.max(n, row.path?.length || 0), 0)
+        filterRows()
+        if (focusOwner) {
+            Qt.callLater(focusById, focusOwner, "")
+            focusOwner = ""
         }
-        if (groupsList) {
-            groupsList.restoreScrollAfterReset()
-        }
+        if (focusedMask) Qt.callLater(focusById, focusedGrade, focusedMask)
+        if (ready) revealOwner(selectedNodeId, false)
     }
 
     function groupExpanded(nodeId) {
@@ -194,7 +231,7 @@ Item {
     }
 
     function focusRow(groupIndex, maskIndex) {
-        if (!groupsList) {
+        if (blocked || !groupsList) {
             return false
         }
         var delegate = groupsList.itemAtIndex(groupIndex)
@@ -208,6 +245,7 @@ Item {
             return false
         }
         if (maskIndex < 0) {
+            ensureItemVisible(delegate)
             delegate.focusHeader()
             return true
         }
@@ -318,7 +356,7 @@ Item {
     }
 
     function selectGroup(nodeId) {
-        if (!root.nodeController || String(nodeId).length === 0) {
+        if (root.blocked || !root.nodeController || String(nodeId).length === 0) {
             return
         }
         root.nodeController.selectNode(nodeId)
@@ -366,15 +404,19 @@ Item {
         root.nodeController.removeMaskGroup(nodeId)
     }
 
-    // Drag-and-drop reorder entry point: targetIndex is the final position in
-    // the downstream-first list (0 = nearest DRT/Post). One drop becomes one
-    // Nodes-page topology delta and follows the same owner path as connector
-    // edits.
-    function moveGroupToIndex(nodeId, targetIndex) {
-        if (!root.nodeController || !root.structureEditable) {
+    function moveGrade(from, to) {
+        if (!structureEditable || from === to) return
+        const a = groupsModel[from]
+        const b = groupsModel[to]
+        if (!canMove(a, b)) {
+            if (a) focusById(a.nodeId, "")
             return
         }
-        root.nodeController.moveMaskGroupToIndex(nodeId, targetIndex)
+        focusOwner = a.nodeId
+        if (!nodeController.moveMaskGroupToIndex(a.nodeId, b.gradeIndex)) {
+            focusOwner = ""
+            focusById(a.nodeId, "")
+        }
     }
 
     function addMaskGroup() {
@@ -386,11 +428,18 @@ Item {
 
     Connections {
         target: root.nodeController
-        function onMaskGroupsChanged() {
-            root.refreshGroupsModel()
-        }
-        function onSnapshotChanged() {
-            root.refreshGroupsModel()
+        // Both signals can describe one publication. Read the committed pair once.
+        function onMaskGroupsChanged() { Qt.callLater(root.refreshGroupsModel) }
+        function onSnapshotChanged() { Qt.callLater(root.refreshGroupsModel) }
+    }
+
+    onSelectedNodeIdChanged: revealOwner(selectedNodeId, false)
+
+    Connections {
+        target: root.nodeLayoutStore
+        function onLayerLayoutChanged() {
+            root.restoreListContentY(root.nodeLayoutStore.layerScroll())
+            root.filterRows()
         }
     }
 
@@ -410,12 +459,16 @@ Item {
         }
     }
 
-    Component.onCompleted: refreshGroupsModel()
+    Component.onCompleted: {
+        refreshGroupsModel()
+        ready = true
+        revealOwner(selectedNodeId, false)
+    }
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: appTheme.spaceLg
-        spacing: appTheme.spaceMd
+        anchors.margins: appTheme.spaceSm
+        spacing: appTheme.spaceXs
 
         RowLayout {
             objectName: "editorMaskGroupsPanelHeader"
@@ -425,15 +478,17 @@ Item {
             Label {
                 objectName: "editorMaskGroupsPanelTitle"
                 Layout.fillWidth: true
-                text: qsTr("Mask Groups")
+                text: qsTr("Layers")
                 color: root.colText
                 font.family: appTheme.uiFontFamily
                 font.pixelSize: appTheme.fontSizeSection
                 font.weight: appTheme.fontWeightHeading
                 wrapMode: Text.WordWrap
                 Accessible.role: Accessible.StaticText
-                Accessible.name: qsTr("Mask Groups")
+                Accessible.name: qsTr("Layers")
             }
+
+            EditorGraphViewSwitch { session: root.editorSession }
 
             IconActionButton {
                 id: addButton
@@ -448,7 +503,7 @@ Item {
                 fillPressed: appTheme.buttonPressedFillColor
                 fillSelected: appTheme.buttonSelectedFillColor
                 focusRingColor: root.colText
-                actionName: qsTr("Add Mask Group")
+                actionName: qsTr("Add Grade before DRT/Post")
                 toolTipText: enabled ? actionName : root.structureDisabledReason
                 onClicked: root.addMaskGroup()
             }
@@ -458,7 +513,7 @@ Item {
             objectName: "editorMaskGroupsDraftNotice"
             Layout.fillWidth: true
             spacing: appTheme.spaceXs
-            visible: root.incompleteDraft
+            visible: !root.blocked && root.incompleteDraft
 
             Label {
                 objectName: "editorMaskGroupsDraftInstruction"
@@ -497,17 +552,9 @@ Item {
             }
         }
 
-        Label {
+        AlertBadge {
             objectName: "editorMaskGroupsCommandError"
-            Layout.fillWidth: true
-            visible: root.nodeController && root.nodeController.lastError.length > 0
-            text: root.nodeController ? root.nodeController.lastError : ""
-            color: appTheme.dangerColor
-            wrapMode: Text.WordWrap
-            font.family: appTheme.uiFontFamily
-            font.pixelSize: appTheme.fontSizeCaption
-            Accessible.role: Accessible.StaticText
-            Accessible.name: text
+            text: root.blocked ? "" : root.statusMessage
         }
 
         Item {
@@ -530,8 +577,9 @@ Item {
                 anchors.fill: parent
                 anchors.margins: appTheme.spaceSm
                 clip: true
+                enabled: root.graphReady && !root.blocked
                 model: root.groupsModel
-                spacing: appTheme.spaceSm
+                spacing: appTheme.spaceXs
                 boundsBehavior: Flickable.StopAtBounds
                 reuseItems: true
 
@@ -550,34 +598,25 @@ Item {
                 property int groupDragSlot: -1
                 interactive: groupPointerIndex < 0
 
-                // Nearest insertion boundary for a card position in content
-                // coordinates: the first row whose midpoint sits below the
-                // dragged card. Off-screen (non-instantiated) rows are skipped,
-                // so the slot can never jump beyond the visible range.
-                function groupDropSlot(contentY) {
-                    var count = root.groupsModel.length
-                    var slot = count
-                    for (var i = 0; i < count; ++i) {
-                        var item = itemAtIndex(i)
-                        if (!item) {
-                            continue
-                        }
-                        if (contentY < item.y + item.height / 2) {
-                            slot = i
-                            break
-                        }
-                        slot = i + 1
-                    }
-                    return Math.min(slot, count)
-                }
-
                 function beginGroupDrag(index) {
                     groupDragSourceIndex = index
                     groupDragSlot = index
                 }
 
-                function updateGroupDrag(contentY) {
-                    groupDragSlot = groupDropSlot(contentY)
+                function updateGroupDrag(y) {
+                    const rows = root.groupsModel
+                    const from = groupDragSourceIndex
+                    let first = from, last = from
+                    while (root.canMove(rows[from], rows[first - 1])) --first
+                    while (root.canMove(rows[from], rows[last + 1])) ++last
+                    let slot = first
+                    for (let i = first; i <= last; ++i) {
+                        const item = itemAtIndex(i)
+                        if (!item) continue
+                        if (y < item.y + item.height / 2) { slot = i; break }
+                        slot = i + 1
+                    }
+                    groupDragSlot = slot
                 }
 
                 function noteGroupPointer(index, pressed) {
@@ -590,23 +629,12 @@ Item {
                     groupDragSlot = -1
                 }
 
-                // Removing the source row shifts every boundary after it down
-                // by one, so a slot past the source maps to slot - 1.
-                function finishGroupDrag(nodeId, index, contentY) {
-                    var source = groupDragSourceIndex >= 0 ? groupDragSourceIndex
-                                                         : index
-                    var slot = groupDropSlot(contentY)
-                    groupPointerIndex = -1
-                    groupDragSourceIndex = -1
-                    groupDragSlot = -1
-                    // Detached groups sit below the backbone groups and are
-                    // outside the execution order, so a drop clamps above them.
-                    var count = root.backboneGroupCount
-                    var target = slot > source ? slot - 1 : slot
-                    target = Math.max(0, Math.min(count - 1, target))
-                    if (target !== source && String(nodeId).length > 0) {
-                        root.moveGroupToIndex(nodeId, target)
-                    }
+                function finishGroupDrag(index, y) {
+                    if (index !== groupDragSourceIndex) return
+                    updateGroupDrag(y)
+                    const slot = groupDragSlot
+                    cancelGroupDrag()
+                    root.moveGrade(index, slot > index ? slot - 1 : slot)
                 }
 
                 // Hairline position for the current insertion boundary: the gap
@@ -633,6 +661,7 @@ Item {
                 onContentYChanged: {
                     if (!restoringContentY) {
                         preservedContentY = contentY
+                        if (root.ready) root.nodeLayoutStore?.setLayerScroll(contentY)
                     }
                 }
 
@@ -656,93 +685,108 @@ Item {
                     })
                 }
 
-                delegate: EditorMaskGroupDelegate {
-                    nodeId: modelData.nodeId !== undefined ? String(modelData.nodeId) : ""
-                    displayName: modelData.displayName !== undefined
-                                 ? String(modelData.displayName) : ""
-                    groupEnabled: modelData.enabled !== undefined ? modelData.enabled === true
-                                                                  : true
-                    detached: modelData.detached === true
-                    showDetachedCaption: detached
-                                         && (index === 0
-                                             || root.groupsModel[index - 1].detached !== true)
-                    deletionProtected: modelData.deletionProtected === true
-                    masks: modelData.masks !== undefined && modelData.masks !== null
-                           ? modelData.masks : []
-                    selectedMaskId: ownerActive ? root.selectedMaskId : ""
-                    ownerActive: root.groupOwnsMask(modelData, root.selectedMaskId)
-                    selected: nodeId.length > 0 && nodeId === root.selectedNodeId
-                              && !ownerActive
-                    // drawerRevision is the re-evaluation dependency for the
-                    // drawerOpen() call; see EditorNodeLayoutStore.
-                    expanded: root.nodeLayoutStore
-                              ? (root.nodeLayoutStore.drawerRevision >= 0
-                                 && root.nodeLayoutStore.drawerOpen(nodeId))
-                              : true
-                    actionsEnabled: root.structureEditable
-                    actionsDisabledReason: root.structureDisabledReason
-                    reorderEnabled: root.structureEditable && !detached
-                                    && root.backboneGroupCount > 1
-                    textColor: root.colText
-                    mutedColor: root.colMuted
-                    hoverColor: appTheme.hoverColor
-                    cardSurfaceColor: root.colCardSurface
-                    cardBorderColor: root.colCardBorder
-                    selectionOutlineColor: appTheme.graphSelectionOutlineColor
-                    selectionOutlineWidth: appTheme.graphSelectionOutlineWidth
-                    maskThumbnails: root.maskThumbnails
+                delegate: EditorMixerGroupRow {
+                    id: occurrence
+                    required property var modelData
+                    required property int index
                     width: groupsList.width
-
-                    onHeaderClicked: {
-                        // Returning to a Brush grade selects the node. A second click on
-                        // the active header explicitly requests the combined coverage.
-                        const preview = !root.hasBrushMask(masks)
-                                        || (selected && !root.maskCreation?.maskControlsActive)
+                    entry: modelData
+                    preceding: root.groupsModel[index - 1]?.path || []
+                    selected: nodeId === root.selectedNodeId
+                    folded: mixer && root.folded(entry.key)
+                    indent: root.indent
+                    onToggle: root.toggleMixer(entry)
+                    onSelectOwner: {
                         root.selectGroup(nodeId)
-                        if (preview)
-                            root.nodeController.previewMaskGroup(nodeId)
-                        else if (root.maskCreation?.maskControlsActive)
-                            root.maskCreation.finishBody()
+                        if (reference) root.revealOwner(nodeId, true)
                     }
-                    onMaskEditRequested: function (maskId, code, destination) {
-                        root.nodeController.editMaskRow(nodeId, maskId, code, destination)
-                    }
-                    onExpansionToggled: function (nextExpanded) {
-                        if (root.nodeLayoutStore) {
-                            root.nodeLayoutStore.setDrawerOpen(nodeId, nextExpanded)
+                    onNavigate: step => root.navigateRow(index, -1, step)
+                    gradeComponent: EditorMaskGroupDelegate {
+                        readonly property var gradeRow: occurrence.entry
+                        readonly property int rowIndex: occurrence.index
+                        listY: occurrence.y
+                        nodeId: gradeRow.nodeId
+                        displayName: gradeRow.displayName
+                        groupEnabled: gradeRow.enabled
+                        detached: gradeRow.detached === true
+                        showDetachedCaption: detached
+                                             && (rowIndex === 0
+                                                 || !root.groupsModel[rowIndex - 1]?.detached)
+                        deletionProtected: gradeRow.deletionProtected === true
+                        masks: gradeRow.masks
+                        selectedMaskId: ownerActive ? root.selectedMaskId : ""
+                        ownerActive: root.groupOwnsMask(gradeRow, root.selectedMaskId)
+                        selected: nodeId.length > 0 && nodeId === root.selectedNodeId
+                                  && !ownerActive
+                        // drawerRevision is the re-evaluation dependency for the
+                        // drawerOpen() call; see EditorNodeLayoutStore.
+                        expanded: root.nodeLayoutStore
+                                  ? (root.nodeLayoutStore.drawerRevision >= 0
+                                     && root.nodeLayoutStore.drawerOpen(nodeId))
+                                  : true
+                        actionsEnabled: root.structureEditable
+                        actionsDisabledReason: root.structureDisabledReason
+                        reorderEnabled: root.structureEditable && !detached
+                                        && (root.canMove(gradeRow, root.groupsModel[rowIndex - 1])
+                                            || root.canMove(gradeRow, root.groupsModel[rowIndex + 1]))
+                        textColor: root.colText
+                        mutedColor: root.colMuted
+                        hoverColor: appTheme.hoverColor
+                        cardSurfaceColor: root.colCardSurface
+                        cardBorderColor: root.colCardBorder
+                        selectionOutlineColor: appTheme.graphSelectionOutlineColor
+                        selectionOutlineWidth: appTheme.graphSelectionOutlineWidth
+                        maskThumbnails: root.maskThumbnails
+
+                        onHeaderClicked: {
+                            // Returning to a Brush grade selects the node. A second click on
+                            // the active header explicitly requests the combined coverage.
+                            const preview = !root.hasBrushMask(masks)
+                                            || (selected && !root.maskCreation?.maskControlsActive)
+                            root.selectGroup(nodeId)
+                            if (preview)
+                                root.nodeController.previewMaskGroup(nodeId)
+                            else if (root.maskCreation?.maskControlsActive)
+                                root.maskCreation.finishBody()
                         }
-                    }
-                    onVisibilityClicked: root.setGroupVisible(nodeId, !groupEnabled)
-                    onLockClicked: root.toggleGroupLock(nodeId, !deletionProtected)
-                    onDeleteClicked: root.removeGroup(nodeId)
-                    onReorderDragStarted: groupsList.beginGroupDrag(index)
-                    onReorderDragMoved: function (contentY) {
-                        groupsList.updateGroupDrag(contentY)
-                    }
-                    onReorderDropped: function (contentY) {
-                        groupsList.finishGroupDrag(nodeId, index, contentY)
-                    }
-                    onReorderPressChanged: function (pressed) {
-                        groupsList.noteGroupPointer(index, pressed)
-                    }
-                    onReorderCanceled: groupsList.cancelGroupDrag()
-                    onReorderStepRequested: function (delta) {
-                        root.moveGroupToIndex(nodeId, index + delta)
-                    }
-                    onMaskClicked: function (maskIndex) {
-                        root.selectMaskFromGroup(nodeId, root.maskIdAt(index, maskIndex))
-                    }
-                    onMaskDeleteClicked: function (maskIndex) {
-                        root.removeMaskFromGroup(nodeId, root.maskIdAt(index, maskIndex))
-                    }
-                    onMaskNavigateUp: function (maskIndex) {
-                        root.navigateRow(index, maskIndex, -1)
-                    }
-                    onMaskNavigateDown: function (maskIndex) {
-                        root.navigateRow(index, maskIndex, 1)
-                    }
-                    onHeaderNavigate: function (delta) {
-                        root.navigateRow(index, -1, delta)
+                        onMaskEditRequested: function (maskId, code, destination) {
+                            root.nodeController.editMaskRow(nodeId, maskId, code, destination)
+                        }
+                        onExpansionToggled: function (nextExpanded) {
+                            if (root.nodeLayoutStore) {
+                                root.nodeLayoutStore.setDrawerOpen(nodeId, nextExpanded)
+                            }
+                        }
+                        onVisibilityClicked: root.setGroupVisible(nodeId, !groupEnabled)
+                        onLockClicked: root.toggleGroupLock(nodeId, !deletionProtected)
+                        onDeleteClicked: root.removeGroup(nodeId)
+                        onReorderDragStarted: groupsList.beginGroupDrag(rowIndex)
+                        onReorderDragMoved: function (contentY) {
+                            groupsList.updateGroupDrag(contentY)
+                        }
+                        onReorderDropped: function (contentY) {
+                            groupsList.finishGroupDrag(rowIndex, contentY)
+                        }
+                        onReorderPressChanged: function (pressed) {
+                            groupsList.noteGroupPointer(rowIndex, pressed)
+                        }
+                        onReorderCanceled: groupsList.cancelGroupDrag()
+                        onReorderStepRequested: function (delta) {
+                            root.moveGrade(rowIndex, rowIndex + delta)
+                        }
+                        onMaskClicked: function (maskIndex) {
+                            root.selectMaskFromGroup(nodeId, root.maskIdAt(rowIndex, maskIndex))
+                        }
+                        onMaskDeleteClicked: function (maskIndex) {
+                            root.removeMaskFromGroup(nodeId, root.maskIdAt(rowIndex, maskIndex))
+                        }
+                        onMaskNavigateUp: function (maskIndex) {
+                            root.navigateRow(rowIndex, maskIndex, -1)
+                        }
+                        onMaskNavigateDown: function (maskIndex) {
+                            root.navigateRow(rowIndex, maskIndex, 1)
+                        }
+                        onHeaderNavigate: delta => root.navigateRow(rowIndex, -1, delta)
                     }
                 }
 
@@ -761,12 +805,34 @@ Item {
                 }
             }
 
+            Rectangle {
+                objectName: "editorLayersUnavailable"
+                anchors.fill: parent
+                visible: root.blocked
+                color: appTheme.buttonIdleFillColor
+                radius: appTheme.controlRadiusSmall
+                Label {
+                    id: unavailableText
+                    anchors.fill: parent
+                    anchors.margins: appTheme.spaceMd
+                    text: qsTr("Layers cannot show all connections at %1 in order. Use Nodes to edit this graph.").arg(root.problem)
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    color: root.colText
+                    font.family: appTheme.uiFontFamily
+                    font.pixelSize: appTheme.fontSizeBody
+                    Accessible.name: text
+                }
+            }
+
             Label {
                 objectName: "editorMaskGroupsEmptyState"
                 anchors.fill: parent
                 anchors.margins: appTheme.spaceLg
                 visible: root.noImage
-                text: qsTr("Select an image to edit Mask Groups")
+                text: qsTr("Select an image to edit Layers")
                 color: root.colMuted
                 wrapMode: Text.WordWrap
                 horizontalAlignment: Text.AlignHCenter
@@ -774,7 +840,7 @@ Item {
                 font.family: appTheme.uiFontFamily
                 font.pixelSize: appTheme.fontSizeBody
                 Accessible.role: Accessible.StaticText
-                Accessible.name: qsTr("Select an image to edit Mask Groups")
+                Accessible.name: qsTr("Select an image to edit Layers")
             }
 
             Label {
@@ -782,7 +848,7 @@ Item {
                 anchors.fill: parent
                 anchors.margins: appTheme.spaceLg
                 visible: root.graphLoading
-                text: qsTr("Loading Mask Groups")
+                text: qsTr("Loading Layers")
                 color: root.colMuted
                 wrapMode: Text.WordWrap
                 horizontalAlignment: Text.AlignHCenter
@@ -790,15 +856,15 @@ Item {
                 font.family: appTheme.uiFontFamily
                 font.pixelSize: appTheme.fontSizeBody
                 Accessible.role: Accessible.StaticText
-                Accessible.name: qsTr("Loading Mask Groups")
+                Accessible.name: qsTr("Loading Layers")
             }
 
             Label {
                 objectName: "editorMaskGroupsNoGroups"
                 anchors.fill: parent
                 anchors.margins: appTheme.spaceLg
-                visible: root.graphReady && root.groupsModel.length === 0
-                text: qsTr("No Mask Groups")
+                visible: root.graphReady && !root.blocked && root.groupsModel.length === 0 && !root.incompleteDraft
+                text: qsTr("No Layers")
                 color: root.colMuted
                 wrapMode: Text.WordWrap
                 horizontalAlignment: Text.AlignHCenter
@@ -806,7 +872,7 @@ Item {
                 font.family: appTheme.uiFontFamily
                 font.pixelSize: appTheme.fontSizeBody
                 Accessible.role: Accessible.StaticText
-                Accessible.name: qsTr("No Mask Groups")
+                Accessible.name: qsTr("No Layers")
             }
         }
     }

@@ -1375,28 +1375,22 @@ The Nodes page is the third expandable page in `EditorWorkspaceRail`. It shares
 the rail shell, width limits, fold motion, and Loader lifetime with History and
 Versions. Only one tool page can be open.
 
-### Nodes and Mask Groups rail icons
+### Nodes and Layers
 
-Use `panel_icons/pipeline.svg` for the Nodes toggle. It uses the user-provided
-Tabler `pipeline` paths:
+Use one Nodes rail button for both views. Use the approved Tabler
+[sitemap](https://tabler.io/icons/icon/sitemap) icon (MIT, 1.5 px white stroke)
+on the rail and in the header. Place a two-item `SlidingIconNav` beside the
+title. Nodes comes first. Layers uses the existing `box-multiple.svg`.
+Keep the 18 px compact icons, 40 px targets, light selection thumb and dark ink.
+The switch stays available when Layers cannot show the connections in order.
 
-```svg
-<path d="M3 4h8" />
-<path d="M4 4v5a6 6 0 0 0 6 6h3a1 1 0 0 1 1 1v4" />
-<path d="M10 4v4a1 1 0 0 0 1 1h3a6 6 0 0 1 6 6v5" />
-<path d="M13 20h8" />
-<path d="M12 9v6" />
-```
-
-Use `panel_icons/box-multiple.svg` (user-provided Tabler `box-multiple`) for the
-Mask Groups rail toggle, so it does not repeat a Nodes-like layer icon. The
-Mask Group creation action keeps the Tabler `stack-2` layer icon
-`panel_icons/nodes.svg`. Do not use `panel_icons/masks.svg` as the Mask Groups
-rail icon; that asset represents an individual Mask or Mask preview.
-
-Both rail assets use the shared 24×24 viewBox, white source stroke, and their
-user-approved 2 px stroke width. Tint them with `ColorImage`. Do not add a
-count, badge, or status dot to either icon.
+Show Develop above DRT/Post. A shared source and its Mixer have the same width.
+Inset both edges of each branch by `collectionsTreeIndentStep` per level.
+Compress the insets together when the deepest row needs room for its controls.
+Use `collectionsTreeGuideActiveColor` for the branch guides. Show a link to the
+owner for a direct input. Give the Mixer name and disclosure arrow separate actions.
+Use the same neutral selection outline as a Grade. Use a gray
+`buttonIdleFillColor` surface when the input order is ambiguous.
 
 ### Graph canvas
 
