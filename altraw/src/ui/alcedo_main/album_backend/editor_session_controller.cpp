@@ -1268,6 +1268,24 @@ auto EditorSessionController::RequestSetColorGradeEnabled(const altraw::NodeId& 
   return session_backend_->SetColorGradeEnabled(node_id, enabled);
 }
 
+auto EditorSessionController::SubmitMixerEdit(altraw::MixerEdit edit)
+    -> altraw::EditorSessionResult {
+  if (const auto refusal = UserStateChangeRefusalText(); !refusal.isEmpty())
+    return RejectedResult(refusal);
+  if (!session_backend_ || !can_edit()) return RejectedResult(tr("The graph is read-only"));
+  if (active_adjustment_panel() == "compare" ||
+      (mask_creation() && mask_creation()->mask_controls_active()))
+    return RejectedResult(tr("Finish the active tool before changing connections"));
+  for (const auto& sequence : PeekPendingInput().sequences) {
+    if (!sequence.fields.empty()) {
+      if (!enqueueNodeSwitchBoundary())
+        return RejectedResult(tr("Could not finish pending adjustments"));
+      break;
+    }
+  }
+  return session_backend_->EditMixer(std::move(edit));
+}
+
 auto EditorSessionController::SubmitNodeGraphTopologyEdit(
     const altraw::NodeGraphTopologyChange& change) -> altraw::EditorSessionResult {
   if (const QString refusal = UserStateChangeRefusalText(); !refusal.isEmpty()) {

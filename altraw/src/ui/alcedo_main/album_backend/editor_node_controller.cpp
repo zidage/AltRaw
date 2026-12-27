@@ -148,6 +148,14 @@ void EditorNodeController::set_editor_session(QObject* session) {
     draft_result_connection_ = connect(
         session_.data(), &EditorSessionController::SessionResultObserved, this,
         [this](const EditorSessionResult& result) {
+          if (pending_mixer_operation_ && result.operation_id == pending_mixer_operation_ &&
+              EditorSessionResultIsTerminal(result.kind)) {
+            pending_mixer_operation_ = 0;
+            SetCommandActive(true);
+            FinishConnected(result);
+            SetCommandActive(false);
+            return;
+          }
           if (!pending_draft_operation_ || result.operation_id != pending_draft_operation_ ||
               !EditorSessionResultIsFailure(result.kind))
             return;
@@ -188,6 +196,7 @@ void EditorNodeController::SetLayoutIdentity(quint64 element_id, quint64 image_i
   image_id_   = image_id;
   version_id_ = std::move(version_id);
   if (identity_changed) {
+    path_branch_ = {};
     SyncLayoutKey();
     if (has_snapshot_) {
       RestoreSelectionAfterSnapshot(false);
@@ -206,6 +215,9 @@ void EditorNodeController::SetLastError(QString error) {
 }
 
 void EditorNodeController::ClearSnapshot() {
+  pending_mixer_operation_ = 0;
+  insertion_point_.reset();
+  path_branch_ = {};
   DiscardDraft();
   snapshot_                     = {};
   has_snapshot_                 = false;
@@ -1025,11 +1037,12 @@ void EditorNodeController::extendNodeSelectionByStep(int direction) {
     }
     return;
   }
-  const int last   = static_cast<int>(nodes.size()) - 1;
-  const int target = direction < 0 ? std::max(0, index - 1) : std::min(last, index + 1);
-  if (target == index) {
-    return;
-  }
+  ExtendTo(PathNeighbor(direction));
+}
+
+void EditorNodeController::ExtendTo(int target) {
+  const auto& nodes = ActiveNodes();
+  if (target < 0 || target == IndexOf(selected_node_id_)) return;
   const auto id = nodes[static_cast<std::size_t>(target)].node_id;
   const auto it =
       std::find(selected_node_ids_.begin(), selected_node_ids_.end(), id);
@@ -1680,6 +1693,121 @@ auto EditorNodeController::mask_groups() const -> QVariantList {
   return rows;
 }
 
+QString EditorNodeController::insertionRefusal(const QString& node) const {
+  if (command_active()) return tr("Another node command is active");
+  if (!can_add_color_grade()) return tr("The graph is read-only");
+  if (draft_) return tr("Finish or cancel the current connections first");
+  if (session_->active_adjustment_panel() == "compare" ||
+      (session_->mask_creation() && session_->mask_creation()->mask_controls_active()))
+    return tr("Finish the active tool before changing connections");
+  if (node.isEmpty()) return {};
+  const auto* owner = NodeFor(NodeIdFromQString(node));
+  if (!owner) return tr("This node is no longer available");
+  if (owner->detached) return tr("Connect this Grade before adding a branch");
+  return {};
+}
+
+QVariantList EditorNodeController::insertionTargets(const QString& node) const {
+  QVariantList choices;
+  if (node.isEmpty()) return choices;
+  const auto  id    = NodeIdFromQString(node);
+  const auto* owner = NodeFor(id);
+  if (!owner) return choices;
+  for (const auto& edge : ActiveEdges()) {
+    if (owner->node_kind == EditorNodeKind::Drt ? edge.destination_node_id != id
+                                                : edge.source_node_id != id)
+      continue;
+    const auto* dest = NodeFor(edge.destination_node_id);
+    if (!dest) continue;
+    const auto& inputs = dest->mixer_inputs;
+    const auto  port   = std::find(inputs.begin(), inputs.end(), edge.destination_port_id);
+    QString     name   = QString::fromStdString(dest->display_name);
+    if (dest->node_kind == EditorNodeKind::ParallelMixer) name = tr("Parallel Mixer");
+    if (dest->node_kind == EditorNodeKind::LayerMixer) name = tr("Layer Mixer");
+    choices.append(QVariantMap{
+        {"source", NodeIdToQString(edge.source_node_id)},
+        {"output", QString::fromStdString(std::string(edge.source_port_id.Value()))},
+        {"destination", NodeIdToQString(dest->node_id)},
+        {"input", QString::fromStdString(std::string(edge.destination_port_id.Value()))},
+        {"name", name},
+        {"position", int(port - inputs.begin()) + 1}});
+  }
+  return choices;
+}
+
+bool EditorNodeController::insertConnected(const QString& command, const QVariantMap& target,
+                                           const QVariant& position) {
+  const auto source = target.value("source").toString();
+  const auto reason = insertionRefusal(source);
+  if (!reason.isEmpty()) {
+    SetLastError(reason);
+    return false;
+  }
+  const auto id = NodeIdFromQString(source);
+  if (command == "input") {
+    const auto* owner = NodeFor(id);
+    if (owner && !owner->mixer_inputs.empty())
+      return SubmitConnected({id, AddCleanMixerInput{}}, position);
+  } else {
+    ConnectedNodeAction action;
+    if (command == shortcut_id::kNodesAddSerial)
+      action = ConnectedNodeAction::Serial;
+    else if (command == shortcut_id::kNodesAddParallel)
+      action = ConnectedNodeAction::Parallel;
+    else if (command == shortcut_id::kNodesAddLayer)
+      action = ConnectedNodeAction::Layer;
+    else {
+      SetLastError(tr("Unknown node action"));
+      return false;
+    }
+    for (const auto& e : ActiveEdges()) {
+      if (e.source_node_id == id &&
+          e.source_port_id.Value() == target.value("output").toString().toStdString() &&
+          e.destination_node_id == NodeIdFromQString(target.value("destination").toString()) &&
+          e.destination_port_id.Value() == target.value("input").toString().toStdString()) {
+        return SubmitConnected(
+            MixerEdit::Insert(action,
+                              {id, e.source_port_id, e.destination_node_id, e.destination_port_id}),
+            position);
+      }
+    }
+  }
+  SetLastError(tr("The selected connection has changed"));
+  return false;
+}
+
+auto EditorNodeController::SubmitConnected(MixerEdit edit, const QVariant& position) -> bool {
+  SetCommandActive(true);
+  const auto done = qScopeGuard([this] { SetCommandActive(false); });
+  SetLastError({});
+  if (position.canConvert<QPointF>()) insertion_point_ = position.toPointF();
+  const auto result = session_->SubmitMixerEdit(std::move(edit));
+  if (result.kind == EditorSessionResultKind::Accepted && result.operation_id &&
+      result.inserted_grade_id.Empty()) {
+    pending_mixer_operation_ = result.operation_id;
+    return true;
+  }
+  return FinishConnected(result);
+}
+
+auto EditorNodeController::FinishConnected(const EditorSessionResult& result) -> bool {
+  const auto point = std::exchange(insertion_point_, std::nullopt);
+  if (EditorSessionResultIsFailure(result.kind)) {
+    SetLastError(QString::fromStdString(result.message));
+    return false;
+  }
+  if (!refreshFromSession()) return false;
+  const auto& id = result.inserted_grade_id;
+  if (!id.Empty() && ContainsNode(id)) {
+    if (point && layout_store_) {
+      layout_store_->PlaceNear(id, *point, snapshot_);
+      ApplyLayoutToAdapter();
+    }
+    selectNode(NodeIdToQString(id));
+  }
+  return true;
+}
+
 bool EditorNodeController::requestConnect(const QString& source_node_id,
                                           const QString& destination_node_id,
                                           const QString& input) {
@@ -1688,6 +1816,27 @@ bool EditorNodeController::requestConnect(const QString& source_node_id,
       graph_adapter_->hideConnectorPreview();
     }
     return false;
+  }
+  const auto* owner    = NodeFor(NodeIdFromQString(destination_node_id));
+  const auto* producer = NodeFor(NodeIdFromQString(source_node_id));
+  // A disconnected Grade still needs its input. Keep that incomplete wire in the draft.
+  if (!draft_ && producer && !producer->detached && owner && !owner->mixer_inputs.empty()) {
+    if (graph_adapter_) graph_adapter_->hideConnectorPreview();
+    const PortId port{input.toStdString()};
+    if (input.isEmpty() || std::find(owner->mixer_inputs.begin(), owner->mixer_inputs.end(),
+                                     port) == owner->mixer_inputs.end()) {
+      SetLastError(tr("Mixer %1 no longer has input %2").arg(destination_node_id, input));
+      return false;
+    }
+    const auto source = NodeIdFromQString(source_node_id);
+    for (const auto& edge : ActiveEdges()) {
+      if (edge.destination_node_id == owner->node_id && edge.destination_port_id == port &&
+          edge.source_node_id == source) {
+        SetLastError({});
+        return true;
+      }
+    }
+    return SubmitConnected({owner->node_id, ReconnectMixerInput{port, source}}, {});
   }
   if (!EnsureDraft()) {
     if (graph_adapter_ != nullptr) {
@@ -1913,26 +2062,61 @@ void EditorNodeController::SelectAt(int index) {
   selectNode(NodeIdToQString(ActiveNodes()[static_cast<std::size_t>(index)].node_id));
 }
 
-void EditorNodeController::selectPreviousBackboneNode() {
-  const int index = IndexOf(selected_node_id_);
-  if (index < 0) {
-    SelectAt(0);
-    return;
+auto EditorNodeController::PathNeighbor(int direction) const -> int {
+  const auto* node = NodeFor(selected_node_id_);
+  if (!node) return direction < 0 ? 0 : int(ActiveNodes().size()) - 1;
+  int next = -1;
+  for (const auto& edge : ActiveEdges()) {
+    if (direction < 0 ? edge.destination_node_id != selected_node_id_
+                      : edge.source_node_id != selected_node_id_)
+      continue;
+    const auto& candidate = direction < 0 ? edge.source_node_id : edge.destination_node_id;
+    if (candidate == path_branch_) return IndexOf(candidate);
+    if (next < 0 || (direction < 0 && !node->mixer_inputs.empty() &&
+                     edge.destination_port_id == node->mixer_inputs.front()))
+      next = IndexOf(candidate);
   }
-  SelectAt(std::max(0, index - 1));
+  return next;
+}
+
+void EditorNodeController::selectPreviousBackboneNode() {
+  const int next = PathNeighbor(-1);
+  if (next >= 0) {
+    path_branch_ = selected_node_id_;
+    SelectAt(next);
+  }
 }
 
 void EditorNodeController::selectNextBackboneNode() {
-  const int index = IndexOf(selected_node_id_);
-  if (!HasActiveGraph()) {
-    return;
+  const int next = PathNeighbor(1);
+  if (next >= 0) {
+    path_branch_ = selected_node_id_;
+    SelectAt(next);
   }
-  const int last = static_cast<int>(ActiveNodes().size()) - 1;
-  if (index < 0) {
-    SelectAt(last);
-    return;
+}
+
+void EditorNodeController::selectSibling(int step, bool extend) {
+  for (const auto& edge : ActiveEdges()) {
+    if (edge.source_node_id != selected_node_id_) continue;
+    const auto* mixer = NodeFor(edge.destination_node_id);
+    if (!mixer || mixer->mixer_inputs.empty()) continue;
+    const auto& inputs = mixer->mixer_inputs;
+    const auto  at     = std::find(inputs.begin(), inputs.end(), edge.destination_port_id);
+    if (at == inputs.end()) continue;
+    const auto next = int(at - inputs.begin()) + (step < 0 ? -1 : 1);
+    if (next < 0 || next >= int(inputs.size())) return;
+    for (const auto& sibling : ActiveEdges()) {
+      if (sibling.destination_node_id == mixer->node_id &&
+          sibling.destination_port_id == inputs[next]) {
+        const int index = IndexOf(sibling.source_node_id);
+        if (extend)
+          ExtendTo(index);
+        else
+          SelectAt(index);
+        return;
+      }
+    }
   }
-  SelectAt(std::min(last, index + 1));
 }
 
 void EditorNodeController::SelectByKind(EditorNodeKind kind) {

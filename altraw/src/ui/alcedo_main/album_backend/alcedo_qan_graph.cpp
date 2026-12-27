@@ -374,6 +374,17 @@ void AlcedoQanGraph::AttachLiveVisuals() {
       attach(edge->getItem());
     }
   }
+  for (const auto& [id, ports] : ports_by_node_) {
+    const auto describe = [&](const auto& items, bool input) {
+      for (const auto& [port, item] : items) {
+        if (item)
+          item->setProperty("connectionDescription",
+                            portDescription(ToQString(id.Value()), ToQString(port.Value()), input));
+      }
+    };
+    describe(ports.inputs, true);
+    describe(ports.outputs, false);
+  }
 }
 
 auto AlcedoQanGraph::ValidateSnapshot(const EditorNodeGraphSnapshot& snapshot) const -> QString {
@@ -1822,6 +1833,62 @@ auto AlcedoQanGraph::inputIds(const QString& nodeId) const -> QStringList {
     for (const auto& id : node->mixer_inputs) ids.append(ToQString(id.Value()));
   }
   return ids;
+}
+
+auto AlcedoQanGraph::contextAtScene(QPointF point) const -> QVariantMap {
+  const auto inside = [point](QQuickItem* item) {
+    return item && item->isVisible() && item->boundingRect().contains(item->mapFromScene(point));
+  };
+  for (const auto& [id, ports] : ports_by_node_) {
+    for (const auto& [port, item] : ports.inputs)
+      if (inside(item)) return {{"node", ToQString(id.Value())}};
+    for (const auto& [port, item] : ports.outputs)
+      if (inside(item)) return {{"node", ToQString(id.Value())}};
+  }
+  for (const auto& [id, node] : node_by_id_) {
+    if (!node || !inside(node->getItem())) continue;
+    auto* item = node->getItem();
+    if (MaskRowAt(item, item->mapFromScene(point))) return {{"mask", true}};
+    return {{"node", ToQString(id.Value())}};
+  }
+  return edgeAtScene(point);
+}
+
+auto AlcedoQanGraph::menuAnchor(const QString& id) const -> QPointF {
+  auto*       node = NodeFor(NodeId{id.toStdString()});
+  const auto* item = node ? node->getItem() : nullptr;
+  return item ? item->mapToScene(item->boundingRect().bottomRight()) : QPointF{};
+}
+
+auto AlcedoQanGraph::portDescription(const QString& id, const QString& port, bool input) const
+    -> QString {
+  QStringList lines;
+  for (const auto& [key, edge] : edge_by_key_) {
+    const auto source      = ToQString(key.source_node_id.Value());
+    const auto destination = ToQString(key.destination_node_id.Value());
+    const auto target      = ToQString(key.destination_port_id.Value());
+    if (input ? (destination != id || target != port)
+              : (source != id || ToQString(key.source_port_id.Value()) != port))
+      continue;
+    auto* producer = NodeFor(key.source_node_id);
+    auto* consumer = NodeFor(key.destination_node_id);
+    if (!producer || !consumer || !consumer->getItem()) continue;
+    const auto* dest  = consumer->getItem();
+    const auto  ids   = dest->property("inputIds").toStringList();
+    const int   index = std::max(1, int(ids.indexOf(target)) + 1);
+    const auto  name  = [this](const NodeId& node) {
+      const auto* item  = NodeFor(node)->getItem();
+      const auto  label = item ? item->property("displayName").toString() : QString{};
+      return label.isEmpty() ? ToQString(node.Value()) : label;
+    };
+    auto text = tr("%1 to %2, input %3")
+                    .arg(name(key.source_node_id), name(key.destination_node_id))
+                    .arg(index);
+    if (dest->property("nodeKind") == "layerMixer")
+      text += tr(", layer priority %1 of %2").arg(index).arg(ids.size());
+    lines << text;
+  }
+  return lines.join("\n");
 }
 
 auto AlcedoQanGraph::edgeAtScene(QPointF point) const -> QVariantMap {

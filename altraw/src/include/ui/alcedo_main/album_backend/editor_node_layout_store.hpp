@@ -183,6 +183,9 @@ class EditorNodeLayoutStore : public QObject {
    */
   void AssignStagingPosition(const NodeId& node_id, const EditorNodeGraphSnapshot& snapshot);
 
+  /// Place a new card at the requested canvas point, skipping occupied rows.
+  void PlaceNear(const NodeId& id, QPointF point, const EditorNodeGraphSnapshot& snapshot);
+
   /// Width assigned by the current layout, including the complete input dock.
   auto             CardWidth(const NodeId& id) const -> qreal;
   /// Board width after rail padding. A resize leaves manual positions intact.

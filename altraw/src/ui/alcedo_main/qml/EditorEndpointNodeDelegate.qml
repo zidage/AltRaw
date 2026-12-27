@@ -9,6 +9,8 @@ Qan.NodeItem {
     id: root
     objectName: "qan::NodeItem"
 
+    property var graphAdapter: null
+    property string nodeId: ""
     property string nodeKind: "develop"
     property var masks: []
 

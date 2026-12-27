@@ -3,6 +3,8 @@
 
 #include <QAccessible>
 #include <QElapsedTimer>
+#include <QKeyEvent>
+#include <QKeySequence>
 #include <QMetaObject>
 #include <QPointF>
 #include <QQmlComponent>
@@ -12,6 +14,7 @@
 #include <QQmlProperty>
 #include <QQmlPropertyMap>
 #include <QQuickItem>
+#include <QShortcut>
 #include <QSignalSpy>
 #include <QTranslator>
 #include <QuickQanava>
@@ -33,6 +36,7 @@
 #include "ui/alcedo_main/album_backend/editor_ai_mask_tool.hpp"
 #include "ui/alcedo_main/album_backend/editor_node_controller.hpp"
 #include "ui/alcedo_main/album_backend/editor_node_layout_store.hpp"
+#include "ui/alcedo_main/shortcut_registry.hpp"
 #include "ui/edit_viewer/mask_edit_geometry.hpp"
 #include "ui/editor_rhi/editor_interaction_controller.hpp"
 
@@ -124,7 +128,7 @@ class NodesPanelTextExpander final : public QTranslator {
     const auto               text  = QString::fromUtf8(source);
     static const QStringList owned = {
         QStringLiteral("Nodes"),
-        QStringLiteral("Add Color Grade"),
+        QStringLiteral("Add Node"),
         QStringLiteral("Select an image to edit nodes"),
         QStringLiteral("Loading node graph"),
         QStringLiteral("Updating node graph"),
@@ -534,34 +538,124 @@ TEST_F(EditorNodesPanelQmlTest, ReduceMotionMakesRelatedFoldsImmediate) {
   EXPECT_NEAR(drawer->property("foldProgress").toReal(), 0.0, 0.001);
 }
 
-TEST_F(EditorNodesPanelQmlTest, AddActionCreatesAndSelectsOneCleanColorGrade) {
-  ASSERT_NE(window_, nullptr) << warnings_.join('\n').toStdString();
+TEST_F(EditorNodesPanelQmlTest, HeaderOpensThreeConnectedChoicesWithoutEditing) {
   OpenNodesPage();
-  QTRY_VERIFY_WITH_TIMEOUT(Find(QStringLiteral("editorNodesAddButton")) != nullptr, 2000);
-  auto* add = Find(QStringLiteral("editorNodesAddButton"));
+  WaitUntilGraphReady();
+  auto* add = Find("editorNodesAddButton");
   ASSERT_NE(add, nullptr);
-  QTRY_VERIFY_WITH_TIMEOUT(add->property("enabled").toBool(), 2000);
-  EXPECT_TRUE(add->property("enabled").toBool());
-  EXPECT_EQ(add->property("actionName").toString(), QStringLiteral("Add Color Grade"));
-  const auto history_before = backend_.history_revision();
+  const auto before = Controller()->snapshot();
   Click(window_, add);
-  auto* nodes   = Controller();
-  auto* adapter = Adapter();
-  ASSERT_NE(nodes, nullptr);
-  ASSERT_NE(adapter, nullptr);
-  QTRY_COMPARE_WITH_TIMEOUT(nodes->backbone_node_ids().size(), 4, 2000);
+  auto* menu = window_->findChild<QObject*>("editorNodesNodeMenu");
+  ASSERT_NE(menu, nullptr);
+  EXPECT_TRUE(menu->property("visible").toBool());
+  for (auto id : {"nodes.addSerial", "nodes.addParallel", "nodes.addLayer"}) {
+    auto* row = Find(id);
+    ASSERT_NE(row, nullptr) << warnings_.join('\n').toStdString();
+    EXPECT_TRUE(row->isVisible());
+    EXPECT_EQ(row->property("commandId").toString(), id);
+  }
+  EXPECT_EQ(Controller()->snapshot(), before);
   EXPECT_EQ(backend_.edit_node_graph_count(), 0);
-  EXPECT_EQ(backend_.history_revision(), history_before);
-  EXPECT_TRUE(nodes->incomplete_draft());
-  EXPECT_EQ(nodes->selected_node_name(), QStringLiteral("Color Grade 2"));
-  QTRY_VERIFY_WITH_TIMEOUT(adapter->NodeFor(nodes->selected_node_id()) != nullptr, 2000);
-  ASSERT_NE(adapter->graph(), nullptr);
-  EXPECT_EQ(adapter->graph()->getNodeCount(), 4);
-  EXPECT_EQ(nodes->graph_adapter_object(), adapter);
-  EXPECT_NE(Find(QStringLiteral("editorNodesPageBody")), nullptr);
-  auto* guidance = Find(QStringLiteral("editorNodesEditingGuidance"));
-  ASSERT_NE(guidance, nullptr);
-  EXPECT_TRUE(guidance->property("visible").toBool());
+}
+
+TEST_F(EditorNodesPanelQmlTest, AddChordAndMenuProduceTheSameConnections) {
+  OpenNodesPage();
+  WaitUntilGraphReady();
+  auto* body = Find("editorNodesPageBody");
+  ASSERT_NE(body, nullptr);
+  auto* nodes = Controller();
+  for (const auto key : {Qt::Key_S, Qt::Key_P, Qt::Key_L}) {
+    const auto id = key == Qt::Key_S   ? "nodes.addSerial"
+                    : key == Qt::Key_P ? "nodes.addParallel"
+                                       : "nodes.addLayer";
+    nodes->selectDrt();
+    const auto before = backend_.edit_node_graph_count();
+    QVariant   handled;
+    ASSERT_TRUE(QMetaObject::invokeMethod(body, "dispatchGraphKey", Q_RETURN_ARG(QVariant, handled),
+                                          Q_ARG(QVariant, QVariant(int(key))),
+                                          Q_ARG(QVariant, QVariant(int(Qt::AltModifier)))));
+    ASSERT_TRUE(handled.toBool());
+    ASSERT_EQ(backend_.edit_node_graph_count(), before + 1) << nodes->last_error().toStdString();
+    const auto chord   = nodes->selected_node_id_string();
+    const auto outputs = nodes->insertionTargets(chord);
+    ASSERT_EQ(outputs.size(), 1);
+    nodes->selectDrt();
+    Click(window_, Find("editorNodesAddButton"));
+    auto* row = Find(id);
+    ASSERT_NE(row, nullptr);
+    Click(window_, row);
+    ASSERT_EQ(backend_.edit_node_graph_count(), before + 2) << nodes->last_error().toStdString();
+    EXPECT_NE(nodes->selected_node_id_string(), chord);
+    EXPECT_EQ(nodes->selected_node_kind(), "colorGrade");
+    auto next = nodes->insertionTargets(nodes->selected_node_id_string());
+    ASSERT_EQ(next.size(), 1);
+    if (key == Qt::Key_S) {
+      EXPECT_EQ(next.first().toMap().value("destination"), "drt");
+    } else {
+      nodes->selectNextBackboneNode();
+      EXPECT_EQ(nodes->selected_node_kind(), key == Qt::Key_P ? "parallelMixer" : "layerMixer");
+    }
+  }
+}
+
+TEST_F(EditorNodesPanelQmlTest, SharedOutputAsksForDestinationAndClosesWhenItsEdgeChanges) {
+  OpenNodesPage();
+  WaitUntilGraphReady();
+  auto*      nodes   = Controller();
+  const auto initial = nodes->insertionTargets("grade.primary").first().toMap();
+  ASSERT_TRUE(nodes->insertConnected("nodes.addParallel", initial, {}));
+  ProcessEvents();
+  nodes->selectDevelop();
+  auto* body = Find("editorNodesPageBody");
+  ASSERT_NE(body, nullptr);
+  const auto targets = nodes->insertionTargets("develop");
+  ASSERT_EQ(targets.size(), 2);
+  const auto before = backend_.edit_node_graph_count();
+  QVariant   handled;
+  ASSERT_TRUE(QMetaObject::invokeMethod(body, "dispatchGraphKey", Q_RETURN_ARG(QVariant, handled),
+                                        Q_ARG(QVariant, QVariant(int(Qt::Key_S))),
+                                        Q_ARG(QVariant, QVariant(int(Qt::AltModifier)))));
+  ASSERT_TRUE(handled.toBool());
+  auto* menu = window_->findChild<QObject*>("editorNodesDestinations");
+  ASSERT_NE(menu, nullptr);
+  EXPECT_TRUE(menu->property("visible").toBool());
+  EXPECT_EQ(menu->property("count").toInt(), 2);
+  EXPECT_EQ(backend_.edit_node_graph_count(), before);
+  ASSERT_TRUE(nodes->insertConnected("nodes.addSerial", targets.last().toMap(), {}));
+  ProcessEvents();
+  EXPECT_FALSE(menu->property("visible").toBool());
+  EXPECT_EQ(backend_.edit_node_graph_count(), before + 1);
+}
+
+TEST_F(EditorNodesPanelQmlTest, CanvasPickCancelsWithoutAnEditAndKeepsGraphCoordinates) {
+  OpenNodesPage();
+  WaitUntilGraphReady();
+  auto* nodes = Controller();
+  auto* view  = Find("editorNodesGraphView");
+  auto* body  = Find("editorNodesPageBody");
+  ASSERT_TRUE(nodes && view && body);
+  nodes->clearNodeSelection();
+  auto* menu = window_->findChild<QObject*>("editorNodesNodeMenu");
+  ASSERT_NE(menu, nullptr);
+  auto* container = view->property("containerItem").value<QQuickItem*>();
+  ASSERT_NE(container, nullptr);
+  view->setProperty("zoom", 0.75);
+  container->setPosition(QPointF(-20, 12));
+  const QPoint  point    = view->mapToScene(QPointF(9, 9)).toPoint();
+  const QPointF expected = container->mapFromScene(point);
+  QTest::mouseClick(window_, Qt::RightButton, Qt::NoModifier, point);
+  ProcessEvents();
+  ASSERT_EQ(menu->property("origin").toString(), "canvas");
+  EXPECT_EQ(menu->property("placement").toPointF(), expected);
+  Click(window_, Find("nodes.addSerial"));
+  EXPECT_EQ(menu->property("picking").toString(), "nodes.addSerial");
+  QVariant handled;
+  ASSERT_TRUE(QMetaObject::invokeMethod(body, "dispatchGraphKey", Q_RETURN_ARG(QVariant, handled),
+                                        Q_ARG(QVariant, QVariant(int(Qt::Key_Escape))),
+                                        Q_ARG(QVariant, QVariant(0))));
+  EXPECT_TRUE(handled.toBool());
+  EXPECT_TRUE(menu->property("picking").toString().isEmpty());
+  EXPECT_EQ(backend_.edit_node_graph_count(), 0);
 }
 
 TEST_F(EditorNodesPanelQmlTest, OpenNodesPageBindsTheLiveQanAdapterOnTheController) {
@@ -1417,11 +1511,11 @@ TEST_F(EditorNodesPanelQmlTest, AccessibleNamesCoverActionsAndOmitBannedNodeCopy
   ASSERT_NE(title, nullptr);
   QTRY_VERIFY_WITH_TIMEOUT(adapter->NodeFor(NodeId{"grade.primary"}) != nullptr, 2000);
 
-  EXPECT_EQ(add->property("actionName").toString(), QStringLiteral("Add Color Grade"));
+  EXPECT_EQ(add->property("actionName").toString(), QStringLiteral("Add Node"));
   EXPECT_EQ(title->property("text").toString(), QStringLiteral("Nodes"));
   const auto add_name = AttachedName(add);
   if (!add_name.isEmpty()) {
-    EXPECT_EQ(add_name, QStringLiteral("Add Color Grade"));
+    EXPECT_EQ(add_name, QStringLiteral("Add Node"));
   }
   const auto view_name = AttachedName(view);
   if (!view_name.isEmpty()) {
@@ -1444,7 +1538,7 @@ TEST_F(EditorNodesPanelQmlTest, AccessibleNamesCoverActionsAndOmitBannedNodeCopy
 
   if (QAccessible::isActive()) {
     if (auto* iface = QAccessible::queryAccessibleInterface(add)) {
-      EXPECT_EQ(iface->text(QAccessible::Name), QStringLiteral("Add Color Grade"));
+      EXPECT_EQ(iface->text(QAccessible::Name), QStringLiteral("Add Node"));
     }
   }
 }
@@ -3305,6 +3399,86 @@ class ScopedZhCnCatalog {
   bool        installed_ = false;
 };
 
+TEST_F(EditorNodesPanelQmlTest, AddRowsFollowRebindClearAndReset) {
+  OpenNodesPage();
+  WaitUntilGraphReady();
+  Click(window_, Find("editorNodesAddButton"));
+  auto* registry = engine_.singletonInstance<ShortcutRegistry*>("Alcedo.Main", "ShortcutRegistry");
+  ASSERT_NE(registry, nullptr);
+  const auto command = QStringLiteral("nodes.addParallel");
+  auto*      row     = Find(command);
+  ASSERT_NE(row, nullptr);
+  ASSERT_TRUE(row->property("iconSrc").toUrl().path().endsWith("columns-3.svg"));
+  EXPECT_TRUE(
+      Find("nodes.addSerial")->property("iconSrc").toUrl().path().endsWith("adjustments.svg"));
+  EXPECT_TRUE(Find("nodes.addLayer")->property("iconSrc").toUrl().path().endsWith("nodes.svg"));
+  auto* caps = row->findChild<QObject*>("menuKeyCaps");
+  ASSERT_NE(caps, nullptr);
+  EXPECT_EQ(caps->property("shownKeys").toStringList(), registry->shortcutKeyCaps(command));
+  ASSERT_TRUE(registry->saveCandidate(command, Qt::Key_F6, 0, 0).value("succeeded").toBool());
+  EXPECT_EQ(caps->property("shownKeys").toStringList(), QStringList{"F6"});
+  ASSERT_TRUE(registry->clearBinding(command).value("succeeded").toBool());
+  EXPECT_TRUE(caps->property("shownKeys").toStringList().isEmpty());
+  ASSERT_TRUE(registry->restoreDefault(command).value("succeeded").toBool());
+  EXPECT_EQ(caps->property("shownKeys").toStringList().size(), 2);
+  ScopedZhCnCatalog zh(engine_);
+  ASSERT_TRUE(zh.installed());
+  engine_.retranslate();
+  ASSERT_NE(Find(command), nullptr);
+  EXPECT_EQ(Find(command)->property("text").toString(), "添加并行节点");
+  zh.FlipToEnglish();
+  ASSERT_NE(Find(command), nullptr);
+  EXPECT_EQ(Find(command)->property("text").toString(), "Add Parallel Node");
+}
+
+TEST_F(EditorNodesPanelQmlTest, FocusedParallelAndGlobalProbeNeverBothFire) {
+  OpenNodesPage();
+  WaitUntilGraphReady();
+  auto* view = Find("editorNodesGraphView");
+  auto* body = Find("editorNodesPageBody");
+  ASSERT_TRUE(view && body);
+  auto reserved = [&](int modifiers) {
+    QVariant result;
+    EXPECT_TRUE(QMetaObject::invokeMethod(body, "reservesProbe", Q_RETURN_ARG(QVariant, result),
+                                          Q_ARG(QVariant, QVariant(int(Qt::Key_P))),
+                                          Q_ARG(QVariant, QVariant(modifiers))));
+    return result.toBool();
+  };
+  view->forceActiveFocus();
+  int       probes = 0;
+  QShortcut probe(QKeySequence(Qt::ALT | Qt::Key_P), window_);
+  QObject::connect(&probe, &QShortcut::activated, [&] { ++probes; });
+  QTest::keyClick(window_, Qt::Key_P, Qt::AltModifier);
+  ProcessEvents();
+  EXPECT_EQ(probes, 0);
+  ASSERT_EQ(backend_.edit_node_graph_count(), 1);
+  QKeyEvent repeat(QEvent::KeyPress, Qt::Key_P, Qt::AltModifier, QString(), true);
+  QCoreApplication::sendEvent(window_, &repeat);
+  ProcessEvents();
+  EXPECT_EQ(backend_.edit_node_graph_count(), 1);
+  QTest::keyClick(window_, Qt::Key_P, Qt::AltModifier | Qt::ShiftModifier);
+  EXPECT_EQ(backend_.edit_node_graph_count(), 1);
+  ASSERT_TRUE(reserved(Qt::AltModifier));
+  EXPECT_FALSE(reserved(Qt::AltModifier | Qt::ShiftModifier));
+  Find("editorNodesAddButton")->forceActiveFocus();
+  EXPECT_FALSE(reserved(Qt::AltModifier));
+  QTest::keyClick(window_, Qt::Key_P, Qt::AltModifier);
+  EXPECT_EQ(probes, 1);
+  EXPECT_EQ(backend_.edit_node_graph_count(), 1);
+  view->forceActiveFocus();
+  auto* registry = engine_.singletonInstance<ShortcutRegistry*>("Alcedo.Main", "ShortcutRegistry");
+  ASSERT_TRUE(registry->clearBinding("editor.toggleColorProbe").value("succeeded").toBool());
+  EXPECT_FALSE(reserved(Qt::AltModifier));
+  ASSERT_TRUE(registry->restoreDefault("editor.toggleColorProbe").value("succeeded").toBool());
+  EXPECT_TRUE(reserved(Qt::AltModifier));
+  ASSERT_TRUE(registry->clearBinding("nodes.addParallel").value("succeeded").toBool());
+  EXPECT_FALSE(reserved(Qt::AltModifier));
+  ASSERT_TRUE(registry->restoreDefault("nodes.addParallel").value("succeeded").toBool());
+  body->setProperty("renameVisible", true);
+  EXPECT_FALSE(reserved(Qt::AltModifier));
+  EXPECT_EQ(backend_.edit_node_graph_count(), 1);
+}
+
 TEST_F(EditorNodesPanelQmlTest, SimplifiedChineseCatalogRetranslatesNodesAndMaskGroupsInPlace) {
   ASSERT_NE(window_, nullptr) << warnings_.join('\n').toStdString();
   ScopedZhCnCatalog zh(engine_);
@@ -3429,7 +3603,7 @@ TEST_F(EditorNodesPanelQmlTest,
   ASSERT_NE(title, nullptr);
   ASSERT_NE(add, nullptr);
   EXPECT_EQ(title->property("text").toString(), QStringLiteral("节点"));
-  EXPECT_EQ(add->property("actionName").toString(), QStringLiteral("添加色彩分级"));
+  EXPECT_EQ(add->property("actionName").toString(), QStringLiteral("添加节点"));
 
   for (const int width : {260, 320, 460}) {
     SetRailPanelWidth(width);

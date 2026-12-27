@@ -440,6 +440,9 @@ TEST_F(AlcedoQanGraph, BindsEachBackboneEdgeToTheMatchingTopAndBottomPorts) {
   ASSERT_TRUE(result.succeeded) << result.error.toStdString();
   ASSERT_EQ(snapshot.edges.size(), 3u);
   ExpectLiveBackbone(adapter, snapshot);
+  const auto* port = adapter.InputPortFor(NodeId{"grade.second"}, PortId{"image"});
+  ASSERT_NE(port, nullptr);
+  EXPECT_TRUE(port->property("connectionDescription").toString().contains("input 1"));
   EXPECT_EQ(adapter.OutputPortFor(NodeId{"grade.primary"}, PortId{"image"})->getId(),
             QStringLiteral("out:image"));
   EXPECT_EQ(adapter.InputPortFor(NodeId{"grade.second"}, PortId{"image"})->getId(),
@@ -589,6 +592,7 @@ TEST_F(AlcedoQanGraph, CurveHitFollowsTheMovingDock) {
     for (int i = 1; i < count; i += 3) path.cubicTo(pts[i], pts[i + 1], pts[i + 2]);
     const auto point = item->mapToScene(path.pointAtPercent(0.25));
     const auto hit   = adapter.edgeAtScene(point);
+    EXPECT_EQ(adapter.contextAtScene(point), hit);
     EXPECT_EQ(hit.value("input").toString(), "image");
     adapter.highlightEdge(hit);
     EXPECT_TRUE(item->property("emphasized").toBool());

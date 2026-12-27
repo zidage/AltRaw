@@ -64,6 +64,7 @@ MenuItem {
         }
 
         KeyCapCombo {
+            objectName: "menuKeyCaps"
             Layout.leftMargin: appTheme.spaceMd
             visible: control.commandId.length > 0
             commandId: control.commandId

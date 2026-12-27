@@ -6091,6 +6091,14 @@ Refresh the library afterwards; they are listed under the User category. Import 
         <source>Delete Color Grade</source>
         <translation>删除色彩分级</translation>
     </message>
+    <message>
+        <source>Select a node or connection. Esc cancels.</source>
+        <translation>选择节点或连线。按 Esc 取消。</translation>
+    </message>
+    <message>
+        <source>Add Node</source>
+        <translation>添加节点</translation>
+    </message>
 </context>
 <context>
     <name>EditorCameraProfileSection</name>
@@ -10665,6 +10673,46 @@ CLIP / SigLIP 这类视觉语言模型会把图像和文字映射到同一语义
         <source>Connections must go from an output port to an input port</source>
         <translation>连接必须从输出端口指向输入端口</translation>
     </message>
+    <message>
+        <source>Mixer %1 no longer has input %2</source>
+        <translation>混合器 %1 已没有输入 %2</translation>
+    </message>
+    <message>
+        <source>The selected connection has changed</source>
+        <translation>所选连接已改变</translation>
+    </message>
+    <message>
+        <source>Unknown node action</source>
+        <translation>未知节点操作</translation>
+    </message>
+    <message>
+        <source>Layer Mixer</source>
+        <translation>图层混合器</translation>
+    </message>
+    <message>
+        <source>Parallel Mixer</source>
+        <translation>并行混合器</translation>
+    </message>
+    <message>
+        <source>Connect this Grade before adding a branch</source>
+        <translation>请先连接此调色节点，再添加分支</translation>
+    </message>
+    <message>
+        <source>This node is no longer available</source>
+        <translation>此节点已不可用</translation>
+    </message>
+    <message>
+        <source>Finish or cancel the current connections first</source>
+        <translation>请先完成或取消当前连接</translation>
+    </message>
+    <message>
+        <source>Finish the active tool before changing connections</source>
+        <translation>请先结束当前工具操作，再修改连接</translation>
+    </message>
+    <message>
+        <source>The graph is read-only</source>
+        <translation>节点图只读</translation>
+    </message>
 </context>
 <context>
     <name>altraw::ui::ProjectModule</name>
@@ -12122,6 +12170,34 @@ The verified backup was restored and reopened.</source>
     <message><source>Decrease brush hardness</source><translation>降低画笔硬度</translation></message>
     <message><source>Increase brush hardness</source><translation>提高画笔硬度</translation></message>
     <message><source>Show brush shortcuts</source><translation>显示画笔快捷键</translation></message>
+    <message>
+        <source>Default already used by %1.</source>
+        <translation>默认快捷键已被“%1”使用。</translation>
+    </message>
+    <message>
+        <source>Open node menu</source>
+        <translation>打开节点菜单</translation>
+    </message>
+    <message>
+        <source>Next sibling input</source>
+        <translation>下一个同级输入</translation>
+    </message>
+    <message>
+        <source>Previous sibling input</source>
+        <translation>上一个同级输入</translation>
+    </message>
+    <message>
+        <source>Add Layer Node</source>
+        <translation>添加图层节点</translation>
+    </message>
+    <message>
+        <source>Add Parallel Node (Alt+P in the graph, color probe elsewhere)</source>
+        <translation>添加并行节点（Alt+P 在节点图外切换颜色探针）</translation>
+    </message>
+    <message>
+        <source>Add Serial Node</source>
+        <translation>添加串行节点</translation>
+    </message>
 </context>
 <context>
     <name>SourceChangedThumbnailIcon</name>
@@ -12279,5 +12355,95 @@ The verified backup was restored and reopened.</source>
     <name>altraw::ui::AlcedoQanGraph</name>
     <message><source>The source port is no longer available</source><translation>源端口已不可用</translation></message>
     <message><source>Select a Mixer input port</source><translation>请选择混合器的输入端口</translation></message>
+    <message>
+        <source>, layer priority %1 of %2</source>
+        <translation>，图层优先级 %1，共 %2 层</translation>
+    </message>
+    <message>
+        <source>%1 to %2, input %3</source>
+        <translation>%1 到 %2，输入 %3</translation>
+    </message>
+</context>
+<context>
+    <name>EditorNodeAddMenu</name>
+    <message>
+        <source>Finish the active tool before changing connections</source>
+        <translation>请先结束当前工具操作，再修改连接</translation>
+    </message>
+    <message>
+        <source>%1    Input %2</source>
+        <translation>%1    输入 %2</translation>
+    </message>
+    <message>
+        <source>Cancel Connections</source>
+        <translation>取消连接</translation>
+    </message>
+    <message>
+        <source>Connect</source>
+        <translation>连接</translation>
+    </message>
+    <message>
+        <source>Delete Color Grade</source>
+        <translation>删除调色节点</translation>
+    </message>
+    <message>
+        <source>Delete Selected Nodes</source>
+        <translation>删除选中节点</translation>
+    </message>
+    <message>
+        <source>Rename Color Grade</source>
+        <translation>重命名调色节点</translation>
+    </message>
+    <message>
+        <source>Fit</source>
+        <translation>适应视图</translation>
+    </message>
+    <message>
+        <source>Add Detached Grade</source>
+        <translation>添加独立调色节点</translation>
+    </message>
+    <message>
+        <source>Add Input</source>
+        <translation>添加输入</translation>
+    </message>
+    <message>
+        <source>Add a foreground layer. It can cover earlier adjustments.</source>
+        <translation>添加前景图层。它可能遮住之前的调整。</translation>
+    </message>
+    <message>
+        <source>Add an equal branch to a new or existing Parallel Mixer.</source>
+        <translation>在新建或已有的并行混合器中添加同等权重的分支。</translation>
+    </message>
+    <message>
+        <source>Insert a clean Grade on this connection.</source>
+        <translation>在这条连线上插入一个空白调色节点。</translation>
+    </message>
+    <message>
+        <source>Add Layer Node</source>
+        <translation>添加图层节点</translation>
+    </message>
+    <message>
+        <source>Add Parallel Node</source>
+        <translation>添加并行节点</translation>
+    </message>
+    <message>
+        <source>Add Serial Node</source>
+        <translation>添加串行节点</translation>
+    </message>
+</context>
+<context>
+    <name>altraw::ui::EditorSessionController</name>
+    <message>
+        <source>Could not finish pending adjustments</source>
+        <translation>无法完成待处理的调整</translation>
+    </message>
+    <message>
+        <source>Finish the active tool before changing connections</source>
+        <translation>请先结束当前工具操作，再修改连接</translation>
+    </message>
+    <message>
+        <source>The graph is read-only</source>
+        <translation>节点图只读</translation>
+    </message>
 </context>
 </TS>

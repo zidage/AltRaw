@@ -4,9 +4,9 @@
 # Edit parallel corrections in Nodes and Layers
 
 2026-12-26. **In progress.** [#1737](https://github.com/zidage/AltRaw/issues/1737), plan 3 of 3.
-Implementation progress **3/9**. Use `feature/mixer-editor` and one draft PR for all nine commits.
+Implementation progress **4/9**. Use `feature/mixer-editor` and one draft PR for all nine commits.
 Audit revision [a341f9054](https://github.com/zidage/AltRaw/commit/a341f90549efdacd68185ace78299cf4494788d2) on [#1743](https://github.com/zidage/AltRaw/pull/1743).
-ME1 through ME3 are complete. Each record includes the Windows test results.
+ME1 through ME4 are complete. Each record includes the Windows test results.
 
 ## Product decisions
 
@@ -709,9 +709,105 @@ Run `Test-MixerEditor 4`. Extend `ShortcutRegistryTest`, `EditorNodeSelectionLay
 - `EdgeMenuChangesOnlyThePressedInput` checks multi-reader selection, pointer coordinates, escape and replacement during a popup.
 - `AddChordAndMenuProduceTheSameConnections` checks all three actions and repeat suppression.
 
-- [ ] The probe still works outside Nodes. All three actions work without a pointer. No other overlap becomes legal.
+- [x] The probe still works outside Nodes. All three actions work without a pointer. No other overlap becomes legal.
 
-**Record ME4** — Planned. Use the [record format](#record-format).
+#### ME4 completion record (2026-12-26)
+
+**Complete** on `feature/mixer-editor` after `318668bd9`. The links in #1737 and #1744
+identify the verified commit. The user approved the menu mock before implementation.
+
+**Interaction.** The header plus opens the same three commands as a right click on a node,
+connection or empty canvas. The menu uses the card icons and the primary effective shortcut.
+A right click inside a selection preserves the set for Delete. A single insertion uses the
+pressed node. A right click on a Mask row still opens only its Delete menu.
+Keep the detached Grade on Ctrl+Plus and the canvas menu. The picker keeps the canvas
+point in graph coordinates. The layout store skips occupied cards at that position.
+
+**Target and publication.** A connection supplies both node IDs and both port IDs.
+DRT supplies its input. A node with multiple destinations opens an input list.
+A Mixer also offers Add Input. The controller sends a reconnect to a named Mixer input
+through `ReconnectMixerInput`. When a detached Grade still needs its own input, preserve
+the incomplete connection in the existing draft until the user completes or cancels it.
+
+```text
+Header, right click or graph key
+  -> EditorNodeAddMenu -> insertionTargets or the hit connection -> insertConnected
+  -> EditorSessionController::SubmitMixerEdit -> pending adjustment boundary if necessary
+  -> EditorSessionService::EditMixer -> MakeMixerChange -> CommitNodeGraph
+  -> published result -> FinishConnected -> refreshFromSession -> select the returned Grade
+
+Escape or changed photo, Version or topology -> close the picker or menu -> no write
+Obsolete connection or unavailable session -> refuse the action -> preserve selection
+Queued write failure -> SessionResultObserved -> clear busy state -> show the backend error
+```
+
+**Keyboard.** Only Add Parallel and Toggle Color Probe may share Alt+P. The graph accepts
+the shortcut override only while it has focus and both commands use that chord.
+The key press runs one action. A saved binding takes precedence over a new default.
+Settings identifies the conflict. Reset checks each default before changing the saved entry.
+Up and Down follow a path. Left and Right follow the order of the Mixer inputs.
+Menu and Shift+F10 open the context menu. The port description names both owners,
+the input position and the Layer priority where applicable.
+
+**Corrections during verification.** The settings test used an old About index and omitted
+the existing Comparison group. It now reads the About category and verifies Comparison
+before Nodes. The rail fixture supplies an organization and application name so Qt can
+write the test shortcuts in its temporary settings directory.
+
+**Windows Debug verification.** Vulkan and Brush enabled. Used the configuration command,
+DLL path and link limits in [Verification](#verification). Built the seven targets in
+`$groups[4]` and `alcedo_main` separately with
+`cmd /c scripts\msvc_env.cmd --build --preset win_debug --parallel 4 --target $target`.
+The panel executable ran all its enabled cases in one process.
+
+```powershell
+$names = 'EditorNodesPanelQmlTest|EditorNodeSelectionLayoutTest|AlcedoQanGraphTest|EditorSessionNodeCommandTest|ShortcutRegistryTest|RegisteredShortcutQmlTest|ShortcutSettingsQmlTest'
+$pattern = "^(($names)\.|ProductionBinaryLoadsQuickQanavaModule$)"
+ctest --test-dir build/debug -N -R $pattern
+$pattern = $pattern.Replace('EditorNodesPanelQmlTest|','')
+ctest --test-dir build/debug -j 1 -R $pattern --no-tests=error --output-on-failure
+$env:QT_QPA_PLATFORM = 'offscreen'
+Push-Location build/debug/altraw/tests/ui/EditorNodesPanelQmlTest_runtime
+.\EditorNodesPanelQmlTest.exe '--gtest_filter=*'
+Pop-Location
+```
+
+Configuration, builds and discovery returned 0. CTest passed 201/201 in 111.80 seconds.
+The panel executable passed 97/97 enabled cases in 488.79 seconds. Both test commands returned 0.
+Of 299 discovered cases, 298 passed with no failures or skips. The pre-existing offscreen
+`DeleteKeyRemovesSelectedGradeAndSelectsItsSuccessor` test remains disabled.
+
+| Suite | Passed |
+| --- | ---: |
+| ShortcutRegistryTest | 25 |
+| RegisteredShortcutQmlTest | 5 |
+| ShortcutSettingsQmlTest | 17 |
+| EditorNodesPanelQmlTest | 97 |
+| EditorNodeSelectionLayoutTest | 97 |
+| EditorSessionNodeCommandTest | 18 |
+| AlcedoQanGraphTest | 38 |
+| ProductionBinaryLoadsQuickQanavaModule | 1 |
+
+| Test | Behavior |
+| --- | --- |
+| `FocusedParallelAndGlobalProbeNeverBothFire` | A window shortcut and a focused graph share Alt+P. Repeat and Alt+Shift+P create no extra edit. Moving focus or clearing either binding releases the reservation. |
+| `NewDefaultsPreserveExistingCustomBindings` | A saved Alt+S wins on upgrade. Reset fails during a conflict and survives restart after resolution. |
+| `OnlyTheParallelAndProbePairCanShareAltP` | Other commands cannot share Alt+P. The pair cannot share F6. |
+| `AddRowsFollowRebindClearAndReset` | The icons and key caps follow reassignment and clearing. The open menu changes language. |
+| `EdgeMenuChangesOnlyThePressedInput` | Serial changes the selected consumer only. Reusing the old edge fails. |
+| `SharedOutputAsksForDestinationAndClosesWhenItsEdgeChanges` | A two-way split opens a destination list. Changing a connection closes the list. |
+| `CanvasPickCancelsWithoutAnEditAndKeepsGraphCoordinates` | Zoom and pan map the right press to a graph point. Escape cancels the pick. |
+| `AddChordAndMenuProduceTheSameConnections` | Each command and its menu item insert a connected Grade in one edit. |
+| `ConnectedSelectionWaitsForPublicationAndSurvivesRefusal` | The graph rejects repeated submission, selects only on success and follows ordered sibling inputs. |
+
+The 26 implementation, test and design files add 1,249 lines and remove 130.
+The new menu owns popup targeting and pick mode in 229 lines. The existing node controller
+owns selection and publication. The adapter owns scene hit tests and port descriptions.
+The session controller owns user admission. The registry owns shortcut conflicts.
+These existing C++ files, the window, resource catalogs and several test suites exceed 1,000 lines.
+
+**Limits.** The Qt tests use the offscreen platform. No manual desktop, native macOS or Linux,
+display scaling, Release or full-suite run.
 
 ### ME5 — Navigate and edit the same group in Layers
 

@@ -1180,12 +1180,15 @@ ApplicationWindow {
         onActivated: root.editorColorProbe.clearPins()
     }
 
-    // Alt+P turns the probe off and on (#1404); off, P and Shift+P find nothing to act on.
+    // A focused graph accepts the shared Alt+P shortcut override before window dispatch.
+    // A different probe binding still belongs to this window shortcut.
     RegisteredShortcut {
         objectName: "editorToggleColorProbeShortcut"
         commandId: "editor.toggleColorProbe"
         activeScope: root.activeShortcutScope
         commandEnabled: !appDialogs.anyDialogOpened()
+                        && appModules.editorSession?.activeAdjustmentPanel !== "compare"
+                        && appModules.editorSession?.maskCreation?.maskControlsActive !== true
                         && root.editorColorProbe !== null
                         && root.editorColorProbe.available === true
         onActivated: root.editorColorProbe.enabled = !root.editorColorProbe.enabled

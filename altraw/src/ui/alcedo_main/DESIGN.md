@@ -1416,17 +1416,31 @@ confirm stays on `IconActionButton`.
 | Input | Focus | Result |
 | --- | --- | --- |
 | `Tab` / `Shift+Tab` | Add, graph, Masks headers | Move between those targets |
-| `Up` / `Down` | Graph | Previous / next backbone node |
+| `Up` / `Down` | Graph | Previous / next node on the active connection |
+| `Left` / `Right` | Graph | Previous / next sibling in Mixer input order |
+| `Menu` or `Shift+F10` | Graph | Open the context menu at the focused card |
+| `Alt+S` / `Alt+P` / `Alt+L` | Graph | Insert a serial, parallel or layer node |
 | `Home` / `End` | Graph | Select Develop / DRT/Post |
 | `Enter` / `Space` | Masks header | Open or close that drawer |
-| `Enter` / `Space` | Add | Add a Color Grade |
+| `Enter` / `Space` | Add | Show the three connected insertions |
 | `F2` | Graph | Rename the selected Color Grade |
 | `Delete` | Graph | Delete the selected Color Grade |
-| `Ctrl++` | Graph | Add a Color Grade |
+| `Ctrl++` | Graph | Add a disconnected Color Grade |
 | `Ctrl+0` | Graph | Fit the graph |
 | `C` | Graph | Pin Connect from the selected Develop or Color Grade |
 | `Enter` | Graph, Connect active | Request the exclusive-port connection |
 | `Escape` | Graph | Cancel rename or Connect; otherwise keep graph focus |
+
+The header plus and the context menu show Serial, Parallel and Layer in that order.
+Use the adjustment sliders, three columns and stack icons from the node cards.
+Align the current key caps on the right. A canvas menu also offers a detached Grade
+and Fit. A Grade keeps Rename and Delete. A Mixer offers Add Input.
+A connection identifies one consumer. If a card has multiple consumers, list their
+names and input positions. With no selected target, show the instruction to pick
+a node or connection. Escape dismisses the current menu or cancels the pick.
+
+Only the focused graph reserves the shared Alt+P chord for Parallel. Elsewhere
+the editor keeps the color probe shortcut. On macOS use the native Option label.
 
 The canvas is a uniform
 deep AppTheme surface with no grid: the panel assigns `grid: null` on the

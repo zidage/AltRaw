@@ -212,6 +212,15 @@ void RegisterNodesPanelShortcuts(ShortcutRegistry* registry) {
     AddSpec(registry, id, "Nodes", description, std::move(defaults), shortcut_scope::kEditorNodes,
             kind, auto_repeat);
   };
+  add(shortcut_id::kNodesAddSerial, "Add Serial Node", {Chord(Qt::Key_S, Qt::AltModifier)});
+  add(shortcut_id::kNodesAddParallel,
+      "Add Parallel Node (Alt+P in the graph, color probe elsewhere)",
+      {Chord(Qt::Key_P, Qt::AltModifier)});
+  add(shortcut_id::kNodesAddLayer, "Add Layer Node", {Chord(Qt::Key_L, Qt::AltModifier)});
+  add(shortcut_id::kNodesPreviousInput, "Previous sibling input", {Chord(Qt::Key_Left)});
+  add(shortcut_id::kNodesNextInput, "Next sibling input", {Chord(Qt::Key_Right)});
+  add(shortcut_id::kNodesContextMenu, "Open node menu",
+      {Chord(Qt::Key_Menu), Chord(Qt::Key_F10, Qt::ShiftModifier)});
   add(shortcut_id::kNodesAddColorGrade, "Add Color Grade",
       {Chord(Qt::Key_Plus, Qt::ControlModifier), Chord(Qt::Key_Equal, Qt::ControlModifier),
        Chord(Qt::Key_Plus, Qt::ControlModifier | Qt::ShiftModifier),

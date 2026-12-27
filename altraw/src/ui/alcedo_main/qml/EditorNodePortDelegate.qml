@@ -23,6 +23,8 @@ Qan.PortItem {
     Accessible.role: Accessible.Button
     Accessible.name: inputIndex >= 0 ? qsTr("Input %1").arg(inputIndex + 1)
                                       : inputPort ? qsTr("Input") : qsTr("Output")
+    property string connectionDescription: ""
+    Accessible.description: connectionDescription
     ToolTip.text: Accessible.name
     ToolTip.visible: hover.hovered
     ToolTip.delay: 400

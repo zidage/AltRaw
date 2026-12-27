@@ -270,7 +270,13 @@ class AlcedoQanGraph : public QObject {
   void                    SetCardWidth(const NodeId& id, qreal width);
   /// Return destination ports in declaration order for keyboard connection.
   Q_INVOKABLE QStringList inputIds(const QString& nodeId) const;
-  /// Resolve the nearest visible curve in window coordinates. Nodes and ports win.
+  /// Resolve a context click in window coordinates. Ports and nodes precede edges.
+  Q_INVOKABLE QVariantMap contextAtScene(QPointF scenePoint) const;
+  /// Map a keyboard popup anchor to the visible card, regardless of pan or zoom.
+  Q_INVOKABLE QPointF     menuAnchor(const QString& id) const;
+  /// Identify connected owners and the saved position for assistive tools.
+  Q_INVOKABLE QString     portDescription(const QString& id, const QString& port, bool input) const;
+  /// Return the four IDs of the nearest curve within six view pixels.
   Q_INVOKABLE QVariantMap edgeAtScene(QPointF scenePoint) const;
   /// Highlight a curve or the specified Mixer input without changing selection.
   Q_INVOKABLE void        highlightEdge(const QVariantMap& edge);

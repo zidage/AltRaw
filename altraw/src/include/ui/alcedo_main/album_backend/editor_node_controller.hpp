@@ -9,13 +9,17 @@
 #include <QString>
 #include <QStringList>
 #include <QVariantList>
+#include <QVariantMap>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
 #include "app/editor_node_graph_draft.hpp"
 #include "app/editor_node_graph_projection.hpp"
+#include "app/editor_session_types.hpp"
+#include "app/mixer_edit.hpp"
 #include "edit/graph/graph_ids.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "ui/alcedo_main/album_backend/alcedo_qan_graph.hpp"
@@ -183,6 +187,15 @@ class EditorNodeController : public QObject {
   /// does not support it: the last live Color Grade, else the first active node that supports
   /// @p panel. Empty when no node supports it.
   [[nodiscard]] auto AdjustmentPanelOwnerCandidate(const QString& panel) const -> NodeId;
+  /// Exact connections from this node, or into DRT. No visual object survives the popup.
+  Q_INVOKABLE QVariantList insertionTargets(const QString& node) const;
+  /// Empty when connected edits can be submitted on this Grade, endpoint or Mixer.
+  Q_INVOKABLE QString      insertionRefusal(const QString& node) const;
+  /// Validate the captured binding again before dispatch. A blank-canvas point is in graph units.
+  Q_INVOKABLE bool         insertConnected(const QString& command, const QVariantMap& target,
+                                           const QVariant& position);
+  /// Follow a sibling in the saved Mixer input order. Shift retains earlier selections.
+  Q_INVOKABLE void         selectSibling(int step, bool extend);
   Q_INVOKABLE void selectPreviousBackboneNode();
   Q_INVOKABLE void selectNextBackboneNode();
   Q_INVOKABLE void selectDevelop();
@@ -297,7 +310,7 @@ class EditorNodeController : public QObject {
   [[nodiscard]] auto last_error() const -> QString { return last_error_; }
   [[nodiscard]] auto has_snapshot() const -> bool { return has_snapshot_; }
   [[nodiscard]] auto command_active() const -> bool {
-    return command_active_ || pending_draft_operation_ != 0;
+    return command_active_ || pending_draft_operation_ != 0 || pending_mixer_operation_ != 0;
   }
   [[nodiscard]] auto can_add_color_grade() const -> bool;
   [[nodiscard]] auto can_rename_selected_color_grade() const -> bool;
@@ -429,6 +442,10 @@ class EditorNodeController : public QObject {
   [[nodiscard]] auto InstallGroups(altraw::EditorMaskGroupSnapshot groups) -> bool;
   [[nodiscard]] auto TopologyChanged(const EditorNodeGraphSnapshot& snapshot) const -> bool;
   void               SelectByKind(EditorNodeKind kind);
+  auto               SubmitConnected(MixerEdit edit, const QVariant& position) -> bool;
+  auto               FinishConnected(const EditorSessionResult& result) -> bool;
+  auto               PathNeighbor(int direction) const -> int;
+  void               ExtendTo(int index);
   void               SelectAt(int index);
   /**
    * @brief Apply the committed or draft projection, then layout and live selection.
@@ -503,6 +520,9 @@ class EditorNodeController : public QObject {
   NodeId                                        last_inserted_mask_group_id_;
   /// The session queue can accept the edit before its owner publishes history or a refusal.
   std::uint64_t                                 pending_draft_operation_      = 0;
+  NodeId                                        path_branch_;
+  std::uint64_t                                 pending_mixer_operation_ = 0;
+  std::optional<QPointF>                        insertion_point_;
   bool                                          command_active_            = false;
   bool                                          projection_apply_queued_   = false;
   bool                                          applying_layout_           = false;

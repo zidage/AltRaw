@@ -3,6 +3,7 @@
 
 #include "ui/alcedo_main/album_backend/editor_node_layout_store.hpp"
 
+#include <QRectF>
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -391,6 +392,26 @@ void EditorNodeLayoutStore::EnsureDefaultPositions(const EditorNodeGraphSnapshot
     }
   }
   if (wrote) emit LayoutChanged();
+}
+
+void EditorNodeLayoutStore::PlaceNear(const NodeId& id, QPointF point,
+                                      const EditorNodeGraphSnapshot& snapshot) {
+  EnsureDefaultPositions(snapshot);
+  const auto height = DefaultHeight(EditorNodeKind::ColorGrade, 0, false);
+  QRectF     card(point, QSizeF(CardWidth(id), height));
+  for (;;) {
+    const auto y = card.y();
+    for (const auto& node : snapshot.nodes) {
+      const auto pos = NodePosition(node.node_id);
+      if (!pos || node.node_id == id) continue;
+      QRectF other(*pos, QSizeF(CardWidth(node.node_id),
+                                DefaultHeight(node.node_kind, int(node.masks.size()),
+                                              DrawerOpen(node.node_id))));
+      if (card.intersects(other)) card.moveTop(other.bottom() + metrics_.vertical_gap);
+    }
+    if (card.y() == y) break;
+  }
+  SetNodePosition(id, card.topLeft());
 }
 
 void EditorNodeLayoutStore::AssignStagingPosition(const NodeId&                  node_id,

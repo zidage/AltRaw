@@ -22,6 +22,7 @@
 #include "app/editor_render_intent.hpp"
 #include "app/editor_session_request_ids.hpp"
 #include "app/editor_session_service.hpp"
+#include "app/mixer_edit.hpp"
 #include "app/pipeline_document_history.hpp"
 #include "edit/frame_presentation_types.hpp"
 #include "edit/graph/color_grade_node_model.hpp"
@@ -167,6 +168,19 @@ class DocumentSessionBackend final : public IEditorSessionBackend {
     NotifyChange();
     return Accepted("Color Grade renamed");
   }
+  auto EditMixer(altraw::MixerEdit edit) -> EditorSessionResult override {
+    try {
+      auto change = altraw::MakeMixerChange(document_, edit);
+      auto result = EditNodeGraph(std::move(change.topology));
+      if (result.kind == altraw::EditorSessionResultKind::RenderRouted)
+        result.inserted_grade_id = change.inserted_grade;
+      else if (defer_graph_)
+        deferred_insert_id_ = change.inserted_grade;
+      return result;
+    } catch (const std::exception& ex) {
+      return Rejected(ex.what());
+    }
+  }
   auto EditNodeGraph(altraw::NodeGraphTopologyChange change) -> EditorSessionResult override {
     ++edit_node_graph_count_;
     last_topology_change_ = change;
@@ -250,6 +264,10 @@ class DocumentSessionBackend final : public IEditorSessionBackend {
                                                      altraw::PipelineEditApplyDirection::Forward)
                     .empty());
     PublishHistoryChange();
+    auto result              = Accepted("Published");
+    result.operation_id      = 42;
+    result.inserted_grade_id = deferred_insert_id_;
+    NotifyResult(result);
   }
   void SetDeferInserts(bool defer) { defer_inserts_ = defer; }
   /// Apply the queued insert and publish its history change, as the session
@@ -925,6 +943,65 @@ TEST(EditorNodeController, OnlyACompleteNamedConnectionPublishesLayers) {
   EXPECT_EQ(controller.mask_group_snapshot(), EditorNodeGraphProjection::BuildMaskGroups(doc));
   EXPECT_EQ(controller.snapshot().edges, EditorNodeGraphProjection::Build(doc, 1).edges);
   EXPECT_EQ(controller.snapshot().edges.size(), 5u);
+}
+
+TEST(EditorNodeController, ConnectedSelectionWaitsForPublicationAndSurvivesRefusal) {
+  for (bool success : {false, true}) {
+    DocumentSessionBackend  backend;
+    EditorSessionController session(&backend);
+    EditorNodeController    controller;
+    controller.set_editor_session(&session);
+    auto       target = controller.insertionTargets("grade.primary").at(0).toMap();
+    const auto before = controller.snapshot();
+    backend.DeferGraphEdit();
+    ASSERT_TRUE(controller.insertConnected("nodes.addParallel", target, {}));
+    EXPECT_TRUE(controller.command_active());
+    EXPECT_FALSE(controller.insertConnected("nodes.addSerial", target, {}));
+    EXPECT_EQ(controller.selected_node_id(), NodeId{"grade.primary"});
+    EXPECT_EQ(controller.snapshot(), before);
+    backend.FinishGraphEdit(success);
+    EXPECT_FALSE(controller.command_active());
+    EXPECT_EQ(backend.edit_node_graph_count(), 1);
+    if (!success) {
+      EXPECT_EQ(controller.last_error(), "journal refused connection");
+      EXPECT_EQ(controller.snapshot(), before);
+      EXPECT_EQ(controller.selected_node_id(), NodeId{"grade.primary"});
+      continue;
+    }
+    const auto added = controller.selected_node_id();
+    EXPECT_NE(added, NodeId{"grade.primary"});
+    ASSERT_EQ(controller.snapshot().nodes.size(), 5u);
+    controller.selectSibling(-1, false);
+    EXPECT_EQ(controller.selected_node_id(), NodeId{"grade.primary"});
+    controller.selectSibling(1, false);
+    EXPECT_EQ(controller.selected_node_id(), added);
+    controller.selectNextBackboneNode();
+    EXPECT_EQ(controller.selected_node_kind(), "parallelMixer");
+    controller.selectPreviousBackboneNode();
+    EXPECT_EQ(controller.selected_node_id(), added);
+    EXPECT_FALSE(controller.insertConnected("nodes.addSerial", target, {}));
+    EXPECT_EQ(backend.edit_node_graph_count(), 1);
+  }
+}
+
+TEST(EditorNodeController, EdgeMenuChangesOnlyThePressedInput) {
+  DocumentSessionBackend backend;
+  altraw::test::EditGroup(backend.Document(), altraw::test::CreateGroup());
+  EditorSessionController session(&backend);
+  EditorNodeController    controller;
+  controller.set_editor_session(&session);
+  const auto edges = controller.insertionTargets("develop");
+  ASSERT_EQ(edges.size(), 2);
+  const auto second = edges[1].toMap();
+  ASSERT_TRUE(controller.insertConnected("nodes.addSerial", second, {}));
+  EXPECT_TRUE(controller.insertionTargets("develop").contains(edges.first()));
+  EXPECT_FALSE(controller.insertionTargets("develop").contains(second));
+  const auto after = controller.insertionTargets(controller.selected_node_id_string());
+  ASSERT_EQ(after.size(), 1);
+  EXPECT_EQ(after[0].toMap().value("destination"), second.value("destination"));
+  EXPECT_EQ(after[0].toMap().value("input"), second.value("input"));
+  EXPECT_FALSE(controller.insertConnected("nodes.addLayer", second, {}));
+  EXPECT_EQ(backend.edit_node_graph_count(), 1);
 }
 
 TEST(EditorNodeController, QueuedDraftWaitsForPublishedHistoryOrRefusal) {
