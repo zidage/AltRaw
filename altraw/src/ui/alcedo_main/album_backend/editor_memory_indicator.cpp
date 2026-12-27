@@ -166,8 +166,9 @@ QString EditorMemoryIndicator::Reason() const {
                                       : tr("Estimate unavailable");
 }
 
-/// The toolbar needs only the two device readings. Format diagnostics on inspection.
+/// Format the device readings and diagnostics only while the report is open.
 QVariantMap EditorMemoryIndicator::Reading() const {
+  if (!open_) return {};
   const QLocale locale;
   const auto    size = [&](std::uint64_t n) {
     if (std::cmp_greater(n, (std::numeric_limits<qint64>::max)()))
@@ -181,14 +182,12 @@ QVariantMap EditorMemoryIndicator::Reading() const {
   const auto  bar   = [&](const char* key, std::uint64_t device, std::uint64_t swap,
                        std::uint64_t last) {
     scale = std::max(scale, double(device));
-    QVariantMap values{{"device", double(device)}, {"deviceText", size(device)}};
-    if (open_) {
-      values.insert("swap", double(swap));
-      values.insert("last", double(last));
-      values.insert("swapText", size(swap));
-      values.insert("lastText", size(last));
-    }
-    out.insert(key, values);
+    out.insert(key, QVariantMap{{"device", double(device)},
+                                {"deviceText", size(device)},
+                                {"swap", double(swap)},
+                                {"swapText", size(swap)},
+                                {"last", double(last)},
+                                {"lastText", size(last)}});
   };
   const bool live = device_ || swap_;
   out["pending"]  = busy_;
@@ -221,8 +220,7 @@ QVariantMap EditorMemoryIndicator::Reading() const {
       }
     }
   }
-  out["scale"] = report_ && report_->local_heap < report_->heaps.size() ? scale : 0;
-  if (!open_) return out;
+  out["scale"]   = report_ && report_->local_heap < report_->heaps.size() ? scale : 0;
   const auto top = [&](const auto& items) {
     const auto it = std::ranges::max_element(items, {}, &MemoryContributor::bytes);
     if (it != items.end())

@@ -12516,8 +12516,6 @@ The verified backup was restored and reopened.</source>
 </context>
 <context>
     <name>EditorMemoryIndicator</name>
-    <message><source>Edit</source><translation>编辑</translation></message>
-    <message><source>Export</source><translation>导出</translation></message>
     <message><source>Estimate without swap</source><translation>按不使用交换估算</translation></message>
     <message><source>Checking memory</source><translation>正在估算显存用量</translation></message>
     <message><source>GPU memory</source><translation>GPU 显存</translation></message>

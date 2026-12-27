@@ -932,14 +932,17 @@ beside it so workspace routing remains available while the sidebar is folded.
 
 ### Editor GPU memory and Compare
 
-After the task lamp, show the GPU icon with two permanent rows for Edit and Export.
-Use a 200 × 40 px area (five compact targets). Keep both tracks on one byte scale.
+After the task lamp, show only the 16 px GPU icon in a 28 × 28 px area.
+Use muted ink for normal operation, gold for swap and the limit color for RAM
+or swap limits. A device budget estimate alone cannot turn the icon red.
+Open the report on hover or keyboard focus. Keep it open while the pointer
+moves into the report. Only the report shows the two tracks on a common byte scale.
 Use measured device bytes for the edit and the planned device peak for the export.
 Keep the two swap peaks and the current swap amount separate from the device tracks.
-An empty track with a dash means there is no reading. Mark the current headroom
+An empty track indicates a missing reading. Mark the current headroom
 and hatch the part of the estimate above it. A device budget can change before export.
 Keep the estimate without swap visible and identify it when the planner reports a limit.
-Do not color the edit as a failed export. Show the full report on hover, click or focus.
+Close on pointer exit, focus loss, Escape, photo change or workspace exit.
 Keep detailed diagnostics in the disclosure and use Manrope tabular figures.
 
 The upper left Compare entry uses the existing columns-2 icon and a compact IconActionButton

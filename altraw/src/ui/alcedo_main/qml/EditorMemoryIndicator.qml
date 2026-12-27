@@ -10,18 +10,16 @@ Item {
     id: root
     objectName: "editorMemoryIndicator"
     required property var model
-    implicitWidth: appTheme.iconButtonHitSizeCompact * 5
-    implicitHeight: appTheme.iconButtonHitSizeCompact
+    implicitWidth: appTheme.spaceLg + appTheme.spaceMd
+    implicitHeight: implicitWidth
     activeFocusOnTab: true
-    readonly property var dataMap: model?.reading ?? ({})
+    readonly property var dataMap: model && popup.visible ? model.reading : ({})
     readonly property color gold: appTheme.backgroundTaskWorkingColor
     readonly property color ink: model?.severity === 2 ? appTheme.memoryLimitColor
                                  : model?.severity === 1 ? gold : appTheme.textMutedColor
     Accessible.role: Accessible.Indicator
     Accessible.name: qsTr("GPU memory")
-    Accessible.description: [qsTr("Edit"), dataMap.edit?.deviceText ?? "—",
-                             qsTr("Export"), dataMap.full?.deviceText ?? "—",
-                             model?.reason ?? ""].join(" ")
+    Accessible.description: model?.reason ?? ""
     onVisibleChanged: if (!visible) dismiss()
     Connections {
         target: root.Window.window
@@ -81,55 +79,14 @@ Item {
         border.color: appTheme.textMutedColor
         radius: appTheme.controlRadiusSmall
     }
-    TapHandler { onTapped: popup.visible ? root.dismiss() : root.showReport() }
-    RowLayout {
-        anchors.fill: parent
-        spacing: appTheme.spaceSm
-        ColorImage {
-            Layout.preferredWidth: appTheme.spaceLg
-            Layout.preferredHeight: appTheme.spaceLg
-            source: "qrc:/panel_icons/gpu.svg"
-            color: appTheme.textMutedColor
-        }
-        Column {
-            Layout.fillWidth: true
-            CompactMeter { forecast: false }
-            CompactMeter { forecast: true }
-        }
+    ColorImage {
+        objectName: "memoryGlyph"
+        anchors.centerIn: parent
+        width: appTheme.spaceLg
+        height: width
+        source: "qrc:/panel_icons/gpu.svg"
+        color: root.ink
     }
-    component CompactMeter: RowLayout {
-        id: row
-        required property bool forecast
-        readonly property var values: forecast ? root.dataMap.full : root.dataMap.edit
-        width: parent.width
-        height: appTheme.lineHeightSection
-        spacing: appTheme.spaceSm
-        EditorRowLabel {
-            Layout.preferredWidth: appTheme.iconButtonHitSizeCompact - appTheme.spaceXs
-            font.pixelSize: appTheme.fontSizeCaption
-            displayText: row.forecast ? qsTr("Export") : qsTr("Edit")
-            color: appTheme.textColor
-        }
-        Track {
-            objectName: row.forecast ? "exportPressure" : "editPressure"
-            Layout.fillWidth: true
-            Layout.preferredHeight: appTheme.spaceXs
-            forecast: row.forecast
-            values: row.values
-        }
-        EditorRowLabel {
-            objectName: row.forecast ? "exportReading" : "editReading"
-            Layout.preferredWidth: appTheme.iconButtonHitSizeCompact * 2
-            horizontalAlignment: Text.AlignRight
-            font.family: appTheme.headlineFontFamily
-            font.features: ({ "tnum": 1 })
-            font.pixelSize: appTheme.fontSizeCaption
-            font.weight: appTheme.fontWeightStrong
-            color: !row.forecast && root.dataMap.earlier ? appTheme.textMutedColor : appTheme.textColor
-            displayText: row.values ? (row.forecast ? "≈ " : "") + row.values.deviceText : "—"
-        }
-    }
-
     component Caption: Text {
         color: appTheme.textColor
         font.family: appTheme.uiFontFamily

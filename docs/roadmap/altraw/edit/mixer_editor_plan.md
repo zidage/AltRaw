@@ -260,7 +260,8 @@ Replace the Compare text control with `IconActionButton` and the existing
 [compare.svg](../../../../altraw/src/config/panel_icons/compare.svg). Keep the compact 40 px target and 8 px viewport inset.
 Preserve visibility, refusal reasons, accessibility, the Compare session and the before/after action.
 
-After the task lamp, keep the GPU icon beside two rows. Show measured edit use and
+After the task lamp, show only the 16 px GPU icon in a 28 × 28 px area.
+Keep the bars and values in the hover report. Show measured edit use and
 the estimated export peak, both in device bytes. Compare them on the same scale.
 Show swap separately. Mark current GPU headroom on the export bar. Hatch the excess.
 Show no segment for a missing reading. A DeviceLimit result describes the present
@@ -1549,7 +1550,7 @@ The single icon shows the other view. A right click opens the commands for this 
 The Nodes menu expands or collapses all Mask drawers through the layout store.
 The Layers menu adds a Grade before DRT/Post. Opening the menu leaves the graph intact.
 
-The two persistent bars replace the ME7 warning icon. The first shows measured device use.
+The initial revision in `99b3f6555` put both bars in the toolbar. The correction below supersedes this placement. The first shows measured device use.
 The second shows the full-resolution device peak. The tick marks the current budget
 when the forecast uses the same heap. Stripes show the part above that budget.
 Windows can change this budget before export. A device forecast keeps the estimate and
@@ -1589,6 +1590,24 @@ eight in `EditorMemoryIndicatorTest` and 12 in `SimplifiedChineseCatalogTest`.
 The Delete key case remains disabled. The old workspace shell test has no registered
 target. No manual desktop, Release, macOS, Linux or full-suite run for this revision.
 
+**GPU toolbar correction (2026-12-27, ME7 and ME9).** The maintainer requested a
+single GPU icon in the navigation bar. This replaces the persistent rows in
+`99b3f6555`. The 16 px icon uses the original 28 px area. Hover or keyboard focus
+opens the report. Only the report shows both bars, device values and swap details.
+The popup calls `inspect(true)` on open and `inspect(false)` on close.
+`EditorMemoryIndicator::Reading` returns an empty map while closed. The icon keeps
+its status color and the device budget remains advisory.
+
+Windows Debug built `alcedo_main` and three test targets. Serial CTest passed 21/21
+in 6.97 s. `EditorMemoryIndicatorTest` (8) checked icon geometry during task expansion,
+hidden tracks, the common byte scale and budget changes. `SimplifiedChineseCatalogTest`
+(12) checked translations. `ProductionBinaryLoadsQuickQanavaModule` passed.
+`EditorRealRawGpuE2eTest.InspectingMemoryLeavesThePresentedRawFrameUnchanged` passed
+in 20.68 s on the Windows desktop. Moving from the icon to the bars kept the report
+open. Moving to the photo closed it. Hover opened it again and Escape closed it.
+Inspection preserved the displayed frame and render count. No Release, macOS, Linux
+or full-suite run for this correction.
+
 ## Acceptance matrix
 
 | Exercise | Observable result |
@@ -1604,7 +1623,7 @@ target. No manual desktop, Release, macOS, Linux or full-suite run for this revi
 | Mask edit, Compare, multi-selection, photo switch and Version checkout | Only the appropriate transient page appears. No controls write during loading. |
 | Failed save, recovery, reopen, copy and preset application | Preserve the project version rule, durable graph and explicit errors for unsupported transfers. |
 | 260, 320 and 460 px, 100% and 150% scaling, both languages | Readable names, icons and key caps. Keyboard reaches all menu rows, ports and group controls. No clipped popup. |
-| Task idle, running and failed with all GPU states | Both GPU bars stay in place. Active inspection survives task animation. |
+| Task idle, running and failed with all GPU states | The single GPU icon stays in place. Both bars appear only in the report. Active inspection survives task animation. |
 | Low memory, no source, changed preview and concurrent export | Distinguish observed swap, forecast and refusal. A later real render can succeed after a failed forecast. |
 
 Run 100 layout moves, 100 selection changes and 100 slider updates separately on the same eight-branch scene.

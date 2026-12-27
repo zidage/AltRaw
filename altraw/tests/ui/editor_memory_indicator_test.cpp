@@ -63,7 +63,7 @@ TEST(EditorMemoryIndicatorTest, LimitOverridesSwapAndBusyDoesNotClaimFailure) {
   model.Observe("photo", preview, false, true);
   auto publish = [&](EditorMemoryReport r) {
     model.inspect(false);
-    EXPECT_FALSE(model.Reading().contains("details"));
+    EXPECT_TRUE(model.Reading().isEmpty());
     model.inspect(true);
     finish(std::move(r));
     QCoreApplication::processEvents();
@@ -129,15 +129,15 @@ TEST(EditorMemoryIndicatorTest, HigherBudgetChangesOnlyTheForecastAndPreservesTh
     }
     finish(std::move(report));
     QCoreApplication::processEvents();
-    model.inspect(false);
     const auto data = model.Reading();
+    model.inspect(false);
     EXPECT_EQ(model.Severity(), 0);
     EXPECT_EQ(model.Reason().contains("current GPU budget"), status == DeviceLimit);
     EXPECT_EQ(data["withoutSwap"].toBool(), status == DeviceLimit);
     EXPECT_EQ(data["edit"].toMap()["device"].toDouble(), 3600 * mib);
     EXPECT_EQ(data["full"].toMap()["device"].toDouble(), 6600 * mib);
     EXPECT_EQ(data["headroom"].toDouble(), (status == DeviceLimit ? 6000 : 8000) * mib);
-    EXPECT_FALSE(data.contains("details"));
+    EXPECT_TRUE(model.Reading().isEmpty());
   }
 }
 
@@ -281,9 +281,8 @@ TEST(EditorMemoryIndicatorTest, TaskExpansionKeepsTheIndicatorFixed) {
   auto                  preview = Preview();
   int                   count   = 0;
   EditorMemoryIndicator model([&](EditorMemoryCompletion cb) {
-    auto report = Report(UsesSwap);
-    if (++count > 1) report.full.peak->planned->device.bytes = 1024 * mib - mib / 8;
-    cb(std::move(report));
+    ++count;
+    cb(Report(UsesSwap));
     return true;
   });
   model.Observe("A", preview, false, true);
@@ -321,22 +320,34 @@ Window {
   ASSERT_TRUE(icon && task && popup);
   QTest::qWait(100);
   ASSERT_TRUE(icon->isVisible());
-  auto* edit = icon->findChild<QQuickItem*>("editPressure");
-  auto* full = icon->findChild<QQuickItem*>("exportPressure");
+  const auto& theme = AppTheme::Instance();
+  auto*       glyph = icon->findChild<QQuickItem*>("memoryGlyph");
+  ASSERT_TRUE(glyph && glyph->isVisible());
+  EXPECT_EQ(glyph->width(), theme.spaceLg());
+  EXPECT_EQ(icon->width(), theme.spaceLg() + theme.spaceMd());
+  EXPECT_EQ(icon->height(), icon->width());
+  EXPECT_TRUE(icon->isAncestorOf(glyph));
+  auto* edit = window->findChild<QQuickItem*>("editMemoryBar");
+  auto* full = window->findChild<QQuickItem*>("exportMemoryBar");
   ASSERT_TRUE(edit && full);
+  EXPECT_FALSE(edit->window() && edit->isVisible());
+  EXPECT_FALSE(full->window() && full->isVisible());
+  EXPECT_FALSE(popup->property("visible").toBool());
+  EXPECT_TRUE(model.Reading().isEmpty());
+  const auto pos       = icon->mapToScene(QPointF{});
+  const auto taskWidth = task->width();
+  EXPECT_GE(pos.x(), task->mapToScene(QPointF{}).x() + taskWidth);
+  if (qEnvironmentVariableIsSet("ALTRAW_MEMORY_CAPTURE"))
+    EXPECT_TRUE(
+        window->grabWindow().save(qEnvironmentVariable("ALTRAW_MEMORY_CAPTURE") + ".idle.png"));
+  ASSERT_TRUE(QMetaObject::invokeMethod(icon, "showReport"));
+  QTest::qWait(100);
   ASSERT_TRUE(QTest::qWaitFor([&] { return full->property("used").toDouble() > 0; }));
   EXPECT_TRUE(edit->isVisible() && full->isVisible());
   EXPECT_LT(edit->mapToScene(QPointF{}).y(), full->mapToScene(QPointF{}).y());
   EXPECT_EQ(edit->width(), full->width());
   EXPECT_NEAR(edit->property("used").toDouble() / full->property("used").toDouble(), 3600. / 6600,
               0.001);
-  EXPECT_FALSE(popup->property("visible").toBool());
-  EXPECT_FALSE(model.Reading().contains("details"));
-  const auto pos       = icon->mapToScene(QPointF{});
-  const auto taskWidth = task->width();
-  EXPECT_GE(pos.x(), task->mapToScene(QPointF{}).x() + taskWidth);
-  ASSERT_TRUE(QMetaObject::invokeMethod(icon, "showReport"));
-  QTest::qWait(100);
   const int inspections = count;
   task->setProperty("reveal", 1.);
   QTest::qWait(100);
@@ -351,14 +362,9 @@ Window {
   model.Observe("B", Preview(), false, true);
   QCoreApplication::processEvents();
   EXPECT_FALSE(popup->property("visible").toBool());
-  auto* value = icon->findChild<QQuickItem*>("exportReading");
-  ASSERT_TRUE(value);
-  ASSERT_TRUE(QTest::qWaitFor([&] {
-    return full->property("used").toDouble() > 0 &&
-           full->property("used").toDouble() < edit->property("used").toDouble();
-  }));
-  EXPECT_FALSE(value->property("truncated").toBool())
-      << value->property("displayText").toString().toStdString();
+  EXPECT_TRUE(model.Reading().isEmpty());
+  EXPECT_FALSE(edit->window() && edit->isVisible());
+  EXPECT_FALSE(full->window() && full->isVisible());
 }
 }  // namespace
 }  // namespace altraw::ui::test

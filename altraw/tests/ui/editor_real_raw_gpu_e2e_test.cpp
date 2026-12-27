@@ -602,6 +602,7 @@ void EditorRealRawGpuE2eTest::RunWorkspace(Exercise exercise) {
         return;
       }
       if (exercise == Exercise::Memory) {
+        using namespace std::chrono_literals;
         auto* icon = window->findChild<QQuickItem*>("editorMemoryIndicator");
         ASSERT_TRUE(icon && icon->isVisible());
         ASSERT_TRUE(WaitUntil([&] { return !host.editor_session()->render_busy(); },
@@ -611,8 +612,10 @@ void EditorRealRawGpuE2eTest::RunWorkspace(Exercise exercise) {
         const auto presented = viewport->lastPresentedRequestId();
         const auto point =
             icon->mapToScene(QPointF(icon->width() / 2, icon->height() / 2)).toPoint();
-        QTest::mouseMove(window, point);
         auto* memory = host.editor_memory();
+        QTest::mouseMove(window, viewport->mapToScene(viewport->boundingRect().center()).toPoint());
+        ASSERT_TRUE(WaitUntil([&] { return memory->Reading().isEmpty(); }, 2s));
+        QTest::mouseMove(window, point);
         ASSERT_TRUE(WaitUntil(
             [&] {
               return memory->Reading().contains("details") && memory->Reading().contains("full");
@@ -631,9 +634,13 @@ void EditorRealRawGpuE2eTest::RunWorkspace(Exercise exercise) {
         EXPECT_TRUE(memory->Reading().contains("full"));
         EXPECT_EQ(host.editor_session_scheduler()->last_scheduled().size(), count);
         EXPECT_EQ(viewport->lastPresentedRequestId(), presented);
+        QTest::mouseMove(window, viewport->mapToScene(viewport->boundingRect().center()).toPoint());
+        ASSERT_TRUE(WaitUntil([&] { return memory->Reading().isEmpty(); }, 2s));
+        EXPECT_FALSE(bar->window() && bar->isVisible());
+        QTest::mouseMove(window, point);
+        ASSERT_TRUE(WaitUntil([&] { return bar->window() && bar->isVisible(); }, 3s));
         QTest::keyClick(window, Qt::Key_Escape);
-        EXPECT_TRUE(WaitUntil([&] { return !memory->Reading().contains("details"); },
-                              std::chrono::seconds(2)));
+        EXPECT_TRUE(WaitUntil([&] { return memory->Reading().isEmpty(); }, 2s));
         host.workspace_router()->OpenLibrary();
         ProcessEvents(500);
         return;
