@@ -9427,6 +9427,14 @@ Create a new layer above it and draw the Mask there?</source>
 </context>
 <context>
     <name>SettingDialog</name>
+    <message><source>GPU memory swap</source><translation>GPU 内存交换</translation></message>
+    <message><source>System RAM limit</source><translation>系统内存上限</translation></message>
+    <message><source>Automatic</source><translation>自动</translation></message>
+    <message><source>Custom</source><translation>自定义</translation></message>
+    <message><source>System RAM for GPU swap in MiB</source><translation>GPU 交换可用的系统内存上限，单位为 MiB</translation></message>
+    <message><source>This device uses unified memory. Available swap is 0 MiB.</source><translation>此设备使用统一内存，可用交换额度为 0 MiB。</translation></message>
+    <message><source>When GPU memory runs low, AltRaw limits swap based on system RAM.</source><translation>显存不足时，AltRaw 会根据本机内存自动限制交换用量。</translation></message>
+    <message><source>The GPU can temporarily use system RAM when GPU memory runs low. Enter 0 to disable swap.</source><translation>显存不足时，GPU 可临时使用系统内存。输入 0 可停用交换。</translation></message>
     <message>
         <source>Color Labels</source>
         <translation>颜色标签</translation>
@@ -12520,7 +12528,20 @@ The verified backup was restored and reopened.</source>
     <message><source>Memory details</source><translation>用量明细</translation></message>
 </context>
 <context>
+    <name>altraw::ui::EditorBehaviorPreferences</name>
+    <message><source>Cannot read the GPU swap limit. Check %1 in %2.</source><translation>无法读取 GPU 交换上限。请检查 %2 中的 %1。</translation></message>
+    <message><source>Enter a whole number from 0 to %1 MiB.</source><translation>请输入 0 到 %1 之间的整数，单位为 MiB。</translation></message>
+    <message><source>Cannot save the GPU swap limit. Check write access to %1 and try again.</source><translation>无法保存 GPU 交换上限。请检查 %1 的写入权限后重试。</translation></message>
+</context>
+<context>
     <name>altraw::ui::EditorMemoryIndicator</name>
+    <message><source>%1 MiB</source><translation>%1 MiB</translation></message>
+    <message><source>Swap limit: %1</source><translation>交换上限 %1</translation></message>
+    <message><source>Swap limit: Automatic (%1)</source><translation>交换上限 自动（%1）</translation></message>
+    <message><source>Swap limit: Automatic</source><translation>交换上限 自动</translation></message>
+    <message><source>Swap in use: %1</source><translation>已占用交换额度 %1</translation></message>
+    <message><source>Swap reserved: %1</source><translation>已预留交换额度 %1</translation></message>
+    <message><source>Available swap: 0 MiB (unified memory)</source><translation>可用交换额度 0 MiB（统一内存）</translation></message>
     <message><source>Full export exceeds GPU memory</source><translation>预计全分辨率导出显存不足</translation></message>
     <message><source>Full export exceeds system RAM</source><translation>预计全分辨率导出系统内存不足</translation></message>
     <message><source>Full export exceeds the swap limit</source><translation>预计全分辨率导出超出交换额度</translation></message>

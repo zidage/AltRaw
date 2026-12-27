@@ -1,14 +1,17 @@
 //  Copyright 2026 Yurun Zi
 //  SPDX-License-Identifier: Apache-2.0
 
+#include <qqml.h>
+
 #include <QApplication>
 #include <QCoreApplication>
-#include <QDebug>
 #include <QDateTime>
+#include <QDebug>
 #include <QFont>
 #include <QFontDatabase>
 #include <QGuiApplication>
 #include <QIcon>
+#include <QMessageBox>
 #include <QObject>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
@@ -16,19 +19,15 @@
 #include <QQmlEngine>
 #include <QQmlError>
 #include <QQmlExtensionPlugin>
-#include <qqml.h>
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QSGRendererInterface>
-#include <QWindow>
-#include <QMessageBox>
 #include <QSettings>
-#include <QTimer>
 #include <QString>
+#include <QTimer>
+#include <QWindow>
 #include <QtGlobal>
-
 #include <QuickQanava>
-
 #include <clocale>
 #include <cstdio>
 #include <memory>
@@ -36,28 +35,29 @@
 #include <string>
 #include <string_view>
 
-#include "ui/alcedo_main/album_backend/application_module_host.hpp"
-#include "ui/alcedo_main/album_backend/error_record_service.hpp"
 #include "alcedo_version.hpp"
 #include "app/update_privacy.hpp"
 #include "app/update_service.hpp"
 #include "automation/automation_session_file.hpp"
-#include "ui/alcedo_main/application_module_qml_types.hpp"
+#include "ui/alcedo_main/album_backend/application_module_host.hpp"
+#include "ui/alcedo_main/album_backend/editor_behavior_preferences.hpp"
+#include "ui/alcedo_main/album_backend/editor_scope_controller.hpp"
+#include "ui/alcedo_main/album_backend/error_record_service.hpp"
 #include "ui/alcedo_main/app_theme.hpp"
+#include "ui/alcedo_main/application_module_qml_types.hpp"
 #include "ui/alcedo_main/automation/automation_host_session.hpp"
 #include "ui/alcedo_main/automation/headless_host.hpp"
-#include "ui/alcedo_main/album_backend/editor_scope_controller.hpp"
 #include "ui/alcedo_main/i18n.hpp"
 #include "ui/alcedo_main/language_manager.hpp"
 #include "ui/editor_rhi/editor_backend.hpp"
 #include "ui/editor_rhi/editor_startup.hpp"
-#include "ui/editor_rhi/gpu_driver_identity.hpp"
 #include "ui/editor_rhi/editor_viewport_item.hpp"
+#include "ui/editor_rhi/gpu_driver_identity.hpp"
 #include "ui/editor_rhi/vulkan_start_check.hpp"
+#include "utils/clock/time_provider.hpp"
 #include "utils/diagnostics/app_logging.hpp"
 #include "utils/diagnostics/error_record.hpp"
 #include "utils/diagnostics/preview_performance.hpp"
-#include "utils/clock/time_provider.hpp"
 
 Q_IMPORT_QML_PLUGIN(QuickQanavaPlugin)
 
@@ -257,6 +257,12 @@ int main(int argc, char* argv[]) {
     QQmlEngine engine;
     engine.addImportPath("qrc:/");
     return VerifyQuickQanavaQmlImport(engine);
+  }
+
+  if (const auto error = altraw::ui::EditorBehaviorPreferences::LoadSwapLimit(); !error.isEmpty()) {
+    QApplication app(argc, argv);
+    QMessageBox::critical(nullptr, QStringLiteral("AltRaw"), error);
+    return 1;
   }
 
   // Each start uses Vulkan, the one backend (#1408, #1409). A failure reports the error and ends

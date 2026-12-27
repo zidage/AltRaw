@@ -1691,8 +1691,12 @@ shows a native message box with "AltRaw cannot start a GPU backend.", the title
 of the record, the log file, a Previous Release link to the same page, and the
 error text under Show Details, then exits with a nonzero code.
 
-Settings > Acceleration of a build with Vulkan shows the backend in use and no
-backend list.
+Settings > Acceleration shows the active Vulkan device and its start check. Below them,
+GPU memory swap uses the same label column and 36 px fields. Automatic hides the MiB
+field. Custom accepts whole MiB including zero to disable swap. Done saves the limit.
+Escape discards the draft. Keep errors in the section. On unified memory, explain why
+the available allowance is zero. The GPU readout distinguishes the setting, existing
+claims and remaining capacity. Keep the toolbar free of permanent numbers.
 
 An error record of the function scope that no task entry shows reaches the user
 as the error notice: `NotificationSnackbar.showError` puts the message in an

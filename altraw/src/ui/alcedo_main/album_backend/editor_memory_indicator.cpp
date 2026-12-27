@@ -8,6 +8,7 @@
 #include <QPointer>
 #include <QStringList>
 #include <algorithm>
+#include <limits>
 #include <utility>
 
 namespace altraw::ui {
@@ -94,6 +95,13 @@ void EditorMemoryIndicator::inspect(bool open) {
   emit Changed();
 }
 
+void EditorMemoryIndicator::SwapLimitChanged() {
+  withdrawn_ = pending_;
+  report_.reset();
+  Refresh();
+  emit Changed();
+}
+
 void EditorMemoryIndicator::Refresh() {
   settle_.stop();
   if (!submit_ || !ready_ || busy_) return;
@@ -162,6 +170,8 @@ QVariantMap EditorMemoryIndicator::Reading() const {
   if (!open_) return {};
   const QLocale locale;
   const auto    size = [&](std::uint64_t n) {
+    if (n > (std::numeric_limits<qint64>::max)())
+      return tr("%1 MiB").arg(locale.toString(static_cast<qulonglong>(n >> 20)));
     return locale.formattedDataSize(static_cast<qint64>(n), 1, QLocale::DataSizeIecFormat);
   };
   const auto  text = [](const std::string& s) { return QString::fromStdString(s); };
@@ -200,7 +210,18 @@ QVariantMap EditorMemoryIndicator::Reading() const {
         notes << out["available"].toString();
       }
       if (heap.host_headroom) notes << tr("Available RAM: %1").arg(size(*heap.host_headroom));
-      if (heap.swap_headroom) notes << tr("Available swap: %1").arg(size(*heap.swap_headroom));
+      if (heap.configured_swap)
+        notes << tr("Swap limit: %1").arg(size(*heap.configured_swap));
+      else if (!heap.unified && heap.swap_policy && heap.swap_policy > heap.held_swap)
+        notes << tr("Swap limit: Automatic (%1)").arg(size(heap.swap_policy));
+      else
+        notes << tr("Swap limit: Automatic");
+      if (heap.held_swap) notes << tr("Swap in use: %1").arg(size(heap.held_swap));
+      if (heap.pending_swap) notes << tr("Swap reserved: %1").arg(size(heap.pending_swap));
+      if (heap.unified)
+        notes << tr("Available swap: 0 MiB (unified memory)");
+      else if (heap.swap_headroom)
+        notes << tr("Available swap: %1").arg(size(*heap.swap_headroom));
       if (f.provider_heap && *f.provider_heap != r.local_heap &&
           *f.provider_heap < r.heaps.size()) {
         const auto& other = r.heaps[*f.provider_heap];

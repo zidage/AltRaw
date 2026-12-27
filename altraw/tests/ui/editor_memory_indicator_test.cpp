@@ -108,6 +108,68 @@ TEST(EditorMemoryIndicatorTest, LimitOverridesSwapAndBusyDoesNotClaimFailure) {
   EXPECT_EQ(model.Severity(), 1);
 }
 
+TEST(EditorMemoryIndicatorTest, UnifiedHeapReportsNoUsefulSwap) {
+  EditorMemoryCompletion finish;
+  EditorMemoryIndicator  model([&](EditorMemoryCompletion cb) {
+    finish = std::move(cb);
+    return true;
+  });
+  const auto             preview = Preview();
+  model.Observe("A", preview, false, true);
+  model.inspect(true);
+  ASSERT_TRUE(finish);
+  auto  report         = Report(Fits);
+  auto& heap           = report.heaps[report.local_heap];
+  heap.unified         = true;
+  heap.configured_swap = 512 * mib;
+  heap.swap_headroom   = 0;
+  report.interactive.reset();
+  finish(std::move(report));
+  QCoreApplication::processEvents();
+  const auto details = model.Reading()["details"].toString();
+  EXPECT_TRUE(details.contains("Swap limit: 512"));
+  EXPECT_TRUE(details.contains("Available swap: 0 MiB (unified memory)"));
+  EXPECT_EQ(model.Severity(), 0);
+}
+
+TEST(EditorMemoryIndicatorTest, ChangingLimitDuringInspectionDiscardsOldAdviceAndInspectsAgain) {
+  EditorMemoryCompletion finish;
+  int                    requests = 0;
+  EditorMemoryIndicator  model([&](EditorMemoryCompletion cb) {
+    ++requests;
+    finish = std::move(cb);
+    return true;
+  });
+  const auto             preview = Preview();
+  model.Observe("A", preview, false, true);
+  model.inspect(true);
+  ASSERT_TRUE(finish);
+  finish(Report(SwapLimit));
+  model.SwapLimitChanged();
+  model.SwapLimitChanged();
+  EXPECT_EQ(requests, 1);
+  QCoreApplication::processEvents();
+  EXPECT_EQ(model.Severity(), 0);
+  ASSERT_TRUE(QTest::qWaitFor([&] { return requests == 2; }));
+  auto report = Report(Fits);
+  report.interactive.reset();
+  auto& heap           = report.heaps[report.local_heap];
+  heap.configured_swap = 32 * mib;
+  heap.held_swap       = 48 * mib;
+  heap.pending_swap    = 8 * mib;
+  heap.swap_headroom   = 0;
+  finish(std::move(report));
+  QCoreApplication::processEvents();
+  const auto details = model.Reading()["details"].toString();
+  EXPECT_TRUE(details.contains("Swap limit: 32"));
+  EXPECT_TRUE(details.contains("Swap in use: 48"));
+  EXPECT_TRUE(details.contains("Swap reserved: 8"));
+  EXPECT_TRUE(details.contains("Available swap: 0"));
+  model.SwapLimitChanged();
+  EXPECT_EQ(requests, 3);
+  EXPECT_FALSE(model.Reading()["details"].toString().contains("Swap limit: 32"));
+}
+
 TEST(EditorMemoryIndicatorTest, ReplacementBeforeGuiDeliveryDropsTheOldReport) {
   EditorMemoryCompletion finish;
   EditorMemoryIndicator  model([&](EditorMemoryCompletion cb) {

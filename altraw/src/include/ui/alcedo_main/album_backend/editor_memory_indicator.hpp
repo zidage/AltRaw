@@ -35,6 +35,8 @@ class EditorMemoryIndicator final : public QObject {
   /// Observe a replacement or settled frame on the GUI thread. An empty key leaves the editor.
   void             Observe(QString key, Preview preview, bool busy, bool ready);
   void             Shutdown();
+  /// Discard inspection of the previous swap limit, including an answer still in transit.
+  void             SwapLimitChanged();
   /// Opening the readout refreshes it once. Pointer movement does no work.
   Q_INVOKABLE void inspect(bool open);
   int              Severity() const;

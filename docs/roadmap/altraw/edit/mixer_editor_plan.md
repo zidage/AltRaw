@@ -4,10 +4,10 @@
 # Edit parallel corrections in Nodes and Layers
 
 2026-12-26. **In progress.** [#1737](https://github.com/zidage/AltRaw/issues/1737), plan 3 of 3.
-Implementation progress **8/10**. Keep all ten steps on `feature/mixer-editor` in [PR #1744](https://github.com/zidage/AltRaw/pull/1744).
+Implementation progress **9/10**. Keep all ten steps on `feature/mixer-editor` in [PR #1744](https://github.com/zidage/AltRaw/pull/1744).
 ME5a covers the two views. ME5b covers changes to the graph from Layers. Keep ME6–ME9 in their original order.
 Audit revision [a341f9054](https://github.com/zidage/AltRaw/commit/a341f90549efdacd68185ace78299cf4494788d2) on [#1743](https://github.com/zidage/AltRaw/pull/1743).
-ME1 through ME7 are complete. Each record includes the Windows test results.
+ME1 through ME8 are complete. Each record includes the Windows test results.
 
 [CLI automation for nodes and masks, #1745](https://github.com/zidage/AltRaw/issues/1745) uses the ME1 and ME2 editing operations.
 Its three phases cover named graph connections, masks on a specific Grade and repeatable tests through the CLI.
@@ -297,10 +297,10 @@ Only the real request can fail. Keep the normal export error path. Add no memory
 4. Show the largest contributors with their stage and node where available. Use a compact disclosure for details.
    Label estimates and lower bounds correctly. A failed placement has no planned peak.
    Preserve the original reason. Never use zero for a missing number. Format binary units with locale-aware values.
-5. Under Settings, use the existing editor preferences area for **System RAM for GPU swap**.
+5. In Settings > Acceleration, put **GPU memory swap** below the Vulkan device and start check.
    Offer Automatic or a whole MiB limit. Zero disables swap. Use checked conversion to unsigned bytes.
    Keep Automatic distinct from zero. Show the effective restriction for unified memory.
-   Save on Apply only. Cancel discards pending edits. A failed write keeps the old policy and reports the error.
+   Save only when the user selects Done. Escape discards pending edits. A failed write keeps the old policy and reports the error.
    The application owns this preference. No project field, export control or per-photo override is required.
 
 ### Resources and localization
@@ -371,6 +371,7 @@ Read the current design, architecture, code style and build rules. Use the phase
 Keep all commits on #1737. Update the phase record, issue and draft PR after each commit.
 The estimates include additions and deletions across source, tests, resources, registration and documentation.
 Keep each commit below 2,000 changed lines. Track cumulative additions against the PR limit of 10,000.
+On 2026-12-26 the maintainer allowed a small overrun for the remaining work on #1744 only.
 Recheck the estimate before starting each step. Split oversized work into smaller commits on this PR.
 Reduce duplication if the PR estimate grows. Never drop tests to meet the limit.
 
@@ -1273,9 +1274,90 @@ Run `Test-MixerEditor 8`. Extend `RenderMemoryPlanTest` and `EditorMemoryIndicat
 - `AutomaticZeroAndCustomLimitsSurviveRestart` verifies persistence, cancellation and failed writes.
 - `UnifiedHeapReportsNoUsefulSwap` checks that the UI preserves the lower effective limit.
 
-- [ ] Settings and the report agree. A policy change never revokes live work or lowers render quality.
+- [x] Settings and the report agree. A policy change never revokes live work or lowers render quality.
 
-**Record ME8** — Planned. Use the [record format](#record-format).
+#### ME8 completion record (2026-12-26)
+
+**Status.** Complete on `feature/mixer-editor` after `6a31295ad`. The links in #1737 and #1744 identify the tested revision.
+
+**Design.** The maintainer selected Settings > Acceleration after reviewing the mock.
+Keep the control below the device information. Use the existing Done and Escape actions.
+Use the editor preferences owner for storage. A missing key selects Automatic. Store a custom
+limit as decimal text in MiB, including zero. Check the conversion to unsigned bytes in C++.
+The GUI loads it before the device probe. The headless host first selects its settings directory.
+Both starts report an invalid stored value before they open a project.
+
+**Success path**
+
+```text
+Done -> SettingDialog -> EditorBehaviorPreferences -> QSettings sync
+  -> SetRenderSwapLimit -> SetSwapLimit under the shared host lock
+  -> subsequent reservations on all adapters use the new limit
+  -> swapLimitChanged -> EditorMemoryIndicator -> InspectEditorMemory -> updated advice
+```
+
+**Failure paths**
+
+```text
+Invalid input or failed settings write -> Acceleration shows the error -> keep the active limit
+Demand above the new limit -> TryReserve refuses growth -> keep earlier claims
+  -> release storage -> admit the next request that fits
+```
+
+A physical allocation can consume the outstanding part of its own reservation after a decrease.
+Other requests cannot use that credit. The readout separates the configured limit, held bytes,
+pending claims and available swap. Unified memory has no additional swap capacity.
+If an old inspection is still in transit, discard its result and inspect the same preview again.
+Keep the selected photo, render quality and export controls unchanged.
+
+**Verification.** Windows Debug with Vulkan and Brush enabled. Use the existing build tree.
+Set `_LINK_=/CGTHREADS:2` and put the vcpkg Debug DLL directory on PATH.
+Build each additional target separately with
+`cmd /c scripts\msvc_env.cmd --build --preset win_debug --parallel 4 --target <target>`.
+
+- `LowerCapKeepsOutstandingClaimsAndStopsNewGrowth` uses two simulated adapters. A second thread
+  reduces the cap from 64 to 16 bytes with 32 held and 24 pending. The owner can draw 24, not 25.
+  A new 16-byte request fits after release. Zero and Automatic take effect on the same host.
+- `ProcessSwapLimitChangesInspectionWithoutAnotherFrame` checks a real Vulkan preview.
+  The report has zero swap headroom and the original request ID after the policy change.
+- `UnifiedHeapReportsNoUsefulSwap` checks a controlled unified device with a 512 MiB preference.
+  `ChangingLimitDuringInspectionDiscardsOldAdviceAndInspectsAgain` changes the limit twice
+  before GUI delivery. One replacement report separates held and pending claims.
+- `AutomaticZeroAndCustomLimitsSurviveRestart` reloads the settings after clearing the active policy.
+  It covers zero, 2,048 MiB, the largest whole MiB value and the absent key.
+  `InvalidOrUnwritableLimitKeepsTheSavedPolicy` checks invalid input, a blocked path and recovery.
+- `AccelerationDiscardsDraftOnCloseAndAppliesOnlyValidSwapLimits` opens the production dialog.
+  It checks the page, close without saving, inline error, zero after reopening and return to Automatic.
+  The test invokes the controls directly. It does not simulate keyboard or pointer delivery.
+
+`ctest --test-dir build/debug -j 1 -R '^(SettingsAboutQmlTest|EditorNodeSelectionLayoutTest|SimplifiedChineseCatalogTest)\.' --no-tests=error --output-on-failure`
+discovered 126 tests. 125 passed and one failed in 49.27 s (exit 8). All 110 layout and preference
+tests and all 12 catalog tests passed. Three of four dialog tests passed.
+`SettingsPagesUseTheThemeTypeScale` reports the two existing check box marks at 11 px and weight 700
+in [#1085](https://github.com/zidage/AltRaw/issues/1085). The log folder test passed.
+Keep the check box and the type scale assertions unchanged.
+
+`Test-MixerEditor 8` built the application and six targets (exit 0). CTest discovered 130 tests.
+126 passed in 94.54 s across the six runs. One macOS test skipped and three export tests were disabled.
+
+| Suite | Passed | Evidence |
+| --- | ---: | --- |
+| EditorMemoryIndicatorTest | 7 | Report refresh, unified memory, severity and toolbar layout |
+| RenderMemoryPlanTest | 52 | Shared reservations, pressure, release and placement |
+| RenderMemoryServiceTest | 10 | Active device, preview identity and forecast |
+| VulkanContextTest | 11 | Device lifetime and memory accounting. The macOS display test skipped. |
+| EditorSessionRenderSchedulerPortTest | 33 | Scheduling, delivery and editor lifetime |
+| ExportServiceTest | 13 | Queue, failures and output. The three disabled cases cover HDR JPEG, batch files and manual output. |
+
+`ctest --test-dir build/debug -j 1 -R '^HeadlessHostTest\.' --no-tests=error --output-on-failure`
+passed all eight cases in 15.87 s (exit 0). `InvalidSwapLimitInSelectedSettingsStopsBeforeProjectLoad`
+ran the application with an isolated settings directory. It returned the key and the expected error.
+
+**Size and limits.** This commit adds 702 lines and removes 36 in 24 files.
+The PR adds 10,342 lines over `ffa345add`. The large dialog owns the draft and the module host
+connects the signal. Keep validation in editor preferences and reservation decisions in the
+shared host. The Vulkan context, design guide, translation catalog and plan also exceed 1,000 lines.
+No manual pointer, keyboard, scaling, physical unified device, Release, macOS, Linux or full-suite run.
 
 ### ME9 — Verify the complete editing session
 

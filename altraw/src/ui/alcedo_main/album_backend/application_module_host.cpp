@@ -787,6 +787,8 @@ ApplicationModuleHost::ApplicationModuleHost(QObject* parent, LifecycleObserver 
   RecordConstruction("WorkspaceRouter", workspace_router_.get());
   RecordConstruction("EditorMemoryIndicator", editor_memory_.get());
   editor_behavior_ = std::make_unique<EditorBehaviorPreferences>(this);
+  connect(editor_behavior_.get(), &EditorBehaviorPreferences::swapLimitChanged,
+          editor_memory_.get(), &EditorMemoryIndicator::SwapLimitChanged);
   RecordConstruction("EditorBehaviorPreferences", editor_behavior_.get());
   library_behavior_ = std::make_unique<LibraryBehaviorPreferences>(this);
   RecordConstruction("LibraryBehaviorPreferences", library_behavior_.get());

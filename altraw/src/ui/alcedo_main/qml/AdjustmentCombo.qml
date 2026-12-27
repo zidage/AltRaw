@@ -20,6 +20,7 @@ Item {
     // Panels may expose a stable object name for behavior tests and
     // accessibility tooling without changing the shared wrapper name.
     property string controlObjectName: "adjustmentCombo"
+    property string accessibleName: root.model ? root.model.label : ""
     // Entry key whose text heads each run of entries with the same value (for
     // example Scene / Display). Empty: the popup lists entries without headings.
     property string groupLabelRole: ""
@@ -68,7 +69,7 @@ Item {
             currentIndex: root.model ? root.model.currentIndex : 0
             activeFocusOnTab: true
             Accessible.role: Accessible.ComboBox
-            Accessible.name: root.model ? root.model.label : ""
+            Accessible.name: root.accessibleName
             onActivated: function (index) {
                 if (root.model) {
                     root.model.selectIndex(index)

@@ -50,7 +50,8 @@ const QMap<QString, int>& ExpectedContextMessageCounts() {
       {QStringLiteral("EditorAiMaskPanel"), 40},
       {QStringLiteral("EditorCompareAction"), 2},
       {QStringLiteral("EditorMemoryIndicator"), 12},
-      {QStringLiteral("altraw::ui::EditorMemoryIndicator"), 30},
+      {QStringLiteral("altraw::ui::EditorMemoryIndicator"), 37},
+      {QStringLiteral("altraw::ui::EditorBehaviorPreferences"), 3},
       {QStringLiteral("EditorEndpointNodeDelegate"), 2},
       {QStringLiteral("EditorGeometryPanel"), 16},
       {QStringLiteral("EditorMaskGroupDelegate"), 21},
@@ -78,7 +79,7 @@ const QMap<QString, int>& ExpectedContextMessageCounts() {
   return counts;
 }
 
-constexpr int kExpectedTargetMessageTotal = 467;
+constexpr int kExpectedTargetMessageTotal = 477;
 
 /// Parses a Qt TS catalog into context -> messages. Numerus translations keep
 /// their combined <numerusform> text so placeholder checks stay meaningful.
@@ -305,6 +306,11 @@ TEST(SimplifiedChineseCatalogTest, CompiledCatalogTranslatesQmlAndCppContexts) {
   ASSERT_TRUE(translator.load(qm_path)) << "QTranslator failed to load " << qm_path.toStdString();
   ASSERT_FALSE(translator.isEmpty());
   ASSERT_TRUE(QCoreApplication::installTranslator(&translator));
+
+  EXPECT_EQ(QCoreApplication::translate("SettingDialog", "GPU memory swap"),
+            QStringLiteral("GPU 内存交换"));
+  EXPECT_EQ(QCoreApplication::translate("SettingDialog", "System RAM limit"),
+            QStringLiteral("系统内存上限"));
 
   // One QML context (EditorMaskGroupsPanel) and one C++ context
   // (altraw::ui::EditorNodeController) resolve through the installed catalog.

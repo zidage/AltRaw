@@ -167,6 +167,25 @@ TEST_F(EditorMemory, QueryDoesNotAllocateEvictOrSubmit) {
   if (budget.unified) EXPECT_EQ(*budget.swap_headroom, 0u);
 }
 
+TEST_F(EditorMemory, ProcessSwapLimitChangesInspectionWithoutAnotherFrame) {
+  const auto previous = RenderSwapLimit();
+  const auto preview  = working.PublishPreview();
+  const auto before   = Frame(*preview);
+  ASSERT_TRUE(before.interactive);
+  SetRenderSwapLimit(0);
+  const auto after = InspectEditorMemory(*editor, *preview, 11, 7);
+  SetRenderSwapLimit(previous);
+  ASSERT_LT(after.local_heap, after.heaps.size());
+  const auto& heap = after.heaps[after.local_heap];
+  EXPECT_EQ(heap.configured_swap, 0U);
+  EXPECT_EQ(heap.swap_headroom, 0U);
+  EXPECT_EQ(RenderUsesUnifiedMemory(), heap.unified);
+  ASSERT_TRUE(after.interactive);
+  EXPECT_EQ(after.interactive->request_id, before.interactive->request_id);
+  EXPECT_TRUE(after.interactive->matches_preview);
+  EXPECT_EQ(RenderSwapLimit(), previous);
+}
+
 TEST_F(EditorMemory, ZoomChangesOnlyInteractiveGeometry) {
   working.Document().Geometry().SetCropRect({0.25f, 0.25f, 0.5f, 0.5f});
   const auto    preview = working.PublishPreview();

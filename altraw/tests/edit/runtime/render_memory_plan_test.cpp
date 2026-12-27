@@ -12,6 +12,7 @@
 #include "render_memory_test_support.hpp"
 #include "vulkan/macos_host_memory.hpp"
 #include "vulkan/render_memory_manager.hpp"
+#include "vulkan/render_swap_limit.hpp"
 
 namespace altraw::vulkan::test {
 namespace {
@@ -283,6 +284,51 @@ TEST(RenderMemory, AdaptersShareSwapAndAccountForPendingNormalRam) {
   b.limits.host.available = 160;
   b.ExpectHost(0, 0, 0, 0, 128, 64);
   b.ExpectHeap(1, 0, 0, 80);
+}
+
+TEST(RenderMemory, LowerCapKeepsOutstandingClaimsAndStopsNewGrowth) {
+  auto             host = RenderMemoryManager::CreateHost(64);
+  SimulatedAdapter first(host), second(host);
+  auto held    = first.Reserve("edit", {{.bytes = 32, .host = HostUse::Swap}}).reservation.Commit();
+  auto pending = second.Reserve("export", {{.bytes = 24, .host = HostUse::Swap}});
+  ASSERT_TRUE(held && pending.reservation);
+  std::barrier phase(2);
+  std::thread  change([&] {
+    phase.arrive_and_wait();
+    SetSwapLimit(*host, 16);
+    phase.arrive_and_wait();
+  });
+  first.ExpectHost(24, 32, 24, 32, 72, 8);
+  phase.arrive_and_wait();
+  phase.arrive_and_wait();
+  change.join();
+  EXPECT_EQ(first.manager.InspectDeviceLocal().configured_swap, 16U);
+  second.ExpectHost(24, 32, 24, 32, 72, 0);
+  EXPECT_EQ(first.Reserve("more", {{.bytes = 1, .host = HostUse::Swap}}).status,
+            MemoryStatus::SwapLimit);
+  RenderMemoryDemand transfer{.bytes = 25, .host = HostUse::Swap};
+  auto               draw = [&] {
+    return second.manager.TryReserve("copy", {&transfer, 1}, pending.reservation.Pending());
+  };
+  EXPECT_EQ(draw().status, MemoryStatus::SwapLimit);
+  transfer.bytes = 24;
+  auto copy      = draw().reservation.Commit();
+  ASSERT_TRUE(copy);
+  first.ExpectHost(0, 56, 0, 56, 72, 0);
+  held.reset();
+  second.ExpectHost(0, 24, 0, 24, 104, 0);
+  copy.reset();
+  first.ExpectHost(0, 0, 0, 0, 128, 16);
+  EXPECT_EQ(second.Reserve("next", {{.bytes = 16, .host = HostUse::Swap}}).status,
+            MemoryStatus::Fits);
+  SetSwapLimit(*host, 0);
+  EXPECT_EQ(second.Reserve("off", {{.bytes = 1, .host = HostUse::Swap}}).status,
+            MemoryStatus::SwapLimit);
+  SetSwapLimit(*host, std::nullopt);
+  EXPECT_FALSE(SwapLimit(*host));
+  first.ExpectHost(0, 0, 0, 0, 128, 128);
+  second.limits.unified = true;
+  second.ExpectHost(0, 0, 0, 0, 128, 0);
 }
 
 TEST(RenderMemory, ExternalPressureCannotSpendPendingOrSubmittedStorage) {
