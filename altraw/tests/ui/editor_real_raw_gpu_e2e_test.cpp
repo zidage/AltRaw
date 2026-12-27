@@ -589,9 +589,11 @@ void EditorRealRawGpuE2eTest::RunWorkspace(Exercise exercise) {
 
       if (exercise == Exercise::Branches) {
         CheckBranchEditing(host, window);
-        for (const auto& warning : warnings)
-          EXPECT_FALSE(warning.url().fileName() == "EditorNodePortDock.qml")
-              << warning.toString().toStdString();
+        for (const auto& warning : warnings) {
+          const auto file = warning.url().fileName();
+          EXPECT_NE(file, "EditorNodePortDock.qml") << warning.toString().toStdString();
+          EXPECT_NE(file, "EditorInspectPhotoStrip.qml") << warning.toString().toStdString();
+        }
         host.workspace_router()->OpenLibrary();
         ProcessEvents(500);
         return;

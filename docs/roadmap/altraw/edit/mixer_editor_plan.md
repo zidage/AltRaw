@@ -1536,6 +1536,23 @@ workspace tests passed. The manual sidebar test still counted two size changes p
 (#1402). The isolated repeat of `ReturnToEditorDoesNotWaitForDatabaseLock` passed (exit 0).
 This test uses synthetic photo entries and checks routing and query delivery, not RAW display.
 
+**Photo strip width (2026-12-27, [#1747](https://github.com/zidage/AltRaw/issues/1747)).**
+The camera label took the space left by the file stem. The stem also read the implicit width
+of that same label. The strip now measures the camera text with `TextMetrics` in the label font
+before it allocates space to the stem. It keeps the existing 64 px limit on the reservation.
+
+Windows Debug built the application and both test targets. Serial CTest passed all nine
+`EditorHistoryVersionsRailLifecycleQmlTest` cases in 23.61 s. The new case changes the EXIF
+reader between short and long names at 260, 320, 460 and 260 px. Only the long stem elides.
+The extension follows the drawn stem. The camera stays on the right with the same baseline.
+
+The native `EightBranchesKeepTheirLayoutAndOneCommitPerDrag` test now fails on photo strip
+warnings. It failed on the original QML with one camera width warning. After the change,
+Windows Debug at 100% and Release at 150% each passed with no photo strip warnings at
+260, 320 and 460 px. The Release application also built. Both builds still reported the
+separate viewport placeholder warning ([#1748](https://github.com/zidage/AltRaw/issues/1748))
+and the QuickQanava source port warnings. No manual, macOS, Linux or full-suite run.
+
 ## Acceptance matrix
 
 | Exercise | Observable result |
