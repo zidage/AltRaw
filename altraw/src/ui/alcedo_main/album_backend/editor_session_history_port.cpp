@@ -104,6 +104,16 @@ auto EditorSessionHistoryPort::CommitAdjustment(const altraw::EditorHistoryGuard
   return PublishAfterWrite(guard, mutation_->CommitAdjustment(guard, patch, error));
 }
 
+auto EditorSessionHistoryPort::CommitGradeFields(const altraw::EditorHistoryGuardHandle&     guard,
+                                                 const altraw::NodeId&                       id,
+                                                 const std::vector<altraw::GradeFieldWrite>& writes,
+                                                 const altraw::EditCommitAttribution& attribution,
+                                                 bool& changed, std::string* error) -> bool {
+  std::scoped_lock lock(mutex_);
+  return PublishAfterWrite(
+      guard, mutation_->CommitGradeFields(guard, id, writes, attribution, changed, error));
+}
+
 auto EditorSessionHistoryPort::CommitPipelineEditBatch(const altraw::EditorHistoryGuardHandle& guard,
                                                        altraw::PipelineEditBatch batch,
                                                        std::string* error) -> bool {

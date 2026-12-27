@@ -7,6 +7,7 @@
 #include <QPointer>
 #include <QString>
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <exception>
 #include <optional>
@@ -38,8 +39,24 @@ using Action = EditorMaskEdit::Action;
 const QJsonObject kText{{"type", "string"}};
 const QJsonObject kFlag{{"type", "boolean"}};
 const QJsonObject kNumber{{"type", "number"}};
-const QJsonObject kUnit{{"type", "number"}, {"minimum", 0}, {"maximum", 1}};
-const QJsonObject kPoint = AutomationClosedParamsSchema({{"x", kUnit}, {"y", kUnit}}, {"x", "y"});
+/// Use the shortest decimal that reads back to the model float. Widening 0.015f directly
+/// would publish a lower bound below 0.015 and make a listed endpoint unsafe to resubmit.
+auto              Decimal(float value) -> double {
+  char       buffer[64];
+  const auto result = std::to_chars(buffer, buffer + sizeof(buffer), value);
+  return QString::fromLatin1(buffer, result.ptr - buffer).toDouble();
+}
+
+/// Range in the coordinate or color units that the caller supplies.
+auto Bounded(QString units, double low = 0, double high = 1, const char* lower = "minimum",
+             const char* upper = "maximum") -> QJsonObject {
+  return {{"type", "number"}, {"description", units}, {lower, low}, {upper, high}};
+}
+
+const QJsonObject kPoint =
+    AutomationClosedParamsSchema({{"x", Bounded("Fraction of reference width from the left.")},
+                                  {"y", Bounded("Fraction of reference height from the top.")}},
+                                 {"x", "y"});
 const QJsonObject kHead{{"type", QJsonArray{"string", "null"}}};
 const QJsonArray  kOperations{"add", "intersect", "subtract", "xor", "complement"};
 
@@ -57,20 +74,34 @@ auto ListOf(const QJsonObject& item) -> QJsonObject { return {{"type", "array"},
 
 /// Null clears an axis and its exclusion. The range owner checks interval width and wrapping.
 auto Fields() -> QJsonObject {
-  auto hue       = AutomationClosedParamsSchema({{"hue_start", kNumber},
-                                                 {"hue_end", kNumber},
-                                                 {"softness", kNumber},
-                                                 {"min_chroma", kNumber}},
-                                                {"hue_start", "hue_end", "softness"});
+  auto hue = AutomationClosedParamsSchema(
+      {{"hue_start", Bounded("OkLCh hue in degrees.", 0, 360, "minimum", "exclusiveMaximum")},
+       {"hue_end", Bounded("OkLCh hue in degrees.", 0, 360, "exclusiveMinimum")},
+       {"softness", Bounded("Transition in degrees.", 0, kColorRangeMaximumSoftnessDegrees,
+                            "exclusiveMinimum")},
+       {"min_chroma", Bounded("OkLCh chroma.", Decimal(kColorRangeMinimumMinChroma),
+                              Decimal(kColorRangeMaximumMinChroma))}},
+      {"hue_start", "hue_end", "softness"});
+  hue["description"] = QString(
+                           "Minimum counterclockwise width in degrees is %1. Hue can wrap through "
+                           "zero. Null clears the range.")
+                           .arg(kColorRangeMinimumWidthDegrees);
   auto luminance = AutomationClosedParamsSchema(
-      {{"low", kUnit}, {"high", kUnit}, {"softness", kUnit}}, {"low", "high", "softness"});
+      {{"low", Bounded("OkLab L.")},
+       {"high", Bounded("OkLab L.")},
+       {"softness",
+        Bounded("Transition in OkLab L.", 0, kLuminanceRangeMaximumSoftness, "exclusiveMinimum")}},
+      {"low", "high", "softness"});
+  luminance["description"] =
+      QString("High minus low must be at least %1 OkLab L. Null clears the range.")
+          .arg(Decimal(kLuminanceRangeMinimumWidth));
   hue["type"]       = QJsonArray{"object", "null"};
   luminance["type"] = QJsonArray{"object", "null"};
   return {
       {"name", kText},
       {"enabled", kFlag},
       {"invert", kFlag},
-      {"opacity", kUnit},
+      {"opacity", Bounded("Fraction of mask coverage.")},
       {"deletion_protected", kFlag},
       {"color_range", hue},
       {"luminance_range", luminance},
@@ -80,14 +111,15 @@ auto Fields() -> QJsonObject {
 }
 
 auto GeometrySchema() -> QJsonObject {
-  return AutomationClosedParamsSchema({{"center", kPoint},
-                                       {"radius_x", kUnit},
-                                       {"radius_y", kUnit},
-                                       {"rotation", kNumber},
-                                       {"inner_feather", kUnit},
-                                       {"outer_feather", kUnit},
-                                       {"start", kPoint},
-                                       {"end", kPoint}});
+  return AutomationClosedParamsSchema(
+      {{"center", kPoint},
+       {"radius_x", Bounded("Fraction of the short side.", 0, 1, "exclusiveMinimum")},
+       {"radius_y", Bounded("Fraction of the short side.", 0, 1, "exclusiveMinimum")},
+       {"rotation", QJsonObject{{"type", "number"}, {"description", "Radians."}}},
+       {"inner_feather", Bounded("Fraction of the short side.")},
+       {"outer_feather", Bounded("Fraction of the short side.")},
+       {"start", kPoint},
+       {"end", kPoint}});
 }
 
 auto StrokesSchema() -> QJsonObject {
@@ -95,9 +127,10 @@ auto StrokesSchema() -> QJsonObject {
   points["minItems"]  = 1;
   auto strokes        = ListOf(AutomationClosedParamsSchema(
       {{"mode", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"paint", "erase"}}}},
-              {"size", kUnit},
-              {"feather", kUnit},
-              {"flow", kUnit},
+              {"size", Bounded("Diameter as a fraction of the short side. At least one reference pixel.",
+                               0, 1, "exclusiveMinimum")},
+              {"feather", Bounded("Fraction of the short side. At most half the diameter.", 0, 0.5)},
+              {"flow", Bounded("Fraction of stroke strength.")},
               {"points", points}},
       {"mode", "size", "feather", "flow", "points"}));
   strokes["minItems"] = 1;
@@ -163,7 +196,10 @@ auto ReadMasks(const ColorGradeNodeModel& grade, Extent2D extent) -> QJsonObject
                                    {"range_mode", Text(MaskRangeModeText(mask.range_mode))}};
     const auto range = [](const nlohmann::json& value) -> QJsonValue {
       if (value.is_null()) return QJsonValue::Null;
-      return QJsonDocument::fromJson(QByteArray::fromStdString(value.dump())).object();
+      QJsonObject result;
+      for (const auto& [key, number] : value.items())
+        result.insert(Text(key), Decimal(number.get<float>()));
+      return result;
     };
     row["color_range"]     = range(ColorRangeToJson(mask.color_range));
     row["luminance_range"] = range(LuminanceRangeToJson(mask.luminance_range));
@@ -265,7 +301,7 @@ void ReadEdit(EditorMaskEdit& edit, const MaskModel* mask, const QJsonObject& pa
   const QString kind = mask ? Text(MaskSourceKindText(GetMaskSourceKind(mask->source)))
                             : params.value("kind").toString();
   QJsonObject   fields;
-  const auto    allowed = Fields();
+  static const auto allowed = Fields();
   for (auto it = allowed.begin(); it != allowed.end(); ++it)
     if (params.contains(it.key()))
       fields.insert(it.key() == "name" ? "display_name" : it.key(), params.value(it.key()));
@@ -276,6 +312,15 @@ void ReadEdit(EditorMaskEdit& edit, const MaskModel* mask, const QJsonObject& pa
   if (!fields.isEmpty())
     edit.fields =
         nlohmann::json::parse(QJsonDocument(fields).toJson(QJsonDocument::Compact).toStdString());
+  // The owner also checks interval width, which depends on both endpoints.
+  if (edit.fields.contains("color_range")) {
+    path = "/color_range";
+    (void)ColorRangeFromJson(edit.fields.at("color_range"));
+  }
+  if (edit.fields.contains("luminance_range")) {
+    path = "/luminance_range";
+    (void)LuminanceRangeFromJson(edit.fields.at("luminance_range"));
+  }
   if (params.contains("strokes") || (kind == "brush" && !mask)) {
     path = "/strokes";
     if (kind != "brush" || !params.contains("strokes") || params.contains("geometry") ||
@@ -449,7 +494,9 @@ auto RegisterAutomationMaskCommands(AutomationCommandRegistry& registry,
          add("masks.add",
              "Use uncropped top-left coordinates in 0..1. Radial geometry requires center, "
              "radius_x, radius_y, rotation in radians, inner_feather and outer_feather. Linear "
-             "Gradient requires start and end. Brush uses ordered strokes. Radii, feather and "
+             "Gradient requires distinct points. Coverage defaults to 1 at start and 0 at end. "
+             "Reversing the points swaps the covered side. Invert complements coverage. "
+             "Brush uses ordered strokes. Radii, feather and "
              "Brush diameter use the short side.",
              Action::Add,
              {{"kind", QJsonObject{{"type", "string"},
@@ -459,7 +506,7 @@ auto RegisterAutomationMaskCommands(AutomationCommandRegistry& registry,
              {"kind"}) &&
          add("masks.update",
              "Change fields or complete geometry in masks.add units. Null resets a range. Submit "
-             "Brush strokes separately.",
+             "Brush strokes separately. Moving gradient endpoints keeps custom coverage values.",
              Action::Update, fields) &&
          add("masks.remove", "Remove one unprotected mask.", Action::Remove) &&
          add("masks.set_operation",

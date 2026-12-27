@@ -761,6 +761,7 @@ def_library(PipelineHistoryApplier
         "${ALCEDO_INCLUDE_ROOT}/app/pipeline_document_history.hpp"
     PUBLIC_DEPS EditorPipelineCommandService EditorAdjustmentPipeline PipelineHistory EditGraph
                 EditMaskCore
+    PRIVATE_DEPS EditorPanelProjection
 )
 
 target_link_libraries(PipelineMgmtService PRIVATE PipelineHistoryApplier EditorAdjustmentPipeline

@@ -7,7 +7,9 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
+#include "app/editor_parameter_write.hpp"
 #include "app/editor_session_ports.hpp"
 #include "app/editor_session_types.hpp"
 #include "edit/graph/graph_ids.hpp"
@@ -51,8 +53,12 @@ class EditorHistoryMutation {
   auto CommitAdjustment(const altraw::EditorHistoryGuardHandle& guard,
                         const altraw::EditorAdjustmentPatch& patch, std::string* error) -> bool;
 
-  /// Apply @p batch to the live document, then append one typed commit.
-  /// WAL failure inverse-applies the batch. Used by graph/Mask commands and tests.
+  /// Publish one Grade edit or leave both document and head intact. Report effective changes.
+  auto CommitGradeFields(const altraw::EditorHistoryGuardHandle& guard, const altraw::NodeId& id,
+                         const std::vector<altraw::GradeFieldWrite>& writes,
+                         const altraw::EditCommitAttribution& attribution, bool& changed,
+                         std::string* error) -> bool;
+  /// Apply the batch and append one typed commit. Restore the document on journal failure.
   auto CommitPipelineEditBatch(const altraw::EditorHistoryGuardHandle& guard,
                                altraw::PipelineEditBatch batch, std::string* error) -> bool;
 

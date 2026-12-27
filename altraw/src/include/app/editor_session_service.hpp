@@ -609,6 +609,14 @@ class IEditorSessionBackend {
     result.message  = "Color Grade visibility is not supported by this backend";
     return result;
   }
+  /// Queue one reversible edit on a named Grade. A rejected field cancels all writes.
+  virtual auto CommitGradeFields(const NodeId&, std::vector<GradeFieldWrite>, EditCommitAttribution)
+      -> EditorSessionResult {
+    EditorSessionResult result;
+    result.kind    = EditorSessionResultKind::Rejected;
+    result.message = "Grouped Grade edits are not supported by this backend";
+    return result;
+  }
   /// Change the Mix of one Grade. Do not change the selected node.
   virtual auto SetColorGradeMix(const NodeId&, float,
                                 std::optional<EditCommitAttribution> = std::nullopt)
@@ -1296,6 +1304,8 @@ class EditorSessionService final : public IEditorSessionBackend {
   /// Queue a show/hide command against the active history session; a change renders.
   auto SetColorGradeEnabled(const NodeId& node_id, bool enabled,
                             std::optional<altraw::EditCommitAttribution> = std::nullopt)
+      -> EditorSessionResult override;
+  auto CommitGradeFields(const NodeId&, std::vector<GradeFieldWrite>, EditCommitAttribution)
       -> EditorSessionResult override;
   auto SetColorGradeMix(const NodeId&, float, std::optional<EditCommitAttribution> = std::nullopt)
       -> EditorSessionResult override;

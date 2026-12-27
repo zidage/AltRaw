@@ -1276,6 +1276,14 @@ auto EditorSessionController::NodeWriteRefusal() const -> QString {
   return {};
 }
 
+auto EditorSessionController::RequestGradeFields(const altraw::NodeId&                id,
+                                                 std::vector<altraw::GradeFieldWrite> writes,
+                                                 altraw::EditCommitAttribution        attribution)
+    -> altraw::EditorSessionResult {
+  if (const auto refusal = NodeWriteRefusal(); !refusal.isEmpty()) return RejectedResult(refusal);
+  return session_backend_->CommitGradeFields(id, std::move(writes), std::move(attribution));
+}
+
 auto EditorSessionController::RequestSetColorGradeMix(const altraw::NodeId& id, float mix,
                                                       altraw::EditCommitAttribution attribution)
     -> altraw::EditorSessionResult {

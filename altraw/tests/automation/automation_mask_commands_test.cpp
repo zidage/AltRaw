@@ -17,6 +17,7 @@
 #include "automation/automation_gui_session_fixture.hpp"
 #include "edit/geometry/render_geometry_resolver.hpp"
 #include "edit/mask/mask_expression.hpp"
+#include "edit/mask/mask_model.hpp"
 #include "ui/alcedo_main/automation/automation_editor_commands.hpp"
 
 namespace altraw::automation {
@@ -114,6 +115,101 @@ class AutomationMaskCommandsTest : public AutomationGuiSessionFixture {
   QJsonObject original;
   int         file = 0;
 };
+
+TEST_F(AutomationMaskCommandsTest, MaskSchemaMatchesOwnerLimits) {
+  Acquire();
+  QJsonObject fields;
+  for (const auto& value : Result("session.describe").value("commands").toArray()) {
+    const auto command = value.toObject();
+    if (command.value("method") == "masks.update")
+      fields = command.value("params_schema").toObject().value("properties").toObject();
+  }
+  const auto property = [&](QString range, QString key) {
+    return fields.value(range).toObject().value("properties").toObject().value(key).toObject();
+  };
+  const auto chroma = property("color_range", "min_chroma");
+  EXPECT_TRUE(chroma.value("description").toString().contains("OkLCh"));
+  ASSERT_EQ(chroma.value("minimum"), 0.015);
+  ASSERT_EQ(chroma.value("maximum"), 0.2);
+  EXPECT_FLOAT_EQ(chroma.value("minimum").toDouble(), kColorRangeMinimumMinChroma);
+  EXPECT_FLOAT_EQ(chroma.value("maximum").toDouble(), kColorRangeMaximumMinChroma);
+  EXPECT_EQ(property("color_range", "hue_start").value("exclusiveMaximum"), 360);
+  EXPECT_EQ(property("color_range", "hue_end").value("exclusiveMinimum"), 0);
+  EXPECT_EQ(property("color_range", "softness").value("maximum"),
+            kColorRangeMaximumSoftnessDegrees);
+  EXPECT_EQ(property("luminance_range", "softness").value("maximum"),
+            kLuminanceRangeMaximumSoftness);
+  const auto  id = Add();
+  QJsonObject hue{{"hue_start", 350}, {"hue_end", 20}, {"softness", 90}};
+  QJsonObject light{{"low", 0}, {"high", 0.75}, {"softness", 0.5}};
+  for (const auto* endpoint : {"minimum", "maximum"}) {
+    hue["min_chroma"] = chroma.value(endpoint);
+    Write("masks.update", {{"mask_id", id}, {"color_range", hue}, {"luminance_range", light}});
+    const auto stored = Rows().first().toObject();
+    EXPECT_EQ(stored.value("color_range").toObject(), hue);
+    EXPECT_EQ(stored.value("luminance_range").toObject(), light);
+  }
+  const auto reject = [&](QString axis, QString key, double value, bool interval = false) {
+    SCOPED_TRACE((axis + "/" + key).toStdString());
+    const auto before = List();
+    auto       range  = axis == "color_range" ? hue : light;
+    range[key]        = value;
+    const auto reply  = Call(
+        "masks.update", {{"node_id", grade}, {"mask_id", id}, {axis, range}, {"opacity", 0.25}});
+    ASSERT_TRUE(reply && reply->error);
+    EXPECT_EQ(reply->error->code, AutomationErrorCode::InvalidParams);
+    EXPECT_EQ(reply->error->data.toObject().value("pointer"),
+              "/" + axis + (interval ? QString{} : "/" + key));
+    EXPECT_EQ(List(), before);
+    EXPECT_EQ(Head(), before.value("head_commit"));
+  };
+  for (double bad : {0.008, 0.0149999999, 0.2000000001, 0.21})
+    reject("color_range", "min_chroma", bad);
+  reject("color_range", "hue_start", 360);
+  reject("color_range", "hue_end", 0);
+  reject("color_range", "softness", 0);
+  reject("color_range", "softness", 91);
+  reject("color_range", "hue_end", 350.5, true);
+  reject("luminance_range", "softness", 0);
+  reject("luminance_range", "softness", 0.51);
+  reject("luminance_range", "high", 0.005, true);
+  Write("masks.update", {{"mask_id", id}, {"color_range", QJsonValue::Null}});
+  EXPECT_TRUE(Rows().first().toObject().value("color_range").isNull());
+}
+
+TEST_F(AutomationMaskCommandsTest, GradientStartCoversTheLowerSlope) {
+  Acquire();
+  const auto lower = Point(0.5, 0.735), upper = Point(0.5, 0.460);
+  const auto id    = Write("masks.add", {{"kind", "linear_gradient"},
+                                         {"geometry", QJsonObject{{"start", lower}, {"end", upper}}}});
+  const auto check = [&](bool below) {
+    // The Grade includes the import look. Its mask changes the underlying photo too.
+    const auto photo = Preview(384);
+    ASSERT_FALSE(photo.isNull());
+    const auto mask = Preview(384, "mask", id), overlay = Preview(384, "overlay", id);
+    ASSERT_EQ(mask.size(), photo.size());
+    ASSERT_EQ(overlay.size(), photo.size());
+    for (bool bottom : {false, true}) {
+      const QPoint point(photo.width() / 2, photo.height() * (bottom ? 9 : 1) / 10);
+      const auto   base = photo.pixelColor(point), color = overlay.pixelColor(point);
+      if (bottom == below) {
+        EXPECT_EQ(mask.pixelColor(point).red(), 255);
+        EXPECT_NEAR(color.red(), (255 + base.red()) * 0.5, 1);
+        EXPECT_NEAR(color.green(), base.green() * 0.5, 1);
+        EXPECT_NEAR(color.blue(), base.blue() * 0.5, 1);
+      } else {
+        EXPECT_EQ(mask.pixelColor(point).red(), 0);
+        EXPECT_EQ(color, base);
+      }
+    }
+  };
+  check(true);
+  Write("masks.update",
+        {{"mask_id", id}, {"geometry", QJsonObject{{"start", upper}, {"end", lower}}}});
+  check(false);
+  Write("masks.update", {{"mask_id", id}, {"invert", true}});
+  check(true);
+}
 
 TEST_F(AutomationMaskCommandsTest, MaskEditChangesOnlyItsNamedBranch) {
   Acquire();

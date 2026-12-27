@@ -10,6 +10,7 @@
 #include <QPointer>
 #include <QVariant>
 #include <QVariantMap>
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -276,7 +277,8 @@ struct PreparedWrite {
 /// Converts the UI value @p value of @p field to one typed write. Writes the reason to @p error.
 auto PrepareWrite(const ui::EditorSessionController& editor, const QString& field,
                   const QJsonValue& value, QString* error, const std::optional<NodeId>& grade = {},
-                  QString* error_path = nullptr) -> std::optional<PreparedWrite> {
+                  QString* error_path = nullptr, const QVariantMap* current = nullptr)
+    -> std::optional<PreparedWrite> {
   if (error_path) *error_path = "/field";
   const auto* entry = EditorParameterCatalog::Find(field.toStdString());
   if (entry == nullptr) {
@@ -303,7 +305,8 @@ auto PrepareWrite(const ui::EditorSessionController& editor, const QString& fiel
   const auto extent = AutomationReferenceExtent(editor);
   const auto model  = EditorParameterCatalog::ToModelJson(
       entry->field, ToModelValue(value),
-      CurrentModelValue(CurrentPanelValues(editor, grade), entry->field),
+      current ? CurrentModelValue(*current, entry->field)
+               : CurrentModelValue(CurrentPanelValues(editor, grade), entry->field),
       EditorParameterSource{extent.width, extent.height}, &reason);
   if (!model.has_value()) {
     *error = QString::fromStdString(reason);
@@ -448,7 +451,8 @@ void SendHistoryMove(ui::EditorSessionController* editor, AutomationCommandWait*
   operation->Start(result.operation_id);
 }
 
-/// One editor.batch_set call: applies the changes in order, each after the previous frame.
+/// One editor.batch_set call. Grouped edits validate all fields before one session command.
+/// Sequential edits apply each change after the previous frame.
 /// Agent control is checked again before each change after the first: when the user took
 /// control, the batch stops with the refusal, and the changes before it stay. A change of the
 /// display transform method is followed by the Film Grain of the method rule
@@ -456,17 +460,58 @@ void SendHistoryMove(ui::EditorSessionController* editor, AutomationCommandWait*
 class BatchApply final : public std::enable_shared_from_this<BatchApply> {
  public:
   BatchApply(const AutomationCommandRegistry* registry, ui::EditorSessionController* editor,
-             AutomationCommandWait* wait, QJsonArray changes, EditCommitAttribution attribution)
+             AutomationCommandWait* wait, QJsonArray changes, EditCommitAttribution attribution,
+             std::optional<NodeId> grade)
       : registry_(registry),
         editor_(editor),
         wait_(wait),
         changes_(std::move(changes)),
-        attribution_(std::move(attribution)) {
+        attribution_(std::move(attribution)),
+        grade_(std::move(grade)) {
     for (const auto& change : changes_) {
       const auto* entry =
           EditorParameterCatalog::Find(change.toObject().value("field").toString().toStdString());
       explicit_grain_ = explicit_grain_ || (entry != nullptr && entry->field == kFilmGrainField);
     }
+  }
+
+  /// Prepare distinct fields from the same initial Grade values and wait for one frame.
+  void ApplyGroup() {
+    std::vector<GradeFieldWrite> writes;
+    const auto                   current = CurrentPanelValues(*editor_, grade_);
+    for (qsizetype index = 0; index < changes_.size(); ++index) {
+      auto prepared = Prepare(index, &current);
+      if (!prepared) return;
+      if (std::ranges::find(writes, prepared->field_, &GradeFieldWrite::field) != writes.end()) {
+        const QString reason = "A grouped edit can name each field only once.";
+        wait_->SendError(AutomationErrorCode::InvalidParams, reason,
+                         FailureData(reason, QString("/changes/%1/field").arg(index)));
+        return;
+      }
+      writes.push_back({std::move(prepared->field_), std::move(prepared->write_)});
+    }
+    auto self = shared_from_this();
+    auto operation =
+        OperationWait::Begin(editor_, wait_, [self](std::optional<OperationFailure> failure) {
+          if (!self->wait_) return;
+          if (!failure || failure->committed_) self->applied_ = self->changes_.size();
+          AfterQueuedChanges(self->wait_, [self, failure] {
+            if (!self->wait_) return;
+            if (failure) {
+              self->wait_->SendError(failure->code_, failure->message_,
+                                     self->FailureData(failure->message_, {}));
+            } else {
+              self->SendDone();
+            }
+          });
+        });
+    const auto result =
+        editor_->RequestGradeFields(*grade_, std::move(writes), std::move(attribution_));
+    if (EditorSessionResultIsFailure(result.kind)) {
+      operation->Fail({AutomationErrorCode::Rejected, QString::fromStdString(result.message)});
+      return;
+    }
+    operation->Start(result.operation_id);
   }
 
   void Next() {
@@ -487,19 +532,15 @@ class BatchApply final : public std::enable_shared_from_this<BatchApply> {
         return;
       }
     }
-    const QJsonObject change  = changes_.at(applied_).toObject();
-    const QString     field   = change.value("field").toString();
-    const QString     pointer = QStringLiteral("/changes/%1/%2")
-                                .arg(applied_)
-                                .arg(EditorParameterCatalog::Find(field.toStdString()) == nullptr
-                                         ? QStringLiteral("field")
-                                         : QStringLiteral("value"));
-    QString error;
-    auto    prepared = PrepareWrite(*editor_, field, change.value("value"), &error);
-    if (!prepared.has_value()) {
-      wait_->SendError(AutomationErrorCode::InvalidParams, error, FailureData(error, pointer));
-      return;
+    if (grade_) {
+      const auto refusal = editor_->NodeWriteRefusal();
+      if (!refusal.isEmpty()) {
+        wait_->SendError(AutomationErrorCode::Rejected, refusal, FailureData(refusal, {}));
+        return;
+      }
     }
+    auto prepared = Prepare(applied_);
+    if (!prepared) return;
     previous_method_ = MethodBeforeWrite(*editor_, prepared->field_, explicit_grain_);
     auto self        = shared_from_this();
     ApplyWrite(editor_, wait_, std::move(*prepared), attribution_,
@@ -507,6 +548,19 @@ class BatchApply final : public std::enable_shared_from_this<BatchApply> {
   }
 
  private:
+  /// Keep the failed field or value path relative to this change in either mode.
+  auto Prepare(qsizetype index, const QVariantMap* current = nullptr)
+      -> std::optional<PreparedWrite> {
+    const auto change = changes_.at(index).toObject();
+    QString    error, path;
+    auto prepared = PrepareWrite(*editor_, change.value("field").toString(), change.value("value"),
+                                 &error, grade_, &path, current);
+    if (!prepared)
+      wait_->SendError(AutomationErrorCode::InvalidParams, error,
+                       FailureData(error, QString("/changes/%1").arg(index) + path));
+    return prepared;
+  }
+
   void Finished(const std::optional<OperationFailure>& failure) {
     if (wait_ == nullptr) {
       return;
@@ -579,7 +633,7 @@ class BatchApply final : public std::enable_shared_from_this<BatchApply> {
   }
 
   void SendDone() {
-    const QVariantMap current = CurrentPanelValues(*editor_);
+    const QVariantMap current = CurrentPanelValues(*editor_, grade_);
     QJsonObject       values;
     for (const auto& change : changes_) {
       const QString field = change.toObject().value("field").toString();
@@ -595,9 +649,11 @@ class BatchApply final : public std::enable_shared_from_this<BatchApply> {
         values.insert(Text(kFilmGrainField), *value);
       }
     }
-    wait_->SendResult(QJsonObject{{"applied", applied_},
-                                  {"head_commit", HeadValue(editor_->history_snapshot())},
-                                  {"values", values}});
+    QJsonObject result{{"applied", applied_},
+                       {"head_commit", HeadValue(editor_->history_snapshot())},
+                       {"values", values}};
+    if (grade_) result.insert("node_id", Text(grade_->Value()));
+    wait_->SendResult(result);
   }
 
   const AutomationCommandRegistry* registry_;
@@ -605,6 +661,7 @@ class BatchApply final : public std::enable_shared_from_this<BatchApply> {
   QPointer<AutomationCommandWait>  wait_;
   QJsonArray                       changes_;
   EditCommitAttribution            attribution_;
+  std::optional<NodeId>            grade_;
   qsizetype                        applied_ = 0;
   /// True when a change of the batch writes film_grain: the method rule then writes nothing.
   bool                             explicit_grain_ = false;
@@ -983,7 +1040,11 @@ auto RegisterAutomationEditorCommands(AutomationCommandRegistry& registry,
   AutomationCommandSpec batch;
   batch.method      = QStringLiteral("editor.batch_set");
   batch.description = QStringLiteral(
-      "Sets several fields in order. Each change that alters a value is one history commit, "
+      "Set 1 to 64 fields. Use node_id to address one Grade without selecting it. With "
+      "grouped=true, node_id is required. Submit distinct Grade fields for one Undo step. "
+      "For a grouped edit, an invalid field or journal failure changes nothing. "
+      "Equal values add no commit. "
+      "By default, each change that alters a value is one history commit, "
       "applied after the frame "
       "of the previous one. The first change that fails stops the batch: the error data has "
       "'applied' (the changes before it, which stay) and 'head_commit'. A change whose frame "
@@ -993,6 +1054,10 @@ auto RegisterAutomationEditorCommands(AutomationCommandRegistry& registry,
       "belongs to that change and 'values' then lists film_grain.");
   batch.params_schema = AutomationClosedParamsSchema(
       QJsonObject{
+          {"node_id", grade_schema},
+          {"grouped", QJsonObject{{"type", "boolean"},
+                                  {"description",
+                                   "Commit distinct fields of node_id together. Default false."}}},
           {"changes",
            QJsonObject{{"type", "array"},
                        {"minItems", 1},
@@ -1002,7 +1067,8 @@ auto RegisterAutomationEditorCommands(AutomationCommandRegistry& registry,
           {"note", NoteSchema()}},
       QJsonArray{"changes"});
   batch.result_schema =
-      AutomationObjectSchema(QJsonObject{{"applied", QJsonObject{{"type", "integer"}}},
+      AutomationObjectSchema(QJsonObject{{"node_id", grade_schema},
+                                         {"applied", QJsonObject{{"type", "integer"}}},
                                          {"head_commit", head_schema},
                                          {"values", QJsonObject{{"type", "object"}}}},
                              QJsonArray{"applied", "head_commit", "values"});
@@ -1015,10 +1081,21 @@ auto RegisterAutomationEditorCommands(AutomationCommandRegistry& registry,
           QStringLiteral("a batch has at most %1 changes").arg(kMaxBatchChanges));
       return;
     }
+    auto*                 editor = host->editor_session();
+    std::optional<NodeId> grade;
+    if (!ReadGradeId(*editor, params, reply, grade)) return;
+    const bool grouped = params.value("grouped").toBool();
+    if (grouped && !grade) {
+      SendAutomationParamError(reply, "/node_id", "A grouped edit requires a Grade ID.");
+      return;
+    }
     auto* wait = new AutomationCommandWait(std::move(reply), host);
-    std::make_shared<BatchApply>(&registry, host->editor_session(), wait, changes,
-                                 AgentAttribution(params))
-        ->Next();
+    auto  batch = std::make_shared<BatchApply>(&registry, editor, wait, changes,
+                                               AgentAttribution(params), std::move(grade));
+    if (grouped)
+      batch->ApplyGroup();
+    else
+      batch->Next();
   };
   RegisterOrFail(registry, std::move(batch), &ok, error);
 

@@ -621,6 +621,30 @@ auto EditorHistoryMutation::MoveHeadToRoot(const altraw::EditorHistoryGuardHandl
   return ApplyPreparedHeadMoveOnLivePipeline(*state, state_, prepared, error);
 }
 
+auto EditorHistoryMutation::CommitGradeFields(const altraw::EditorHistoryGuardHandle&     guard,
+                                              const altraw::NodeId&                       id,
+                                              const std::vector<altraw::GradeFieldWrite>& writes,
+                                              const altraw::EditCommitAttribution& attribution,
+                                              bool& changed, std::string* error) -> bool {
+  changed    = false;
+  auto state = state_.EnsureWorkingState(guard.element_id, error);
+  if (!state) return false;
+  if (!state->history || !state->pending_document_sequence.empty()) {
+    if (error) *error = "Grade edits require settled history";
+    return false;
+  }
+  std::optional<PipelineEditBatch> batch;
+  try {
+    batch = MakeGradeFieldBatch(state->document->Document(), id, writes);
+  } catch (const std::exception& ex) {
+    if (error) *error = ex.what();
+    return false;
+  }
+  if (!batch) return true;
+  changed = PublishAppliedTypedBatch(*state, state_, *batch, false, error, attribution);
+  return changed;
+}
+
 auto EditorHistoryMutation::CommitPipelineEditBatch(const altraw::EditorHistoryGuardHandle& guard,
                                                     altraw::PipelineEditBatch batch,
                                                     std::string* error) -> bool {

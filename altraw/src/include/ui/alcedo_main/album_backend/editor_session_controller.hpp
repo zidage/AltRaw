@@ -23,6 +23,7 @@
 #include "app/editor_mask_coverage_preview.hpp"
 #include "app/editor_node_graph_projection.hpp"
 #include "app/editor_panel_projection.hpp"
+#include "app/editor_parameter_write.hpp"
 #include "app/editor_pending_input.hpp"
 #include "app/editor_session_types.hpp"
 #include "app/mask_thumbnail_service.hpp"
@@ -421,6 +422,9 @@ class EditorSessionController final : public QObject, public IEditorAdjustmentSu
                                                      std::nullopt) -> altraw::EditorSessionResult;
   /// Reject an automation write while a user tool or uncommitted input owns the graph.
   [[nodiscard]] auto NodeWriteRefusal() const -> QString;
+  /// Send all fields to the session owner without changing the selected node.
+  auto RequestGradeFields(const altraw::NodeId& id, std::vector<altraw::GradeFieldWrite> writes,
+                          altraw::EditCommitAttribution attribution) -> altraw::EditorSessionResult;
   /// Submit a normalized Grade Mix through the active session.
   auto RequestSetColorGradeMix(const altraw::NodeId&, float, altraw::EditCommitAttribution)
       -> altraw::EditorSessionResult;

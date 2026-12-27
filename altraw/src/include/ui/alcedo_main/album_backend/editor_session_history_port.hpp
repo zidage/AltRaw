@@ -10,8 +10,10 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "app/adjustment_transfer_types.hpp"
+#include "app/editor_parameter_write.hpp"
 #include "app/editor_session_ports.hpp"
 #include "app/pipeline_root_state.hpp"
 #include "edit/graph/graph_ids.hpp"
@@ -66,6 +68,11 @@ class EditorSessionHistoryPort final : public altraw::IEditorHistoryPort {
   auto CommitAdjustment(const altraw::EditorHistoryGuardHandle& guard,
                         const altraw::EditorAdjustmentPatch& patch, std::string* error)
       -> bool override;
+  /// Publish one Grade edit or leave both document and head intact. Report effective changes.
+  auto CommitGradeFields(const altraw::EditorHistoryGuardHandle& guard, const altraw::NodeId& id,
+                         const std::vector<altraw::GradeFieldWrite>& writes,
+                         const altraw::EditCommitAttribution& attribution, bool& changed,
+                         std::string* error) -> bool override;
   auto CommitPipelineEditBatch(const altraw::EditorHistoryGuardHandle& guard,
                                altraw::PipelineEditBatch batch, std::string* error) -> bool;
   auto EditNodeGraph(const altraw::EditorHistoryGuardHandle& guard,

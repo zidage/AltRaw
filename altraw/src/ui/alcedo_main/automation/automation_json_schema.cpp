@@ -148,7 +148,8 @@ auto CheckKeywordsAt(const QJsonObject& schema, const QString& pointer)
       if (!value.isArray() || value.toArray().isEmpty()) {
         return AutomationSchemaViolation{at, QStringLiteral("enum must be a non-empty list")};
       }
-    } else if (keyword == QStringLiteral("minimum") || keyword == QStringLiteral("maximum")) {
+    } else if (keyword == QStringLiteral("minimum") || keyword == QStringLiteral("maximum") ||
+               keyword == "exclusiveMinimum" || keyword == "exclusiveMaximum") {
       if (!value.isDouble()) {
         return AutomationSchemaViolation{at, QStringLiteral("bound must be a number")};
       }
@@ -210,6 +211,16 @@ auto ValidateAt(const QJsonValue& value, const QJsonObject& schema, const QStrin
 
   if (value.isDouble()) {
     const double number = value.toDouble();
+    if (schema.contains("exclusiveMinimum") &&
+        number <= schema.value("exclusiveMinimum").toDouble())
+      return AutomationSchemaViolation{
+          pointer, QString("value must be greater than %1")
+                       .arg(NumberText(schema.value("exclusiveMinimum").toDouble()))};
+    if (schema.contains("exclusiveMaximum") &&
+        number >= schema.value("exclusiveMaximum").toDouble())
+      return AutomationSchemaViolation{
+          pointer, QString("value must be less than %1")
+                       .arg(NumberText(schema.value("exclusiveMaximum").toDouble()))};
     if (schema.contains("minimum") && number < schema.value("minimum").toDouble()) {
       return AutomationSchemaViolation{
           pointer, QStringLiteral("value %1 is less than the minimum %2")

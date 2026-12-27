@@ -160,6 +160,115 @@ class AutomationMixerE2ETest : public test::AutomationEditorE2ETestBase {
   }
 };
 
+TEST_F(AutomationMixerE2ETest, GradeBatchUndoesTogether) {
+  const auto project = StartWithOnePhoto("batch");
+  ASSERT_FALSE(project.isEmpty());
+  OpenPhoto();
+  const auto primary = DisplayInput(Graph()).value("from_node");
+  const auto local = Edit("nodes.insert", {{"action", "parallel"}, {"edge", DisplayInput(Graph())}})
+                         .value("node_id");
+  const auto values = [&](const QJsonValue& id) {
+    return Result("editor.get", {{"node_id", id},
+                                 {"fields", QJsonArray{"exposure", "shadows", "grade_sharpen",
+                                                       "grade_sharpen_radius"}}})
+        .value("values")
+        .toObject();
+  };
+  const auto        sibling = values(primary), original = values(local);
+  const auto        initial = Graph();
+  const QJsonObject params{
+      {"node_id", local},
+      {"grouped", true},
+      {"changes", QJsonArray{QJsonObject{{"field", "exposure"}, {"value", 1.25}},
+                             QJsonObject{{"field", "shadows"}, {"value", 25}},
+                             QJsonObject{{"field", "grade_sharpen"}, {"value", 12}},
+                             QJsonObject{{"field", "grade_sharpen_radius"}, {"value", 2.5}}}}};
+  const auto result = Edit("editor.batch_set", params, local, 1.25);
+  EXPECT_EQ(result.value("node_id"), local);
+  EXPECT_EQ(result.value("applied"), 4);
+  const auto adjusted = values(local);
+  EXPECT_EQ(result.value("values").toObject(), adjusted);
+  EXPECT_NEAR(adjusted.value("shadows").toDouble(), 25, 1e-5);
+  // The amount and radius belong to the same Sharpen model.
+  EXPECT_EQ(adjusted.value("grade_sharpen"), 12);
+  EXPECT_EQ(adjusted.value("grade_sharpen_radius"), 2.5);
+  const auto saved = Graph(), history = Result("editor.history");
+  EXPECT_EQ(Result("editor.batch_set", params), result);
+  EXPECT_EQ(Result("editor.history"), history);
+  const auto check = [&](bool edited) {
+    EXPECT_EQ(Graph(), edited ? saved : initial);
+    EXPECT_EQ(values(local), edited ? adjusted : original);
+    EXPECT_EQ(values(primary), sibling);
+  };
+  check(true);
+  Result("editor.undo");
+  check(false);
+  Result("editor.redo");
+  check(true);
+  ASSERT_TRUE(Result("editor.close").value("closed").toBool());
+  Result("project.save");
+  Stop();
+  ASSERT_TRUE(StartWithProject(project));
+  OpenPhoto();
+  check(true);
+  EXPECT_EQ(Result("editor.history"), history);
+  Result("editor.undo");
+  check(false);
+  Result("editor.redo");
+  check(true);
+  Stop();
+}
+
+TEST_F(AutomationMixerE2ETest, ParallelBranchesShareTheGlobalGrade) {
+  ASSERT_FALSE(StartWithOnePhoto("shared").isEmpty());
+  OpenPhoto();
+  const auto edge     = DisplayInput(Graph());
+  const auto global   = edge.value("from_node");
+  const auto upstream = Input(Graph(), global);
+  const auto direct =
+      Edit("nodes.insert", {{"action", "parallel"}, {"edge", edge}}).value("node_id");
+  EXPECT_EQ(Input(Graph(), direct).value("from_node"), upstream.value("from_node"));
+  EXPECT_EQ(Input(Graph(), global), upstream);
+  Result("editor.undo");
+  ASSERT_EQ(DisplayInput(Graph()), edge);
+  // The serial edit replaces the redo path. The visible history length need not grow.
+  const auto insert = Result("nodes.insert", {{"action", "serial"}, {"edge", edge}});
+  const auto serial = insert.value("node_id");
+  ASSERT_FALSE(serial.toString().isEmpty());
+  ASSERT_EQ(insert.value("head_commit"), Graph().value("head_commit"));
+  const auto output = DisplayInput(Graph());
+  ASSERT_EQ(output.value("from_node"), serial);
+  const auto parallel =
+      Edit("nodes.insert", {{"action", "parallel"}, {"edge", output}}).value("node_id");
+  const auto graph = Graph();
+  const auto mixer = DisplayInput(graph).value("from_node");
+  const auto ports = Find(graph, "node_id", mixer).value("inputs").toArray();
+  ASSERT_EQ(ports.size(), 2);
+  EXPECT_EQ(Input(graph, mixer, ports[0]).value("from_node"), serial);
+  EXPECT_EQ(Input(graph, mixer, ports[1]).value("from_node"), parallel);
+  for (const auto& grade : {serial, parallel}) {
+    EXPECT_EQ(Input(graph, grade).value("from_node"), global);
+    EXPECT_EQ(Input(graph, grade).value("from_port"), edge.value("from_port"));
+  }
+  const auto before   = Preview("shared-before");
+  const auto original = ReadExposure(global).value("values").toObject().value("exposure");
+  ASSERT_TRUE(original.isDouble());
+  const auto brighter_ev = original.toDouble() + 1.0;
+  Edit("editor.set", Exposure(global, brighter_ev), global, brighter_ev);
+  const auto after = Preview("shared-after");
+  ASSERT_FALSE(before.isNull());
+  ASSERT_EQ(before.size(), after.size());
+  int brighter = 0;
+  for (int y = 0; y < before.height(); ++y)
+    for (int x = 0; x < before.width(); ++x)
+      if (qGray(after.pixel(x, y)) > qGray(before.pixel(x, y)) + 2) ++brighter;
+  EXPECT_GT(brighter, before.width() * before.height() / 4);
+  EXPECT_EQ(Graph().value("edges"), graph.value("edges"));
+  Result("editor.undo");
+  EXPECT_EQ(Preview("shared-restored"), before);
+  Stop();
+}
+
 TEST_F(AutomationMixerE2ETest, MaskedBranchesSurviveRestart) {
   const auto project = StartWithOnePhoto("rings");
   ASSERT_FALSE(project.isEmpty());

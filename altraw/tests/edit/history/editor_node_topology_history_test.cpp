@@ -185,7 +185,7 @@ TEST(NodeGraphTopologyHistory, ConnectedInsertionSurvivesAppendFailureUndoAndReo
     ASSERT_EQ(prepared.topology.inserted_nodes.size(), 3u);
     ASSERT_TRUE(std::filesystem::create_directory(paths.journal));
     EXPECT_FALSE(editor.history().EditNodeGraph(editor.handle(), prepared.topology, &error));
-    EXPECT_EQ(error, "mini-Git journal file could not be opened for append");
+    EXPECT_EQ(error, test::JournalDirectoryError(paths.journal));
     EXPECT_EQ(editor.Working()->Document().ToJson(), before);
     EXPECT_EQ(editor.Head(), prior_head);
     EXPECT_EQ(editor.Graph()->CommitCount(), 0u);
@@ -854,7 +854,7 @@ TEST(NodeGraphTopologyHistory, JournalFailureRestoresTopologyDocumentHeadAndRend
   const auto topology           = BuildTopologyEdit(working()->Document());
   error.clear();
   EXPECT_FALSE(history.EditNodeGraph(handle, topology.change, &error));
-  EXPECT_EQ(error, "mini-Git journal file could not be opened for append");
+  EXPECT_EQ(error, test::JournalDirectoryError(paths.journal));
   EXPECT_EQ(CanonicalPipelineDocumentJson(working()->Document()), prior_hash);
   EXPECT_EQ(head_of(), prior_head);
   EXPECT_EQ(graph_of()->CommitCount(), prior_commit_count);

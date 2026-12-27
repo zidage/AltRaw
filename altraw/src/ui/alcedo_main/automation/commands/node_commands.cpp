@@ -474,7 +474,12 @@ auto RegisterAutomationNodeCommands(AutomationCommandRegistry& registry,
                  id, MoveSerialGrade{NodeId{p.value("target_id").toString().toStdString()}}};
            });
   const QJsonObject action{{"type", "string"}, {"enum", QJsonArray{"serial", "parallel", "layer"}}};
-  topology("nodes.insert", "Insert on one live edge. Return the last new Grade as node_id.",
+  topology("nodes.insert",
+           "Insert on one live edge. Return the last new Grade as node_id. "
+           "Parallel on Global -> DRT creates (Global, New) -> Parallel -> DRT. "
+           "Both read the input of Global. To share Global, insert Serial on Global -> DRT, "
+           "read Serial -> DRT with nodes.graph, then insert Parallel on that edge. "
+           "Result: Global -> (Serial, New) -> Parallel -> DRT.",
            Target::Graph, {{"action", action}, {"edge", EdgeSchema()}}, {"action", "edge"},
            [](const NodeId&, const QJsonObject& p) {
              const auto name = p.value("action").toString();

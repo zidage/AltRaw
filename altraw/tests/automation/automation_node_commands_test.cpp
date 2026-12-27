@@ -295,6 +295,71 @@ TEST_F(AutomationNodeCommandsTest, InvalidPortOrderKeepsTheHead) {
   EXPECT_EQ(Incoming(Graph(), "drt"), edge);
 }
 
+TEST_F(AutomationNodeCommandsTest, NamedBatchesPreserveSelectionAndReportCommittedFrameFailures) {
+  ui::EditorNodeController nodes;
+  auto*                    editor = host_->editor_session();
+  nodes.set_editor_session(editor);
+  const auto edge    = Incoming(Graph(), "drt");
+  const auto primary = From(edge);
+  nodes.selectNode(primary);
+  Acquire();
+  const auto sibling  = Insert("parallel", edge);
+  const auto selected = editor->selected_node_id();
+  ASSERT_EQ(selected, NodeId{primary.toStdString()});
+  const auto values = [&](const QString& id) {
+    return Result("editor.get", {{"node_id", id}, {"fields", QJsonArray{"exposure", "contrast"}}})
+        .value("values")
+        .toObject();
+  };
+  const auto        initial = values(primary);
+  const QJsonObject exposure{{"field", "exposure"}, {"value", 1.25}};
+  const QJsonObject contrast{{"field", "contrast"}, {"value", 12}};
+  QJsonObject       params{
+            {"node_id", sibling}, {"grouped", true}, {"changes", QJsonArray{exposure, contrast}}};
+  Reject("editor.batch_set", {{"grouped", true}, {"changes", QJsonArray{exposure}}});
+  Reject("editor.batch_set", {{"node_id", "drt"}, {"changes", QJsonArray{exposure}}});
+  for (const auto& invalid : {exposure, QJsonObject{{"field", "film_grain"}, {"value", 15}},
+                              QJsonObject{{"field", "contrast"}, {"value", 2000}}}) {
+    auto bad           = params;
+    bad["changes"]     = QJsonArray{exposure, invalid};
+    const auto before  = values(sibling);
+    const auto history = Result("editor.history");
+    const auto reply   = Call("editor.batch_set", bad);
+    ASSERT_TRUE(reply && reply->error);
+    const auto data = reply->error->data.toObject();
+    EXPECT_EQ(data.value("applied"), 0);
+    EXPECT_EQ(data.value("pointer"),
+              invalid.value("field") == "contrast" ? "/changes/1/value" : "/changes/1/field");
+    EXPECT_EQ(Result("editor.history"), history);
+    EXPECT_EQ(values(sibling), before);
+  }
+  const auto        count = Result("editor.history").value("commits").toArray().size();
+  RefusingFrameSink refusal;
+  editor->scope_controller()->SetDownstreamSink(&refusal);
+  const auto failed = Call("editor.batch_set", params);
+  editor->scope_controller()->SetDownstreamSink(sink_.get());
+  ASSERT_TRUE(failed && failed->error);
+  EXPECT_EQ(failed->error->code, AutomationErrorCode::Failed);
+  EXPECT_TRUE(failed->error->message.contains("Test refused the frame mapping"));
+  const auto data = failed->error->data.toObject();
+  EXPECT_EQ(data.value("applied"), 2);
+  EXPECT_EQ(data.value("head_commit"), Graph().value("head_commit"));
+  EXPECT_EQ(Result("editor.history").value("commits").toArray().size(), count + 1);
+  EXPECT_EQ(values(sibling).value("exposure"), 1.25);
+  EXPECT_NEAR(values(sibling).value("contrast").toDouble(), 12, 1e-5);
+  EXPECT_EQ(editor->selected_node_id(), selected);
+  params.remove("grouped");
+  params["changes"] = QJsonArray{QJsonObject{{"field", "exposure"}, {"value", 0.5}},
+                                 QJsonObject{{"field", "contrast"}, {"value", 6}}};
+  const auto result = Result("editor.batch_set", params);
+  EXPECT_EQ(result.value("node_id"), sibling);
+  EXPECT_EQ(result.value("values").toObject(), values(sibling));
+  EXPECT_EQ(values(sibling).value("exposure"), 0.5);
+  EXPECT_EQ(Result("editor.history").value("commits").toArray().size(), count + 3);
+  EXPECT_EQ(values(primary), initial);
+  EXPECT_EQ(editor->selected_node_id(), selected);
+}
+
 TEST_F(AutomationNodeCommandsTest, ExplicitExposureLeavesTheSelectedSiblingAlone) {
   ui::EditorNodeController nodes;
   nodes.set_editor_session(host_->editor_session());

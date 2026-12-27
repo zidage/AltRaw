@@ -16,6 +16,7 @@
 #include "edit/operators/models/color_wheel_model.hpp"
 #include "edit/operators/models/curve_model.hpp"
 #include "edit/operators/models/hls_model.hpp"
+#include "edit/operators/models/i_operator_model.hpp"
 #include "edit/operators/models/lmt_model.hpp"
 #include "edit/operators/models/sharpen_model.hpp"
 #include "json.hpp"
@@ -91,6 +92,16 @@ using EditorParameterWrite =
                  DevelopLensCalibrationUpdate, DevelopInputProfileUpdate, DrtParameterUpdate,
                  ImageGeometryUpdate, DrtFilmFormatUpdate, DevelopCameraProfileFileUpdate,
                  ClarityUpdate>;
+
+/// One typed operation in a single Grade edit. The session resolves the owner on submission.
+struct GradeFieldWrite {
+  std::string          field;
+  EditorParameterWrite write;
+};
+
+/// Apply a typed Grade field to its adjustment. Throw if the model or write type is wrong.
+void               ApplyColorGradeWrite(IOperatorModel& model, std::string_view field,
+                                        const EditorParameterWrite& write);
 
 /**
  * @brief Parse a field JSON object into the matching Model operation.

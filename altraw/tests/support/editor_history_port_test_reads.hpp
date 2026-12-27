@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
@@ -20,6 +21,18 @@
 #include "ui/alcedo_main/album_backend/editor_session_pipeline_port.hpp"
 
 namespace altraw::test {
+
+/// Return the exact append error for a directory at the journal path. Some standard libraries
+/// reject the directory when the journal measures its length, before opening the output stream.
+[[nodiscard]] inline auto JournalDirectoryError(const std::filesystem::path& path) -> std::string {
+  EXPECT_TRUE(std::filesystem::is_directory(path));
+  try {
+    (void)std::filesystem::file_size(path);
+  } catch (const std::filesystem::filesystem_error& failure) {
+    return failure.what();
+  }
+  return "mini-Git journal file could not be opened for append";
+}
 
 /**
  * @brief Copy of the CommitGraph that the editor history of @p element_id works on, read through

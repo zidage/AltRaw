@@ -2480,6 +2480,37 @@ auto EditorSessionService::SetColorGradeEnabled(
   return PublishTypedNodeHistorySuccess(enabled ? "Color Grade shown" : "Color Grade hidden");
 }
 
+auto EditorSessionService::CommitGradeFields(const NodeId& id, std::vector<GradeFieldWrite> writes,
+                                             EditCommitAttribution attribution)
+    -> EditorSessionResult {
+  const auto           identity = lifecycle_.identity();
+  EditorSessionCommand command;
+  command.kind        = EditorSessionCommandKind::CommitAdjustment;
+  command.element_id  = identity.element_id;
+  command.image_id    = identity.image_id;
+  command.node_id     = id;
+  command.attribution = std::move(attribution);
+  return SubmitCommand(
+      std::move(command), [this, writes = std::move(writes)](const EditorSessionCommand& queued) {
+        const auto current = lifecycle_.identity();
+        if (current.element_id != queued.element_id || current.image_id != queued.image_id ||
+            lifecycle_.state() != EditorSessionState::Interactive || !dependencies_.history ||
+            !lifecycle_.has_history_guard())
+          return Reject("Grade edits require the original interactive session");
+        std::string error;
+        bool        changed = false;
+        if (!dependencies_.history->CommitGradeFields(lifecycle_.history_guard(), queued.node_id,
+                                                      writes, *queued.attribution, changed, &error))
+          return Reject(std::move(error));
+        if (changed) return PublishTypedNodeHistorySuccess("Color Grade fields updated");
+        EditorSessionResult result;
+        result.kind     = EditorSessionResultKind::Accepted;
+        result.state    = lifecycle_.state();
+        result.identity = current;
+        return EmitQuiet(std::move(result));
+      });
+}
+
 auto EditorSessionService::SetColorGradeMix(const NodeId& id, float mix,
                                             std::optional<EditCommitAttribution> attribution)
     -> EditorSessionResult {

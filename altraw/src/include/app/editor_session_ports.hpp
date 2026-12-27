@@ -19,6 +19,7 @@
 #include "app/editor_comparison_types.hpp"
 #include "app/editor_history_types.hpp"
 #include "app/editor_panel_projection.hpp"
+#include "app/editor_parameter_write.hpp"
 #include "app/editor_render_intent.hpp"
 #include "app/editor_session_types.hpp"
 #include "edit/graph/graph_ids.hpp"
@@ -118,6 +119,15 @@ class IEditorHistoryPort {
                                 const EditorAdjustmentPatch& /*patch*/, std::string* /*error*/)
       -> bool {
     return true;
+  }
+  /// Validate and publish all Grade fields under the history lock. Equal values leave changed
+  /// false.
+  virtual auto CommitGradeFields(const EditorHistoryGuardHandle&, const NodeId&,
+                                 const std::vector<GradeFieldWrite>&, const EditCommitAttribution&,
+                                 bool& changed, std::string* error) -> bool {
+    changed = false;
+    if (error) *error = "Grouped Grade edits are not supported by this history port";
+    return false;
   }
   /// Apply one net node-graph topology delta in place. Default rejects.
   virtual auto EditNodeGraph(const EditorHistoryGuardHandle& /*guard*/,

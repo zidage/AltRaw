@@ -5,13 +5,19 @@
 
 #include <algorithm>
 #include <limits>
+#include <memory>
+#include <optional>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
+#include "app/editor_adjustment_context.hpp"
+#include "app/editor_parameter_write.hpp"
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/graph/pipeline_graph_commands.hpp"
 #include "edit/history/edit_commit.hpp"
 #include "edit/mask/mask_model.hpp"
+#include "edit/operators/models/i_operator_model.hpp"
 
 namespace altraw {
 namespace {
@@ -150,6 +156,50 @@ auto RenderReasonForHeadMove(const std::vector<EditCommit>& commits)
     return std::nullopt;
   }
   return EditorRenderReason::UndoRedo;
+}
+
+auto MakeGradeFieldBatch(const PipelineDocument& document, const NodeId& id,
+                         const std::vector<GradeFieldWrite>& writes)
+    -> std::optional<PipelineEditBatch> {
+  const auto* grade = dynamic_cast<const ColorGradeNodeModel*>(document.Graph().FindNode(id));
+  if (!grade || writes.empty()) throw std::invalid_argument("Expected fields of one Color Grade");
+
+  // Several controls can modify the same adjustment. Validate them together on one private
+  // model per affected adjustment so a later rejection cannot expose any earlier write.
+  struct PendingAdjustment {
+    EditorParameterTarget           target;
+    const IOperatorModel*           original;
+    std::unique_ptr<IOperatorModel> edited;
+  };
+  std::vector<PendingAdjustment> pending;
+  for (const auto& change : writes) {
+    std::string error;
+    auto        target = CompleteSelectedNodeParameterTarget(document, id, change.field, &error);
+    if (!target) throw std::invalid_argument(error);
+    if (target->owner_kind != EditorParameterOwnerKind::ColorGrade || target->node_id != id)
+      throw std::invalid_argument("The named Grade does not own " + change.field);
+    const auto* model = grade->FindAdjustment(target->adjustment_instance_id);
+    if (!model) throw std::invalid_argument("Missing adjustment for " + change.field);
+    auto  found = std::ranges::find(pending, model, &PendingAdjustment::original);
+    auto& item =
+        found == pending.end()
+            ? pending.emplace_back(PendingAdjustment{std::move(*target), model, model->Clone()})
+            : *found;
+    ApplyColorGradeWrite(*item.edited, change.field, change.write);
+  }
+  std::optional<PipelineEditBatch> batch;
+  for (const auto& item : pending) {
+    auto before = item.original->ToJson();
+    auto after  = item.edited->ToJson();
+    if (before == after) continue;
+    if (!batch) {
+      batch = MakeSetParameterBatch(item.target, std::move(before), std::move(after), true, true,
+                                    std::string(grade->DisplayName()));
+    } else {
+      AppendSetParameterChange(*batch, item.target, std::move(before), std::move(after));
+    }
+  }
+  return batch;
 }
 
 auto MakeSetParameterBatch(const EditorParameterTarget& target, nlohmann::json before_value,
