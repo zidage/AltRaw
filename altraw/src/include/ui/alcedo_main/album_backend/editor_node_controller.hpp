@@ -88,6 +88,7 @@ class EditorNodeController : public QObject {
   Q_PROPERTY(QString lastInsertedMaskGroupId READ last_inserted_mask_group_id NOTIFY
                  ActionAvailabilityChanged)
   Q_PROPERTY(QString selectedNodeName READ selected_node_name NOTIFY SelectionChanged)
+  Q_PROPERTY(QVariantMap selectedMixer READ selected_mixer NOTIFY SelectionChanged)
   Q_PROPERTY(QString selectedNodeKind READ selected_node_kind NOTIFY SelectionChanged)
   /// True when the primary selected node is a deletion-protected (locked)
   /// Color Grade, such as the default grade that carries application defaults.
@@ -228,6 +229,19 @@ class EditorNodeController : public QObject {
   Q_INVOKABLE bool removeMaskGroup(const QString& node_id);
   /// Read committed Layers in display order, or the first ambiguous group without editable rows.
   Q_INVOKABLE QVariantMap  layerPresentation() const;
+  /// Only a single committed Mixer owns the adjustment card. Read on the GUI thread.
+  [[nodiscard]] auto       selected_mixer() const -> QVariantMap;
+  [[nodiscard]] auto       has_selected_mixer() const -> bool;
+  /// Re-evaluate the current primary selection when Compare releases the adjustment stack.
+  void                     RestoreAdjustmentPage();
+  /// Validate a proposed port change without publishing or modifying the graph.
+  Q_INVOKABLE QVariantMap  previewMixerChange(const QString& owner, const QString& action,
+                                              const QString&      port,
+                                              const QVariantList& sources) const;
+  /// Submit one explicit user choice. Refuse inactive owners, unchanged values and invalid ports.
+  Q_INVOKABLE bool changeMixer(const QString& owner, const QString& action, const QString& port,
+                               const QVariantList& sources);
+
   /// Move a Layer input to the current position of a sibling. Refuse stale targets and drafts.
   Q_INVOKABLE bool         moveLayerInput(const QString& mixer, const QString& port,
                                           const QString& target_mixer, const QString& target_port);
@@ -519,6 +533,7 @@ class EditorNodeController : public QObject {
   /// The session queue can accept the edit before its owner publishes history or a refusal.
   std::uint64_t                                 pending_draft_operation_      = 0;
   NodeId                                        path_branch_;
+  NodeId bypass_selection_;  ///< First explicit replacement during a pending removal.
   std::uint64_t                                 pending_mixer_operation_ = 0;
   std::optional<QPointF>                        insertion_point_;
   bool                                          command_active_            = false;

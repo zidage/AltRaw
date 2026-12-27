@@ -183,7 +183,10 @@ void EditorNodeController::set_editor_session(QObject* session) {
     if (SessionHidesGraph()) {
       ClearSnapshot();
     } else {
-      refreshFromSession();
+      // An identical graph can keep its selection when a different session takes ownership.
+      if (refreshFromSession() && has_selected_mixer() &&
+          session_->active_adjustment_panel() != "mixer")
+        RestoreAdjustmentPage();
     }
   } else {
     ClearSnapshot();
@@ -217,6 +220,7 @@ void EditorNodeController::SetLastError(QString error) {
 }
 
 void EditorNodeController::ClearSnapshot() {
+  bypass_selection_        = {};
   pending_mixer_operation_ = 0;
   insertion_point_.reset();
   path_branch_ = {};
@@ -238,6 +242,7 @@ void EditorNodeController::ClearSnapshot() {
   snapshot_element_id_ = 0;
   snapshot_image_id_   = 0;
   snapshot_version_id_.clear();
+  if (session_ && session_->active_adjustment_panel() == "mixer") RestoreAdjustmentPage();
   emit SnapshotChanged();
   emit snapshotChanged();
   emit SelectionChanged();
@@ -375,6 +380,13 @@ void EditorNodeController::RestoreSelectionAfterSnapshot(bool select_default_col
   // checkout replaces the graph) must not leave the adjustment panels without a
   // write target: select the default Grade and keep the old identity for restore.
   const bool selection_vanished = !selected_node_id_.Empty();
+  if (selection_vanished && ContainsNode(bypass_selection_)) {
+    selection_restore_node_id_ = selected_node_id_;
+    selected_node_id_          = bypass_selection_;
+    selected_node_ids_         = {selected_node_id_};
+    PersistSavedSelection();
+    return;
+  }
   if (selection_vanished) {
     selection_restore_node_id_ = selected_node_id_;
   }
@@ -383,6 +395,13 @@ void EditorNodeController::RestoreSelectionAfterSnapshot(bool select_default_col
   if (!selected_node_id_.Empty()) {
     selected_node_ids_.push_back(selected_node_id_);
   }
+}
+
+void EditorNodeController::RestoreAdjustmentPage() { SyncSessionAdjustmentNode(false); }
+
+auto EditorNodeController::has_selected_mixer() const -> bool {
+  const auto* node = NodeFor(selected_node_id_);
+  return selected_node_count() == 1 && node && !node->mixer_inputs.empty();
 }
 
 void EditorNodeController::SyncSessionAdjustmentNode(bool seal_open_sequence) {
@@ -397,7 +416,7 @@ void EditorNodeController::SyncSessionAdjustmentNode(bool seal_open_sequence) {
     (void)session_->enqueueNodeSwitchBoundary();
   }
   const auto* node = NodeFor(selected_node_id_);
-  if (node == nullptr) {
+  if (!node || (!node->mixer_inputs.empty() && !has_selected_mixer())) {
     session_->ApplySelectedAdjustmentNode({}, EditorNodeKind::ColorGrade);
     return;
   }
@@ -466,9 +485,7 @@ auto EditorNodeController::selected_node_deletion_protected() const -> bool {
 
 auto EditorNodeController::supported_adjustment_panels() const -> QStringList {
   const auto* node = NodeFor(selected_node_id_);
-  if (node == nullptr) {
-    return {};
-  }
+  if (!node || (!node->mixer_inputs.empty() && !has_selected_mixer())) return {};
   QStringList panels;
   for (const auto panel : SupportedAdjustmentPanels(node->node_kind)) {
     panels.push_back(QString::fromUtf8(panel.data(), static_cast<int>(panel.size())));
@@ -978,9 +995,7 @@ void EditorNodeController::selectNode(const QString& node_id) {
   SetLastError({});
   PersistSavedSelection();
   ApplyLiveSelectionToAdapter();
-  if (!primary_unchanged) {
-    SyncSessionAdjustmentNode(true);
-  }
+  SyncSessionAdjustmentNode(!primary_unchanged);
   emit SelectionChanged();
   emit selectionChanged();
   emit ActionAvailabilityChanged();
@@ -1536,6 +1551,54 @@ bool EditorNodeController::editMaskRow(const QString& node_id, const QString& ma
   return true;
 }
 
+QVariantMap EditorNodeController::selected_mixer() const {
+  if (!has_selected_mixer() || draft_) return {};
+  return PresentMixer(snapshot_, *NodeFor(selected_node_id_));
+}
+
+QVariantMap EditorNodeController::previewMixerChange(const QString& owner, const QString& action,
+                                                     const QString&      port,
+                                                     const QVariantList& sources) const {
+  if (!has_selected_mixer() || owner != selected_node_id_string() ||
+      !can_edit_mask_group_structure())
+    return {{"error", tr("The graph is read-only")}};
+  const auto document = session_->pipeline_document();
+  if (!document) return {{"error", tr("No editable node graph is available")}};
+  try {
+    const auto  edit   = MixerCardEdit(*document, selected_node_id_, action, port, sources);
+    const auto  change = MakeMixerChange(*document, edit);
+    QStringList detached;
+    for (const auto& item : change.topology.disconnected_edges) {
+      const auto* node = NodeFor(item.edge.to_node);
+      // An exclusive Grade loses its incoming edge. Retained consumers receive a bypass.
+      if (node && node->node_kind == EditorNodeKind::ColorGrade &&
+          std::none_of(edit.connect.begin(), edit.connect.end(),
+                       [&](const auto& edge) { return edge.to_node == node->node_id; }))
+        detached.push_back(QString::fromStdString(node->display_name));
+    }
+    return {{"detached", detached}};
+  } catch (const std::exception& ex) {
+    return {{"error", QString::fromUtf8(ex.what())}};
+  }
+}
+
+bool EditorNodeController::changeMixer(const QString& owner, const QString& action,
+                                       const QString& port, const QVariantList& sources) {
+  if (!ValidateCommandState() || draft_ || !has_selected_mixer() ||
+      owner != selected_node_id_string() || session_->active_adjustment_panel() != "mixer")
+    return false;
+  const auto document = session_->pipeline_document();
+  if (!document) return false;
+  try {
+    auto edit = MixerCardEdit(*document, selected_node_id_, action, port, sources);
+    if (action == "remove") bypass_selection_ = edit.connect.front().from_node;
+    return SubmitConnected(std::move(edit), {});
+  } catch (const std::exception& ex) {
+    SetLastError(QString::fromUtf8(ex.what()));
+    return false;
+  }
+}
+
 bool EditorNodeController::moveLayerInput(const QString& mixer, const QString& port,
                                           const QString& target_mixer, const QString& target_port) {
   if (!ValidateCommandState()) return false;
@@ -1811,6 +1874,7 @@ auto EditorNodeController::SubmitConnected(MixerEdit edit, const QVariant& posit
 }
 
 auto EditorNodeController::FinishConnected(const EditorSessionResult& result) -> bool {
+  const auto clear_bypass = qScopeGuard([this] { bypass_selection_ = {}; });
   const auto point = std::exchange(insertion_point_, std::nullopt);
   if (EditorSessionResultIsFailure(result.kind)) {
     SetLastError(QString::fromStdString(result.message));

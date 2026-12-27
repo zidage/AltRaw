@@ -17,6 +17,8 @@
 #include "../support/mixer_edit_support.hpp"
 #include "app/editor_action_policy.hpp"
 #include "app/editor_adjustment_context.hpp"
+#include "app/editor_comparison_types.hpp"
+#include "app/editor_mask_creation_controller.hpp"
 #include "app/editor_node_graph_projection.hpp"
 #include "app/editor_parameter_write.hpp"
 #include "app/editor_pending_input.hpp"
@@ -34,6 +36,7 @@
 #include "lut_library_model_test_support.hpp"
 #include "type/type.hpp"
 #include "ui/alcedo_main/album_backend/alcedo_qan_graph.hpp"
+#include "ui/alcedo_main/album_backend/editor_mask_creation_adapter.hpp"
 #include "ui/alcedo_main/album_backend/editor_node_graph_presentation.hpp"
 #include "ui/alcedo_main/album_backend/editor_node_layout_store.hpp"
 #include "ui/alcedo_main/album_backend/editor_session_controller.hpp"
@@ -235,6 +238,14 @@ class DocumentSessionBackend final : public IEditorSessionBackend {
     return result;
   }
 
+  auto comparison_state() const -> altraw::EditorComparisonState override { return comparison; }
+  altraw::EditorComparisonState comparison;
+  auto                          EnqueueMaskCreation(altraw::EditorMaskCreationCommand command)
+      -> EditorSessionResult override {
+    mask_commands.push_back(command.kind);
+    return Accepted("Mask command");
+  }
+  std::vector<altraw::EditorMaskCreationCommandKind> mask_commands;
   void SetGeneration(std::uint64_t value) { request_.value = value; }
   void SetState(EditorSessionState state, bool has_image = true) {
     state_     = state;
@@ -864,6 +875,180 @@ TEST(EditorNodeController, OrdinaryDraftEditsDoNotCopyIntoTheCommittedSnapshot) 
   EXPECT_NE(controller.ActiveEdges(), committed.edges);
   EXPECT_EQ(controller.ActiveNodes().size(), committed.nodes.size());
   EXPECT_EQ(controller.completed_projection_apply_count(), applies_before);
+}
+
+TEST(EditorNodeController, OnlyMixerSelectionExposesMixerControls) {
+  using namespace altraw;
+  DocumentSessionBackend backend;
+  test::AddLandscapeLayers(backend.Document());
+  EditorSessionController session(&backend);
+  EditorNodeController    nodes;
+  nodes.set_editor_session(&session);
+  nodes.selectNode("Sky");
+  session.set_active_adjustment_panel("look");
+  auto* masks = session.mask_creation();
+  masks->beginRadial();
+  ASSERT_TRUE(masks->mask_controls_active());
+  nodes.selectNode("outer");
+  ASSERT_FALSE(masks->mask_controls_active());
+  ASSERT_EQ(backend.mask_commands.size(), 2u);
+  EXPECT_EQ(backend.mask_commands.back(), EditorMaskCreationCommandKind::FinishMode);
+  masks->beginLinear();
+  masks->beginRadial();
+  EXPECT_EQ(backend.mask_commands.size(), 2u);
+  EXPECT_EQ(nodes.selected_node_id(), NodeId{"outer"});
+  EXPECT_EQ(session.active_adjustment_panel(), "mixer");
+  EXPECT_EQ(nodes.selected_mixer()["inputs"].toList().first().toMap()["id"], "Cloud detail");
+  nodes.toggleNodeSelection("inner");
+  EXPECT_TRUE(nodes.selected_mixer().empty());
+  EXPECT_TRUE(nodes.supported_adjustment_panels().empty());
+  EXPECT_EQ(session.active_adjustment_panel(), "look");
+  nodes.selectNode("inner");
+  EXPECT_EQ(session.active_adjustment_panel(), "mixer");
+  EXPECT_EQ(nodes.selected_mixer()["mode"], -1);
+  backend.comparison.status = EditorComparisonStatus::Ready;
+  backend.PublishStateChange();
+  EXPECT_EQ(session.active_adjustment_panel(), "compare");
+  backend.comparison = {};
+  backend.PublishStateChange();
+  EXPECT_EQ(session.active_adjustment_panel(), "mixer");
+  backend.comparison.status = EditorComparisonStatus::Ready;
+  backend.PublishStateChange();
+  nodes.selectNode("Lake");
+  EXPECT_EQ(session.active_adjustment_panel(), "compare");
+  backend.comparison = {};
+  backend.PublishStateChange();
+  EXPECT_EQ(session.active_adjustment_panel(), "look");
+  for (auto id : {"develop", "drt"}) {
+    nodes.selectNode("outer");
+    nodes.selectNode(id);
+    EXPECT_TRUE(nodes.selected_mixer().empty());
+    EXPECT_NE(session.active_adjustment_panel(), "mixer");
+  }
+  nodes.selectNode("outer");
+  backend.SetState(EditorSessionState::Loading, false);
+  EXPECT_NE(session.active_adjustment_panel(), "mixer");
+  EXPECT_EQ(backend.edit_node_graph_count(), 0);
+}
+
+TEST(EditorNodeController, IdenticalGraphRebindsMixerToTheNewSessionWithoutAWrite) {
+  DocumentSessionBackend first, second;
+  altraw::test::AddLandscapeLayers(first.Document());
+  altraw::test::AddLandscapeLayers(second.Document());
+  EditorSessionController old_session(&first), new_session(&second);
+  EditorNodeController nodes;
+  nodes.set_editor_session(&old_session);
+  nodes.selectNode("outer");
+  nodes.set_editor_session(&new_session);
+  EXPECT_NE(old_session.active_adjustment_panel(), "mixer");
+  EXPECT_EQ(new_session.active_adjustment_panel(), "mixer");
+  EXPECT_EQ(nodes.selected_mixer()["id"], "outer");
+  EXPECT_EQ(first.edit_node_graph_count(), 0);
+  EXPECT_EQ(second.edit_node_graph_count(), 0);
+}
+
+TEST(EditorNodeController, ConversionRestoresModeAndBindingsOnUndo) {
+  using namespace altraw;
+  DocumentSessionBackend backend;
+  auto&                  doc = backend.Document();
+  test::EditGroup(doc, test::CreateGroup(MixerKind::Layer));
+  EditorSessionController session(&backend);
+  EditorNodeController    nodes;
+  nodes.set_editor_session(&session);
+  nodes.selectNode("mix");
+  for (int mode = 0; mode <= int(LayerMode::Difference); ++mode) {
+    if (mode) ASSERT_TRUE(nodes.changeMixer("mix", "mode", QString::number(mode), {}));
+    const auto before = doc.ToJson();
+    const auto card   = nodes.selected_mixer();
+    ASSERT_EQ(card["mode"].toInt(), mode);
+    const int count = backend.edit_node_graph_count();
+    ASSERT_FALSE(nodes.changeMixer("mix", "mode", QString::number(mode), {}));
+    ASSERT_TRUE(nodes.changeMixer("mix", "parallel", "", {}));
+    EXPECT_EQ(nodes.selected_mixer()["mode"], -1);
+    EXPECT_FALSE(nodes.changeMixer("mix", "parallel", "", {}));
+    ASSERT_TRUE(nodes.refreshFromSession());
+    EXPECT_EQ(backend.edit_node_graph_count(), count + 1);
+    ASSERT_TRUE(ApplyNodeGraphTopologyChange(doc, backend.last_topology_change(),
+                                             PipelineEditApplyDirection::Inverse)
+                    .empty());
+    backend.PublishHistoryChange();
+    EXPECT_EQ(nodes.selected_mixer(), card);
+    EXPECT_EQ(doc.ToJson(), before);
+  }
+  ASSERT_TRUE(nodes.changeMixer("mix", "parallel", "", {}));
+  ASSERT_TRUE(nodes.changeMixer("mix", "layer", "", {}));
+  EXPECT_EQ(nodes.selected_mixer()["mode"], 0);
+}
+
+TEST(EditorNodeController, RemovalRequiresEveryOutputReplacement) {
+  using namespace altraw;
+  DocumentSessionBackend backend;
+  auto&                  doc = backend.Document();
+  test::EditGroup(doc, test::CreateGroup());
+  test::EditGroup(doc,
+                  MixerEdit::Insert(ConnectedNodeAction::Layer, test::ImageEdge("mix", "drt")));
+  EditorSessionController session(&backend);
+  EditorNodeController    nodes;
+  nodes.set_editor_session(&session);
+  nodes.selectNode("mix");
+  auto outputs = nodes.selected_mixer()["outputs"].toList();
+  ASSERT_EQ(outputs.size(), 2);
+  for (auto& v : outputs) {
+    auto row      = v.toMap();
+    row["source"] = "grade.primary";
+    v             = row;
+  }
+  const auto before = doc.ToJson();
+  EXPECT_FALSE(nodes.changeMixer("mix", "remove", "", {outputs.front()}));
+  EXPECT_TRUE(nodes.previewMixerChange("mix", "remove", "", {outputs.front()}).contains("error"));
+  EXPECT_TRUE(nodes.previewMixerChange("mix", "remove", "", outputs).contains("detached"));
+  EXPECT_EQ(backend.edit_node_graph_count(), 0);
+  EXPECT_EQ(doc.ToJson(), before);
+  backend.DeferGraphEdit();
+  ASSERT_TRUE(nodes.changeMixer("mix", "remove", "", outputs));
+  EXPECT_EQ(nodes.selected_node_id(), NodeId{"mix"});
+  backend.FinishGraphEdit(true);
+  EXPECT_EQ(nodes.selected_node_id(), NodeId{"grade.primary"});
+  EXPECT_TRUE(doc.PrimaryGrade()->DeletionProtected());
+  EXPECT_EQ(doc.Graph().FindNode("mix"), nullptr);
+  for (const auto& output : outputs) {
+    const auto id = output.toMap()["id"].toString();
+    EXPECT_TRUE(std::any_of(nodes.snapshot().edges.begin(), nodes.snapshot().edges.end(),
+                            [&](const auto& edge) {
+                              return NodeIdToQString(edge.destination_node_id) == id &&
+                                     edge.source_node_id == NodeId{"grade.primary"};
+                            }));
+  }
+}
+
+TEST(EditorNodeController, PortPreviewNamesOnlyExclusiveGradesAndRejectsStrandedMixers) {
+  DocumentSessionBackend backend;
+  altraw::test::AddLandscapeLayers(backend.Document());
+  EditorSessionController session(&backend);
+  EditorNodeController    nodes;
+  nodes.set_editor_session(&session);
+  nodes.selectNode("outer");
+  const auto card = nodes.selected_mixer();
+  EXPECT_TRUE(
+      nodes.previewMixerChange("outer", "removeInput", "land", {})["error"].toString().contains(
+          "inner"));
+  const auto lost =
+      nodes.previewMixerChange("outer", "removeInput", "sky", {})["detached"].toStringList();
+  EXPECT_EQ(lost, QStringList({"Cloud detail", "Sky"}));
+  EXPECT_EQ(backend.edit_node_graph_count(), 0);
+  backend.SetFailCommands(true);
+  EXPECT_FALSE(nodes.changeMixer("outer", "removeInput", "sky", {}));
+  EXPECT_EQ(nodes.selected_mixer(), card);
+  EXPECT_TRUE(nodes.last_error().contains("journal"));
+  backend.SetFailCommands(false);
+  ASSERT_TRUE(nodes.changeMixer("outer", "reconnect", "sky", {"Sky"}));
+  EXPECT_EQ(nodes.selected_mixer()["inputs"].toList().first().toMap()["id"], "Sky");
+  EXPECT_EQ(nodes.selected_mixer()["inputs"].toList().first().toMap()["port"], "sky");
+  ASSERT_TRUE(nodes.changeMixer("outer", "removeInput", "direct", {}));
+  EXPECT_EQ(nodes.selected_mixer()["inputs"].toList().size(), 2);
+  EXPECT_FALSE(nodes.changeMixer("outer", "removeInput", "sky", {}));
+  ASSERT_TRUE(nodes.changeMixer("outer", "add", "", {"grade.primary"}));
+  EXPECT_EQ(nodes.selected_mixer()["inputs"].toList().size(), 3);
 }
 
 TEST(EditorNodeController, ForegroundMoveReversesExactlyOnce) {

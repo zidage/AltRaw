@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <QApplication>
+#include <QMetaObject>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQmlExtensionPlugin>
@@ -13,6 +14,8 @@
 #include <QSignalSpy>
 #include <QTest>
 #include <QTimer>
+#include <QVariant>
+#include <QVariantMap>
 #include <QuickQanava>
 #include <algorithm>
 #include <chrono>
@@ -102,11 +105,11 @@ void CheckLayerDrag(ApplicationModuleHost& host, QQuickWindow* window) {
   const auto targets = nodes->insertionTargets("drt");
   ASSERT_EQ(targets.size(), 1);
   ASSERT_TRUE(nodes->insertConnected("nodes.addLayer", targets.front().toMap(), {}));
-  const auto grips = [&] {
+  const auto visibleItems = [&](const QString& name = "editorLayerInputGrip") {
     QList<QQuickItem*> items;
     auto               visit = [&](auto&& self, QQuickItem* item) -> void {
       if (!item->isVisible()) return;
-      if (item->objectName() == "editorLayerInputGrip") items.append(item);
+      if (item->objectName() == name) items.append(item);
       for (auto* child : item->childItems()) self(self, child);
     };
     visit(visit, window->contentItem());
@@ -115,10 +118,11 @@ void CheckLayerDrag(ApplicationModuleHost& host, QQuickWindow* window) {
     });
     return items;
   };
-  ASSERT_TRUE(WaitUntil([&] { return ready() && grips().size() == 2; }, std::chrono::seconds(15)))
+  ASSERT_TRUE(
+      WaitUntil([&] { return ready() && visibleItems().size() == 2; }, std::chrono::seconds(15)))
       << nodes->last_error().toStdString();
   ProcessEvents(300);
-  const auto items = grips();
+  const auto items = visibleItems();
   ASSERT_EQ(items.size(), 2);
   const auto input_key = items.back()->property("inputKey");
   const auto center    = [](QQuickItem* item) {
@@ -133,7 +137,7 @@ void CheckLayerDrag(ApplicationModuleHost& host, QQuickWindow* window) {
   const auto focused = [&](int index) {
     return WaitUntil(
         [&] {
-          const auto current = grips();
+          const auto current = visibleItems();
           return ready() && current.size() == 2 &&
                  current[index]->property("inputKey") == input_key &&
                  current[index]->hasActiveFocus();
@@ -145,6 +149,81 @@ void CheckLayerDrag(ApplicationModuleHost& host, QQuickWindow* window) {
   ASSERT_TRUE(focused(1)) << nodes->last_error().toStdString();
   session->Redo();
   ASSERT_TRUE(focused(0)) << nodes->last_error().toStdString();
+
+  // The right panel and Layers must edit the same ports in the same session.
+  const auto outputs = nodes->insertionTargets("drt");
+  ASSERT_EQ(outputs.size(), 1);
+  nodes->selectNode(outputs.front().toMap()["source"].toString());
+  ASSERT_TRUE(WaitUntil([&] { return ready() && visibleItems("mixerInputGrip").size() == 2; },
+                        std::chrono::seconds(10)))
+      << session->active_adjustment_panel().toStdString();
+  ProcessEvents(300);
+  const auto card    = nodes->selected_mixer();
+  const auto handles = visibleItems("mixerInputGrip");
+  ASSERT_EQ(handles.size(), 2);
+  const auto start = center(handles.back()), end = center(handles.front());
+  QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, start);
+  QTest::mouseMove(window, (start + end) / 2);
+  QTest::mouseMove(window, end);
+  QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, end);
+  ASSERT_TRUE(WaitUntil(
+      [&] {
+        const auto current = visibleItems();
+        return ready() && current.size() == 2 &&
+               current.back()->property("inputKey") == input_key &&
+               nodes->selected_mixer()["inputs"] != card["inputs"];
+      },
+      std::chrono::seconds(10)))
+      << nodes->last_error().toStdString();
+  session->Undo();
+  ASSERT_TRUE(WaitUntil([&] { return ready() && nodes->selected_mixer() == card; },
+                        std::chrono::seconds(10)));
+  const auto buttons = visibleItems("mixerParallel");
+  ASSERT_EQ(buttons.size(), 1);
+  QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center(buttons.front()));
+  ASSERT_TRUE(WaitUntil(
+      [&] {
+        return ready() && nodes->selected_node_kind() == "parallelMixer" &&
+               visibleItems("mixerInputGrip").empty() && visibleItems().empty();
+      },
+      std::chrono::seconds(10)))
+      << nodes->last_error().toStdString();
+  session->Undo();
+  ASSERT_TRUE(WaitUntil([&] { return ready() && nodes->selected_mixer() == card; },
+                        std::chrono::seconds(10)));
+
+  const auto panels = visibleItems("editorAdjustmentPanel_mixer");
+  ASSERT_EQ(panels.size(), 1);
+  auto* dialog = panels.front()->findChild<QObject*>("mixerChange");
+  ASSERT_NE(dialog, nullptr);
+  ASSERT_TRUE(QMetaObject::invokeMethod(dialog, "showChange", Q_ARG(QVariant, QVariant("remove")),
+                                        Q_ARG(QVariant, QVariant(QVariantMap{}))));
+  ProcessEvents(300);
+  const auto choices = visibleItems("mixerReplacement");
+  const auto confirm = visibleItems("confirmMixerChange");
+  const auto cancel  = visibleItems("cancelMixerChange");
+  ASSERT_EQ(choices.size(), 1);
+  ASSERT_EQ(confirm.size(), 1);
+  ASSERT_EQ(cancel.size(), 1);
+  EXPECT_FALSE(confirm.front()->isEnabled());
+  const auto candidates = card["choices"].toList();
+  int        index      = 0;
+  for (const auto& row : candidates) {
+    ++index;
+    if (row.toMap()["id"] == "grade.primary") break;
+  }
+  ASSERT_GT(index, 0);
+  ASSERT_EQ(candidates[index - 1].toMap()["id"], "grade.primary");
+  ASSERT_TRUE(QMetaObject::invokeMethod(choices.front(), "activated", Q_ARG(int, index)));
+  ProcessEvents(200);
+  const auto result = dialog->property("result").toMap();
+  EXPECT_TRUE(confirm.front()->isEnabled()) << result["error"].toString().toStdString();
+  EXPECT_EQ(result["detached"].toStringList().size(), 1);
+  QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center(cancel.front()));
+  ASSERT_TRUE(
+      WaitUntil([&] { return !dialog->property("visible").toBool(); }, std::chrono::seconds(2)));
+  EXPECT_EQ(nodes->selected_mixer(), card);
+  EXPECT_FALSE(nodes->command_active());
 }
 
 class EditorRealRawGpuE2eTest : public ApplicationModuleHostTestFixture {

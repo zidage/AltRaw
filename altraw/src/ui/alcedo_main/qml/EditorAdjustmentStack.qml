@@ -54,11 +54,16 @@ Item {
     readonly property var aiMaskTool: typeof appModules !== "undefined" && appModules
                                       ? appModules.aiMaskTool
                                       : null
-    readonly property bool maskPanelAvailable: root.maskCreation
+    readonly property bool maskPanelAvailable: !!root.maskCreation
                                                && root.maskCreation.maskControlsActive
     readonly property string activePanel: editorSession
                                           ? String(editorSession.activeAdjustmentPanel || "tone")
                                           : "tone"
+    readonly property bool mixerOwner: !!nodeController
+        && (nodeController.selectedNodeKind === "layerMixer"
+            || nodeController.selectedNodeKind === "parallelMixer")
+    readonly property bool mixerPage: mixerOwner && nodeController.selectedNodeCount === 1
+        && activePanel === "mixer" && !comparisonActive && !!nodeController.selectedMixer?.id
     readonly property bool comparisonActive: !!(root.comparison && root.comparison.active)
 
     // Pipeline order on page 0. Mask sits on page 1 of the nav and scrolls into
@@ -275,6 +280,7 @@ Item {
             }
 
             EditorAdjustmentHeader {
+                visible: !root.mixerOwner && root.activePanel !== "mixer"
                 id: adjustmentHeader
                 Layout.fillWidth: true
                 theme: root.theme
@@ -297,6 +303,7 @@ Item {
             }
 
             SlidingIconNav {
+                visible: !root.mixerOwner && root.activePanel !== "mixer"
                 id: adjustmentNav
                 objectName: "editorAdjustmentNav"
                 Layout.fillWidth: true
@@ -319,11 +326,14 @@ Item {
                 Layout.fillHeight: true
 
                 StackLayout {
+                    visible: !root.mixerOwner || root.mixerPage || root.activePanel === "compare" || root.activePanel === "masks"
                     id: panelStack
                     objectName: "editorAdjustmentPanelStack"
                     anchors.fill: parent
                     // The AI Mask edit shows its panel in the lower part of the Mask page (#564).
                     currentIndex: {
+                        if (root.activePanel === "compare") return 8
+                        if (root.mixerPage) return 10
                         if (root.aiMaskTool && root.aiMaskTool.active)
                             return 7
                         switch (root.activePanel) {
@@ -334,7 +344,6 @@ Item {
                         case "geometry": return 5
                         case "raw": return 6
                         case "masks": return 7
-                        case "compare": return 8
                         case "detail": return 9
                         default: return 0
                         }
@@ -446,6 +455,15 @@ Item {
                         nodeController: root.nodeController
                         controlsEnabled: root.controlsEnabled
                         panelActive: root.activePanel === "detail" && root.expanded
+                    }
+
+                    Loader {
+                        objectName: "mixerLoader"
+                        active: root.mixerPage
+                        sourceComponent: EditorMixerPanel {
+                            controller: root.nodeController
+                            editable: root.controlsEnabled
+                        }
                     }
                 }
             }

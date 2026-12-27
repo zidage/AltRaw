@@ -6,8 +6,10 @@
 #include <QCoreApplication>
 #include <QString>
 #include <QVariantMap>
+#include <algorithm>
 #include <map>
 #include <set>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -214,6 +216,104 @@ auto PresentLayers(const EditorNodeGraphSnapshot& graph, const EditorMaskGroupSn
     return ambiguous(rows[main.front()].node_id);
   result.append(detached);
   return {{"rows", result}, {"serial", serial}};
+}
+
+auto PresentMixer(const EditorNodeGraphSnapshot& graph, const EditorNodeProjection& mixer)
+    -> QVariantMap {
+  std::map<NodeId, const EditorNodeProjection*> nodes;
+  std::map<std::string_view, int>               name_counts;
+  for (const auto& node : graph.nodes) {
+    nodes.emplace(node.node_id, &node);
+    if (node.node_id != mixer.node_id) ++name_counts[node.display_name];
+  }
+  const auto describe = [&](const NodeId& id) {
+    const auto& node  = *nodes.at(id);
+    const bool  group = !node.mixer_inputs.empty();
+    const auto  name =
+        group ? (node.layer_mode ? Translate("Layer Mixer") : Translate("Parallel Mixer"))
+               : QString::fromStdString(node.display_name);
+    return QVariantMap{{"id", NodeIdToQString(id)},
+                       {"label", name},
+                       {"icon", group ? (node.layer_mode ? "nodes" : "columns-3")
+                                : node.node_kind == EditorNodeKind::Develop ? "aperture"
+                                                                            : "adjustments"}};
+  };
+  QVariantList             inputs, outputs, choices;
+  std::map<PortId, NodeId> bindings;
+  for (const auto& edge : graph.edges) {
+    if (edge.destination_node_id == mixer.node_id)
+      bindings.emplace(edge.destination_port_id, edge.source_node_id);
+    if (edge.source_node_id != mixer.node_id) continue;
+    auto        row   = describe(edge.destination_node_id);
+    const auto& ports = nodes.at(edge.destination_node_id)->mixer_inputs;
+    if (!ports.empty()) {
+      const auto pos =
+          std::find(ports.begin(), ports.end(), edge.destination_port_id) - ports.begin();
+      row["label"] = Translate("%1 input %2").arg(row["label"].toString()).arg(pos + 1);
+    }
+    row["port"] = DetailText(edge.destination_port_id.Value());
+    outputs.push_back(row);
+  }
+  for (const auto& port : mixer.mixer_inputs) {
+    auto row    = describe(bindings.at(port));
+    row["port"] = DetailText(port.Value());
+    inputs.push_back(row);
+  }
+  if (mixer.layer_mode) std::reverse(inputs.begin(), inputs.end());
+  for (const auto& node : graph.nodes) {
+    if (node.node_id == mixer.node_id || node.detached || node.node_kind == EditorNodeKind::Drt)
+      continue;
+    auto row = describe(node.node_id);
+    if (name_counts[node.display_name] > 1)
+      row["label"] = Translate("%1 (%2)").arg(row["label"].toString(), row["id"].toString());
+    choices.push_back(row);
+  }
+  return {{"id", NodeIdToQString(mixer.node_id)},
+          {"mode", mixer.layer_mode ? int(*mixer.layer_mode) : -1},
+          {"inputs", inputs},
+          {"outputs", outputs},
+          {"choices", choices}};
+}
+
+auto MixerCardEdit(const PipelineDocument& document, const NodeId& owner, const QString& action,
+                   const QString& port, const QVariantList& sources) -> MixerEdit {
+  const auto* mixer = dynamic_cast<const MixerNodeModel*>(document.Graph().FindNode(owner));
+  if (!mixer) throw std::invalid_argument("Expected a Mixer");
+  if (action == "parallel" || action == "layer")
+    return {owner, ConvertMixer{action == "layer" ? MixerKind::Layer : MixerKind::Parallel}};
+  if (action == "mode") {
+    bool      ok   = false;
+    const int mode = port.toInt(&ok);
+    if (!ok || !mixer->Mode() || mode < 0 || mode > int(LayerMode::Difference) ||
+        mode == int(*mixer->Mode()))
+      throw std::invalid_argument("Invalid or unchanged composite mode");
+    return {owner, SetLayerMode{static_cast<LayerMode>(mode)}};
+  }
+  if (action == "removeInput") return {owner, RemoveMixerInput{PortId{port.toStdString()}}};
+  if (action == "remove") {
+    MixerEdit edit{owner, RemoveMixer{}};
+    for (const auto& edge : document.Graph().Edges()) {
+      if (edge.from_node != owner) continue;
+      const auto match = std::find_if(sources.begin(), sources.end(), [&](const QVariant& v) {
+        const auto row = v.toMap();
+        return row.value("id") == NodeIdToQString(edge.to_node) &&
+               row.value("port") == DetailText(edge.to_port.Value());
+      });
+      if (match == sources.end())
+        throw std::invalid_argument(Translate("Choose a source for every output").toStdString());
+      edit.connect.push_back({NodeIdFromQString(match->toMap().value("source").toString()),
+                              PortId{"image"}, edge.to_node, edge.to_port});
+    }
+    if (edit.connect.empty() || edit.connect.size() != static_cast<std::size_t>(sources.size()))
+      throw std::invalid_argument("Unexpected Mixer output");
+    return edit;
+  }
+  if (sources.size() == 1) {
+    const auto id = NodeIdFromQString(sources.front().toString());
+    if (action == "add") return {owner, AddMixerInput{id}};
+    if (action == "reconnect") return {owner, ReconnectMixerInput{PortId{port.toStdString()}, id}};
+  }
+  throw std::invalid_argument("Invalid Mixer command");
 }
 
 }  // namespace altraw::ui

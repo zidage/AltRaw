@@ -4,10 +4,10 @@
 # Edit parallel corrections in Nodes and Layers
 
 2026-12-26. **In progress.** [#1737](https://github.com/zidage/AltRaw/issues/1737), plan 3 of 3.
-Implementation progress **6/10**. Keep all ten steps on `feature/mixer-editor` in [PR #1744](https://github.com/zidage/AltRaw/pull/1744).
+Implementation progress **7/10**. Keep all ten steps on `feature/mixer-editor` in [PR #1744](https://github.com/zidage/AltRaw/pull/1744).
 ME5a covers the two views. ME5b covers changes to the graph from Layers. Keep ME6–ME9 in their original order.
 Audit revision [a341f9054](https://github.com/zidage/AltRaw/commit/a341f90549efdacd68185ace78299cf4494788d2) on [#1743](https://github.com/zidage/AltRaw/pull/1743).
-ME1 through ME5b are complete. Each record includes the Windows test results.
+ME1 through ME6 are complete. Each record includes the Windows test results.
 
 [CLI automation for nodes and masks, #1745](https://github.com/zidage/AltRaw/issues/1745) uses the ME1 and ME2 editing operations.
 Its three phases cover named graph connections, masks on a specific Grade and repeatable tests through the CLI.
@@ -1089,9 +1089,63 @@ Run `Test-MixerEditor 6`. Extend `EditorAdjustmentContextTest` and `EditorAdjust
 - `ConversionRestoresModeAndBindingsOnUndo` covers every mode and an intervening load without a write.
 - `RemovalRequiresEveryOutputReplacement` checks a protected shared source and all affected consumers.
 
-- [ ] No Grade controls leak onto a Mixer. No Mixer page remains after its owner disappears.
+- [x] No Grade controls leak onto a Mixer. No Mixer page remains after its owner disappears.
 
-**Record ME6** — Planned. Use the [record format](#record-format).
+#### ME6 completion record (2026-12-26)
+
+**Status.** Complete on `feature/mixer-editor` after `f7e1e2359`. The ME6 links in #1737 and #1744 identify the tested commit.
+The user approved the two-way selector, source navigation and separate menus for input and group actions.
+The contextual page replaces the Grade header and regular navigation. It does not change the saved page.
+The mode belongs to the whole Layer Mixer. A conversion to Layer starts at Normal.
+The user must specify the replacement for each consumer. On removal, select the first replacement in edge order.
+
+**Success.** Nodes or Layers selection → `SyncSessionAdjustmentNode` → `ApplySelectedAdjustmentNode`
+→ `EditorAdjustmentStack` loads `EditorMixerPanel` → `PresentMixer` reads the declared inputs.
+A type, mode or port choice → `MixerCardEdit` or the shared `moveLayerInput` → `SubmitConnected`
+→ session `EditMixer` → graph history → published selection, inputs and mode.
+The mask owner finishes the current edit first. Compare temporarily owns the page and checks the current selection on exit.
+
+**Failure.** `EditorMixerChange` → `previewMixerChange` → `MakeMixerChange` lists the exclusive Grades
+or reports a missing replacement, protected node or stranded Mixer. Cancel submits nothing.
+A refused write → `FinishConnected` → the service error appears on the card. The bindings stay unchanged.
+The ordinary mask tool used to select the first Grade when a Mixer had no Grade target.
+It now stops before selecting a Grade. The QML test reads the current Loader item because an old child
+can still await deletion after the user changes the selection.
+
+**Windows Debug with Vulkan and Brush.** Configure, all builds, discovery and CTest returned 0. All 259 tests passed in 323.42 s.
+No disabled or skipped case appeared in these nine suites.
+Used the configure command, PATH and linker limit in [Verification](#verification).
+The following commands ran from the repository root.
+
+```powershell
+$targets = 'EditorAdjustmentContextTest EditorPanelProjectionTest EditorAdjustmentSnapshotQmlTest EditorAdjustmentHeaderQmlTest EditorNodeSelectionLayoutTest EditorSessionNodeCommandTest EditorComparisonControllerTest SimplifiedChineseCatalogTest AnalyticMaskCreationTest'.Split(' ')
+foreach ($target in ($targets + @('alcedo_main','EditorRealRawGpuE2eTest'))) {
+    cmd /c scripts\msvc_env.cmd --build --preset win_debug --parallel 4 --target $target
+}
+$pattern = '^(' + ($targets -join '|') + ')\.'
+ctest --test-dir build/debug -N -R $pattern
+ctest --test-dir build/debug -j 1 -R $pattern --no-tests=error --output-on-failure
+Push-Location build/debug/altraw/tests/ui/EditorRealRawGpuE2eTest_runtime
+$env:ALCEDO_RUN_LAYER_DRAG='1'
+$env:QT_QPA_PLATFORM='windows'
+$env:QT_FORCE_STDERR_LOGGING='1'
+.\EditorRealRawGpuE2eTest.exe '--gtest_filter=*LayerInputDragRetainsFocusAcrossUndoAndRedo'
+Pop-Location
+```
+
+- `OnlyMixerSelectionExposesMixerControls` checks capabilities, Mask exit, Compare, multiple selection, endpoints and Loader replacement.
+- `IdenticalGraphRebindsMixerToTheNewSessionWithoutAWrite` checks session ownership.
+- `ConversionRestoresModeAndBindingsOnUndo` checks all eight modes and load without a write.
+- `RemovalRequiresEveryOutputReplacement` checks two readers and the protected survivor.
+- `PortPreviewNamesOnlyExclusiveGradesAndRejectsStrandedMixers` checks detachment, reconnect, removal, addition and a refused journal write.
+- `LayerInputDragRetainsFocusAcrossUndoAndRedo` checks the two views in the native editor, conversion and Undo. The last run checked the replacement preview and Cancel on the RTX 3080 Laptop GPU. It passed in 22.41 s (exit 0).
+
+**Size and limits.** The commit adds 1,126 lines and removes 27 across 20 files.
+The PR adds 8,283 lines over `ffa345add`. The controllers, mask adapter, UI build list, catalog,
+node tests and plan already exceed 1,000 lines. The new panel and confirmation have 284 and 145 lines.
+The existing controllers own selection and submission. The presentation helper maps ports to rows.
+The two new QML components own the controls and confirmation. The native test reported the existing
+Library and maintenance warnings (#1133 and #1673). No manual input, scaling, Release, macOS, Linux or full-suite run.
 
 ### ME7 — Inspect memory and simplify Compare
 

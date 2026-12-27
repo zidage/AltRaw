@@ -739,6 +739,7 @@ class EditorSessionController final : public QObject, public IEditorAdjustmentSu
   QString                         persist_error_;
 
   QString                         active_adjustment_panel_       = QStringLiteral("tone");
+  QString                         panel_before_mixer_            = QStringLiteral("tone");
   QString                         panel_before_mask_edit_        = QStringLiteral("tone");
   bool                            mask_edit_was_active_          = false;
   QString                         panel_before_comparison_       = QStringLiteral("tone");

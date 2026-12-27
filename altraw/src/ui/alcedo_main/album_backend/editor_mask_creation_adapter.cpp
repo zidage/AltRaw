@@ -566,6 +566,10 @@ void EditorMaskCreationAdapter::nudgeMaskBy(qreal dx_px, qreal dy_px) {
 }
 
 void EditorMaskCreationAdapter::BeginTool(MaskSourceKind kind, const QString& tool_kind) {
+  if (const auto* nodes = session_ ? session_->node_selection_source() : nullptr;
+      nodes && (nodes->selected_node_kind() == "layerMixer" ||
+                nodes->selected_node_kind() == "parallelMixer"))
+    return;
   emit rangeTargetChanging();
   if (!FinishPendingRange()) return;
   NodeId grade = CurrentGradeId();

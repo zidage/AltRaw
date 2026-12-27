@@ -12445,4 +12445,58 @@ The verified backup was restored and reopened.</source>
     <message><source>Nodes</source><translation>节点</translation></message>
     <message><source>Layers</source><translation>图层</translation></message>
 </context>
+<context>
+    <name>EditorMixerPanel</name>
+    <message><source>Layer Mixer</source><translation>图层混合</translation></message>
+    <message><source>Parallel Mixer</source><translation>并行混合</translation></message>
+    <message><source>Mixer actions</source><translation>混合器操作</translation></message>
+    <message><source>Remove Mixer…</source><translation>移除混合器…</translation></message>
+    <message><source>Parallel</source><translation>并行</translation></message>
+    <message><source>Layer</source><translation>图层</translation></message>
+    <message><source>Composite Mode</source><translation>合成模式</translation></message>
+    <message><source>Normal</source><translation>正常</translation></message>
+    <message><source>Color</source><translation>颜色</translation></message>
+    <message><source>Luminosity</source><translation>明度</translation></message>
+    <message><source>Multiply</source><translation>正片叠底</translation></message>
+    <message><source>Add</source><translation>添加</translation></message>
+    <message><source>Screen</source><translation>滤色</translation></message>
+    <message><source>Soft Light</source><translation>柔光</translation></message>
+    <message><source>Difference</source><translation>差值</translation></message>
+    <message><source>Inputs</source><translation>输入</translation></message>
+    <message><source>Add Input</source><translation>添加输入</translation></message>
+    <message><source>New Grade</source><translation>新建调色节点</translation></message>
+    <message><source>Connect Existing Node…</source><translation>连接已有节点…</translation></message>
+    <message><source>Move %1</source><translation>移动%1</translation></message>
+    <message><source>Move Up</source><translation>上移</translation></message>
+    <message><source>Move Down</source><translation>下移</translation></message>
+    <message><source>Go to %1</source><translation>定位到%1</translation></message>
+    <message><source>Input actions for %1</source><translation>%1 的输入操作</translation></message>
+    <message><source>Reconnect…</source><translation>重新连接…</translation></message>
+    <message><source>Remove Input…</source><translation>移除输入…</translation></message>
+</context>
+<context>
+    <name>EditorMixerChange</name>
+    <message><source>Add Input</source><translation>添加输入</translation></message>
+    <message><source>Replace %1</source><translation>替换%1</translation></message>
+    <message><source>Remove %1?</source><translation>移除%1？</translation></message>
+    <message><source>Remove input %1?</source><translation>移除输入%1？</translation></message>
+    <message><source>Choose a source</source><translation>选择来源</translation></message>
+    <message><source>Select source</source><translation>请选择来源</translation></message>
+    <message><source>These Grades will be disconnected. Adjustments and masks are kept.
+%1</source><translation>以下调色节点将断开连接，调整和蒙版会保留。
+%1</translation></message>
+    <message><source>No other connected source</source><translation>没有其他已连接的来源</translation></message>
+    <message><source>Other connections will be kept.</source><translation>其他连接保持不变。</translation></message>
+    <message><source>Cancel</source><translation>取消</translation></message>
+    <message><source>Remove</source><translation>移除</translation></message>
+    <message><source>Connect</source><translation>连接</translation></message>
+</context>
+<context>
+    <name>EditorNodeGraphPresentation</name>
+    <message><source>Layer Mixer</source><translation>图层混合</translation></message>
+    <message><source>Parallel Mixer</source><translation>并行混合</translation></message>
+    <message><source>%1 input %2</source><translation>%1 的输入 %2</translation></message>
+    <message><source>%1 (%2)</source><translation>%1（%2）</translation></message>
+    <message><source>Choose a source for every output</source><translation>请为每个输出选择来源</translation></message>
+</context>
 </TS>
