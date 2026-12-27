@@ -1512,6 +1512,30 @@ only establish owner state and geometry. The native log still reports Library, m
 photo strip width (#1747) and QuickQanava VisualConnector warnings. The latter reads width,
 height and z after its source port goes away. Track this with the ME9 results in #1737.
 
+**Workspace return under a database lock (2026-12-27, [#1746](https://github.com/zidage/AltRaw/issues/1746)).**
+The grid reads one page beyond the last visible row (#1552). Its second page included all ten
+remaining photos in the 130-photo project. The test now waits for that read and uses row 245
+of 246. It checks that neither the grid nor the filmstrip has the photo before taking the lock.
+
+With that setup alone, the UI took 30,074 ms to process the click and subsequent events.
+The Windows debugger showed a failed thumbnail callback waiting in `ImagePoolService::Read`
+on the UI thread. A pool miss can hold the pool lock during a database read. The thumbnail
+manager now checks the source on a worker after a failure and when a missing photo returns
+to view. Releasing the tile cancels its pending check.
+
+The final Windows Debug run measured 263 ms for the click and 588 ms including 300 ms of event
+processing. The editor opened while the lock was held. Only after release did the query
+return the expected file at row 245. The window reported no application QML warnings.
+The test uses the application type registrations. The grid reads the slider's drag state
+and the maintenance dialog uses the progress ring's own dimensions.
+
+The Debug application and four test targets built. Serial CTest passed 40 of 41 in 255.72 s.
+All 13 thumbnail tests passed, including source restoration after a tile release and a new pin.
+All four selected library query tests and 17 editor list sync tests passed. Six of seven
+workspace tests passed. The manual sidebar test still counted two size changes per toggle
+(#1402). The isolated repeat of `ReturnToEditorDoesNotWaitForDatabaseLock` passed (exit 0).
+This test uses synthetic photo entries and checks routing and query delivery, not RAW display.
+
 ## Acceptance matrix
 
 | Exercise | Observable result |

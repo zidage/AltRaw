@@ -1134,6 +1134,7 @@ alcedo_link_quickqanava_qml(EditorCheckpointQmlIntegrationTest)
 # sidebar edge per frame and defers the cache and render size to the end of the fold.
 add_executable(EditorWorkspaceSwitchQmlTest
     ${ALCEDO_TEST_ROOT}/ui/editor_workspace_switch_qml_test.cpp
+    ${ALCEDO_SRC_DIR}/ui/alcedo_main/application_module_qml_types.cpp
     ${ALCEDO_TEST_ROOT}/ui/main_qml_test_fixture.cpp
     ${ALCEDO_TEST_ROOT}/ui/widget_test_main.cpp
 )

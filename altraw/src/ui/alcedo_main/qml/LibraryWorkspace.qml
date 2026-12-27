@@ -1171,7 +1171,7 @@ RowLayout {
             zoomLevel: root.gridZoomLevel
             // Ctrl+wheel: the grid asks for the level, so the zoomLevel binding stays.
             onZoomLevelRequested: function(level) { root.gridZoomLevel = level }
-            zoomAdjusting: zoomSlider.pressed
+            zoomAdjusting: zoomSlider.dragging
             geometryAnimating: root.geometryAnimating
             onZoomLevelChanged: root.gridZoomLevel = zoomLevel
             folderSectionRows: root.folderSectionRows

@@ -56,6 +56,7 @@
 #include "sleeve/storage.hpp"
 #include "support/harness_completing_pipeline_scheduler_port.hpp"
 #include "ui/album_backend_populated_project_fixture.hpp"
+#include "ui/alcedo_main/album_backend/editor_photo_list.hpp"
 #include "ui/alcedo_main/album_backend/editor_session_controller.hpp"
 #include "ui/alcedo_main/album_backend/export_queue.hpp"
 #include "ui/alcedo_main/album_backend/import_export.hpp"
@@ -66,6 +67,7 @@
 #include "ui/alcedo_main/album_backend/search_controller.hpp"
 #include "ui/alcedo_main/album_backend/workspace_router.hpp"
 #include "ui/alcedo_main/app_theme.hpp"
+#include "ui/alcedo_main/application_module_qml_types.hpp"
 #include "ui/edit_viewer/frame_sink.hpp"
 #include "ui/editor_rhi/editor_interaction_controller.hpp"
 #include "ui/main_qml_test_fixture.hpp"
@@ -73,7 +75,10 @@
 namespace altraw::ui::test {
 namespace {
 
-using EditorWorkspaceSwitchQmlTest = MainQmlTestFixture;
+class EditorWorkspaceSwitchQmlTest : public MainQmlTestFixture {
+ protected:
+  static void SetUpTestSuite() { RegisterApplicationModuleTypes(); }
+};
 
 auto CenterOfItem(QQuickItem* item) -> QPoint {
   return item->mapToScene(QPointF(item->width() * 0.5, item->height() * 0.5)).toPoint();
@@ -370,37 +375,42 @@ TEST_F(EditorWorkspaceSwitchQmlTest, OpeningPhotoOnNextLibraryPageRevealsItsFilm
   EXPECT_TRUE(WaitUntil([&] { return editing_tile_visible(25); }));
 }
 
-// The open photo is outside the loaded rows (130 photos and a search, so a page holds 120
-// rows), and a helper thread holds the database lock. The click on the editor button and the
-// events after it complete while the lock is held; the list check answers when the lock is
-// free, and the editor keeps the photo, which the list holds.
+// The grid reads one page ahead of the visible rows (#1552). Put the photo on the third
+// search page so the return to the editor needs a position read even after that prefetch.
 TEST_F(EditorWorkspaceSwitchQmlTest, ReturnToEditorDoesNotWaitForDatabaseLock) {
   ASSERT_TRUE(QCoreApplication::instance());
-  const auto populated =
-      CreatePopulatedPackedProject(temp_dir_, {}, 0, std::vector<LibraryPhotoSpec>(130));
+  constexpr int kTargetRow = 245;
+  const auto    populated  = CreatePopulatedPackedProject(temp_dir_, {}, kTargetRow + 1);
   ASSERT_TRUE(populated.has_value());
-  ASSERT_EQ(populated->images_.size(), 130u);
+  ASSERT_GT(populated->images_.size(), kTargetRow);
 
   auto loaded = LoadMainWindowWithPackedProject(populated->packed_path_);
   ASSERT_NE(loaded, nullptr);
   ASSERT_NE(loaded->window, nullptr);
   loaded->host.search()->ApplyFuzzySearch(QStringLiteral("album-delete"));
   ASSERT_TRUE(WaitForLibraryQuery(loaded->host));
-  ProcessEvents(200);
-  ASSERT_EQ(loaded->host.library()->ShownCount(), 120);
+  auto* library = loaded->host.library();
+  auto& photos  = library->editor_photos();
+  ASSERT_TRUE(WaitUntil([&] { return library->ShownCount() >= 2 * library->PageSize(); }));
 
-  const auto target   = populated->images_[125];
+  const auto target   = populated->images_[kTargetRow];
   const auto file_id  = static_cast<uint>(target.file_id_);
   const auto image_id = static_cast<uint>(target.image_id_);
-  ASSERT_LT(loaded->host.library()->model().rowByElementId(file_id), 0);
+  ASSERT_LT(library->model().rowByElementId(file_id), 0);
   auto* router  = loaded->host.workspace_router();
   auto* session = loaded->host.editor_session();
+  QSignalSpy positions(&photos, &EditorPhotoList::editorListPositionReady);
   router->OpenEditor(file_id, image_id);
-  ProcessEvents(500);
+  ASSERT_TRUE(WaitUntil([&] { return !positions.empty(); }));
+  ASSERT_EQ(positions.last().at(1).toUInt(), file_id);
+  ASSERT_EQ(positions.last().at(2).toLongLong(), kTargetRow);
   router->OpenLibrary();
   ProcessEvents(500);
   ASSERT_EQ(router->workspace(), QStringLiteral("library"));
   ASSERT_EQ(session->last_element_id(), file_id);
+  ASSERT_LT(library->model().rowByElementId(file_id), 0);
+  ASSERT_LT(photos.model().rowByElementId(file_id), 0);
+  positions.clear();
 
   DatabaseLockHold hold(
       StorageTestAccess::GetDatabase(*loaded->host.project()->handler().project()->GetStorage()));
@@ -414,11 +424,17 @@ TEST_F(EditorWorkspaceSwitchQmlTest, ReturnToEditorDoesNotWaitForDatabaseLock) {
   const qint64 click_ms = timer.elapsed();
   ProcessEvents(300);
   const qint64 switch_ms = timer.elapsed();
+  RecordProperty("click_ms", click_ms);
+  RecordProperty("switch_ms", switch_ms);
   EXPECT_EQ(router->workspace(), QStringLiteral("editor"));
   EXPECT_LT(click_ms, 1000);
   EXPECT_LT(switch_ms, 3000);
+  EXPECT_TRUE(positions.empty());
 
   hold.Release();
+  ASSERT_TRUE(WaitUntil([&] { return !positions.empty(); }));
+  EXPECT_EQ(positions.first().at(1).toUInt(), file_id);
+  EXPECT_EQ(positions.first().at(2).toLongLong(), kTargetRow);
   EXPECT_TRUE(WaitUntil([&]() { return router->element_id() == file_id; }));
   ProcessEvents(300);
   EXPECT_EQ(router->workspace(), QStringLiteral("editor"));

@@ -406,8 +406,6 @@ Dialog {
             ImportProgressRing {
                 objectName: "maintenanceRemovalRing"
                 Layout.alignment: Qt.AlignHCenter
-                Layout.preferredWidth: appTheme.editorScopeHeightMin
-                Layout.preferredHeight: appTheme.editorScopeHeightMin
                 ringWidth: appTheme.spaceMd
                 fillColor: appTheme.backgroundTaskWorkingColor
                 trackColor: appTheme.hoverColor

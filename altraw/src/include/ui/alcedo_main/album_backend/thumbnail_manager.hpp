@@ -7,7 +7,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
-#include <filesystem>
+#include <functional>
 #include <memory>
 #include <set>
 #include <string>
@@ -168,10 +168,10 @@ class ThumbnailManager {
   /// Start a new pin generation of @p consumer (see PinGeneration).
   void AdvancePinGeneration(ThumbnailConsumer consumer);
 
-  [[nodiscard]] auto ResolveThumbnailSourcePath(sl_element_id_t elementId,
-                                                image_id_t      imageId) const
-      -> std::filesystem::path;
-  [[nodiscard]] static auto PathExists(const std::filesystem::path& path) -> bool;
+  auto BeginThumbnailRequest(const ThumbnailCacheKey& key) -> std::shared_ptr<std::atomic<bool>>;
+  void CheckThumbnailSource(const ThumbnailCacheKey& key, image_id_t image_id,
+                            const std::shared_ptr<std::atomic<bool>>& active,
+                            std::function<void()>                     on_source_present);
   [[nodiscard]] bool        IsThumbnailPinned(const ThumbnailCacheKey& key) const;
   void                      DeactivateThumbnailRequest(const ThumbnailCacheKey& key);
   void ReleasePinnedThumbnailRequest(const ThumbnailCacheKey& key);

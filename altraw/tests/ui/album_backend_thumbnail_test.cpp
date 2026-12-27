@@ -670,6 +670,41 @@ auto ShowsTier(uint max_edge) -> std::function<bool(const QVariantMap&)> {
 
 }  // namespace
 
+TEST_F(ThumbnailTests, OnlyTheCurrentPinRequestsTheThumbnailAfterTheSourceReturns) {
+  ApplicationModuleHost backend;
+  PinAcceleratorBeforeProjectOpen(backend);
+  ASSERT_TRUE(CreateTestProject(backend));
+  const auto paths  = WriteTierPngPhotos(temp_dir_ / "restore_source", "photo-", 1);
+  const auto photos = ImportPhotos(backend, paths);
+  ASSERT_EQ(photos.size(), 1u);
+  const auto [element_id, image_id] = photos.begin()->second;
+  auto*      library                = backend.library();
+  const auto service                = backend.project()->handler().thumbnail_service();
+  ASSERT_NE(service, nullptr);
+
+  const auto moved = temp_dir_ / "moved.png";
+  std::filesystem::rename(paths.front(), moved);
+  library->SetThumbnailVisible(element_id, image_id, true, 512);
+  ASSERT_FALSE(WaitForThumbnailRow(backend, element_id, [](const QVariantMap& row) {
+                 return row.value("thumbMissingSource").toBool() &&
+                        !row.value("thumbLoading").toBool();
+               }).isEmpty());
+  library->SetThumbnailVisible(element_id, image_id, false, 512);
+  std::filesystem::rename(moved, paths.front());
+
+  // Release the first pin before the UI thread can receive its source check.
+  const auto requests = service->GetMemoryCacheStats().requests;
+  library->SetThumbnailVisible(element_id, image_id, true, 512);
+  library->SetThumbnailVisible(element_id, image_id, false, 512);
+  library->SetThumbnailVisible(element_id, image_id, true, 512);
+  EXPECT_EQ(service->GetMemoryCacheStats().requests, requests);
+  const auto restored = WaitForThumbnailRow(backend, element_id, ShowsTier(512));
+  ASSERT_FALSE(restored.isEmpty());
+  EXPECT_FALSE(restored.value("thumbMissingSource").toBool());
+  EXPECT_EQ(service->GetMemoryCacheStats().requests, requests + 1);
+  library->SetThumbnailVisible(element_id, image_id, false, 512);
+}
+
 // A tier that a zoom releases stays in the memory cache: the next pin of the tier gets it with
 // no render.
 TEST_F(ThumbnailTests, ReleasedTierComesBackFromTheMemoryCacheWithoutARender) {
