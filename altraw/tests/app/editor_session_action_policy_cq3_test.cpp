@@ -132,8 +132,7 @@ TEST_F(EditorSessionActionPolicyCq3Test,
   EXPECT_TRUE(published.For(EditorAction::ApplyPaste).allowed);
 }
 
-TEST(EditorSessionComparisonPolicy,
-     ComparisonLeaseBlocksWritesHistoryAndViewButKeepsSelectionCloseAndShutdown) {
+TEST(EditorSessionComparisonPolicy, ComparisonAllowsViewChangesAndBlocksGradeMixAndHistory) {
   EditorActionInputs inputs;
   inputs.session_state     = EditorSessionState::Interactive;
   inputs.has_image         = true;
@@ -147,8 +146,11 @@ TEST(EditorSessionComparisonPolicy,
   lease.blocking_reason = "Close the comparison first";
   const auto availability = EditorActionPolicy::EvaluateAll(EditorCommandContext{{lease}}, inputs);
 
+  const auto mix = EditorActionPolicy::ActionForCommand(EditorSessionCommandKind::SetColorGradeMix);
+  ASSERT_EQ(mix, EditorAction::CommitAdjustment);
+  EXPECT_FALSE(availability.For(*mix).allowed);
   const std::set<EditorAction> allowed = {EditorAction::SelectImage, EditorAction::CloseEditor,
-                                          EditorAction::Shutdown};
+                                          EditorAction::Shutdown, EditorAction::RequestViewChange};
   for (std::size_t i = 0; i < EditorActionCount(); ++i) {
     const auto action = static_cast<EditorAction>(i);
     // Recovery actions have their own facts and are off without a pending recovery.

@@ -121,22 +121,26 @@ class IEditorHistoryPort {
   }
   /// Apply one net node-graph topology delta in place. Default rejects.
   virtual auto EditNodeGraph(const EditorHistoryGuardHandle& /*guard*/,
-                             NodeGraphTopologyChange /*change*/, std::string* error) -> bool {
+                             NodeGraphTopologyChange /*change*/, std::string* error,
+                             std::optional<altraw::EditCommitAttribution> = std::nullopt) -> bool {
     if (error != nullptr) *error = "Node graph topology edit is not supported by this history port";
     return false;
   }
   /// Rename one Color Grade without requesting a pixel render.
   virtual auto RenameColorGrade(const EditorHistoryGuardHandle& /*guard*/,
                                 const NodeId& /*node_id*/, std::string /*display_name*/,
-                                std::string* error) -> bool {
+                                std::string* error,
+                                std::optional<altraw::EditCommitAttribution> = std::nullopt)
+      -> bool {
     if (error != nullptr) *error = "Color Grade rename is not supported by this history port";
     return false;
   }
   /// Commit deletion-only metadata without rendering. Equal values succeed without a commit.
   /// @p changed reports an effective commit, or false on no-op/failure. Default rejects.
-  virtual auto SetColorGradeDeletionProtected(const EditorHistoryGuardHandle& /*guard*/,
-                                              const NodeId& /*node_id*/, bool /*deletion_protected*/,
-                                              std::string* error, bool* changed = nullptr) -> bool {
+  virtual auto SetColorGradeDeletionProtected(
+      const EditorHistoryGuardHandle& /*guard*/, const NodeId& /*node_id*/,
+      bool /*deletion_protected*/, std::string* error, bool* changed = nullptr,
+      std::optional<altraw::EditCommitAttribution> = std::nullopt) -> bool {
     if (changed) *changed = false;
     if (error) *error = "Color Grade deletion protection is not supported by this history port";
     return false;
@@ -145,10 +149,19 @@ class IEditorHistoryPort {
   /// Equal values succeed without a commit and clear the render reason. @p changed reports
   /// an effective commit, or false on no-op/failure. Default rejects.
   virtual auto SetColorGradeEnabled(const EditorHistoryGuardHandle& /*guard*/,
-                                    const NodeId& /*node_id*/, bool /*enabled*/,
-                                    std::string* error, bool* changed = nullptr) -> bool {
+                                    const NodeId& /*node_id*/, bool /*enabled*/, std::string* error,
+                                    bool* changed                                = nullptr,
+                                    std::optional<altraw::EditCommitAttribution> = std::nullopt)
+      -> bool {
     if (changed) *changed = false;
     if (error) *error = "Color Grade visibility is not supported by this history port";
+    return false;
+  }
+  /// Set the fraction of the Grade output to blend into its input, in [0, 1].
+  virtual auto SetColorGradeMix(const EditorHistoryGuardHandle&, const NodeId&, float,
+                                std::string* error,
+                                std::optional<EditCommitAttribution> = std::nullopt) -> bool {
+    if (error) *error = "Color Grade Mix is not supported by this history port";
     return false;
   }
   /// Insert one clean Color Grade at the top of the Mask Groups stack,
@@ -167,8 +180,9 @@ class IEditorHistoryPort {
   }
   /// Remove one Color Grade and bridge its scene-image neighbors as one typed
   /// history commit. Develop and DRT/Post are never removable. Default rejects.
-  virtual auto RemoveColorGradeAndBridge(const EditorHistoryGuardHandle& /*guard*/,
-                                         const NodeId& /*node_id*/, std::string* error) -> bool {
+  virtual auto RemoveColorGradeAndBridge(
+      const EditorHistoryGuardHandle& /*guard*/, const NodeId& /*node_id*/, std::string* error,
+      std::optional<altraw::EditCommitAttribution> = std::nullopt) -> bool {
     if (error != nullptr) {
       *error = "Color Grade bridge removal is not supported by this history port";
     }

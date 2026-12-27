@@ -28,6 +28,7 @@
 #include "app/mask_thumbnail_service.hpp"
 #include "app/mixer_edit.hpp"
 #include "edit/graph/graph_ids.hpp"
+#include "edit/history/edit_commit_attribution.hpp"
 #include "edit/mask/mask_id.hpp"
 #include "edit/mask/mask_model.hpp"
 #include "ui/alcedo_main/album_backend/editor_action_availability_model.hpp"
@@ -396,9 +397,16 @@ class EditorSessionController final : public QObject, public IEditorAdjustmentSu
   Q_INVOKABLE void   Shutdown();
 
   /** Route a metadata-only Color Grade rename through the active session backend. */
-  auto               SubmitRenameColorGrade(const altraw::NodeId& node_id, std::string display_name)
+  auto RequestRenameColorGrade(const altraw::NodeId& node_id, std::string display_name,
+                               std::optional<altraw::EditCommitAttribution> attribution =
+                                   std::nullopt) -> altraw::EditorSessionResult;
+  auto SubmitRenameColorGrade(const altraw::NodeId& node_id, std::string display_name)
       -> altraw::EditorSessionResult;
   /// Route deletion-only metadata through the backend; rejects when no session is available.
+  auto RequestSetColorGradeDeletionProtected(
+      const altraw::NodeId& node_id, bool deletion_protected,
+      std::optional<altraw::EditCommitAttribution> attribution = std::nullopt)
+      -> altraw::EditorSessionResult;
   auto SubmitSetColorGradeDeletionProtected(const altraw::NodeId& node_id, bool deletion_protected)
       -> altraw::EditorSessionResult;
   /// Route one show/hide change through the backend; a change renders. Rejects while an agent
@@ -408,9 +416,18 @@ class EditorSessionController final : public QObject, public IEditorAdjustmentSu
   /// The show/hide change of SubmitSetColorGradeEnabled for the agent commands: the same
   /// backend command, without the agent control refusal of the user adapters. Its operation_id
   /// identifies the command.
-  auto RequestSetColorGradeEnabled(const altraw::NodeId& node_id, bool enabled)
+  auto               RequestSetColorGradeEnabled(const altraw::NodeId& node_id, bool enabled,
+                                                 std::optional<altraw::EditCommitAttribution> attribution =
+                                                     std::nullopt) -> altraw::EditorSessionResult;
+  /// Reject an automation write while a user tool or uncommitted input owns the graph.
+  [[nodiscard]] auto NodeWriteRefusal() const -> QString;
+  /// Submit a normalized Grade Mix through the active session.
+  auto RequestSetColorGradeMix(const altraw::NodeId&, float, altraw::EditCommitAttribution)
       -> altraw::EditorSessionResult;
   /// Check user control before submitting one connected graph edit on the GUI thread.
+  auto RequestMixerEdit(altraw::MixerEdit                            edit,
+                        std::optional<altraw::EditCommitAttribution> attribution = std::nullopt)
+      -> altraw::EditorSessionResult;
   auto SubmitMixerEdit(altraw::MixerEdit edit) -> altraw::EditorSessionResult;
   /** Route one net topology delta through the active session backend. */
   auto SubmitNodeGraphTopologyEdit(const altraw::NodeGraphTopologyChange& change)
@@ -430,6 +447,9 @@ class EditorSessionController final : public QObject, public IEditorAdjustmentSu
    * @brief Mask Groups: remove one Color Grade and bridge its scene-image
    * neighbors as one typed history commit. Endpoints are never removable.
    */
+  auto RequestRemoveColorGradeAndBridge(const altraw::NodeId&                        node_id,
+                                        std::optional<altraw::EditCommitAttribution> attribution =
+                                            std::nullopt) -> altraw::EditorSessionResult;
   auto SubmitRemoveColorGradeAndBridge(const altraw::NodeId& node_id)
       -> altraw::EditorSessionResult;
   /// Seal the active image via Close. persistChanges=true may leave

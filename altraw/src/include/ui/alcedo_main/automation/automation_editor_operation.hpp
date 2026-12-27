@@ -14,6 +14,7 @@
 
 #include "app/editor_session_types.hpp"
 #include "automation/automation_protocol.hpp"
+#include "edit/graph/graph_ids.hpp"
 
 namespace altraw::ui {
 class EditorSessionController;
@@ -59,6 +60,11 @@ class OperationWait final {
                     OperationEnd end = OperationEnd::FirstTerminal)
       -> std::shared_ptr<OperationWait>;
 
+  /// Keep the owner-assigned Grade ID across frame delivery, including synchronous results.
+  using NodeDone = std::function<void(std::optional<OperationFailure>, NodeId)>;
+  static auto BeginNode(ui::EditorSessionController* editor, QObject* context, NodeDone done)
+      -> std::shared_ptr<OperationWait>;
+
   void Start(std::uint64_t operation_id);
   void Fail(OperationFailure failure);
 
@@ -69,6 +75,8 @@ class OperationWait final {
   void                             Finish(std::optional<OperationFailure> failure);
 
   OperationDone                    done_;
+  NodeDone                         node_done_;
+  NodeId                           inserted_grade_;
   OperationEnd                     end_;
   QMetaObject::Connection          connection_;
   std::vector<EditorSessionResult> early_;

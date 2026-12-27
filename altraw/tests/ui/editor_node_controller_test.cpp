@@ -31,6 +31,7 @@
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/graph/pipeline_graph_commands.hpp"
+#include "edit/history/edit_commit_attribution.hpp"
 #include "edit/operators/models/builtin_type_ids.hpp"
 #include "grade_owned_mask_support.hpp"
 #include "lut_library_model_test_support.hpp"
@@ -163,7 +164,8 @@ class DocumentSessionBackend final : public IEditorSessionBackend {
   auto Undo() -> EditorSessionResult override { return {}; }
   auto Redo() -> EditorSessionResult override { return {}; }
 
-  auto RenameColorGrade(const NodeId& node_id, std::string display_name)
+  auto RenameColorGrade(const NodeId& node_id, std::string display_name,
+                        std::optional<altraw::EditCommitAttribution> = std::nullopt)
       -> EditorSessionResult override {
     ++rename_count_;
     if (fail_commands_) return Rejected("mini-Git journal append failed");
@@ -172,7 +174,9 @@ class DocumentSessionBackend final : public IEditorSessionBackend {
     NotifyChange();
     return Accepted("Color Grade renamed");
   }
-  auto EditMixer(altraw::MixerEdit edit) -> EditorSessionResult override {
+  auto EditMixer(altraw::MixerEdit edit,
+                 std::optional<altraw::EditCommitAttribution> = std::nullopt)
+      -> EditorSessionResult override {
     try {
       auto change = altraw::MakeMixerChange(document_, edit);
       auto result = EditNodeGraph(std::move(change.topology));
@@ -226,7 +230,9 @@ class DocumentSessionBackend final : public IEditorSessionBackend {
     result.kind = altraw::EditorSessionResultKind::RenderRouted;
     return result;
   }
-  auto RemoveColorGradeAndBridge(const NodeId& node_id) -> EditorSessionResult override {
+  auto RemoveColorGradeAndBridge(const NodeId& node_id,
+                                 std::optional<altraw::EditCommitAttribution> = std::nullopt)
+      -> EditorSessionResult override {
     ++remove_grade_count_;
     last_removed_node_id_ = node_id;
     if (fail_commands_) return Rejected("mini-Git journal append failed");

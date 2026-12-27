@@ -2321,15 +2321,22 @@ auto EditorSessionService::PublishTypedNodeHistorySuccess(std::string message,
   return Emit(std::move(result));
 }
 
-auto EditorSessionService::RenameColorGrade(const NodeId& node_id, std::string display_name)
-    -> EditorSessionResult {
+auto EditorSessionService::RenameColorGrade(
+    const NodeId& node_id, std::string display_name,
+    std::optional<altraw::EditCommitAttribution> attribution) -> EditorSessionResult {
   if (!InOwnerReduction()) {
     EditorSessionCommand command;
+    command.attribution = std::move(attribution);
     command.kind    = EditorSessionCommandKind::RenameColorGrade;
+    command.element_id  = lifecycle_.identity().element_id;
+    command.image_id    = lifecycle_.identity().image_id;
     command.node_id = node_id;
     command.text    = std::move(display_name);
     return SubmitCommand(std::move(command), [this](const EditorSessionCommand& queued) {
-      return RenameColorGrade(queued.node_id, queued.text);
+      const auto identity = lifecycle_.identity();
+      if (queued.element_id != identity.element_id || queued.image_id != identity.image_id)
+        return Reject("The Grade request is from another editor session");
+      return RenameColorGrade(queued.node_id, queued.text, queued.attribution);
     });
   }
   if (lifecycle_.state() != EditorSessionState::Interactive || !dependencies_.history ||
@@ -2338,22 +2345,30 @@ auto EditorSessionService::RenameColorGrade(const NodeId& node_id, std::string d
   }
   std::string error;
   if (!dependencies_.history->RenameColorGrade(lifecycle_.history_guard(), node_id,
-                                               std::move(display_name), &error)) {
+                                               std::move(display_name), &error,
+                                               std::move(attribution))) {
     return Reject(error.empty() ? "Color Grade rename failed" : std::move(error));
   }
   return PublishTypedNodeHistorySuccess("Color Grade renamed");
 }
 
-auto EditorSessionService::SetColorGradeDeletionProtected(const NodeId& node_id,
-                                                          bool deletion_protected)
-    -> EditorSessionResult {
+auto EditorSessionService::SetColorGradeDeletionProtected(
+    const NodeId& node_id, bool deletion_protected,
+    std::optional<altraw::EditCommitAttribution> attribution) -> EditorSessionResult {
   if (!InOwnerReduction()) {
     EditorSessionCommand command;
+    command.attribution        = std::move(attribution);
     command.kind               = EditorSessionCommandKind::SetColorGradeDeletionProtected;
+    command.element_id         = lifecycle_.identity().element_id;
+    command.image_id           = lifecycle_.identity().image_id;
     command.node_id            = node_id;
     command.deletion_protected = deletion_protected;
     return SubmitCommand(std::move(command), [this](const EditorSessionCommand& queued) {
-      return SetColorGradeDeletionProtected(queued.node_id, queued.deletion_protected);
+      const auto identity = lifecycle_.identity();
+      if (queued.element_id != identity.element_id || queued.image_id != identity.image_id)
+        return Reject("The Grade request is from another editor session");
+      return SetColorGradeDeletionProtected(queued.node_id, queued.deletion_protected,
+                                            queued.attribution);
     });
   }
   if (lifecycle_.state() != EditorSessionState::Interactive || !dependencies_.history ||
@@ -2362,8 +2377,9 @@ auto EditorSessionService::SetColorGradeDeletionProtected(const NodeId& node_id,
   }
   std::string error;
   bool changed = false;
-  if (!dependencies_.history->SetColorGradeDeletionProtected(
-          lifecycle_.history_guard(), node_id, deletion_protected, &error, &changed)) {
+  if (!dependencies_.history->SetColorGradeDeletionProtected(lifecycle_.history_guard(), node_id,
+                                                             deletion_protected, &error, &changed,
+                                                             std::move(attribution))) {
     return Reject(error.empty() ? "Color Grade deletion protection failed" : std::move(error));
   }
   if (!changed) {
@@ -2371,20 +2387,27 @@ auto EditorSessionService::SetColorGradeDeletionProtected(const NodeId& node_id,
     result.kind     = EditorSessionResultKind::Accepted;
     result.state    = lifecycle_.state();
     result.identity = lifecycle_.identity();
-    return result;
+    return EmitQuiet(std::move(result));
   }
   return PublishTypedNodeHistorySuccess("Color Grade deletion protection updated");
 }
 
-auto EditorSessionService::SetColorGradeEnabled(const NodeId& node_id, bool enabled)
+auto EditorSessionService::SetColorGradeEnabled(
+    const NodeId& node_id, bool enabled, std::optional<altraw::EditCommitAttribution> attribution)
     -> EditorSessionResult {
   if (!InOwnerReduction()) {
     EditorSessionCommand command;
+    command.attribution  = std::move(attribution);
     command.kind         = EditorSessionCommandKind::SetColorGradeEnabled;
+    command.element_id   = lifecycle_.identity().element_id;
+    command.image_id     = lifecycle_.identity().image_id;
     command.node_id      = node_id;
     command.node_enabled = enabled;
     return SubmitCommand(std::move(command), [this](const EditorSessionCommand& queued) {
-      return SetColorGradeEnabled(queued.node_id, queued.node_enabled);
+      const auto identity = lifecycle_.identity();
+      if (queued.element_id != identity.element_id || queued.image_id != identity.image_id)
+        return Reject("The Grade request is from another editor session");
+      return SetColorGradeEnabled(queued.node_id, queued.node_enabled, queued.attribution);
     });
   }
   if (lifecycle_.state() != EditorSessionState::Interactive || !dependencies_.history ||
@@ -2394,7 +2417,7 @@ auto EditorSessionService::SetColorGradeEnabled(const NodeId& node_id, bool enab
   std::string error;
   bool        changed = false;
   if (!dependencies_.history->SetColorGradeEnabled(lifecycle_.history_guard(), node_id, enabled,
-                                                   &error, &changed)) {
+                                                   &error, &changed, std::move(attribution))) {
     return Reject(error.empty() ? "Color Grade visibility failed" : std::move(error));
   }
   if (!changed) {
@@ -2402,14 +2425,42 @@ auto EditorSessionService::SetColorGradeEnabled(const NodeId& node_id, bool enab
     result.kind     = EditorSessionResultKind::Accepted;
     result.state    = lifecycle_.state();
     result.identity = lifecycle_.identity();
-    return result;
+    return EmitQuiet(std::move(result));
   }
   return PublishTypedNodeHistorySuccess(enabled ? "Color Grade shown" : "Color Grade hidden");
 }
 
-auto EditorSessionService::EditMixer(MixerEdit edit) -> EditorSessionResult {
+auto EditorSessionService::SetColorGradeMix(const NodeId& id, float mix,
+                                            std::optional<EditCommitAttribution> attribution)
+    -> EditorSessionResult {
+  if (!std::isfinite(mix) || mix < 0 || mix > 1) return Reject("Mix must be in [0, 1]");
+  const auto           identity = lifecycle_.identity();
+  EditorSessionCommand command;
+  command.kind        = EditorSessionCommandKind::SetColorGradeMix;
+  command.element_id  = identity.element_id;
+  command.image_id    = identity.image_id;
+  command.node_id     = id;
+  command.attribution = std::move(attribution);
+  return SubmitCommand(std::move(command), [this, mix](const EditorSessionCommand& queued) {
+    const auto current = lifecycle_.identity();
+    if (current.element_id != queued.element_id || current.image_id != queued.image_id ||
+        lifecycle_.state() != EditorSessionState::Interactive || !dependencies_.history ||
+        !lifecycle_.has_history_guard())
+      return Reject("Mix requires the original interactive session");
+    std::string error;
+    if (!dependencies_.history->SetColorGradeMix(lifecycle_.history_guard(), queued.node_id, mix,
+                                                 &error, queued.attribution))
+      return Reject(std::move(error));
+    return PublishTypedNodeHistorySuccess("Color Grade Mix updated");
+  });
+}
+
+auto EditorSessionService::EditMixer(MixerEdit                                    edit,
+                                     std::optional<altraw::EditCommitAttribution> attribution)
+    -> EditorSessionResult {
   const auto           session = lifecycle_.identity();
   EditorSessionCommand command;
+  command.attribution = std::move(attribution);
   command.kind       = EditorSessionCommandKind::EditNodeGraph;
   command.element_id = session.element_id;
   command.image_id   = session.image_id;
@@ -2429,7 +2480,8 @@ auto EditorSessionService::EditMixer(MixerEdit edit) -> EditorSessionResult {
         } catch (const std::exception& ex) {
           return Reject(ex.what());
         }
-        return CommitNodeGraph(std::move(change.topology), std::move(change.inserted_grade));
+        return CommitNodeGraph(std::move(change.topology), std::move(change.inserted_grade),
+                               queued.attribution);
       });
 }
 
@@ -2445,15 +2497,16 @@ auto EditorSessionService::EditNodeGraph(NodeGraphTopologyChange change) -> Edit
   return CommitNodeGraph(std::move(change), {});
 }
 
-auto EditorSessionService::CommitNodeGraph(NodeGraphTopologyChange change, NodeId inserted_grade)
+auto EditorSessionService::CommitNodeGraph(NodeGraphTopologyChange change, NodeId inserted_grade,
+                                           std::optional<altraw::EditCommitAttribution> attribution)
     -> EditorSessionResult {
   if (lifecycle_.state() != EditorSessionState::Interactive || !dependencies_.history ||
       !lifecycle_.has_history_guard()) {
     return Reject("Node graph topology edit requires an interactive history session");
   }
   std::string error;
-  if (!dependencies_.history->EditNodeGraph(lifecycle_.history_guard(), std::move(change),
-                                            &error)) {
+  if (!dependencies_.history->EditNodeGraph(lifecycle_.history_guard(), std::move(change), &error,
+                                            std::move(attribution))) {
     return Reject(error.empty() ? "Node graph topology edit failed" : std::move(error));
   }
   return PublishTypedNodeHistorySuccess("Node graph topology updated", std::move(inserted_grade));
@@ -2489,9 +2542,12 @@ auto EditorSessionService::InsertColorGradeAtTop(const NodeId& new_id,
   return PublishTypedNodeHistorySuccess("Mask Group inserted");
 }
 
-auto EditorSessionService::RemoveColorGradeAndBridge(const NodeId& node_id) -> EditorSessionResult {
+auto EditorSessionService::RemoveColorGradeAndBridge(
+    const NodeId& node_id, std::optional<altraw::EditCommitAttribution> attribution)
+    -> EditorSessionResult {
   if (!InOwnerReduction()) {
     EditorSessionCommand command;
+    command.attribution = std::move(attribution);
     command.kind       = EditorSessionCommandKind::RemoveColorGradeAndBridge;
     command.node_id    = node_id;
     command.element_id = lifecycle_.identity().element_id;
@@ -2501,7 +2557,7 @@ auto EditorSessionService::RemoveColorGradeAndBridge(const NodeId& node_id) -> E
       if (queued.element_id != identity.element_id || queued.image_id != identity.image_id) {
         return Reject("The Mask Group request is from another editor session");
       }
-      return RemoveColorGradeAndBridge(queued.node_id);
+      return RemoveColorGradeAndBridge(queued.node_id, queued.attribution);
     });
   }
   if (lifecycle_.state() != EditorSessionState::Interactive || !dependencies_.history ||
@@ -2509,8 +2565,8 @@ auto EditorSessionService::RemoveColorGradeAndBridge(const NodeId& node_id) -> E
     return Reject("Mask Group removal requires an interactive history session");
   }
   std::string error;
-  if (!dependencies_.history->RemoveColorGradeAndBridge(lifecycle_.history_guard(), node_id,
-                                                        &error)) {
+  if (!dependencies_.history->RemoveColorGradeAndBridge(lifecycle_.history_guard(), node_id, &error,
+                                                        std::move(attribution))) {
     return Reject(error.empty() ? "Mask Group removal failed" : std::move(error));
   }
   return PublishTypedNodeHistorySuccess("Mask Group removed");

@@ -27,6 +27,15 @@ struct InsertConnectedNode {
 /// Append a clean Grade at the existing Mixer's split, independent of its output readers.
 struct AddCleanMixerInput {};
 
+/// Change exactly the listed edges and validate the complete graph once.
+struct RewireScene {};
+/// Allocate one Grade with no input or output bindings.
+struct AddDetachedGrade {};
+/// Move the Grade to the position of another Grade in the same serial run.
+struct MoveSerialGrade {
+  NodeId target;
+};
+
 /// Producers in declaration order. Creation assigns a fresh ID to each input.
 struct CreateMixer {
   MixerKind           kind;
@@ -63,7 +72,7 @@ struct MixerEdit {
   NodeId id;
   std::variant<CreateMixer, RemoveMixer, AddMixerInput, RemoveMixerInput, ReconnectMixerInput,
                ReorderMixerInputs, ConvertMixer, SetLayerMode, InsertConnectedNode,
-               AddCleanMixerInput>
+               AddCleanMixerInput, RewireScene, AddDetachedGrade, MoveSerialGrade>
                                  operation;
   std::vector<PipelineSceneEdge> disconnect;
   std::vector<PipelineSceneEdge> connect;

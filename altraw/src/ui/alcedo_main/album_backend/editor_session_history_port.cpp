@@ -112,28 +112,32 @@ auto EditorSessionHistoryPort::CommitPipelineEditBatch(const altraw::EditorHisto
                            mutation_->CommitPipelineEditBatch(guard, std::move(batch), error));
 }
 
-auto EditorSessionHistoryPort::EditNodeGraph(const altraw::EditorHistoryGuardHandle& guard,
-                                             altraw::NodeGraphTopologyChange change,
-                                             std::string* error) -> bool {
-  std::scoped_lock lock(mutex_);
-  return PublishAfterWrite(guard, mutation_->EditNodeGraph(guard, std::move(change), error));
-}
-
-auto EditorSessionHistoryPort::RenameColorGrade(const altraw::EditorHistoryGuardHandle& guard,
-                                                const altraw::NodeId& node_id,
-                                                std::string display_name, std::string* error)
-    -> bool {
+auto EditorSessionHistoryPort::EditNodeGraph(
+    const altraw::EditorHistoryGuardHandle& guard, altraw::NodeGraphTopologyChange change,
+    std::string* error, std::optional<altraw::EditCommitAttribution> attribution) -> bool {
   std::scoped_lock lock(mutex_);
   return PublishAfterWrite(
-      guard, mutation_->RenameColorGrade(guard, node_id, std::move(display_name), error));
+      guard, mutation_->EditNodeGraph(guard, std::move(change), error, std::move(attribution)));
+}
+
+auto EditorSessionHistoryPort::RenameColorGrade(
+    const altraw::EditorHistoryGuardHandle& guard, const altraw::NodeId& node_id,
+    std::string display_name, std::string* error,
+    std::optional<altraw::EditCommitAttribution> attribution) -> bool {
+  std::scoped_lock lock(mutex_);
+  return PublishAfterWrite(
+      guard, mutation_->RenameColorGrade(guard, node_id, std::move(display_name), error,
+                                         std::move(attribution)));
 }
 
 auto EditorSessionHistoryPort::SetColorGradeDeletionProtected(
     const altraw::EditorHistoryGuardHandle& guard, const altraw::NodeId& node_id,
-    bool deletion_protected, std::string* error, bool* changed) -> bool {
+    bool deletion_protected, std::string* error, bool* changed,
+    std::optional<altraw::EditCommitAttribution> attribution) -> bool {
   std::scoped_lock lock(mutex_);
-  return PublishAfterWrite(guard, mutation_->SetColorGradeDeletionProtected(
-                                      guard, node_id, deletion_protected, error, changed));
+  return PublishAfterWrite(
+      guard, mutation_->SetColorGradeDeletionProtected(guard, node_id, deletion_protected, error,
+                                                       changed, std::move(attribution)));
 }
 
 auto EditorSessionHistoryPort::InsertColorGradeAtTop(const altraw::EditorHistoryGuardHandle& guard,
@@ -147,24 +151,27 @@ auto EditorSessionHistoryPort::InsertColorGradeAtTop(const altraw::EditorHistory
 
 auto EditorSessionHistoryPort::RemoveColorGradeAndBridge(
     const altraw::EditorHistoryGuardHandle& guard, const altraw::NodeId& node_id,
-    std::string* error) -> bool {
+    std::string* error, std::optional<altraw::EditCommitAttribution> attribution) -> bool {
   std::scoped_lock lock(mutex_);
-  return PublishAfterWrite(guard, mutation_->RemoveColorGradeAndBridge(guard, node_id, error));
+  return PublishAfterWrite(
+      guard, mutation_->RemoveColorGradeAndBridge(guard, node_id, error, std::move(attribution)));
 }
 
-auto EditorSessionHistoryPort::SetColorGradeEnabled(const altraw::EditorHistoryGuardHandle& guard,
-                                                    const altraw::NodeId& node_id, bool enabled,
-                                                    std::string* error, bool* changed) -> bool {
+auto EditorSessionHistoryPort::SetColorGradeEnabled(
+    const altraw::EditorHistoryGuardHandle& guard, const altraw::NodeId& node_id, bool enabled,
+    std::string* error, bool* changed, std::optional<altraw::EditCommitAttribution> attribution)
+    -> bool {
   std::scoped_lock lock(mutex_);
-  return PublishAfterWrite(guard,
-                           mutation_->SetColorGradeEnabled(guard, node_id, enabled, error, changed));
+  return PublishAfterWrite(guard, mutation_->SetColorGradeEnabled(guard, node_id, enabled, error,
+                                                                  changed, std::move(attribution)));
 }
 
-auto EditorSessionHistoryPort::SetColorGradeMix(const altraw::EditorHistoryGuardHandle& guard,
-                                                const altraw::NodeId& node_id, float mix,
-                                                std::string* error) -> bool {
+auto EditorSessionHistoryPort::SetColorGradeMix(
+    const altraw::EditorHistoryGuardHandle& guard, const altraw::NodeId& node_id, float mix,
+    std::string* error, std::optional<altraw::EditCommitAttribution> attribution) -> bool {
   std::scoped_lock lock(mutex_);
-  return PublishAfterWrite(guard, mutation_->SetColorGradeMix(guard, node_id, mix, error));
+  return PublishAfterWrite(
+      guard, mutation_->SetColorGradeMix(guard, node_id, mix, error, std::move(attribution)));
 }
 
 auto EditorSessionHistoryPort::AddMask(const altraw::EditorHistoryGuardHandle& guard,

@@ -8,7 +8,9 @@
 #include <QString>
 #include <algorithm>
 #include <cstddef>
+#include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -16,11 +18,14 @@
 
 #include "app/editor_history_types.hpp"
 #include "app/editor_session_types.hpp"
+#include "app/mixer_edit.hpp"
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/graph/graph_ids.hpp"
+#include "edit/graph/mixer_node_model.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/graph/pipeline_graph.hpp"
 #include "edit/graph/scene_topology.hpp"
+#include "edit/history/edit_commit_attribution.hpp"
 #include "ui/alcedo_main/album_backend/editor_session_controller.hpp"
 #include "ui/alcedo_main/automation/automation_command_support.hpp"
 #include "ui/alcedo_main/automation/automation_editor_commands.hpp"
@@ -122,40 +127,6 @@ auto ColorGradeEntry(const PipelineDocument& document, const NodeId& id)
                             : std::optional<int>(static_cast<int>(position - backbone.begin())));
 }
 
-/// Answers nodes.set_visibility after the commit and its frame with the new state of @p id. A
-/// committed failure (the frame of the commit failed to render) carries the head commit, read
-/// after the queued history change, so the agent can undo it.
-void SendVisibilityResult(const QPointer<AutomationCommandWait>& wait,
-                          ui::EditorSessionController* editor, const NodeId& id,
-                          const std::optional<OperationFailure>& failure) {
-  if (wait == nullptr) {
-    return;
-  }
-  if (failure.has_value() && !failure->committed_) {
-    wait->SendOwnerError(failure->code_, failure->message_);
-    return;
-  }
-  AfterQueuedChanges(wait, [wait, editor, id, failure] {
-    if (wait == nullptr) {
-      return;
-    }
-    if (failure.has_value()) {
-      wait->SendError(failure->code_, failure->message_,
-                      QJsonObject{{"reason", failure->message_},
-                                  {"head_commit", HeadValue(editor->history_snapshot())}});
-      return;
-    }
-    const auto document = editor->pipeline_document();
-    const auto entry    = document ? ColorGradeEntry(*document, id) : std::nullopt;
-    if (!entry.has_value()) {
-      wait->SendOwnerError(AutomationErrorCode::Failed,
-                           QStringLiteral("The Color Grade is no longer in the document."));
-      return;
-    }
-    wait->SendResult(*entry);
-  });
-}
-
 auto ColorGradeSchema() -> QJsonObject {
   const auto flag = [](const char* description) {
     return QJsonObject{{"type", "boolean"}, {"description", description}};
@@ -183,6 +154,219 @@ auto ColorGradeSchema() -> QJsonObject {
                         "off that path."}}}},
       QJsonArray{"node_id", "name", "hidden", "detached", "deletion_protected", "mask_count",
                  "backbone_index"});
+}
+
+const QJsonObject kText{{"type", "string"}};
+const QJsonObject kFlag{{"type", "boolean"}};
+const QJsonObject kMix{{"type", "number"}, {"minimum", 0}, {"maximum", 1}};
+const QJsonObject kHead{{"type", QJsonArray{"string", "null"}}};
+const QJsonArray  kModes{"normal", "color",  "luminosity", "multiply",
+                        "add",    "screen", "soft_light", "difference"};
+
+auto              ArrayOf(const QJsonObject& item) -> QJsonObject {
+  return {{"type", "array"}, {"items", item}};
+}
+
+/// Both ends of an edge are required, including the port of a serial reader.
+auto EdgeSchema() -> QJsonObject {
+  return AutomationClosedParamsSchema(
+      {{"from_node", kText}, {"from_port", kText}, {"to_node", kText}, {"to_port", kText}},
+      {"from_node", "from_port", "to_node", "to_port"});
+}
+
+auto ReadEdge(const QJsonObject& edge) -> PipelineSceneEdge {
+  return {NodeId{edge.value("from_node").toString().toStdString()},
+          PortId{edge.value("from_port").toString().toStdString()},
+          NodeId{edge.value("to_node").toString().toStdString()},
+          PortId{edge.value("to_port").toString().toStdString()}};
+}
+
+auto ReadEdges(const QJsonValue& edges) -> std::vector<PipelineSceneEdge> {
+  std::vector<PipelineSceneEdge> result;
+  for (const auto& value : edges.toArray()) result.push_back(ReadEdge(value.toObject()));
+  return result;
+}
+
+auto PortIds(std::span<const PortDescriptor> ports) -> QJsonArray {
+  QJsonArray ids;
+  for (const auto& port : ports) ids.append(Text(port.id.Value()));
+  return ids;
+}
+
+/// Enumerate owners and bindings independently so a shared output retains every reader.
+auto GraphResult(const ui::EditorSessionController& editor, const PipelineGraph& graph)
+    -> QJsonObject {
+  QJsonArray nodes;
+  for (const auto& node : graph.Nodes()) {
+    QJsonObject item{{"node_id", Text(node->Id().Value())},
+                     {"type", Text(node->Type().Text())},
+                     {"name", Text(node->DisplayName())},
+                     {"inputs", PortIds(node->InputPorts())},
+                     {"outputs", PortIds(node->OutputPorts())}};
+    if (const auto* grade = dynamic_cast<const ColorGradeNodeModel*>(node.get())) {
+      item.insert("detached", graph.IsDetachedColorGrade(grade->Id()));
+      item.insert("visible", grade->Enabled());
+      item.insert("deletion_protected", grade->DeletionProtected());
+      item.insert("mix", grade->Mix());
+    } else if (const auto* mixer = dynamic_cast<const MixerNodeModel*>(node.get());
+               mixer && mixer->Mode()) {
+      item.insert("mode", kModes.at(static_cast<int>(*mixer->Mode())));
+    }
+    nodes.append(item);
+  }
+  QJsonArray edges;
+  for (const auto& edge : graph.Edges()) {
+    edges.append(QJsonObject{{"from_node", Text(edge.from_node.Value())},
+                             {"from_port", Text(edge.from_port.Value())},
+                             {"to_node", Text(edge.to_node.Value())},
+                             {"to_port", Text(edge.to_port.Value())}});
+  }
+  const auto& history = editor.history_snapshot();
+  return {{"element_id", static_cast<qint64>(editor.element_id())},
+          {"image_id", static_cast<qint64>(editor.image_id())},
+          {"version_id", QString::fromStdString(history.active_version_id.ToString())},
+          {"head_commit", HeadValue(history)},
+          {"nodes", nodes},
+          {"edges", edges}};
+}
+
+auto GraphSchema() -> QJsonObject {
+  const auto ports = ArrayOf(kText);
+  const auto node =
+      AutomationClosedParamsSchema({{"node_id", kText},
+                                    {"type", kText},
+                                    {"name", kText},
+                                    {"inputs", ports},
+                                    {"outputs", ports},
+                                    {"detached", kFlag},
+                                    {"visible", kFlag},
+                                    {"deletion_protected", kFlag},
+                                    {"mix", kMix},
+                                    {"mode", QJsonObject{{"type", "string"}, {"enum", kModes}}}},
+                                   {"node_id", "type", "name", "inputs", "outputs"});
+  const QJsonObject number{{"type", "integer"}};
+  return AutomationClosedParamsSchema(
+      {{"element_id", number},
+       {"image_id", number},
+       {"version_id", kText},
+       {"head_commit", kHead},
+       {"nodes", ArrayOf(node)},
+       {"edges", ArrayOf(EdgeSchema())}},
+      {"element_id", "image_id", "version_id", "head_commit", "nodes", "edges"});
+}
+
+/// A write names the affected owner. A new Grade takes precedence over the original owner.
+enum class Target { Grade, Mixer, Graph, Visibility };
+
+using Submit = std::function<EditorSessionResult(ui::EditorSessionController&, const NodeId&,
+                                                 const QJsonObject&, EditCommitAttribution)>;
+
+/// Complete only after the owner and, when requested, the frame. A frame failure cannot undo a
+/// commit.
+void CompleteEdit(const QPointer<AutomationCommandWait>& wait, ui::EditorSessionController* editor,
+                  Target target, NodeId id, const std::optional<OperationFailure>& failure) {
+  if (!wait) return;
+  if (failure && !failure->committed_) {
+    wait->SendOwnerError(failure->code_, failure->message_);
+    return;
+  }
+  AfterQueuedChanges(wait, [wait, editor, target, id = std::move(id), failure] {
+    if (!wait) return;
+    const auto head = HeadValue(editor->history_snapshot());
+    if (failure) {
+      wait->SendError(failure->code_, failure->message_,
+                      QJsonObject{{"reason", failure->message_}, {"head_commit", head}});
+      return;
+    }
+    QJsonObject result;
+    if (target == Target::Visibility) {
+      const auto document = editor->pipeline_document();
+      const auto entry    = document ? ColorGradeEntry(*document, id) : std::nullopt;
+      if (!entry) {
+        wait->SendOwnerError(AutomationErrorCode::Failed,
+                             "The Color Grade is no longer in the document.");
+        return;
+      }
+      result = *entry;
+    }
+    if (!id.Empty()) result.insert("node_id", Text(id.Value()));
+    result.insert("head_commit", head);
+    wait->SendResult(result);
+  });
+}
+
+/// The registry checks control and the closed schema before this handler reads the live document.
+auto NodeWrite(ui::ApplicationModuleHost* host, QString method, QString description, Target target,
+               QJsonObject fields, QJsonArray required, Submit submit) -> AutomationCommandSpec {
+  AutomationCommandSpec spec;
+  spec.method        = std::move(method);
+  spec.description   = std::move(description);
+  spec.changes_state = true;
+  if (target != Target::Graph) {
+    fields.insert("node_id", kText);
+    required.append("node_id");
+  }
+  fields.insert("note", kText);
+  spec.params_schema = AutomationClosedParamsSchema(fields, required);
+  auto properties = target == Target::Visibility ? ColorGradeSchema().value("properties").toObject()
+                                                 : QJsonObject{{"node_id", kText}};
+  properties.insert("head_commit", kHead);
+  auto outputs =
+      target == Target::Visibility ? ColorGradeSchema().value("required").toArray() : QJsonArray{};
+  outputs.append("head_commit");
+  spec.result_schema = AutomationClosedParamsSchema(properties, outputs);
+  spec.handler       = [host, target, submit = std::move(submit)](const QJsonObject& params,
+                                                            AutomationReply    reply) {
+    auto* editor = OpenEditor(host, reply);
+    if (!editor) return;
+    if (const auto refusal = editor->NodeWriteRefusal(); !refusal.isEmpty()) {
+      SendAutomationOwnerError(reply, AutomationErrorCode::Rejected, refusal);
+      return;
+    }
+    const auto document = editor->pipeline_document();
+    if (!document) {
+      SendAutomationOwnerError(reply, AutomationErrorCode::NotReady,
+                                     "The editor document is not available.");
+      return;
+    }
+    NodeId      id{params.value("node_id").toString().toStdString()};
+    const auto* node  = document->Graph().FindNode(id);
+    const auto* grade = dynamic_cast<const ColorGradeNodeModel*>(node);
+    if (target == Target::Mixer && !dynamic_cast<const MixerNodeModel*>(node)) {
+      SendAutomationParamError(reply, "/node_id", "Expected a Mixer in the open image.");
+      return;
+    }
+    if ((target == Target::Grade || target == Target::Visibility) && !grade) {
+      SendAutomationParamError(reply, "/node_id", "Expected a Color Grade in the open image.");
+      return;
+    }
+    if (params.contains("name") && params.value("name").toString().trimmed().isEmpty()) {
+      SendAutomationParamError(reply, "/name", "A Grade name cannot be blank.");
+      return;
+    }
+    QPointer<AutomationCommandWait> wait = new AutomationCommandWait(std::move(reply), host);
+    if (grade && ((params.contains("mix") &&
+                   grade->Mix() == static_cast<float>(params.value("mix").toDouble())) ||
+                  (params.contains("name") &&
+                   Text(grade->DisplayName()) == params.value("name").toString()))) {
+      CompleteEdit(wait, editor, target, id, {});
+      return;
+    }
+    auto operation = OperationWait::BeginNode(
+        editor, wait,
+        [wait, editor, target, id](std::optional<OperationFailure> failure, NodeId inserted) {
+          CompleteEdit(wait, editor, target, inserted.Empty() ? id : inserted, failure);
+        });
+    const auto result = submit(
+        *editor, id, params,
+        {std::string(kEditCommitAuthorAgent), params.value("note").toString().toStdString()});
+    if (EditorSessionResultIsFailure(result.kind)) {
+      operation->Fail({AutomationErrorCode::Rejected, QString::fromStdString(result.message)});
+      return;
+    }
+    operation->Start(result.operation_id);
+  };
+  return spec;
 }
 
 }  // namespace
@@ -217,75 +401,144 @@ auto RegisterAutomationNodeCommands(AutomationCommandRegistry& registry,
   };
   RegisterOrFail(registry, std::move(list), &ok, error);
 
-  AutomationCommandSpec set_visibility;
-  set_visibility.method      = QStringLiteral("nodes.set_visibility");
-  set_visibility.description = QStringLiteral(
-      "Shows or hides one Color Grade, like the visibility button of its Mask Group: one history "
-      "commit (Show Color Grade or Hide Color Grade). A hidden Color Grade keeps its parameters "
-      "and Masks, and the render skips it in the preview and the export. A value equal to the "
-      "current one makes no commit and succeeds. Answers after the commit and its rendered "
-      "frame with the new state of the Color Grade. When the frame of the commit fails to "
-      "render, the commit stays and the error data has 'reason' and 'head_commit'; editor.undo "
-      "reverts it.");
-  set_visibility.params_schema = AutomationClosedParamsSchema(
-      QJsonObject{
-          {"node_id",
-           QJsonObject{{"type", "string"}, {"description", "Id of a Color Grade (nodes.list)."}}},
-          {"visible", QJsonObject{{"type", "boolean"},
-                                  {"description", "true shows the Color Grade; false hides it."}}}},
-      QJsonArray{"node_id", "visible"});
-  set_visibility.result_schema = grade_schema;
-  set_visibility.changes_state = true;
-  set_visibility.handler       = [host](const QJsonObject& params, AutomationReply reply) {
-    ui::EditorSessionController* editor = OpenEditor(host, reply);
-    if (editor == nullptr) {
-      return;
-    }
+  AutomationCommandSpec graph;
+  graph.method = "nodes.graph";
+  graph.description =
+      "Read the committed image graph. Inputs are in saved order. The last Layer input is "
+      "foreground.";
+  graph.params_schema = AutomationClosedParamsSchema();
+  graph.result_schema = GraphSchema();
+  graph.handler       = [host](const QJsonObject&, AutomationReply reply) {
+    auto* editor = OpenEditor(host, reply);
+    if (!editor) return;
     const auto document = editor->pipeline_document();
     if (!document) {
       SendAutomationOwnerError(reply, AutomationErrorCode::NotReady,
-                                     QStringLiteral("The editor document is not available."));
+                                     "The editor document is not available.");
       return;
     }
-    const QString id_text = params.value("node_id").toString();
-    const NodeId  id{id_text.toStdString()};
-    const auto*   node = document->Graph().FindNode(id);
-    if (node == nullptr) {
-      const QString reason =
-          QStringLiteral("unknown node id: %1; nodes.list lists the Color Grades").arg(id_text);
-      SendAutomationParamError(reply, QStringLiteral("/node_id"), reason);
-      return;
-    }
-    if (dynamic_cast<const ColorGradeNodeModel*>(node) == nullptr) {
-      SendAutomationParamError(
-          reply, QStringLiteral("/node_id"),
-          QStringLiteral("%1 is not a Color Grade; only a Color Grade can be shown or hidden")
-              .arg(id_text));
-      return;
-    }
-    const bool visible = params.value("visible").toBool();
-    const auto current = ColorGradeEntry(*document, id);
-    if (current->value("hidden").toBool() == !visible) {
-      // The Color Grade already has the requested visibility: no commit.
-      reply.SendResult(*current);
-      return;
-    }
-    QPointer<AutomationCommandWait> wait      = new AutomationCommandWait(std::move(reply), host);
-    auto                            operation = OperationWait::Begin(
-        editor, wait, [wait, editor, id](std::optional<OperationFailure> failure) {
-          SendVisibilityResult(wait, editor, id, failure);
-        });
-    const auto result = editor->RequestSetColorGradeEnabled(id, visible);
-    if (EditorSessionResultIsFailure(result.kind)) {
-      const QString reason = result.message.empty()
-                                       ? QStringLiteral("The editor refused the visibility change.")
-                                       : QString::fromStdString(result.message);
-      operation->Fail(OperationFailure{AutomationErrorCode::Rejected, reason});
-      return;
-    }
-    operation->Start(result.operation_id);
+    reply.SendResult(GraphResult(*editor, document->Graph()));
   };
-  RegisterOrFail(registry, std::move(set_visibility), &ok, error);
+  RegisterOrFail(registry, std::move(graph), &ok, error);
+
+  const auto add = [&](QString method, QString description, Target target, QJsonObject fields,
+                       QJsonArray required, Submit submit) {
+    RegisterOrFail(registry,
+                   NodeWrite(host, std::move(method), std::move(description), target, fields,
+                             required, std::move(submit)),
+                   &ok, error);
+  };
+  add("nodes.set_visibility",
+      "Show or hide one Grade. The same value adds no commit. A frame failure includes the "
+      "committed head.",
+      Target::Visibility, {{"visible", kFlag}}, {"visible"},
+      [](auto& editor, const NodeId& id, const QJsonObject& p, auto author) {
+        return editor.RequestSetColorGradeEnabled(id, p.value("visible").toBool(),
+                                                  std::move(author));
+      });
+  add("nodes.rename", "Rename one Grade.", Target::Grade, {{"name", kText}}, {"name"},
+      [](auto& editor, const NodeId& id, const QJsonObject& p, auto author) {
+        return editor.RequestRenameColorGrade(id, p.value("name").toString().toStdString(),
+                                              std::move(author));
+      });
+  add("nodes.set_protection", "Set deletion protection on a Grade.", Target::Grade,
+      {{"deletion_protected", kFlag}}, {"deletion_protected"},
+      [](auto& editor, const NodeId& id, const QJsonObject& p, auto author) {
+        return editor.RequestSetColorGradeDeletionProtected(
+            id, p.value("deletion_protected").toBool(), std::move(author));
+      });
+  add("nodes.set_mix", "Set the Grade contribution from 0 to 1.", Target::Grade, {{"mix", kMix}},
+      {"mix"}, [](auto& editor, const NodeId& id, const QJsonObject& p, auto author) {
+        return editor.RequestSetColorGradeMix(id, static_cast<float>(p.value("mix").toDouble()),
+                                              std::move(author));
+      });
+  add("nodes.remove", "Remove a detached Grade or bridge its two serial neighbors.", Target::Grade,
+      {}, {}, [](auto& editor, const NodeId& id, const QJsonObject&, auto author) {
+        return editor.RequestRemoveColorGradeAndBridge(id, std::move(author));
+      });
+
+  const auto topology = [&](QString method, QString description, Target target, QJsonObject fields,
+                            QJsonArray required, auto make) {
+    add(method, description, target, fields, required,
+        [make](auto& editor, const NodeId& id, const QJsonObject& p, auto author) {
+          return editor.RequestMixerEdit(make(id, p), std::move(author));
+        });
+  };
+  topology("nodes.create", "Create a clean detached Grade. Use nodes.insert for a connected Grade.",
+           Target::Graph, {}, {},
+           [](const NodeId&, const QJsonObject&) { return MixerEdit{{}, AddDetachedGrade{}}; });
+  topology("nodes.move", "Move a Grade to another Grade's position in the same serial segment.",
+           Target::Grade, {{"target_id", kText}}, {"target_id"},
+           [](const NodeId& id, const QJsonObject& p) {
+             return MixerEdit{
+                 id, MoveSerialGrade{NodeId{p.value("target_id").toString().toStdString()}}};
+           });
+  const QJsonObject action{{"type", "string"}, {"enum", QJsonArray{"serial", "parallel", "layer"}}};
+  topology("nodes.insert", "Insert on one live edge. Return the last new Grade as node_id.",
+           Target::Graph, {{"action", action}, {"edge", EdgeSchema()}}, {"action", "edge"},
+           [](const NodeId&, const QJsonObject& p) {
+             const auto name = p.value("action").toString();
+             const auto kind = name == "serial"     ? ConnectedNodeAction::Serial
+                               : name == "parallel" ? ConnectedNodeAction::Parallel
+                                                    : ConnectedNodeAction::Layer;
+             return MixerEdit::Insert(kind, ReadEdge(p.value("edge").toObject()));
+           });
+  const auto edges = ArrayOf(EdgeSchema());
+  topology(
+      "nodes.rewire", "Replace exact bindings in one edit. The final graph must be complete.",
+      Target::Graph, {{"disconnect", edges}, {"connect", edges}}, {"disconnect", "connect"},
+      [](const NodeId&, const QJsonObject& p) {
+        return MixerEdit{
+            {}, RewireScene{}, ReadEdges(p.value("disconnect")), ReadEdges(p.value("connect"))};
+      });
+  topology("mixers.add_input", "Append a clean Grade at the split, or use an existing producer_id.",
+           Target::Mixer, {{"producer_id", kText}}, {}, [](const NodeId& id, const QJsonObject& p) {
+             if (!p.contains("producer_id")) return MixerEdit{id, AddCleanMixerInput{}};
+             return MixerEdit{
+                 id, AddMixerInput{NodeId{p.value("producer_id").toString().toStdString()}}};
+           });
+  topology("mixers.reconnect", "Replace one port's producer. Preserve other readers.",
+           Target::Mixer, {{"port_id", kText}, {"producer_id", kText}}, {"port_id", "producer_id"},
+           [](const NodeId& id, const QJsonObject& p) {
+             return MixerEdit{
+                 id, ReconnectMixerInput{PortId{p.value("port_id").toString().toStdString()},
+                                         NodeId{p.value("producer_id").toString().toStdString()}}};
+           });
+  topology("mixers.remove_input", "Remove one named input. Keep at least two.", Target::Mixer,
+           {{"port_id", kText}}, {"port_id"}, [](const NodeId& id, const QJsonObject& p) {
+             return MixerEdit{
+                 id, RemoveMixerInput{PortId{p.value("port_id").toString().toStdString()}}};
+           });
+  topology("mixers.reorder", "Supply every port ID once in saved order.", Target::Mixer,
+           {{"order", ArrayOf(kText)}}, {"order"}, [](const NodeId& id, const QJsonObject& p) {
+             ReorderMixerInputs reorder;
+             for (const auto& port : p.value("order").toArray())
+               reorder.order.emplace_back(port.toString().toStdString());
+             return MixerEdit{id, std::move(reorder)};
+           });
+  const QJsonObject kind{{"type", "string"}, {"enum", QJsonArray{"parallel", "layer"}}};
+  topology("mixers.convert", "Change Mixer kind without changing bindings.", Target::Mixer,
+           {{"kind", kind}}, {"kind"}, [](const NodeId& id, const QJsonObject& p) {
+             return MixerEdit{
+                 id, ConvertMixer{p.value("kind").toString() == "parallel" ? MixerKind::Parallel
+                                                                           : MixerKind::Layer}};
+           });
+  topology("mixers.set_mode", "Set the Layer blend mode.", Target::Mixer,
+           {{"mode", QJsonObject{{"type", "string"}, {"enum", kModes}}}}, {"mode"},
+           [](const NodeId& id, const QJsonObject& p) {
+             auto mode = std::find(kModes.begin(), kModes.end(), p.value("mode"));
+             return MixerEdit{id, SetLayerMode{static_cast<LayerMode>(mode - kModes.begin())}};
+           });
+  topology("mixers.remove",
+           "Bypass each surviving consumer with an explicit edge. Additional Mixer IDs are removed "
+           "together.",
+           Target::Mixer, {{"bypass", edges}, {"additional_mixers", ArrayOf(kText)}}, {"bypass"},
+           [](const NodeId& id, const QJsonObject& p) {
+             RemoveMixer remove;
+             for (const auto& value : p.value("additional_mixers").toArray())
+               remove.additional_mixers.emplace_back(value.toString().toStdString());
+             return MixerEdit{id, std::move(remove), {}, ReadEdges(p.value("bypass"))};
+           });
 
   return ok;
 }

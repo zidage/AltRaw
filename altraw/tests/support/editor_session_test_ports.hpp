@@ -19,6 +19,7 @@
 #include "app/editor_session_ports.hpp"
 #include "app/editor_working_document.hpp"
 #include "edit/graph/pipeline_document.hpp"
+#include "edit/history/edit_commit_attribution.hpp"
 #include "type/hash_type.hpp"
 
 namespace altraw::test {
@@ -158,7 +159,9 @@ class FakeEditorHistoryPort : public IEditorHistoryPort {
   }
 
   auto RenameColorGrade(const EditorHistoryGuardHandle&, const NodeId& node_id,
-                        std::string display_name, std::string* error) -> bool override {
+                        std::string display_name, std::string* error,
+                        std::optional<altraw::EditCommitAttribution> = std::nullopt)
+      -> bool override {
     ++rename_grade_count;
     last_node_id       = node_id;
     last_grade_name    = std::move(display_name);
@@ -171,7 +174,8 @@ class FakeEditorHistoryPort : public IEditorHistoryPort {
   }
 
   auto EditNodeGraph(const EditorHistoryGuardHandle&, NodeGraphTopologyChange change,
-                     std::string* error) -> bool override {
+                     std::string* error,
+                     std::optional<altraw::EditCommitAttribution> = std::nullopt) -> bool override {
     ++edit_node_graph_count;
     last_topology_change = std::move(change);
     last_render_reason   = EditorRenderReason::GraphTopologyChanged;
@@ -197,7 +201,9 @@ class FakeEditorHistoryPort : public IEditorHistoryPort {
   }
 
   auto RemoveColorGradeAndBridge(const EditorHistoryGuardHandle&, const NodeId& node_id,
-                                 std::string* error) -> bool override {
+                                 std::string* error,
+                                 std::optional<altraw::EditCommitAttribution> = std::nullopt)
+      -> bool override {
     ++remove_grade_count;
     last_node_id       = node_id;
     last_render_reason = EditorRenderReason::GraphTopologyChanged;

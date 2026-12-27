@@ -38,6 +38,7 @@
 #include "app/pipeline_document_history.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/graph/pipeline_graph_commands.hpp"
+#include "edit/history/edit_commit_attribution.hpp"
 #include "type/hash_type.hpp"
 #include "ui/alcedo_main/album_backend/editor_history_models.hpp"
 #include "ui/alcedo_main/album_backend/editor_inspect_cards_model.hpp"
@@ -354,7 +355,8 @@ class RecordingEditorSessionBackend final : public IEditorSessionBackend {
     return returned;
   }
 
-  auto RenameColorGrade(const NodeId& node_id, std::string display_name)
+  auto RenameColorGrade(const NodeId& node_id, std::string display_name,
+                        std::optional<altraw::EditCommitAttribution> = std::nullopt)
       -> EditorSessionResult override {
     if (fail_node_commands_) return Rejected("mini-Git journal append failed");
     const auto errors = altraw::RenameColorGrade(*document_, node_id, std::move(display_name));
@@ -365,7 +367,9 @@ class RecordingEditorSessionBackend final : public IEditorSessionBackend {
     return Accepted("Color Grade renamed");
   }
 
-  auto EditMixer(altraw::MixerEdit edit) -> EditorSessionResult override {
+  auto EditMixer(altraw::MixerEdit edit,
+                 std::optional<altraw::EditCommitAttribution> = std::nullopt)
+      -> EditorSessionResult override {
     try {
       auto change = altraw::MakeMixerChange(*document_, edit);
       auto result = EditNodeGraph(std::move(change.topology));
@@ -406,7 +410,9 @@ class RecordingEditorSessionBackend final : public IEditorSessionBackend {
     return result;
   }
 
-  auto RemoveColorGradeAndBridge(const NodeId& node_id) -> EditorSessionResult override {
+  auto RemoveColorGradeAndBridge(const NodeId& node_id,
+                                 std::optional<altraw::EditCommitAttribution> = std::nullopt)
+      -> EditorSessionResult override {
     if (fail_node_commands_) return Rejected("mini-Git journal append failed");
     const auto errors = document_->ValidateUserDeletion(node_id);
     if (!errors.empty()) return Rejected(errors.front().message.c_str());
@@ -420,7 +426,8 @@ class RecordingEditorSessionBackend final : public IEditorSessionBackend {
     return result;
   }
 
-  auto SetColorGradeDeletionProtected(const NodeId& node_id, bool deletion_protected)
+  auto SetColorGradeDeletionProtected(const NodeId& node_id, bool deletion_protected,
+                                      std::optional<altraw::EditCommitAttribution> = std::nullopt)
       -> EditorSessionResult override {
     if (fail_node_commands_) return Rejected("mini-Git journal append failed");
     auto* node  = document_->Graph().FindNode(node_id);
@@ -434,7 +441,9 @@ class RecordingEditorSessionBackend final : public IEditorSessionBackend {
     return Accepted("Color Grade deletion protection updated");
   }
 
-  auto SetColorGradeEnabled(const NodeId& node_id, bool enabled) -> EditorSessionResult override {
+  auto SetColorGradeEnabled(const NodeId& node_id, bool enabled,
+                            std::optional<altraw::EditCommitAttribution> = std::nullopt)
+      -> EditorSessionResult override {
     if (fail_node_commands_) return Rejected("mini-Git journal append failed");
     const auto errors = altraw::SetColorGradeEnabled(*document_, node_id, enabled);
     if (!errors.empty()) return Rejected(errors.front().message.c_str());

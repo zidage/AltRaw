@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -13,6 +14,7 @@
 #include "app/editor_session_bootstrap.hpp"
 #include "app/editor_session_service.hpp"
 #include "edit/graph/pipeline_document.hpp"
+#include "edit/history/edit_commit_attribution.hpp"
 #include "edit/operators/models/builtin_type_ids.hpp"
 #include "edit/operators/models/scalar_operator_model.hpp"
 #include "support/editor_session_command_queue_test_support.hpp"
@@ -39,7 +41,9 @@ class NodeLockHistoryPort final : public test::ControllableEditorHistoryPort {
  public:
   auto SetColorGradeDeletionProtected(const EditorHistoryGuardHandle&, const NodeId&,
                                       bool protected_value, std::string* error,
-                                      bool* changed = nullptr) -> bool override {
+                                      bool* changed                                = nullptr,
+                                      std::optional<altraw::EditCommitAttribution> = std::nullopt)
+      -> bool override {
     if (changed) *changed = false;
     if (fail_node_command) {
       if (error) *error = "mini-Git journal append failed";
@@ -52,7 +56,8 @@ class NodeLockHistoryPort final : public test::ControllableEditorHistoryPort {
     return true;
   }
   auto SetColorGradeEnabled(const EditorHistoryGuardHandle&, const NodeId& node_id,
-                            bool enabled_value, std::string* error, bool* changed = nullptr)
+                            bool enabled_value, std::string* error, bool* changed = nullptr,
+                            std::optional<altraw::EditCommitAttribution> = std::nullopt)
       -> bool override {
     if (changed) *changed = false;
     if (fail_node_command) {
