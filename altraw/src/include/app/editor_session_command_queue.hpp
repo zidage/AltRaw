@@ -48,6 +48,7 @@ enum class EditorSessionCommandKind : std::uint8_t {
   Shutdown,
   PreviewAdjustment,
   CommitAdjustment,
+  EditMask,
   Undo,
   Redo,
   MoveHead,

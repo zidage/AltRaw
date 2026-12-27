@@ -224,10 +224,10 @@ auto Renderer<Backend>::RenderImageOnce(const PipelineGraphSnapshot&        snap
     throw std::runtime_error("Renderer: product path requires encoded image bytes");
   }
   if (request.mask_coverage_probe.has_value()) {
-    if (!interactive || request.sink == nullptr || request.mask_coverage_sink == nullptr) {
-      throw std::invalid_argument(
-          "Renderer: a Mask coverage probe needs an interactive render with a frame sink and a "
-          "coverage sink");
+    const bool host_probe =
+        request.require_host_output && !request.sink && !request.mask_coverage_sink;
+    if (!interactive || (!host_probe && (!request.sink || !request.mask_coverage_sink))) {
+      throw std::invalid_argument("Renderer: coverage needs a host image or both viewport sinks");
     }
   }
   if (request.curve_input_histogram.has_value() &&
@@ -594,7 +594,7 @@ auto Renderer<Backend>::RenderImageOnce(const PipelineGraphSnapshot&        snap
 
   // The probed coverage follows its photo frame: same identity, same geometry.
   const auto publish_probe = [&]() -> MaskCoverageProbeOutcome {
-    if (!probe.has_value()) {
+    if (!probe.has_value() || !request.mask_coverage_sink) {
       return MaskCoverageProbeOutcome::NotRequested;
     }
     const auto& metadata = request.submission.metadata;
@@ -676,16 +676,24 @@ auto Renderer<Backend>::RenderImageOnce(const PipelineGraphSnapshot&        snap
       }
     }
     if (request.require_host_output) {
+      std::shared_ptr<ImageBuffer> coverage_pixels;
+      if (probe && !request.mask_coverage_sink) {
+        if (!probe->target)
+          throw std::runtime_error("The requested mask coverage was not evaluated");
+        coverage_pixels = FramePresenter<Backend>::DownloadCoverage(*render_device, *probe->target,
+                                                                    plan.output_region);
+      }
       auto host = FramePresenter<Backend>::Download(*render_device, output_id, plan.output_region);
       finish_successful_session();
       const auto coverage = publish_probe();
       publish_histogram();
       publish_point_sample();
       record_frame();
-      return {.pixels        = std::move(host),
-              .geometry      = plan.output_geometry,
-              .display       = display_config,
-              .mask_coverage = coverage};
+      return {.pixels          = std::move(host),
+              .geometry        = plan.output_geometry,
+              .display         = display_config,
+              .mask_coverage   = coverage,
+              .coverage_pixels = std::move(coverage_pixels)};
     }
     finish_successful_session();
     const auto coverage = publish_probe();

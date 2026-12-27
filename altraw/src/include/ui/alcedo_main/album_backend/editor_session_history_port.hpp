@@ -183,7 +183,8 @@ class EditorSessionHistoryPort final : public altraw::IEditorHistoryPort {
                               const altraw::NodeId& node_id, std::uint64_t session_generation,
                               std::string* error) -> bool override;
   auto WithWorkingDocument(const altraw::EditorHistoryGuardHandle&           guard,
-                           const altraw::IEditorHistoryPort::MaskDocumentOp& op, std::string* error)
+                           const altraw::IEditorHistoryPort::MaskDocumentOp& op, std::string* error,
+                           std::optional<altraw::EditCommitAttribution> = std::nullopt)
       -> bool override;
   auto CaptureSaveCheckpoint(const altraw::EditorHistoryGuardHandle& guard, std::string* error)
       -> std::shared_ptr<const altraw::EditorMiniGitSaveCapture> override;

@@ -106,6 +106,12 @@ alcedo_add_automation_test(AutomationNodeCommandsTest
     LABEL ci_automation_flow
     CATEGORIES ci_automation)
 
+alcedo_add_automation_test(AutomationMaskCommandsTest
+    SOURCES automation_mask_commands_test.cpp
+    LIBRARIES AutomationHostLib Qt6::Network
+    LABEL ci_automation_flow
+    CATEGORIES ci_automation)
+
 # The alcedo skill and its command reference live in https://github.com/zidage/alcedo-skills.
 # This repository does not pin a commit of it. Set ALCEDO_SKILLS_DIR to a local checkout to
 # compare its commands.json and editor_catalog.json with the schemas of a GUI session of this

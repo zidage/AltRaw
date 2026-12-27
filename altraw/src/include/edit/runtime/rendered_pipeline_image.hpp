@@ -32,6 +32,8 @@ struct RenderedPipelineImage {
   ViewerDisplayConfig          display{};
   /// What the render did with the coverage channel for PipelineApplyRequest::mask_coverage_probe.
   MaskCoverageProbeOutcome     mask_coverage = MaskCoverageProbeOutcome::NotRequested;
+  /// A host preview can request the coverage of this exact frame, in the red channel.
+  std::shared_ptr<ImageBuffer> coverage_pixels;
 };
 
 }  // namespace altraw

@@ -14,6 +14,7 @@
 #include "app/editor_session_request_ids.hpp"
 #include "edit/geometry/render_request.hpp"
 #include "edit/graph/pipeline_graph_snapshot.hpp"
+#include "edit/runtime/mask_coverage_probe.hpp"
 #include "edit/runtime/pipeline_apply_request.hpp"
 #include "edit/runtime/rendered_pipeline_image.hpp"
 #include "io/image/export_color_profile_config.hpp"
@@ -56,6 +57,8 @@ struct EditorImageRenderRequest {
   std::optional<ExportColorProfileConfig>                   output_color;
   /// Free editor GPU caches after the download, before the caller starts AI inference.
   bool release_gpu_caches_after_download = false;
+  /// Evaluate coverage on the last (current) document of a preview job only.
+  std::optional<MaskCoverageProbe>                          coverage;
 };
 
 /// Terminal state of one image job.

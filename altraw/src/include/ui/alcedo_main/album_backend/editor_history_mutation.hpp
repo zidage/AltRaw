@@ -136,8 +136,8 @@ class EditorHistoryMutation {
    * @p settle publishes typed batches whose live document already holds after values.
    */
   auto WithWorkingDocument(const altraw::EditorHistoryGuardHandle&           guard,
-                           const altraw::IEditorHistoryPort::MaskDocumentOp& op, std::string* error)
-      -> bool;
+                           const altraw::IEditorHistoryPort::MaskDocumentOp& op, std::string* error,
+                           std::optional<altraw::EditCommitAttribution> = std::nullopt) -> bool;
 
  private:
   EditorHistoryState& state_;

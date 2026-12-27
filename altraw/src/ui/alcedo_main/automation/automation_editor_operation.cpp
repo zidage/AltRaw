@@ -39,6 +39,13 @@ auto OperationWait::BeginNode(ui::EditorSessionController* editor, QObject* cont
   return wait;
 }
 
+auto OperationWait::BeginMask(ui::EditorSessionController* editor, QObject* context, MaskDone done)
+    -> std::shared_ptr<OperationWait> {
+  auto wait        = Begin(editor, context, {});
+  wait->mask_done_ = std::move(done);
+  return wait;
+}
+
 void OperationWait::Start(std::uint64_t operation_id) {
   if (finished_) {
     return;
@@ -100,6 +107,7 @@ void OperationWait::Observe(const EditorSessionResult& result) {
     return;
   }
   if (!result.inserted_grade_id.Empty()) inserted_grade_ = result.inserted_grade_id;
+  if (!result.inserted_mask_id.Empty()) inserted_mask_ = result.inserted_mask_id;
   if (result.render_request_id != 0) {
     render_request_id_ = result.render_request_id;
     return;
@@ -119,6 +127,8 @@ void OperationWait::Finish(std::optional<OperationFailure> failure) {
   auto self = std::move(self_);
   if (node_done_) {
     node_done_(std::move(failure), std::move(inserted_grade_));
+  } else if (mask_done_) {
+    mask_done_(std::move(failure), std::move(inserted_mask_));
   } else if (done) {
     done(std::move(failure));
   }

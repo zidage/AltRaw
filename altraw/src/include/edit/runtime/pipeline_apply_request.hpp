@@ -52,7 +52,7 @@ struct PipelineApplyRequest {
   /// Interactive only: also show the coverage of this Mask, from this render, in the viewport
   /// (Mask ranges plan D8-D10). Not part of any key: the photo output does not change.
   std::optional<MaskCoverageProbe>            mask_coverage_probe;
-  /// Coverage channel that receives the probed coverage; required with @ref mask_coverage_probe.
+  /// Required for viewport probes. A host-only probe returns coverage with the downloaded photo.
   IMaskCoverageSink*                          mask_coverage_sink = nullptr;
   /// Interactive only: also count the curve input of this Color Grade and give the counts to the
   /// sink of the request after the frame (issue #888). The caller sets it only for a render of

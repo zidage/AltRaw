@@ -25,6 +25,7 @@
 #include "app/editor_mask_coverage_port.hpp"
 #include "app/editor_mask_coverage_preview.hpp"
 #include "app/editor_mask_creation_controller.hpp"
+#include "app/editor_mask_edit.hpp"
 #include "app/editor_panel_projection.hpp"
 #include "app/editor_parameter_write.hpp"
 #include "app/editor_pending_input.hpp"
@@ -761,8 +762,8 @@ class IEditorSessionBackend {
    *         including a refusal on the owner, reaches @p on_complete exactly once.
    */
   virtual auto RenderPreviewImages(RenderRequest /*geometry*/, EditorPreviewImageSet /*images*/,
-                                   EditorPreviewImagesCompletion /*on_complete*/)
-      -> EditorSessionResult {
+                                   EditorPreviewImagesCompletion /*on_complete*/,
+                                   std::optional<MaskCoverageProbe> = {}) -> EditorSessionResult {
     EditorSessionResult result;
     result.kind    = EditorSessionResultKind::Rejected;
     result.state   = state();
@@ -1135,6 +1136,9 @@ class EditorSessionService final : public IEditorSessionBackend {
 
   explicit EditorSessionService(Dependencies dependencies);
   ~EditorSessionService() override;
+  /// Queue a complete edit against the current image. The correlated result follows journal
+  /// publication and identifies any inserted mask. Reject an active tool or a missing target.
+  auto EditMask(EditorMaskEdit edit, EditCommitAttribution attribution) -> EditorSessionResult;
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
   /// Queue one mapped Brush input. Publication follows object completion on the session owner.
   auto SubmitBrushInput(BrushInput input) -> EditorSessionResult override;
@@ -1334,7 +1338,8 @@ class EditorSessionService final : public IEditorSessionBackend {
   auto CloseComparison(bool refresh_current_view, std::optional<ViewportRenderRegion> region)
       -> EditorSessionResult override;
   auto RenderPreviewImages(RenderRequest geometry, EditorPreviewImageSet images,
-                           EditorPreviewImagesCompletion on_complete)
+                           EditorPreviewImagesCompletion    on_complete,
+                           std::optional<MaskCoverageProbe> coverage = {})
       -> EditorSessionResult override;
   auto RenderAiMaskAnalysisImage(EditorAiMaskAnalysisContent    content,
                                  EditorAiMaskAnalysisCompletion on_complete)
@@ -1555,8 +1560,8 @@ class EditorSessionService final : public IEditorSessionBackend {
    * @param inserted_grade Selection target of a connected insertion, empty for other edits.
    * @pre Called on the session owner thread after a successful history mutation.
    */
-  auto PublishTypedNodeHistorySuccess(std::string message, NodeId inserted_grade = {})
-      -> EditorSessionResult;
+  auto PublishTypedNodeHistorySuccess(std::string message, NodeId inserted_grade = {},
+                                      MaskId inserted_mask = {}) -> EditorSessionResult;
 
   /// Commit one validated change on the owner thread. Publish its selection only after the write.
   auto CommitNodeGraph(NodeGraphTopologyChange change, NodeId inserted_grade,

@@ -6,7 +6,9 @@
 #include <QJsonArray>
 #include <QString>
 
+#include "edit/geometry/types.hpp"
 #include "ui/alcedo_main/album_backend/application_module_host.hpp"
+#include "ui/alcedo_main/album_backend/editor_session_controller.hpp"
 #include "ui/alcedo_main/automation/automation_command_registry.hpp"
 
 namespace altraw::automation {
@@ -46,6 +48,14 @@ auto AutomationEditorCatalogFields() -> QJsonArray;
 /// frame. @p host must outlive every dispatch. Returns false and writes @p error when a
 /// registration fails.
 [[nodiscard]] auto RegisterAutomationNodeCommands(AutomationCommandRegistry& registry,
+                                                  ui::ApplicationModuleHost* host,
+                                                  QString* error = nullptr) -> bool;
+
+/// Full uncropped reference extent from the presented frame. Empty before first presentation.
+auto               AutomationReferenceExtent(const ui::EditorSessionController& editor) -> Extent2D;
+
+/// Register Grade-scoped mask reads and settled edits in the shared GUI and headless registry.
+[[nodiscard]] auto RegisterAutomationMaskCommands(AutomationCommandRegistry& registry,
                                                   ui::ApplicationModuleHost* host,
                                                   QString* error = nullptr) -> bool;
 

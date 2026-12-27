@@ -13,12 +13,45 @@
 /// restores the committed selection, and Commit stores the original coverage in one history
 /// operation.
 
+#include "app/editor_mask_edit.hpp"
 #include "editor_mask_coverage_preview_test_support.hpp"
 
 namespace altraw::ui {
 namespace {
 
 using namespace coverage_preview_test;
+
+TEST_F(EditorMaskCoveragePreviewTest, StoredAiMaskFieldsKeepTheSourceWithoutInference) {
+  OpenInteractive();
+  const auto     id      = CommitNewAiMask({{0.2f, 0.2f}, {0.4f, 0.4f}});
+  const auto     source  = WorkingAiSource(id);
+  const auto     calls   = runner_.calls;
+  const auto     writes  = mask_assets_->puts.size();
+  const auto     commits = Graph()->CommitCount();
+  EditorMaskEdit edit{EditorMaskEdit::Action::Update, GradeId(), id};
+  edit.fields = {{"display_name", "Face"},
+                 {"opacity", 0.5f},
+                 {"invert", true},
+                 {"deletion_protected", true},
+                 {"range_mode", "exclude_hue"},
+                 {"color_range", {{"hue_start", 10}, {"hue_end", 65}, {"softness", 8}}}};
+  (void)service_->EditMask(edit, {"agent", "face"});
+  CompleteFrames();
+  const auto  working = Working();
+  const auto* mask    = working->Document().PrimaryGrade()->FindMask(id);
+  ASSERT_NE(mask, nullptr);
+  EXPECT_EQ(Graph()->CommitCount(), commits + 1);
+  EXPECT_EQ(mask->display_name, "Face");
+  EXPECT_EQ(mask->opacity, 0.5f);
+  EXPECT_TRUE(mask->invert);
+  EXPECT_TRUE(mask->deletion_protected);
+  EXPECT_EQ(mask->range_mode, MaskRangeMode::ExcludeHue);
+  ASSERT_TRUE(mask->color_range);
+  EXPECT_EQ(mask->color_range->hue_end, 65);
+  EXPECT_EQ(WorkingAiSource(id), source);
+  EXPECT_EQ(runner_.calls, calls);
+  EXPECT_EQ(mask_assets_->puts.size(), writes);
+}
 
 TEST_F(EditorMaskCoveragePreviewTest, NewModelRequestKeepsOpenedMaskAndDisplayedCoverage) {
   OpenInteractive();

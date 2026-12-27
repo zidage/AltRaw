@@ -1115,7 +1115,8 @@ auto EditorHistoryMutation::SetPanelProjectionNode(const altraw::EditorHistoryGu
 
 auto EditorHistoryMutation::WithWorkingDocument(
     const altraw::EditorHistoryGuardHandle&           guard,
-    const altraw::IEditorHistoryPort::MaskDocumentOp& op, std::string* error) -> bool {
+    const altraw::IEditorHistoryPort::MaskDocumentOp& op, std::string* error,
+    std::optional<altraw::EditCommitAttribution> attribution) -> bool {
   if (!op) {
     if (error) *error = "Locked Mask document operation is empty";
     return false;
@@ -1127,9 +1128,9 @@ auto EditorHistoryMutation::WithWorkingDocument(
     return false;
   }
   altraw::IEditorHistoryPort::MaskSettle settle =
-      [this, state](const altraw::PipelineEditBatch& batch, std::string* settle_error) {
-        return PublishAppliedTypedBatch(*state, state_, batch, true,
-                                        settle_error);
+      [this, state, attribution = std::move(attribution)](const altraw::PipelineEditBatch& batch,
+                                                          std::string* settle_error) {
+        return PublishAppliedTypedBatch(*state, state_, batch, true, settle_error, attribution);
       };
   bool       input_open = state->mask_input_open;
   const bool applied = op(state->document->Document(), *state->history, settle, &input_open, error);

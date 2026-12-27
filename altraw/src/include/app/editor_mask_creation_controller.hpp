@@ -182,6 +182,8 @@ class EditorMaskCreationController {
    * operation. Rebinding while an operation is open is rejected.
    */
   void Bind(PipelineDocument& document, MiniGitWorkingHistory& history);
+  /// Insert one validated analytic source on the bound owner. Restore membership on refusal.
+  auto AddAnalyticMask(const NodeId& grade, const MaskSource& source) -> EditorMaskCreationResult;
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
   /// Publish a verified release on the bound editor owner. Preserve selection on failure.
   auto CommitBrushSource(const NodeId& grade, const std::optional<MaskId>& mask,

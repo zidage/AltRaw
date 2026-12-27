@@ -12,15 +12,20 @@
 #include <QStringList>
 #include <QThreadPool>
 #include <array>
+#include <cmath>
 #include <exception>
 #include <memory>
+#include <opencv2/core.hpp>
 #include <optional>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
 #include "app/album_browse_service.hpp"
 #include "app/editor_image_render_port.hpp"
 #include "app/editor_session_service.hpp"
+#include "edit/graph/color_grade_node_model.hpp"
+#include "edit/runtime/mask_coverage_probe.hpp"
 #include "edit/runtime/pipeline_apply_request.hpp"
 #include "storage/store/sleeve/element_store.hpp"
 #include "ui/alcedo_main/album_backend/comparison_presentation_image.hpp"
@@ -45,22 +50,59 @@ auto FileJson(const PreviewFile& file) -> QJsonObject {
   return QJsonObject{{"path", file.path_}, {"width", file.width_}, {"height", file.height_}};
 }
 
+/// Encode the red channel of the Vulkan coverage display. Both buffers use the same region.
+auto PreviewPixels(const RenderedPipelineImage& rendered, const QString& mode) -> QImage {
+  if (mode.isEmpty()) return ui::ConvertRenderedImageForComparison(rendered).image;
+  if (!rendered.coverage_pixels || !rendered.coverage_pixels->cpu_data_valid_)
+    throw std::runtime_error("Mask coverage is unavailable");
+  const auto& coverage = rendered.coverage_pixels->GetCPUData();
+  const auto  extent   = rendered.geometry.render_extent;
+  if (coverage.empty() || coverage.type() != CV_32FC4 ||
+      coverage.cols != static_cast<int>(extent.width) ||
+      coverage.rows != static_cast<int>(extent.height))
+    throw std::runtime_error("Mask coverage does not match the photo geometry");
+  const bool overlay = mode == "overlay";
+  QImage     image   = overlay ? ui::ConvertRenderedImageForComparison(rendered).image
+                               : QImage(coverage.cols, coverage.rows, QImage::Format_Grayscale8);
+  if (image.isNull()) throw std::runtime_error("Cannot allocate the mask preview");
+  for (int y = 0; y < coverage.rows; ++y) {
+    const auto* row = coverage.ptr<cv::Vec4f>(y);
+    auto*       out = image.scanLine(y);
+    for (int x = 0; x < coverage.cols; ++x) {
+      const float value = row[x][0];
+      if (!std::isfinite(value) || value < 0 || value > 1)
+        throw std::runtime_error("Invalid mask coverage");
+      if (!overlay) {
+        out[x] = static_cast<uchar>(std::lround(value * 255));
+        continue;
+      }
+      const float alpha = 0.5f * value;
+      for (int c = 0; c < 3; ++c) {
+        auto& channel = out[4 * x + c];
+        channel =
+            static_cast<uchar>(std::lround(channel * (1 - alpha) + (c == 0 ? 255 : 0) * alpha));
+      }
+    }
+  }
+  return image;
+}
+
 /// Converts @p rendered and writes it as PNG to @p out, which the caller created. Returns the
 /// reason of a failure.
 auto WritePng(const RenderedPipelineImage& rendered, AutomationNewOutputFile& out,
-              PreviewFile* file) -> QString {
-  ui::ComparisonPresentationImage converted;
+              PreviewFile* file, const QString& mode = {}) -> QString {
+  QImage image;
   try {
-    converted = ui::ConvertRenderedImageForComparison(rendered);
+    image = PreviewPixels(rendered, mode);
   } catch (const std::exception& e) {
     return QString::fromUtf8(e.what());
   }
-  if (const QString failure = out.WritePng(converted.image); !failure.isEmpty()) {
+  if (const QString failure = out.WritePng(image); !failure.isEmpty()) {
     return failure;
   }
   file->path_   = out.path();
-  file->width_  = converted.image.width();
-  file->height_ = converted.image.height();
+  file->width_  = image.width();
+  file->height_ = image.height();
   return {};
 }
 
@@ -117,7 +159,9 @@ auto RegisterAutomationRenderCommands(AutomationCommandRegistry& registry,
       "edge of each file is long_edge pixels at most. 'region' (x, y, w, h in 0..1 of the "
       "cropped image) renders only that part. The files must not exist: the command creates new "
       "files and does not replace existing ones. Answers -32005 while the editor renders another "
-      "image job, for example an open comparison; that job continues.");
+      "image job, for example an open comparison. The optional mask object selects final Grade "
+      "coverage or one mask_id. It writes grayscale or a 50% red overlay. With mask, compare "
+      "defaults to none. An explicit root remains the imported photo.");
   preview.params_schema = AutomationClosedParamsSchema(
       QJsonObject{
           {"out_dir", QJsonObject{{"type", "string"}, {"description", "Folder of the PNG files."}}},
@@ -128,6 +172,12 @@ auto RegisterAutomationRenderCommands(AutomationCommandRegistry& registry,
           {"region", AutomationClosedParamsSchema(
                          QJsonObject{{"x", unit}, {"y", unit}, {"w", unit}, {"h", unit}},
                          QJsonArray{"x", "y", "w", "h"})},
+          {"mask",
+           AutomationClosedParamsSchema(
+               {{"node_id", QJsonObject{{"type", "string"}}},
+                {"mask_id", QJsonObject{{"type", "string"}}},
+                {"mode", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"mask", "overlay"}}}}},
+               {"node_id", "mode"})},
           {"compare", QJsonObject{{"type", "string"},
                                   {"enum", QJsonArray{"none", "root"}},
                                   {"default", "root"},
@@ -161,8 +211,29 @@ auto RegisterAutomationRenderCommands(AutomationCommandRegistry& registry,
       geometry.view.visible_rect_in_edit_space = *region;
     }
 
-    const bool with_root =
-        params.value("compare").toString(QStringLiteral("root")) == QStringLiteral("root");
+    std::optional<MaskCoverageProbe> probe;
+    const auto                       mask = params.value("mask").toObject();
+    const auto                       mode = mask.value("mode").toString();
+    if (!mask.isEmpty()) {
+      const NodeId node{mask.value("node_id").toString().toStdString()};
+      const MaskId id{mask.value("mask_id").toString().toStdString()};
+      const auto   document = editor->pipeline_document();
+      const auto*  grade =
+          document ? dynamic_cast<const ColorGradeNodeModel*>(document->Graph().FindNode(node))
+                    : nullptr;
+      if (!grade) {
+        SendAutomationParamError(reply, "/mask/node_id",
+                                 "Expected a Color Grade in the open image.");
+        return;
+      }
+      if (mask.contains("mask_id") && !grade->FindMask(id)) {
+        SendAutomationParamError(reply, "/mask/mask_id", "The Grade does not contain this mask.");
+        return;
+      }
+      probe = MaskCoverageProbe{
+          node, id, {}, id.Empty() ? MaskCoverageTarget::Grade : MaskCoverageTarget::Leaf};
+    }
+    const bool with_root = params.value("compare").toString(probe ? "none" : "root") == "root";
     QString stem = params.value("file_stem").toString(QStringLiteral("preview"));
     if (params.contains("file_stem")) {
       QString reason;
@@ -219,7 +290,7 @@ auto RegisterAutomationRenderCommands(AutomationCommandRegistry& registry,
         with_root ? EditorPreviewImageSet::CurrentAndRoot : EditorPreviewImageSet::CurrentOnly;
     const auto submitted = backend->RenderPreviewImages(
         geometry, image_set,
-        [answer, current_path, root_path, with_root](EditorPreviewImagesResult result) {
+        [answer, current_path, root_path, with_root, mode](EditorPreviewImagesResult result) {
           const QString message = QString::fromStdString(result.message);
           if (result.status != EditorPreviewImagesStatus::Completed) {
             const AutomationErrorCode code = result.status == EditorPreviewImagesStatus::Rejected
@@ -234,7 +305,7 @@ auto RegisterAutomationRenderCommands(AutomationCommandRegistry& registry,
           // next viewport frame does not wait for it.
           auto images = std::make_shared<EditorPreviewImagesResult>(std::move(result));
           QThreadPool::globalInstance()->start(
-              [answer, images, current_path, root_path, with_root] {
+              [answer, images, current_path, root_path, with_root, mode] {
                 // Both files are created before either is written, and a failure removes both,
                 // so an error answer leaves no file of this request.
                 AutomationNewOutputFile current_file(current_path);
@@ -246,7 +317,7 @@ auto RegisterAutomationRenderCommands(AutomationCommandRegistry& registry,
                   failure = root_file.Create();
                 }
                 if (failure.isEmpty()) {
-                  failure = WritePng(images->current, current_file, &current);
+                  failure = WritePng(images->current, current_file, &current, mode);
                 }
                 if (failure.isEmpty() && with_root) {
                   failure = WritePng(images->root, root_file, &root);
@@ -270,7 +341,8 @@ auto RegisterAutomationRenderCommands(AutomationCommandRegistry& registry,
                   wait->SendResult(files);
                 });
               });
-        });
+        },
+        std::move(probe));
     if (submitted.kind == EditorSessionResultKind::Rejected && wait != nullptr) {
       wait->SendOwnerError(AutomationErrorCode::Rejected,
                            QString::fromStdString(submitted.message));

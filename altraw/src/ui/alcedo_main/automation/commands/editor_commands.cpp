@@ -35,6 +35,7 @@
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/graph/graph_ids.hpp"
 #include "edit/history/edit_commit_attribution.hpp"
+#include "edit/scope/final_display_frame_tap.hpp"
 #include "json.hpp"
 #include "storage/store/sleeve/element_store.hpp"
 #include "ui/alcedo_main/album_backend/editor_panel_presentation.hpp"
@@ -46,6 +47,24 @@
 #include "ui/editor_rhi/editor_viewport_item.hpp"
 
 namespace altraw::automation {
+/// Source size of the frame that the editor presented last, like the Geometry panel reads it:
+/// from the bound viewport, otherwise from the headless sink. Zero before the first frame.
+auto AutomationReferenceExtent(const ui::EditorSessionController& editor) -> Extent2D {
+  Extent2D extent{};
+  if (const auto* item =
+          qobject_cast<const editor_rhi::EditorViewportItem*>(editor.presentation_viewport())) {
+    extent = item->presentedMaskGeometry().full_reference_extent;
+  } else {
+    // A scope tap can decorate the headless target. Read the presented geometry from its sink.
+    const auto* target = editor.presentation_target_frame_sink();
+    if (const auto* tap = dynamic_cast<const FinalDisplayFrameTapSink*>(target))
+      target = tap->downstream_sink();
+    if (const auto* sink = dynamic_cast<const HeadlessFrameSink*>(target))
+      extent = sink->presented_source_extent();
+  }
+  return extent;
+}
+
 namespace {
 
 /// Most changes of one editor.batch_set call.
@@ -254,20 +273,6 @@ struct PreparedWrite {
   std::optional<EditorParameterTarget> target_;
 };
 
-/// Source size of the frame that the editor presented last, like the Geometry panel reads it:
-/// from the bound viewport, otherwise from the headless sink. Zero before the first frame.
-auto PresentedSource(const ui::EditorSessionController& editor) -> EditorParameterSource {
-  Extent2D extent{};
-  if (const auto* item =
-          qobject_cast<const editor_rhi::EditorViewportItem*>(editor.presentation_viewport())) {
-    extent = item->presentedMaskGeometry().full_reference_extent;
-  } else if (const auto* sink =
-                 dynamic_cast<const HeadlessFrameSink*>(editor.presentation_target_frame_sink())) {
-    extent = sink->presented_source_extent();
-  }
-  return EditorParameterSource{extent.width, extent.height};
-}
-
 /// Converts the UI value @p value of @p field to one typed write. Writes the reason to @p error.
 auto PrepareWrite(const ui::EditorSessionController& editor, const QString& field,
                   const QJsonValue& value, QString* error, const std::optional<NodeId>& grade = {},
@@ -295,10 +300,11 @@ auto PrepareWrite(const ui::EditorSessionController& editor, const QString& fiel
   if (error_path) *error_path = "/value";
   // The crop constraint needs the source size: a locked aspect is a ratio of pixels, not of
   // normalized coordinates.
-  const auto model = EditorParameterCatalog::ToModelJson(
+  const auto extent = AutomationReferenceExtent(editor);
+  const auto model  = EditorParameterCatalog::ToModelJson(
       entry->field, ToModelValue(value),
-      CurrentModelValue(CurrentPanelValues(editor, grade), entry->field), PresentedSource(editor),
-      &reason);
+      CurrentModelValue(CurrentPanelValues(editor, grade), entry->field),
+      EditorParameterSource{extent.width, extent.height}, &reason);
   if (!model.has_value()) {
     *error = QString::fromStdString(reason);
     return std::nullopt;

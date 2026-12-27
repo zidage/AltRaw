@@ -16,6 +16,9 @@
 #include <utility>
 #include <variant>
 
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+#include "brush_input_submission.hpp"
+#endif
 #include "app/ai_mask_analysis_image.hpp"
 #include "app/browser_preview_render.hpp"
 #include "app/editor_action_policy.hpp"
@@ -1439,6 +1442,51 @@ namespace {
 
 }  // namespace
 
+auto EditorSessionService::EditMask(EditorMaskEdit edit, EditCommitAttribution attribution)
+    -> EditorSessionResult {
+  EditorSessionCommand command;
+  command.kind        = EditorSessionCommandKind::EditMask;
+  command.attribution = std::move(attribution);
+  const auto image    = lifecycle_.identity();
+  command.element_id  = image.element_id;
+  command.image_id    = image.image_id;
+  return SubmitCommand(std::move(command), [this, edit = std::move(edit)](const auto& queued) {
+    const auto identity = lifecycle_.identity();
+    if (identity.element_id != queued.element_id || identity.image_id != queued.image_id ||
+        !dependencies_.history || !lifecycle_.has_history_guard())
+      return Reject("Mask editing requires the same open image");
+    if (mask_creation_commands_pending() || mask_creation_.HasOpenOperation() ||
+        HasOpenInputSequence())
+      return Reject("Finish pending input before editing masks");
+    EditorMaskCreationResult result;
+    std::string              error;
+    const bool               applied = dependencies_.history->WithWorkingDocument(
+        lifecycle_.history_guard(),
+        [&](PipelineDocument& document, MiniGitWorkingHistory& history,
+            const IEditorHistoryPort::MaskSettle& settle, bool* open, std::string* reason) {
+          if (*open) {
+            *reason = "Finish the open mask edit first";
+            return false;
+          }
+          result = ApplyEditorMaskEdit(edit, document, history, settle,
+                                                     dependencies_.mask_assets.get(), identity);
+          if (!result.accepted) *reason = result.error;
+          return result.accepted;
+        },
+        &error, queued.attribution);
+    if (!applied) return Reject(std::move(error));
+    if (result.committed)
+      return PublishTypedNodeHistorySuccess(
+          "Mask committed", {},
+          edit.action == EditorMaskEdit::Action::Add ? result.mask_id : MaskId{});
+    EditorSessionResult unchanged;
+    unchanged.state    = lifecycle_.state();
+    unchanged.identity = identity;
+    unchanged.message  = "Mask unchanged";
+    return Emit(std::move(unchanged));
+  });
+}
+
 auto EditorSessionService::EnqueueMaskCreation(EditorMaskCreationCommand command)
     -> EditorSessionResult {
   if (lifecycle_.state() != EditorSessionState::Interactive) {
@@ -2299,7 +2347,8 @@ void EditorSessionService::FinishSerialFrameIfNeeded(const EditorRenderResult& r
 }
 
 auto EditorSessionService::PublishTypedNodeHistorySuccess(std::string message,
-                                                          NodeId      inserted_grade)
+                                                          NodeId      inserted_grade,
+                                                          MaskId      inserted_mask)
     -> EditorSessionResult {
   const auto          reason = dependencies_.history->LastPublishedRenderReason();
   EditorSessionResult result;
@@ -2309,6 +2358,7 @@ auto EditorSessionService::PublishTypedNodeHistorySuccess(std::string message,
   result.identity = lifecycle_.identity();
   result.message  = std::move(message);
   result.inserted_grade_id = std::move(inserted_grade);
+  result.inserted_mask_id  = std::move(inserted_mask);
   if (reason.has_value()) {
     EditorRenderCommand render_command;
     render_command.reason       = *reason;
@@ -3177,7 +3227,8 @@ auto EditorSessionService::RetryComparison() -> EditorSessionResult {
 }
 
 auto EditorSessionService::RenderPreviewImages(RenderRequest geometry, EditorPreviewImageSet images,
-                                               EditorPreviewImagesCompletion on_complete)
+                                               EditorPreviewImagesCompletion    on_complete,
+                                               std::optional<MaskCoverageProbe> coverage)
     -> EditorSessionResult {
   if (!on_complete) {
     return Reject("Preview images require a completion");
@@ -3187,9 +3238,9 @@ auto EditorSessionService::RenderPreviewImages(RenderRequest geometry, EditorPre
     command.kind = EditorSessionCommandKind::RenderPreviewImages;
     auto shared_completion =
         std::make_shared<EditorPreviewImagesCompletion>(std::move(on_complete));
-    return SubmitCommand(std::move(command), [this, geometry, images,
+    return SubmitCommand(std::move(command), [this, geometry, images, coverage,
                                               shared_completion](const EditorSessionCommand&) {
-      return RenderPreviewImages(geometry, images, std::move(*shared_completion));
+      return RenderPreviewImages(geometry, images, std::move(*shared_completion), coverage);
     });
   }
   EditorSessionResult accepted;
@@ -3242,6 +3293,7 @@ auto EditorSessionService::RenderPreviewImages(RenderRequest geometry, EditorPre
   } else {
     request.snapshots = {pair.b.snapshot};
   }
+  request.coverage       = std::move(coverage);
   request.geometry       = geometry;
   // The port calls the completion only for an accepted job; a refused job keeps it here.
   auto shared_completion = std::make_shared<EditorPreviewImagesCompletion>(std::move(on_complete));
@@ -3759,9 +3811,8 @@ auto EditorSessionService::SubmitBrushInput(BrushInput input) -> EditorSessionRe
           if (!brush_history_ || !FinishBrushWork()) return Reject("Cannot finish Brush editing");
         } else {
           if (!brush_) return RejectBrush("No open Brush");
-          const auto before = brush_->Preview();
-          brush_->Apply(input, queued.operation.command_id);
-          if (before != brush_->Preview()) RouteBrushPreview();
+          if (altraw::SubmitBrushInput(*brush_, {&input, 1}, queued.operation.command_id))
+            RouteBrushPreview();
         }
       }
       EditorSessionResult result;

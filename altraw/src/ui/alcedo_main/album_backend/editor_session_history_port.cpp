@@ -492,9 +492,11 @@ auto EditorSessionHistoryPort::SetPanelProjectionNode(const altraw::EditorHistor
 
 auto EditorSessionHistoryPort::WithWorkingDocument(
     const altraw::EditorHistoryGuardHandle&           guard,
-    const altraw::IEditorHistoryPort::MaskDocumentOp& op, std::string* error) -> bool {
+    const altraw::IEditorHistoryPort::MaskDocumentOp& op, std::string* error,
+    std::optional<altraw::EditCommitAttribution> attribution) -> bool {
   std::scoped_lock lock(mutex_);
-  return PublishAfterWrite(guard, mutation_->WithWorkingDocument(guard, op, error));
+  return PublishAfterWrite(
+      guard, mutation_->WithWorkingDocument(guard, op, error, std::move(attribution)));
 }
 
 auto EditorSessionHistoryPort::CaptureSaveCheckpoint(const altraw::EditorHistoryGuardHandle& guard,

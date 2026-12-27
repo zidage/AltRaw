@@ -7,6 +7,7 @@
 #include <string>
 
 #include "edit/graph/graph_ids.hpp"
+#include "edit/mask/mask_id.hpp"
 #include "type/type.hpp"
 
 namespace altraw {
@@ -76,6 +77,8 @@ struct EditorSessionResult {
   std::string             message;
   /// Selection target for a committed connected insertion. Empty on refusal.
   NodeId                  inserted_grade_id;
+  /// Assigned by the mask owner only after a successful insertion.
+  MaskId                  inserted_mask_id;
   /// The mask owner rejected a range input. End its preview and reload the committed fields.
   bool                    mask_range_rejected = false;
 #ifdef ALCEDO_ENABLE_BRUSH_MASK

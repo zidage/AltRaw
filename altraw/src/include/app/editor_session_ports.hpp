@@ -210,7 +210,9 @@ class IEditorHistoryPort {
    * snapshot after @p op returns. Takes no render lock. Default fakes reject.
    */
   virtual auto WithWorkingDocument(const EditorHistoryGuardHandle& /*guard*/,
-                                   const MaskDocumentOp& /*op*/, std::string* error) -> bool {
+                                   const MaskDocumentOp& /*op*/, std::string* error,
+                                   std::optional<altraw::EditCommitAttribution> = std::nullopt)
+      -> bool {
     if (error != nullptr) {
       *error = "Working document access is not supported by this history port";
     }
