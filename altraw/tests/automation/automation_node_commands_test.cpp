@@ -3,11 +3,23 @@
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QJsonValue>
+#include <QObject>
 #include <QString>
+#include <chrono>
+#include <memory>
+#include <optional>
+#include <stdexcept>
 #include <utility>
 
+#include "app/editor_session_types.hpp"
 #include "automation/automation_gui_session_fixture.hpp"
+#include "automation/automation_protocol.hpp"
 #include "ui/alcedo_main/album_backend/editor_node_controller.hpp"
+#include "ui/alcedo_main/album_backend/editor_scope_controller.hpp"
+#include "ui/alcedo_main/album_backend/editor_session_controller.hpp"
+#include "ui/alcedo_main/automation/automation_command_registry.hpp"
+#include "ui/edit_viewer/frame_sink.hpp"
 
 namespace altraw::automation {
 namespace {
@@ -90,6 +102,90 @@ class AutomationNodeCommandsTest : public AutomationGuiSessionFixture {
     EXPECT_EQ(Graph(), before);
   }
 };
+
+/// Fail the real presentation call after the journal has accepted the edit.
+class RefusingFrameSink final : public IFrameSink {
+ public:
+  void EnsureSize(int, int) override {}
+  auto MapResourceForWrite(FrameMemoryDomain) -> FrameWriteMapping override {
+    throw std::runtime_error("Test refused the frame mapping");
+  }
+  void UnmapResource() override {}
+  void NotifyFrameReady(const FrameCompletionSubmission&) override {}
+  auto GetWidth() const -> int override { return 1280; }
+  auto GetHeight() const -> int override { return 720; }
+};
+
+TEST_F(AutomationNodeCommandsTest, FrameFailureReportsTheCommittedHead) {
+  const auto        graph = Graph();
+  const auto        grade = From(Incoming(graph, "drt"));
+  const QJsonObject params{{"node_id", grade}, {"mix", 0.25}, {"note", "one change"}};
+  ASSERT_EQ(ErrorCode("nodes.set_mix", params),
+            static_cast<int>(AutomationErrorCode::ControlNotHeld));
+  ASSERT_EQ(Graph(), graph);
+  Acquire();
+  const auto        count = Result("editor.history").value("commits").toArray().size();
+  RefusingFrameSink refusal;
+  auto*             scope = host_->editor_session()->scope_controller();
+  scope->SetDownstreamSink(&refusal);
+  const auto failed = Call("nodes.set_mix", params);
+  scope->SetDownstreamSink(sink_.get());
+  ASSERT_TRUE(failed && failed->error);
+  EXPECT_EQ(failed->error->code, AutomationErrorCode::Failed);
+  EXPECT_TRUE(failed->error->message.contains("Test refused the frame mapping"))
+      << failed->error->message.toStdString();
+  const auto data = failed->error->data.toObject();
+  EXPECT_EQ(data.value("reason"), failed->error->message);
+  const auto committed = Graph();
+  ASSERT_NE(committed.value("head_commit"), graph.value("head_commit"));
+  ASSERT_EQ(data.value("head_commit"), committed.value("head_commit"));
+  EXPECT_EQ(FindNode(committed, grade).value("mix"), 0.25);
+  EXPECT_EQ(Result("editor.history").value("commits").toArray().size(), count + 1);
+  Write("nodes.set_mix", {{"node_id", grade}, {"mix", 0.5}});
+  EXPECT_EQ(FindNode(Graph(), grade).value("mix"), 0.5);
+  EXPECT_EQ(Result("editor.history").value("commits").toArray().size(), count + 2);
+}
+
+TEST_F(AutomationNodeCommandsTest, CheckoutDuringDeliveryKeepsTheReplyOnTheEditedVersion) {
+  Acquire();
+  const auto grade = From(Incoming(Graph(), "drt"));
+  Write("nodes.rename", {{"node_id", grade}, {"name", "Original"}});
+  const auto initial = Graph();
+  const auto branch  = Result("versions.branch", {{"name", "Mask work"}}).value("version_id");
+  ASSERT_FALSE(branch.toString().isEmpty());
+  ASSERT_NE(initial.value("version_id"), branch);
+  // Submit the checkout as soon as the frame arrives, before the queued command reply.
+  auto*      editor     = host_->editor_session();
+  bool       started    = false;
+  auto       checkout   = std::make_shared<std::optional<AutomationResponse>>();
+  const auto connection = QObject::connect(
+      editor, &ui::EditorSessionController::SessionResultObserved, editor,
+      [&](const EditorSessionResult& result) {
+        if (started || result.kind != EditorSessionResultKind::FramePresented) return;
+        started = true;
+        AutomationRequest request{QJsonValue(++next_id_),
+                                  "versions.checkout",
+                                  {{"version_id", initial.value("version_id")}}};
+        session_->registry().Dispatch(
+            request, AutomationReply(request.id, [checkout](AutomationResponse reply) {
+              *checkout = std::move(reply);
+            }));
+      });
+  const auto edit = Call("nodes.set_mix", {{"node_id", grade}, {"mix", 0.375}});
+  QObject::disconnect(connection);
+  ASSERT_TRUE(started);
+  ASSERT_TRUE(edit && !edit->error);
+  const auto head = edit->result.toObject().value("head_commit");
+  ASSERT_FALSE(head.toString().isEmpty());
+  ASSERT_TRUE(WaitUntil([&] { return checkout->has_value(); }, std::chrono::minutes(2)));
+  ASSERT_FALSE((*checkout)->error) << (*checkout)->error->message.toStdString();
+  ASSERT_EQ(Graph(), initial);
+  ASSERT_EQ(Result("versions.checkout", {{"version_id", branch}}).value("head_commit"), head);
+  ASSERT_EQ(FindNode(Graph(), grade).value("mix"), 0.375);
+  ASSERT_EQ(Result("editor.history").value("commits").toArray().size(), 2);
+  Write("nodes.set_mix", {{"node_id", grade}, {"mix", 0.625}});
+  EXPECT_EQ(FindNode(Graph(), grade).value("mix"), 0.625);
+}
 
 TEST_F(AutomationNodeCommandsTest, RewireKeepsTheOtherReaders) {
   Acquire();
