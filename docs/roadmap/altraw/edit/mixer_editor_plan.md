@@ -8,6 +8,10 @@ Implementation progress **4/9**. Use `feature/mixer-editor` and one draft PR for
 Audit revision [a341f9054](https://github.com/zidage/AltRaw/commit/a341f90549efdacd68185ace78299cf4494788d2) on [#1743](https://github.com/zidage/AltRaw/pull/1743).
 ME1 through ME4 are complete. Each record includes the Windows test results.
 
+[CLI automation for nodes and masks, #1745](https://github.com/zidage/AltRaw/issues/1745) uses the ME1 and ME2 editing operations.
+Its three phases cover named graph connections, masks on a specific Grade and repeatable tests through the CLI.
+Track those results in #1745. ME9 retains the editor checks below.
+
 ## Product decisions
 
 A photographer can adjust sky, mountain and water independently from one balanced image.
