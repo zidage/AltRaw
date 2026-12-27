@@ -67,7 +67,9 @@ auto PresentLayers(const EditorNodeGraphSnapshot& graph, const EditorMaskGroupSn
   for (const auto& node : graph.nodes) {
     if (!nodes.emplace(node.node_id, &node).second) return ambiguous(node.node_id);
   }
+  std::map<NodeId, int> readers;
   for (const auto& edge : graph.edges) {
+    ++readers[edge.source_node_id];
     if (!inputs[edge.destination_node_id]
              .emplace(edge.destination_port_id, edge.source_node_id)
              .second)
@@ -156,8 +158,14 @@ auto PresentLayers(const EditorNodeGraphSnapshot& graph, const EditorMaskGroupSn
           return ambiguous(row.node_id);
         const auto name   = DetailText(port.Value());
         auto       branch = path;
-        branch.append(QVariantMap{
-            {"owner", id}, {"port", name}, {"mixerKey", key}, {"key", key + part(name)}});
+        QVariantMap input{
+            {"owner", id}, {"port", name}, {"mixerKey", key}, {"key", key + part(name)}};
+        if (layer) {
+          if (n > 1) input.insert("up", DetailText(ports[ports.size() - n + 1].Value()));
+          if (n < ports.size())
+            input.insert("down", DetailText(ports[ports.size() - n - 1].Value()));
+        }
+        branch.append(input);
         push_run(run, begin, end, branch, source);
         ++connections;
         end = begin;
@@ -182,6 +190,13 @@ auto PresentLayers(const EditorNodeGraphSnapshot& graph, const EditorMaskGroupSn
       const int g = grade_index[i];
       item        = grades[g].toMap();
       item.insert("gradeIndex", g);
+      // A split supplies multiple branches. Moving it would change all of them.
+      if (readers[row.node_id] == 1) {
+        const auto previous = result.empty() ? QVariantMap{} : result.last().toMap();
+        item.insert("segment", source && previous.value("nodeId") == NodeIdToQString(*source)
+                                   ? previous.value("segment", id)
+                                   : id);
+      }
     } else {
       const auto kind = row.kind == Kind::Reference ? "reference"
                         : row.kind == Kind::Mixer   ? (layer ? "layer" : "parallel")

@@ -22,6 +22,10 @@ Item {
             : entry.kind === "parallel" ? qsTr("Parallel Mixer") : entry.displayName
     required property real indent
     objectName: "editorLayerOccurrence"
+    required property bool editable
+    signal moveInput(var input, string target)
+    signal dragInput(var input, int depth, point position, bool drop)
+    signal cancelInput()
     signal selectOwner()
     signal toggle()
     signal navigate(int step)
@@ -33,11 +37,21 @@ Item {
     function focusHeader() { content.item?.focusHeader() }
     function maskRowAt(i) { return content.item?.maskRowAt(i) || null }
 
+    // The same port can move to a different row after publication or replay.
+    function focusInput(depth) {
+        const grip = guides.itemAt(depth)?.grip
+        if (grip) grip.forceActiveFocus(Qt.TabFocusReason)
+    }
+
     Repeater {
+        id: guides
         model: root.path
         Item {
+            id: guide
             required property int index
             required property var modelData
+            readonly property bool first: root.preceding[index]?.key !== modelData.key
+            readonly property var grip: handle.item
             x: index * root.indent
             width: root.indent
             y: -appTheme.spaceXs
@@ -49,12 +63,103 @@ Item {
                 color: appTheme.collectionsTreeGuideActiveColor
             }
             Rectangle {
-                visible: root.preceding[parent.index]?.key !== parent.modelData.key
+                visible: guide.first && !handle.active
                 anchors.right: parent.right
                 y: appTheme.spaceXs + appTheme.graphNameRowHeight / 2
                 width: parent.width / 2
                 height: 1
                 color: appTheme.collectionsTreeGuideActiveColor
+            }
+            Loader {
+                id: handle
+                active: guide.first && !!(guide.modelData.up || guide.modelData.down)
+                width: parent.width
+                height: Math.min(root.height, appTheme.graphNameRowHeight)
+                y: appTheme.spaceXs
+                sourceComponent: Rectangle {
+                    id: grip
+                    objectName: "editorLayerInputGrip"
+                    readonly property var input: guide.modelData
+                    readonly property string inputKey: input.key
+                    readonly property string port: input.port
+                    activeFocusOnTab: true
+                    color: pointer.containsMouse || activeFocus ? appTheme.hoverColor : appTheme.bgBaseColor
+                    radius: appTheme.controlRadiusSmall
+                    Accessible.role: Accessible.Button
+                    Accessible.name: qsTr("Move input %1").arg(root.title)
+                    Accessible.onPressAction: openMenu()
+                    Accessible.onIncreaseAction: step(input.up)
+                    Accessible.onDecreaseAction: step(input.down)
+                    function openMenu() {
+                        if (root.editable) menu.popup(grip, 0, height)
+                    }
+                    function step(target) {
+                        if (!root.editable || !target) return
+                        forceActiveFocus(Qt.TabFocusReason)
+                        root.moveInput(input, target)
+                    }
+                    Keys.onReturnPressed: openMenu()
+                    Keys.onSpacePressed: openMenu()
+                    Keys.onUpPressed: step(input.up)
+                    Keys.onDownPressed: step(input.down)
+                    Keys.onEscapePressed: pointer.cancel()
+                    ColorImage {
+                        anchors.centerIn: parent
+                        width: Math.min(parent.width, appTheme.layerIconGlyphSize)
+                        height: width
+                        color: grip.activeFocus ? appTheme.accentColor : appTheme.textMutedColor
+                        source: "qrc:/panel_icons/grip-vertical.svg"
+                    }
+                    MouseArea {
+                        id: pointer
+                        anchors.fill: parent
+                        enabled: root.editable
+                        hoverEnabled: true
+                        preventStealing: true
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        cursorShape: moving ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                        property real startY: 0
+                        property bool moving: false
+                        property bool canceled: false
+                        function cancel() {
+                            canceled = true
+                            moving = false
+                            root.cancelInput()
+                        }
+                        onPressed: mouse => {
+                            grip.forceActiveFocus(Qt.MouseFocusReason)
+                            startY = mouse.y
+                            canceled = moving = false
+                        }
+                        onPositionChanged: mouse => {
+                            if (canceled || !(mouse.buttons & Qt.LeftButton)) return
+                            if (!moving && Math.abs(mouse.y - startY) < Qt.styleHints.startDragDistance) return
+                            moving = true
+                            root.dragInput(grip.input, guide.index, mapToItem(root, mouse.x, mouse.y), false)
+                        }
+                        onCanceled: cancel()
+                        onReleased: mouse => {
+                            if (canceled) return
+                            if (moving) {
+                                moving = false
+                                root.dragInput(grip.input, guide.index, mapToItem(root, mouse.x, mouse.y), true)
+                            } else if (containsMouse) grip.openMenu()
+                        }
+                    }
+                    AppContextMenu {
+                        id: menu
+                        AppMenuItem {
+                            text: qsTr("Move Up")
+                            enabled: root.editable && !!grip.input.up
+                            onTriggered: grip.step(grip.input.up)
+                        }
+                        AppMenuItem {
+                            text: qsTr("Move Down")
+                            enabled: root.editable && !!grip.input.down
+                            onTriggered: grip.step(grip.input.down)
+                        }
+                    }
+                }
             }
         }
     }

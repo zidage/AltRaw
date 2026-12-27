@@ -3704,6 +3704,7 @@ alcedo_register_test_target(LibraryFrameTimeQuickTest ui)
 
 add_executable(EditorRealRawGpuE2eTest
     ${ALCEDO_TEST_ROOT}/ui/editor_real_raw_gpu_e2e_test.cpp
+    ${ALCEDO_SRC_DIR}/ui/alcedo_main/application_module_qml_types.cpp
 )
 target_include_directories(EditorRealRawGpuE2eTest
     PUBLIC ${ALCEDO_INCLUDE_DIR}

@@ -10505,6 +10505,8 @@ CLIP / SigLIP 这类视觉语言模型会把图像和文字映射到同一语义
 </context>
 <context>
     <name>altraw::ui::EditorNodeController</name>
+    <message><source>Choose a single branch in Layers</source><translation>请在图层中选择同一分支内的调整</translation></message>
+    <message><source>Move inputs within the same Layer Mixer</source><translation>只能在同一个图层混合器内移动输入</translation></message>
     <message>
         <source>Cannot edit this mask operation</source>
         <translation>无法编辑此蒙版运算</translation>
@@ -12429,6 +12431,9 @@ The verified backup was restored and reopened.</source>
 </context>
 <context>
     <name>EditorMixerGroupRow</name>
+    <message><source>Move input %1</source><translation>移动输入 %1</translation></message>
+    <message><source>Move Up</source><translation>上移</translation></message>
+    <message><source>Move Down</source><translation>下移</translation></message>
     <message><source>Layer Mixer</source><translation>图层混合</translation></message>
     <message><source>Parallel Mixer</source><translation>并行混合</translation></message>
     <message><source>Go to %1</source><translation>定位到%1</translation></message>

@@ -13,7 +13,6 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
-#include <span>
 #include <vector>
 
 #include "app/editor_node_graph_draft.hpp"
@@ -229,6 +228,9 @@ class EditorNodeController : public QObject {
   Q_INVOKABLE bool removeMaskGroup(const QString& node_id);
   /// Read committed Layers in display order, or the first ambiguous group without editable rows.
   Q_INVOKABLE QVariantMap  layerPresentation() const;
+  /// Move a Layer input to the current position of a sibling. Refuse stale targets and drafts.
+  Q_INVOKABLE bool         moveLayerInput(const QString& mixer, const QString& port,
+                                          const QString& target_mixer, const QString& target_port);
   /// Change a mask operation or its position within its Grade.
   Q_INVOKABLE bool   editMaskRow(const QString& node_id, const QString& mask_id, int operation,
                                  int destination);
@@ -237,7 +239,7 @@ class EditorNodeController : public QObject {
    * @brief Mask Groups: move one Color Grade to @p target_index in the
    * downstream-first Grade projection (0 = nearest DRT/Post).
    *
-   * Converts the reordered backbone into the same NodeGraphTopologyChange used
+   * Converts the reordered serial segment into the same NodeGraphTopologyChange used
    * by the Nodes page, then submits one history commit and one topology render
    * request. Out-of-range indices clamp to the list ends; targeting the current
    * index is an accepted no-op that submits nothing. Rejects endpoints,
@@ -355,13 +357,6 @@ class EditorNodeController : public QObject {
    * snapshot. Does not copy the draft into snapshot_.
    */
   [[nodiscard]] auto ActiveNodes() const -> const std::vector<EditorNodeProjection>&;
-  /**
-   * @brief Committed Develop-to-DRT backbone nodes of the published snapshot.
-   *
-   * The snapshot lists the backbone first and the detached Color Grades after
-   * it, so this is the prefix before the first detached node.
-   */
-  [[nodiscard]] auto CommittedBackboneNodes() const -> std::span<const EditorNodeProjection>;
   [[nodiscard]] auto ActiveEdges() const -> const std::vector<EditorNodeEdgeProjection>&;
   /// Queued ApplyBoundGraph requests, including coalesced repeats.
   [[nodiscard]] auto queued_projection_apply_count() const -> int {

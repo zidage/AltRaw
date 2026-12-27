@@ -205,9 +205,9 @@ class DocumentSessionBackend final : public IEditorSessionBackend {
     last_insert_new_id_        = new_id;
     last_expected_predecessor_ = expected_predecessor_id;
     if (fail_commands_) return Rejected("mini-Git journal append failed");
-    const auto backbone = document_.Graph().ImageBackboneNodeIds();
-    if (backbone.size() < 2) return Rejected("The live graph has no valid image backbone");
-    if (backbone[backbone.size() - 2] != expected_predecessor_id) {
+    const auto& drt  = document_.Drt()->Id();
+    const auto* edge = altraw::FindSceneImagePredecessor(document_.Graph(), drt);
+    if (!edge || edge->from_node != expected_predecessor_id) {
       return Rejected("The Mask Groups insertion point changed since the request was issued");
     }
     if (defer_inserts_) {
@@ -216,7 +216,7 @@ class DocumentSessionBackend final : public IEditorSessionBackend {
       deferred_insert_id_ = new_id;
       return Accepted("Editor session command queued");
     }
-    const auto errors = altraw::AddCleanColorGrade(document_, backbone.back(), new_id);
+    const auto errors = altraw::AddCleanColorGrade(document_, drt, new_id);
     if (!errors.empty()) return Rejected(errors.front().message);
     PublishHistoryChange();
     auto result = Accepted("Mask Group inserted");
@@ -866,6 +866,123 @@ TEST(EditorNodeController, OrdinaryDraftEditsDoNotCopyIntoTheCommittedSnapshot) 
   EXPECT_EQ(controller.completed_projection_apply_count(), applies_before);
 }
 
+TEST(EditorNodeController, ForegroundMoveReversesExactlyOnce) {
+  using namespace altraw;
+  DocumentSessionBackend backend;
+  auto&                  doc = backend.Document();
+  test::AddLandscapeLayers(doc);
+  EditorSessionController session(&backend);
+  EditorNodeController    nodes;
+  nodes.set_editor_session(&session);
+  nodes.selectNode("Landscape");
+  const auto before = doc.ToJson();
+  const auto rows   = nodes.layerPresentation();
+  ASSERT_TRUE(nodes.moveLayerInput("outer", "direct", "outer", "sky"));
+  ASSERT_EQ(backend.edit_node_graph_count(), 1);
+  const auto& ports = doc.Graph().FindNode("outer")->InputPorts();
+  ASSERT_EQ(ports.size(), 3u);
+  EXPECT_EQ(ports[0].id, PortId{"land"});
+  EXPECT_EQ(ports[1].id, PortId{"sky"});
+  EXPECT_EQ(ports[2].id, PortId{"direct"});
+  EXPECT_EQ(nodes.layerPresentation()["rows"].toList()[2].toMap()["kind"], "reference");
+  EXPECT_EQ(doc.ToJson()["edges"], before["edges"]);
+  EXPECT_EQ(nodes.selected_node_id(), NodeId{"Landscape"});
+  ASSERT_TRUE(ApplyNodeGraphTopologyChange(doc, backend.last_topology_change(),
+                                           PipelineEditApplyDirection::Inverse)
+                  .empty());
+  backend.PublishHistoryChange();
+  ASSERT_TRUE(nodes.refreshFromSession());
+  EXPECT_EQ(doc.ToJson(), before);
+  EXPECT_EQ(nodes.layerPresentation(), rows);
+}
+
+TEST(EditorNodeController, LayerMovesRequireCurrentSiblingPortsAndWaitForPublication) {
+  DocumentSessionBackend backend;
+  altraw::test::AddLandscapeLayers(backend.Document());
+  EditorSessionController session(&backend);
+  EditorNodeController    nodes;
+  nodes.set_editor_session(&session);
+  const auto before = nodes.snapshot();
+  EXPECT_FALSE(nodes.moveLayerInput("inner", "lake", "inner", "ridge"));
+  EXPECT_FALSE(nodes.moveLayerInput("outer", "land", "inner", "lake"));
+  EXPECT_FALSE(nodes.moveLayerInput("outer", "old", "outer", "sky"));
+  EXPECT_FALSE(nodes.moveLayerInput("outer", "sky", "outer", "old"));
+  EXPECT_TRUE(nodes.moveLayerInput("outer", "sky", "outer", "sky"));
+  EXPECT_EQ(backend.edit_node_graph_count(), 0);
+  backend.DeferGraphEdit();
+  ASSERT_TRUE(nodes.moveLayerInput("outer", "land", "outer", "sky"));
+  EXPECT_FALSE(nodes.moveLayerInput("outer", "sky", "outer", "land"));
+  EXPECT_EQ(nodes.snapshot(), before);
+  backend.FinishGraphEdit(false);
+  EXPECT_EQ(nodes.last_error(), "journal refused connection");
+  EXPECT_EQ(nodes.snapshot(), before);
+  EXPECT_EQ(backend.edit_node_graph_count(), 1);
+}
+
+TEST(EditorNodeController, AddingSkyPreservesTheDirectInput) {
+  using namespace altraw;
+  DocumentSessionBackend  backend;
+  EditorSessionController session(&backend);
+  EditorNodeController    nodes;
+  nodes.set_editor_session(&session);
+  ASSERT_TRUE(nodes.insertConnected("nodes.addLayer",
+                                    nodes.insertionTargets("grade.primary")[0].toMap(), {}));
+  const auto landscape = nodes.selected_node_id_string();
+  const auto direct    = nodes.insertionTargets("grade.primary").first();
+  const auto mixer     = direct.toMap()["destination"].toString();
+  ASSERT_TRUE(nodes.requestConnect("grade.primary", landscape, "image"))
+      << nodes.last_error().toStdString();
+  EXPECT_FALSE(nodes.has_draft());
+  ASSERT_TRUE(nodes.insertConnected("input", {{"source", mixer}}, {}));
+  const auto sky     = nodes.selected_node_id_string();
+  const auto targets = nodes.insertionTargets("grade.primary");
+  EXPECT_EQ(targets.size(), 3);
+  EXPECT_TRUE(targets.contains(direct));
+  for (const auto& id : {landscape, sky}) {
+    EXPECT_TRUE(std::any_of(targets.begin(), targets.end(), [&](const auto& target) {
+      return target.toMap()["destination"] == id;
+    }));
+    EXPECT_EQ(nodes.insertionTargets(id).first().toMap()["destination"], mixer);
+  }
+  EXPECT_EQ(backend.edit_node_graph_count(), 3);
+  ASSERT_TRUE(nodes.insertMaskGroupAtTop()) << nodes.last_error().toStdString();
+  EXPECT_EQ(backend.last_expected_predecessor(), altraw::ui::NodeIdFromQString(mixer));
+  EXPECT_EQ(nodes.insertionTargets("grade.primary"), targets);
+}
+
+TEST(EditorNodeController, SerialMovesAndBridgeDeletionStopAtTheBranchSplit) {
+  using namespace altraw;
+  DocumentSessionBackend backend;
+  auto&                  doc = backend.Document();
+  test::AddLandscapeLayers(doc);
+  EditorSessionController session(&backend);
+  EditorNodeController    nodes;
+  nodes.set_editor_session(&session);
+  const auto index = [&](const char* name) {
+    for (const auto& entry : nodes.layerPresentation()["rows"].toList()) {
+      const auto row = entry.toMap();
+      if (row["nodeId"] == name) return row["gradeIndex"].toInt();
+    }
+    return -1;
+  };
+  const auto balance = nodes.insertionTargets("grade.primary");
+  EXPECT_FALSE(nodes.removeMaskGroup("grade.primary"));
+  EXPECT_FALSE(nodes.removeMaskGroup("Landscape"));
+  EXPECT_EQ(backend.remove_grade_count(), 0);
+  EXPECT_FALSE(nodes.moveMaskGroupToIndex("Sky", index("Ridge")));
+  EXPECT_FALSE(nodes.moveMaskGroupToIndex("Sky", index("grade.primary")));
+  EXPECT_EQ(backend.edit_node_graph_count(), 0);
+  ASSERT_TRUE(nodes.moveMaskGroupToIndex("Sky", index("Cloud detail")))
+      << nodes.last_error().toStdString();
+  EXPECT_EQ(nodes.insertionTargets("Sky").first().toMap()["input"], "sky");
+  EXPECT_EQ(nodes.insertionTargets("Cloud detail").first().toMap()["destination"], "Sky");
+  ASSERT_TRUE(nodes.moveMaskGroupToIndex("Sky", index("Cloud detail")));
+  EXPECT_EQ(nodes.insertionTargets("grade.primary").size(), balance.size());
+  ASSERT_TRUE(nodes.removeMaskGroup("Cloud detail")) << nodes.last_error().toStdString();
+  EXPECT_EQ(nodes.insertionTargets("Sky").first().toMap()["input"], "sky");
+  EXPECT_EQ(nodes.insertionTargets("grade.primary").size(), 3);
+}
+
 TEST(EditorNodeController, EveryDeclaredInputHasOneVisibleBranchInPriorityOrder) {
   using namespace altraw;
   for (auto kind : {MixerKind::Layer, MixerKind::Parallel}) {
@@ -882,6 +999,9 @@ TEST(EditorNodeController, EveryDeclaredInputHasOneVisibleBranchInPriorityOrder)
       for (int j = 0; j < count; ++j) {
         const auto path = rows[j + 1].toMap().value("path").toList();
         ASSERT_EQ(path.size(), 1);
+        const auto input = path.front().toMap();
+        EXPECT_EQ(input.contains("up"), kind == MixerKind::Layer && j > 0);
+        EXPECT_EQ(input.contains("down"), kind == MixerKind::Layer && j + 1 < count);
         const auto index = kind == MixerKind::Layer ? count - 1 - j : j;
         EXPECT_EQ(path.front().toMap().value("port").toString().toStdString(),
                   ports[index].Value());
@@ -1627,6 +1747,7 @@ TEST(EditorNodeController, SelectedNodeDeletionProtectedIsFalseForAnUnlockedDefa
 TEST(EditorNodeController, RemoveMaskGroupBridgesAndSelectsTheSuccessor) {
   DocumentSessionBackend backend;
   backend.SetGeneration(42);
+  backend.Document().PrimaryGrade()->SetDeletionProtected(false);
   EditorSessionController session(&backend);
   EditorNodeController    controller;
   controller.set_editor_session(&session);

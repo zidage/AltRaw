@@ -6969,6 +6969,8 @@ CLIP / SigLIP 这类视觉语言模型会把图像和文字映射到同一语义
 </context>
 <context>
     <name>altraw::ui::EditorNodeController</name>
+    <message><source>Choose a single branch in Layers</source><translation>Choose a single branch in Layers</translation></message>
+    <message><source>Move inputs within the same Layer Mixer</source><translation>Move inputs within the same Layer Mixer</translation></message>
     <message>
         <location filename="../album_backend/editor_node_controller.cpp" line="+461"/>
         <source>Connect every required input and complete each path from Develop to DRT.</source>
@@ -7848,6 +7850,9 @@ The verified backup was restored and reopened.</translation>
 </context>
 <context>
     <name>EditorMixerGroupRow</name>
+    <message><source>Move input %1</source><translation>Move input %1</translation></message>
+    <message><source>Move Up</source><translation>Move Up</translation></message>
+    <message><source>Move Down</source><translation>Move Down</translation></message>
     <message><source>Layer Mixer</source><translation>Layer Mixer</translation></message>
     <message><source>Parallel Mixer</source><translation>Parallel Mixer</translation></message>
     <message><source>Go to %1</source><translation>Go to %1</translation></message>

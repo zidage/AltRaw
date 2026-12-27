@@ -17,6 +17,8 @@
 
 #include "app/editor_adjustment_context.hpp"
 #include "app/editor_session_service.hpp"
+#include "edit/graph/mixer_node_model.hpp"
+#include "edit/graph/pipeline_graph_commands.hpp"
 #include "ui/alcedo_main/album_backend/alcedo_qan_graph.hpp"
 #include "ui/alcedo_main/album_backend/editor_node_graph_presentation.hpp"
 #include "ui/alcedo_main/album_backend/editor_node_layout_store.hpp"
@@ -265,14 +267,6 @@ auto EditorNodeController::ActiveEdges() const -> const std::vector<EditorNodeEd
     return draft_->Edges();
   }
   return snapshot_.edges;
-}
-
-auto EditorNodeController::CommittedBackboneNodes() const
-    -> std::span<const EditorNodeProjection> {
-  const auto end = std::find_if(snapshot_.nodes.begin(), snapshot_.nodes.end(),
-                                [](const auto& node) { return node.detached; });
-  return {snapshot_.nodes.data(),
-          static_cast<std::size_t>(std::distance(snapshot_.nodes.begin(), end))};
 }
 
 auto EditorNodeController::ContainsNode(const NodeId& node_id) const -> bool {
@@ -1396,13 +1390,14 @@ bool EditorNodeController::insertMaskGroupAtTop() {
     SetLastError(tr("Finish the node graph before changing Mask Groups"));
     return false;
   }
-  const auto backbone = CommittedBackboneNodes();
-  if (backbone.size() < 2 || backbone.front().node_kind != altraw::EditorNodeKind::Develop ||
-      backbone.back().node_kind != altraw::EditorNodeKind::Drt) {
+  const auto  document = session_->pipeline_document();
+  const auto* drt      = document ? document->Drt() : nullptr;
+  const auto* input    = drt ? FindSceneImagePredecessor(document->Graph(), drt->Id()) : nullptr;
+  if (!input) {
     SetLastError(tr("The node graph has no editable Mask Groups"));
     return false;
   }
-  const auto   predecessor = backbone[backbone.size() - 2].node_id;
+  const auto   predecessor = input->from_node;
   const auto   uuid = QUuid::createUuid().toString(QUuid::WithoutBraces).toLower().toStdString();
   const NodeId new_id{"grade." + uuid};
   SetCommandActive(true);
@@ -1437,23 +1432,29 @@ bool EditorNodeController::removeMaskGroup(const QString& node_id) {
     SetLastError(tr("Only a Color Grade Mask Group can be removed"));
     return false;
   }
-  NodeId    successor;
-  const int index = IndexOf(id);
-  if (index >= 0 && index + 1 < static_cast<int>(snapshot_.nodes.size())) {
-    successor = snapshot_.nodes[static_cast<std::size_t>(index + 1)].node_id;
-  } else if (index > 0) {
-    successor = snapshot_.nodes[static_cast<std::size_t>(index - 1)].node_id;
+  const auto document = session_->pipeline_document();
+  if (!document) {
+    SetLastError(tr("No editable node graph is available"));
+    return false;
+  }
+  if (const auto errors = document->ValidateUserDeletion(id); !errors.empty()) {
+    SetLastError(QString::fromStdString(errors.front().message));
+    return false;
+  }
+  NodeId successor;
+  if (!NodeFor(id)->detached) {
+    const auto* next = FindSceneImageSuccessor(document->Graph(), id);
+    if (!next || !FindSceneImagePredecessor(document->Graph(), id)) {
+      SetLastError(tr("Choose a single branch in Layers"));
+      return false;
+    }
+    successor = next->to_node;
   }
   // A detached group has no neighbors to bridge: it leaves through the same
   // topology delta a Nodes-page delete stores.
   const bool detached = NodeFor(id)->detached;
   std::optional<altraw::NodeGraphTopologyChange> detached_removal;
   if (detached) {
-    const auto document = session_->pipeline_document();
-    if (!document) {
-      SetLastError(tr("No editable node graph is available"));
-      return false;
-    }
     auto       remove_draft = altraw::EditorNodeGraphDraft::FromDocument(*document);
     const auto mutation     = remove_draft.RemoveColorGrade(*document, id);
     if (!mutation.succeeded) {
@@ -1535,6 +1536,41 @@ bool EditorNodeController::editMaskRow(const QString& node_id, const QString& ma
   return true;
 }
 
+bool EditorNodeController::moveLayerInput(const QString& mixer, const QString& port,
+                                          const QString& target_mixer, const QString& target_port) {
+  if (!ValidateCommandState()) return false;
+  if (draft_) {
+    SetLastError(tr("Finish the node graph before changing Mask Groups"));
+    return false;
+  }
+  const auto  id       = NodeIdFromQString(mixer);
+  const auto  document = session_->pipeline_document();
+  const auto* owner =
+      document ? dynamic_cast<const MixerNodeModel*>(document->Graph().FindNode(id)) : nullptr;
+  if (mixer != target_mixer || !owner || !owner->Mode()) {
+    SetLastError(tr("Move inputs within the same Layer Mixer"));
+    return false;
+  }
+  // Both handles name ports. Move directly in saved order, even for a foreground drop.
+  ReorderMixerInputs move;
+  for (const auto& input : owner->InputPorts()) move.order.push_back(input.id);
+  auto&      order = move.order;
+  const auto from  = std::find(order.begin(), order.end(), PortId{port.toStdString()});
+  const auto to    = std::find(order.begin(), order.end(), PortId{target_port.toStdString()});
+  if (from == order.end() || to == order.end()) {
+    SetLastError(
+        tr("Mixer %1 no longer has input %2").arg(mixer, from == order.end() ? port : target_port));
+    return false;
+  }
+  SetLastError({});
+  if (from == to) return true;
+  if (from < to)
+    std::rotate(from, from + 1, to + 1);
+  else
+    std::rotate(to, from, from + 1);
+  return SubmitConnected({id, std::move(move)}, {});
+}
+
 bool EditorNodeController::moveMaskGroupToIndex(const QString& node_id, int target_index) {
   if (!ValidateCommandState()) {
     return false;
@@ -1552,62 +1588,44 @@ bool EditorNodeController::moveMaskGroupToIndex(const QString& node_id, int targ
     SetLastError(tr("Connect the Mask Group in Nodes before moving it"));
     return false;
   }
-  const auto backbone = CommittedBackboneNodes();
-  if (backbone.size() < 2 || backbone.front().node_kind != altraw::EditorNodeKind::Develop ||
-      backbone.back().node_kind != altraw::EditorNodeKind::Drt) {
-    SetLastError(tr("The node graph has no editable Mask Groups"));
-    return false;
-  }
-  // Layers sends the original downstream-first Grade index. Detached Grades have no index.
-  std::vector<NodeId> groups;
-  groups.reserve(backbone.size());
-  int source = -1;
-  for (auto it = backbone.rbegin(); it != backbone.rend(); ++it) {
-    if (it->node_kind != altraw::EditorNodeKind::ColorGrade) {
-      continue;
-    }
-    if (it->node_id == id) {
-      source = static_cast<int>(groups.size());
-    }
-    groups.push_back(it->node_id);
-  }
-  if (source < 0) {
-    SetLastError(tr("That Mask Group is not in the committed node graph"));
-    return false;
-  }
-  const int count       = static_cast<int>(groups.size());
-  const int destination = std::clamp(target_index, 0, count - 1);
-  if (destination == source) {
-    // Already in place: accepted without a command, history commit, or render.
-    return true;
-  }
-  groups.erase(groups.begin() + source);
-  groups.insert(groups.begin() + destination, id);
-
-  const auto document = session_ != nullptr ? session_->pipeline_document() : nullptr;
+  const auto& groups = mask_group_snapshot_.groups;
+  const auto  count =
+      std::count_if(groups.begin(), groups.end(), [](const auto& g) { return !g.detached; });
+  if (!count) return false;
+  const auto& target = groups[std::clamp(target_index, 0, int(count) - 1)].node_id;
+  if (target == id) return true;
+  const auto document = session_->pipeline_document();
   if (!document) {
     SetLastError(tr("No editable node graph is available"));
     return false;
   }
-
-  // The Mask Groups list is downstream-first while the Nodes graph and its
-  // topology draft are Develop-to-DRT. Rebuild only the desired identity order,
-  // then let the existing draft produce the minimal stored edge delta. This is
-  // the same edit representation and owner path used by connector edits.
-  std::vector<NodeId> reordered_backbone;
-  reordered_backbone.reserve(groups.size() + 2);
-  reordered_backbone.push_back(backbone.front().node_id);
-  reordered_backbone.insert(reordered_backbone.end(), groups.rbegin(), groups.rend());
-  reordered_backbone.push_back(backbone.back().node_id);
-
-  auto move_draft = altraw::EditorNodeGraphDraft::FromDocument(*document);
-  for (std::size_t i = 1; i < reordered_backbone.size(); ++i) {
-    const auto mutation = move_draft.Connect(reordered_backbone[i - 1], reordered_backbone[i]);
-    if (!mutation.succeeded) {
-      SetLastError(PresentNodeGraphDraftMutation(mutation));
-      return false;
+  const auto& graph   = document->Graph();
+  // Follow only exclusive serial edges. A named Mixer input may end the run.
+  auto        reaches = [&](NodeId from, const NodeId& to) {
+    while (IsColorGrade(from)) {
+      const auto* edge = FindSceneImageSuccessor(graph, from);
+      if (!edge) return false;
+      if (from == to) return true;
+      from = edge->to_node;
     }
+    return false;
+  };
+  const bool  after = reaches(id, target);
+  const auto* in    = FindSceneImagePredecessor(graph, id);
+  const auto* out   = FindSceneImageSuccessor(graph, id);
+  const auto* slot =
+      after ? FindSceneImageSuccessor(graph, target) : FindSceneImagePredecessor(graph, target);
+  if (!in || !out || !slot || (!after && !reaches(target, id))) {
+    SetLastError(tr("Choose a single branch in Layers"));
+    return false;
   }
+  auto move_draft = EditorNodeGraphDraft::FromDocument(*document);
+  auto bind       = [&](const NodeId& producer, const GraphEdge& destination) {
+    const auto edit = move_draft.Connect(producer, destination.to_node, destination.to_port);
+    if (!edit.succeeded) SetLastError(PresentNodeGraphDraftMutation(edit));
+    return edit.succeeded;
+  };
+  if (!bind(in->from_node, *out) || !bind(slot->from_node, *in) || !bind(id, *slot)) return false;
   if (!move_draft.SubmissionValid() || move_draft.DeltaEmpty()) {
     SetLastError(tr("The Mask Group move did not produce a valid node graph"));
     return false;

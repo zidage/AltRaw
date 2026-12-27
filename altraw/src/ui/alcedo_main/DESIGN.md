@@ -1392,6 +1392,13 @@ owner for a direct input. Give the Mixer name and disclosure arrow separate acti
 Use the same neutral selection outline as a Grade. Use a gray
 `buttonIdleFillColor` surface when the input order is ambiguous.
 
+Each Layer input has one `grip-vertical.svg` at the start of the branch.
+Use `layerIconHitSize` for the guide column and `layerIconGlyphSize` for the grip.
+Compress both with the insets. Parallel inputs keep plain guides.
+Drag the grip to a sibling or open its Move Up and Move Down menu.
+The focused grip accepts Up and Down. The accent line marks the whole input boundary.
+A Grade header moves only inside a continuous run with one reader per Grade.
+
 ### Graph canvas
 
 The graph uses a vertical Develop-to-DRT/Post backbone. With no image, the canvas

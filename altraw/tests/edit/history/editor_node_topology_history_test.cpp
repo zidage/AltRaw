@@ -253,6 +253,38 @@ TEST(NodeGraphTopologyHistory, RemovingAGroupKeepsTheDetachedGradeAndItsLockedMa
   EXPECT_EQ(editor.Working()->Document().ToJson(), original->Document().ToJson());
 }
 
+TEST(NodeGraphTopologyHistory, OneLayerMoveReplaysEveryNestedBinding) {
+  TemporaryProject project;
+  std::string      error;
+  PersistentEditor editor(project.paths(), ProjectOpenMode::kCreateNew, kElementId);
+  editor.ReleaseAndSaveMetadata();
+  ASSERT_TRUE(editor.Open(&error)) << error;
+  const auto submit = [&](const MixerEdit& edit) {
+    auto change = MakeMixerChange(editor.Working()->Document(), edit);
+    return editor.history().EditNodeGraph(editor.handle(), std::move(change.topology), &error);
+  };
+  ASSERT_TRUE(submit(test::CreateGroup(MixerKind::Layer))) << error;
+  const NodeId id{"mix"};
+  ASSERT_TRUE(submit({id, AddCleanMixerInput{}})) << error;
+  const auto ports = test::MixerPorts(editor.Working()->Document());
+  ASSERT_EQ(ports.size(), 3u);
+  ASSERT_TRUE(submit(MixerEdit::Insert(ConnectedNodeAction::Parallel,
+                                       {NodeId{"grade.primary"}, PortId{"image"}, id, ports[0]})))
+      << error;
+  const auto before = editor.Working()->Document().ToJson();
+  const auto head   = editor.Head();
+  ASSERT_TRUE(submit({id, ReorderMixerInputs{{ports[1], ports[2], ports[0]}}})) << error;
+  const auto after = editor.Working()->Document().ToJson();
+  EXPECT_NE(before, after);
+  EXPECT_EQ(after.at("edges"), before.at("edges"));
+  EXPECT_EQ(editor.Graph()->CommitCount(), 4u);
+  ASSERT_TRUE(editor.history().Undo(editor.handle(), &error)) << error;
+  EXPECT_EQ(editor.Head(), head);
+  EXPECT_EQ(editor.Working()->Document().ToJson(), before);
+  ASSERT_TRUE(editor.history().Redo(editor.handle(), &error)) << error;
+  EXPECT_EQ(editor.Working()->Document().ToJson(), after);
+}
+
 TEST(NodeGraphTopologyHistory, ConversionAndUndoRetainConnectionsAndMode) {
   TemporaryProject   project;
   const auto&        paths = project.paths();

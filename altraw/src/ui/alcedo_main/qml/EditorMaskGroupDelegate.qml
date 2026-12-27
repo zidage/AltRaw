@@ -338,6 +338,7 @@ Item {
             Item {
                 id: header
                 objectName: "editorMaskGroupHeader"
+                readonly property string nodeId: root.nodeId
                 width: parent.width
                 height: root.headerHeight
                 activeFocusOnTab: true
@@ -684,7 +685,7 @@ Item {
                                 root.maskEditRequested(maskId, code, -1)
                             }
                             onMoveRequested: function (delta) {
-                                const dest = Math.max(0, Math.min(root.maskCount - 1, index + delta))
+                                const dest = index + delta
                                 if (dest !== index)
                                     root.maskEditRequested(maskId, 0, dest)
                             }

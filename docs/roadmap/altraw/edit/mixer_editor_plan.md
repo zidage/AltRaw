@@ -4,10 +4,10 @@
 # Edit parallel corrections in Nodes and Layers
 
 2026-12-26. **In progress.** [#1737](https://github.com/zidage/AltRaw/issues/1737), plan 3 of 3.
-Implementation progress **5/10**. Keep all ten steps on `feature/mixer-editor` in [PR #1744](https://github.com/zidage/AltRaw/pull/1744).
+Implementation progress **6/10**. Keep all ten steps on `feature/mixer-editor` in [PR #1744](https://github.com/zidage/AltRaw/pull/1744).
 ME5a covers the two views. ME5b covers changes to the graph from Layers. Keep ME6–ME9 in their original order.
 Audit revision [a341f9054](https://github.com/zidage/AltRaw/commit/a341f90549efdacd68185ace78299cf4494788d2) on [#1743](https://github.com/zidage/AltRaw/pull/1743).
-ME1 through ME5a are complete. Each record includes the Windows test results.
+ME1 through ME5b are complete. Each record includes the Windows test results.
 
 [CLI automation for nodes and masks, #1745](https://github.com/zidage/AltRaw/issues/1745) uses the ME1 and ME2 editing operations.
 Its three phases cover named graph connections, masks on a specific Grade and repeatable tests through the CLI.
@@ -987,11 +987,81 @@ Run `Test-MixerEditor 5b`. Extend the controller, session, history and panel sui
 - `MovingAMaskKeepsItsBranchAndNeighbors` checks owner identity, lock refusal and sibling order.
 - `RejectedInputMoveKeepsOrderAndFocus` checks cancellation, stale ports, cross-group drops and a refused history write.
 
-- [ ] Each accepted move makes one history entry. No-op and refused moves make none.
-- [ ] Drag, keyboard, Undo and Redo agree in both views. Check pointer behavior in the running editor.
+- [x] Each accepted move makes one history entry. No-op and refused moves make none.
+- [x] Drag, keyboard, Undo and Redo agree in both views. Check pointer behavior in the running editor.
 
-**Record ME5b** — Planned after ME5a. The local draft includes unverified move code.
-Review that code in ME5b. Use the [record format](#record-format).
+#### ME5b completion record (2026-12-26)
+
+**Complete on `feature/mixer-editor` from `beaafb564`.** Each Layer input has one grip at its first
+visible row. Drag to a sibling, press Up or Down, or use Move Up or Move Down. Parallel has no grips.
+The presentation resolves neighbors in displayed order. The controller resolves both port IDs in the
+current saved order and rotates the range once. The direct input, nested connections and selection stay intact.
+A Grade move changes three bindings within one exclusive serial run. Add uses the actual DRT input.
+Deletion checks protection and the unique successor. A mask stays on its Grade.
+
+```text
+Grip or menu -> moveLayerInput -> ReorderMixerInputs -> EditorSessionService::EditMixer
+  -> MakeMixerChange -> CommitNodeGraph -> EditorSessionHistoryPort::EditNodeGraph
+  -> publish Nodes and Layers -> focus the same input by occurrence key after move, Undo or Redo
+Escape or unchanged target -> clear the indicator -> no submission
+Draft, missing port or different Mixer -> controller refusal -> show the reason, keep focus
+Rejected journal write -> session result -> keep the published graph, selection and history
+```
+
+**Windows Debug, Vulkan and Brush.** The ME5b group and the catalog check discovered 429 cases.
+CTest passed 325/326 in 75.10 s (exit 8). The panel executable passed 102/102 in 330.14 s (exit 0).
+One existing Delete key case stayed disabled. No skips. Both new panel cases also passed with
+`-platform windows`. The additional native RAW case passed in 28.51 s (exit 0).
+The only failure was `CheckoutAndPasteHashesAreUnchanged`. Both Paste values match the
+[earlier results](https://github.com/zidage/AltRaw/blob/8e2594a7d74d2f21f449becb5c5853dbc1552813/docs/roadmap/altraw/edit/scene_graph_compilation_plan.md#L1037-L1040)
+for [#555](https://github.com/zidage/AltRaw/issues/555). The expected values did not change.
+
+- `ForegroundMoveReversesExactlyOnce` and `OneLayerMoveReplaysEveryNestedBinding` check the complete
+  permutation, original head and exact document after reversal and replay.
+- `MovingNestedInputKeepsItsBindings` compares drag, keyboard and menu results at 260 px.
+  `RejectedInputMoveKeepsOrderAndFocus` checks Escape, a same-input drop, stale ports, branch boundaries and refusal.
+- `AddingSkyPreservesTheDirectInput` checks manual reconnection, Add Input and Add before DRT.
+  `SerialMovesAndBridgeDeletionStopAtTheBranchSplit` checks both directions and the named destination.
+- `MovingAMaskKeepsItsBranchAndNeighbors` checks locked deletion, a wrong owner, operand order and Undo/Redo.
+  `OnlyAnAcceptedPermutationPublishesAndRendersOnce` checks revision and render counts.
+- `LayerInputDragRetainsFocusAcrossUndoAndRedo` uses Qt pointer events in the visible Windows editor
+  with real RAW files, Vulkan, a temporary project and the production session.
+
+Used the [verification](#verification) configure command, linker limit and PATH. The following
+runs use the `Test-MixerEditor 5b` targets with the panel in one process as in ME5a. Configure,
+builds, discovery and both Windows window checks returned 0.
+
+```powershell
+$targets = 'EditorNodeGraphProjectionTest EditorNodeSelectionLayoutTest EditorNodesPanelQmlTest EditorMasksPanelQmlTest MaskThumbnailCoordinatorTest EditorSessionNodeCommandTest EditorSessionHistoryPortTest SimplifiedChineseCatalogTest'.Split(' ')
+foreach ($target in ($targets + @('EditorRealRawGpuE2eTest','alcedo_main'))) {
+    cmd /c scripts\msvc_env.cmd --build --preset win_debug --parallel 4 --target $target
+}
+$pattern = '^(' + ($targets -join '|') + ')\.'
+ctest --test-dir build/debug -N -R $pattern
+$pattern = $pattern.Replace('EditorNodesPanelQmlTest|','')
+ctest --test-dir build/debug -j 1 -R $pattern --no-tests=error --output-on-failure
+Push-Location build/debug/altraw/tests/ui/EditorNodesPanelQmlTest_runtime
+.\EditorNodesPanelQmlTest.exe -platform offscreen '--gtest_filter=*'
+.\EditorNodesPanelQmlTest.exe -platform windows '--gtest_filter=*MovingNestedInputKeepsItsBindings:*RejectedInputMoveKeepsOrderAndFocus'
+Pop-Location
+Push-Location build/debug/altraw/tests/ui/EditorRealRawGpuE2eTest_runtime
+$env:ALCEDO_RUN_LAYER_DRAG='1'
+$env:QT_QPA_PLATFORM='windows'
+$env:QT_FORCE_STDERR_LOGGING='1'
+.\EditorRealRawGpuE2eTest.exe '--gtest_filter=*LayerInputDragRetainsFocusAcrossUndoAndRedo'
+Pop-Location
+```
+
+**Corrections.** The page-open reveal took focus from a pressed grip before Escape. It now respects
+the active grip. The controller fixture assumed one chain. The history fixture needed project storage
+for the Mixer write. Both now use the applicable graph and project APIs. The native test now registers
+the application types and keeps the warning list alive until the engine destroys its window.
+
+**Size and limits.** The 18 files add 826 lines and remove 120. The PR adds 7,167 lines over `ffa345add`.
+The existing controller, design, plan, catalogs, UI build list and three test files exceed 1,000 lines. Keep input layout and focus in the row and list, graph checks in the
+controller and history in the session. The native run reported existing Library and maintenance warnings
+([#1133](https://github.com/zidage/AltRaw/issues/1133), [#1673](https://github.com/zidage/AltRaw/issues/1673)).
+Older panel waits retain the limitation in #526. No manual pointer, scaling, Release, macOS, Linux or full-suite run.
 
 ### ME6 — Show the Mixer card only for its owner
 

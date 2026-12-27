@@ -7,9 +7,11 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQmlExtensionPlugin>
+#include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QSignalSpy>
+#include <QTest>
 #include <QTimer>
 #include <QuickQanava>
 #include <algorithm>
@@ -24,7 +26,9 @@
 #include "app/editor_render_intent.hpp"
 #include "edit/pipeline/pipeline_accelerator.hpp"
 #include "ui/album_backend_test_fixture.hpp"
+#include "ui/alcedo_main/album_backend/editor_node_controller.hpp"
 #include "ui/alcedo_main/app_theme.hpp"
+#include "ui/alcedo_main/application_module_qml_types.hpp"
 #include "ui/alcedo_main/language_manager.hpp"
 #include "ui/editor_rhi/editor_interaction_controller.hpp"
 #include "ui/editor_rhi/editor_startup.hpp"
@@ -85,7 +89,74 @@ void WaitForImportFinished(ApplicationModuleHost& host) {
   ProcessEvents(500);
 }
 
-class EditorRealRawGpuE2eTest : public ApplicationModuleHostTestFixture {};
+/// Drag the lower input in the visible editor and check its identity after each history change.
+void CheckLayerDrag(ApplicationModuleHost& host, QQuickWindow* window) {
+  auto* session = host.editor_session();
+  session->set_editor_tool_panel_page("maskgroups");
+  auto* nodes = window->findChild<EditorNodeController*>();
+  ASSERT_NE(nodes, nullptr);
+  const auto ready = [&] {
+    return nodes->has_snapshot() && nodes->can_edit_mask_group_structure();
+  };
+  ASSERT_TRUE(WaitUntil(ready, std::chrono::seconds(10)));
+  const auto targets = nodes->insertionTargets("drt");
+  ASSERT_EQ(targets.size(), 1);
+  ASSERT_TRUE(nodes->insertConnected("nodes.addLayer", targets.front().toMap(), {}));
+  const auto grips = [&] {
+    QList<QQuickItem*> items;
+    auto               visit = [&](auto&& self, QQuickItem* item) -> void {
+      if (!item->isVisible()) return;
+      if (item->objectName() == "editorLayerInputGrip") items.append(item);
+      for (auto* child : item->childItems()) self(self, child);
+    };
+    visit(visit, window->contentItem());
+    std::sort(items.begin(), items.end(), [](auto* a, auto* b) {
+      return a->mapToScene(QPointF{}).y() < b->mapToScene(QPointF{}).y();
+    });
+    return items;
+  };
+  ASSERT_TRUE(WaitUntil([&] { return ready() && grips().size() == 2; }, std::chrono::seconds(15)))
+      << nodes->last_error().toStdString();
+  ProcessEvents(300);
+  const auto items = grips();
+  ASSERT_EQ(items.size(), 2);
+  const auto input_key = items.back()->property("inputKey");
+  const auto center    = [](QQuickItem* item) {
+    return item->mapToScene(item->boundingRect().center()).toPoint();
+  };
+  const auto from = center(items.back()), to = center(items.front());
+  ASSERT_TRUE(window->isActive());
+  QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, from);
+  QTest::mouseMove(window, (from + to) / 2);
+  QTest::mouseMove(window, to);
+  QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, to);
+  const auto focused = [&](int index) {
+    return WaitUntil(
+        [&] {
+          const auto current = grips();
+          return ready() && current.size() == 2 &&
+                 current[index]->property("inputKey") == input_key &&
+                 current[index]->hasActiveFocus();
+        },
+        std::chrono::seconds(10));
+  };
+  ASSERT_TRUE(focused(0)) << nodes->last_error().toStdString();
+  session->Undo();
+  ASSERT_TRUE(focused(1)) << nodes->last_error().toStdString();
+  session->Redo();
+  ASSERT_TRUE(focused(0)) << nodes->last_error().toStdString();
+}
+
+class EditorRealRawGpuE2eTest : public ApplicationModuleHostTestFixture {
+ protected:
+  /// Open the native workspace and wait for the real session to accept edits.
+  void RunWorkspace(bool test_layer_drag);
+};
+
+TEST_F(EditorRealRawGpuE2eTest, LayerInputDragRetainsFocusAcrossUndoAndRedo) {
+  if (!qEnvironmentVariableIsSet("ALCEDO_RUN_LAYER_DRAG")) GTEST_SKIP() << "Requires a desktop";
+  RunWorkspace(true);
+}
 
 TEST_F(EditorRealRawGpuE2eTest, RealRawGpuFramesRemainReadyAcrossSustainedImageSwitches) {
   if (!qEnvironmentVariableIsSet("ALCEDO_RUN_DEADLOCKING_RAW_GPU_E2E")) {
@@ -93,6 +164,10 @@ TEST_F(EditorRealRawGpuE2eTest, RealRawGpuFramesRemainReadyAcrossSustainedImageS
                     "deadlocks after sustained RAW image switches. The narrower WorkspaceShell "
                     "A-to-B-to-A RAW test remains enabled for render-queue coverage.";
   }
+  RunWorkspace(false);
+}
+
+void EditorRealRawGpuE2eTest::RunWorkspace(bool test_layer_drag) {
   if (!g_startup.ok) {
     GTEST_SKIP() << g_startup.error;
   }
@@ -117,8 +192,9 @@ TEST_F(EditorRealRawGpuE2eTest, RealRawGpuFramesRemainReadyAcrossSustainedImageS
   // Production alcedo_main uses Basic; Material pads/ripples break dense chrome.
   QQuickStyle::setStyle(QStringLiteral("Basic"));
 
-  QQmlApplicationEngine  engine;
+  // The engine can report warnings while it destroys the window.
   std::vector<QQmlError> warnings;
+  QQmlApplicationEngine  engine;
   engine.addImportPath(QStringLiteral("qrc:/"));
 #ifdef ALCEDO_QT_QML_IMPORT_PATH
   engine.addImportPath(QStringLiteral(ALCEDO_QT_QML_IMPORT_PATH));
@@ -203,6 +279,13 @@ TEST_F(EditorRealRawGpuE2eTest, RealRawGpuFramesRemainReadyAcrossSustainedImageS
           std::chrono::minutes(2)))
           << "Editor never reached Interactive/canEdit before zoom; state="
           << EditorSessionStateName(host.editor_session_service()->state());
+
+      if (test_layer_drag) {
+        CheckLayerDrag(host, window);
+        host.workspace_router()->OpenLibrary();
+        ProcessEvents(500);
+        return;
+      }
 
       auto* interaction = window->findChild<editor_rhi::EditorInteractionController*>(
           QStringLiteral("editorInteractionController"));
@@ -362,6 +445,7 @@ int main(int argc, char** argv) {
 
   QApplication app(argc, argv);
   altraw::ui::test::g_startup = altraw::editor_rhi::ApplyEditorBackendBeforeWindow();
+  altraw::ui::RegisterApplicationModuleTypes();
   testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
 }

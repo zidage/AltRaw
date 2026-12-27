@@ -22,13 +22,14 @@ Item {
     property var groupsModel: []
     property var allRows: []
     property string problem: ""
-    property bool serial: false
     readonly property bool blocked: graphReady && problem.length > 0
-    readonly property real indent: Math.min(appTheme.collectionsTreeIndentStep,
+    readonly property real indent: Math.min(hasPriority ? appTheme.layerIconHitSize : appTheme.collectionsTreeIndentStep,
         Math.max(0, (groupsList.width - 7 * appTheme.layerIconHitSize)
                  / (2 * Math.max(1, depth))))
+    property bool branchRefused: false
+    property bool hasPriority: false
     property int depth: 0
-    property string focusOwner: ""
+    property bool serial: false
     property bool ready: false
 
     function folded(key) { return !!nodeLayoutStore?.mixerFolded(key) }
@@ -66,7 +67,9 @@ Item {
         }
         if (changed) filterRows()
         Qt.callLater(function() {
-            if (!groupsList || id !== root.selectedNodeId) return
+            // A grip can take focus before the queued page-open reveal runs.
+            if (!groupsList || id !== root.selectedNodeId ||
+                    root.Window.window?.activeFocusItem?.objectName === "editorLayerInputGrip") return
             if (focus) {
                 const mask = root.selectedMaskNodeId === id ? root.selectedMaskId : ""
                 if (mask) root.nodeLayoutStore?.setDrawerOpen(id, true)
@@ -82,7 +85,7 @@ Item {
     }
 
     function canMove(a, b) {
-        return serial && a?.gradeIndex !== undefined && b?.gradeIndex !== undefined
+        return !!a?.segment && a.segment === b?.segment
     }
 
     readonly property color colText: theme ? theme.colText : appTheme.textColor
@@ -166,19 +169,32 @@ Item {
         const focused = root.Window.window ? root.Window.window.activeFocusItem : null
         const focusedMask = focused && focused.objectName === "editorMaskGroupMaskRow"
                             ? focused.maskId : ""
-        const focusedGrade = focusedMask ? focused.nodeId : ""
+        const focusedGrade = focusedMask || focused?.objectName === "editorMaskGroupHeader"
+                           ? focused.nodeId : ""
+        branchRefused = false
         const view = graphReady ? nodeController.layerPresentation() : {}
         problem = view.problem || ""
         serial = !!view.serial
+        const inputKey = focused?.objectName === "editorLayerInputGrip" ? focused.inputKey : ""
         allRows = view.rows || []
+        hasPriority = allRows.some(row => row.kind === "layer")
         depth = allRows.reduce((n, row) => Math.max(n, row.path?.length || 0), 0)
         filterRows()
-        if (focusOwner) {
-            Qt.callLater(focusById, focusOwner, "")
-            focusOwner = ""
-        }
-        if (focusedMask) Qt.callLater(focusById, focusedGrade, focusedMask)
-        if (ready) revealOwner(selectedNodeId, false)
+        if (focusedGrade) Qt.callLater(focusById, focusedGrade, focusedMask)
+        else if (inputKey) Qt.callLater(restoreInputFocus, inputKey)
+        else if (ready) revealOwner(selectedNodeId, false)
+    }
+
+    function restoreInputFocus(key) {
+        if (!groupsList || blocked) return
+        const i = groupsModel.findIndex(row => row.path?.some(p => p.key === key))
+        if (i < 0) return
+        groupsList.forceLayout()
+        if (!groupsList.itemAtIndex(i)) groupsList.positionViewAtIndex(i, ListView.Contain)
+        const row = groupsList.itemAtIndex(i)
+        if (!row) return
+        ensureItemVisible(row)
+        row.focusInput(row.path.findIndex(p => p.key === key))
     }
 
     function groupExpanded(nodeId) {
@@ -405,18 +421,17 @@ Item {
     }
 
     function moveGrade(from, to) {
+        branchRefused = false
         if (!structureEditable || from === to) return
         const a = groupsModel[from]
         const b = groupsModel[to]
         if (!canMove(a, b)) {
+            branchRefused = !serial
             if (a) focusById(a.nodeId, "")
             return
         }
-        focusOwner = a.nodeId
-        if (!nodeController.moveMaskGroupToIndex(a.nodeId, b.gradeIndex)) {
-            focusOwner = ""
-            focusById(a.nodeId, "")
-        }
+        focusById(a.nodeId, "")
+        nodeController.moveMaskGroupToIndex(a.nodeId, b.gradeIndex)
     }
 
     function addMaskGroup() {
@@ -428,6 +443,7 @@ Item {
 
     Connections {
         target: root.nodeController
+        function onLastErrorChanged() { root.branchRefused = false }
         // Both signals can describe one publication. Read the committed pair once.
         function onMaskGroupsChanged() { Qt.callLater(root.refreshGroupsModel) }
         function onSnapshotChanged() { Qt.callLater(root.refreshGroupsModel) }
@@ -554,7 +570,9 @@ Item {
 
         AlertBadge {
             objectName: "editorMaskGroupsCommandError"
-            text: root.blocked ? "" : root.statusMessage
+            text: root.blocked ? "" : root.branchRefused
+                  ? qsTranslate("altraw::ui::EditorNodeController", "Choose a single branch in Layers")
+                  : root.statusMessage
         }
 
         Item {
@@ -598,6 +616,29 @@ Item {
                 property int groupDragSlot: -1
                 interactive: groupPointerIndex < 0
 
+                // A target row represents the entire input at the depth of the pressed handle.
+                function dragInput(row, input, depth, point, drop) {
+                    const pos = row.mapToItem(contentItem, point.x, point.y)
+                    const hit = pos.x >= 0 && pos.x < width && pos.y >= contentY && pos.y < contentY + height
+                              ? indexAt(pos.x, pos.y) : -1
+                    const target = root.groupsModel[hit]?.path?.[depth]
+                    groupDragSlot = -1
+                    if (drop) {
+                        if (hit >= 0 && root.structureEditable)
+                            root.nodeController.moveLayerInput(input.owner, input.port,
+                                                               target?.owner || "", target?.port || "")
+                        return
+                    }
+                    if (target?.owner !== input.owner || target.key === input.key) return
+                    let slot = hit
+                    if (hit < row.index) {
+                        while (root.groupsModel[slot - 1]?.path?.[depth]?.key === target.key) --slot
+                    } else {
+                        while (root.groupsModel[slot]?.path?.[depth]?.key === target.key) ++slot
+                    }
+                    groupDragSlot = slot
+                }
+
                 function beginGroupDrag(index) {
                     groupDragSourceIndex = index
                     groupDragSlot = index
@@ -609,6 +650,13 @@ Item {
                     let first = from, last = from
                     while (root.canMove(rows[from], rows[first - 1])) --first
                     while (root.canMove(rows[from], rows[last + 1])) ++last
+                    const start = itemAtIndex(first)
+                    const end = itemAtIndex(last)
+                    if (!root.serial && ((start && y < start.y - spacing / 2)
+                            || (end && y > end.y + end.height + spacing / 2))) {
+                        groupDragSlot = -1
+                        return
+                    }
                     let slot = first
                     for (let i = first; i <= last; ++i) {
                         const item = itemAtIndex(i)
@@ -695,6 +743,12 @@ Item {
                     selected: nodeId === root.selectedNodeId
                     folded: mixer && root.folded(entry.key)
                     indent: root.indent
+                    editable: root.structureEditable
+                    onMoveInput: (input, target) => root.nodeController.moveLayerInput(
+                                    input.owner, input.port, input.owner, target)
+                    onDragInput: (input, depth, point, drop) =>
+                        groupsList.dragInput(occurrence, input, depth, point, drop)
+                    onCancelInput: groupsList.cancelGroupDrag()
                     onToggle: root.toggleMixer(entry)
                     onSelectOwner: {
                         root.selectGroup(nodeId)

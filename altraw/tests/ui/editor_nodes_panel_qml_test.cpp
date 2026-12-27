@@ -1674,6 +1674,112 @@ TEST_F(EditorNodesPanelQmlTest, AddColorGradeAppearsWithoutReplacingQanTopology)
   EXPECT_LT(add_ms, 100);
 }
 
+TEST_F(EditorNodesPanelQmlTest, MovingNestedInputKeepsItsBindings) {
+  ASSERT_NE(window_, nullptr);
+  auto& doc = *backend_.document();
+  altraw::test::AddLandscapeLayers(doc);
+  auto* nodes = Controller();
+  ASSERT_TRUE(nodes->refreshFromSession());
+  nodes->selectNode("Lake");
+  OpenMaskGroupsPage();
+  SetRailPanelWidth(260);
+  const auto grips = [&] { return LayerItems("editorLayerInputGrip"); };
+  ASSERT_TRUE(QTest::qWaitFor([&] { return grips().size() == 3; }, 2000))
+      << warnings_.join('\n').toStdString();
+  const auto before = doc.ToJson();
+  auto       check  = [&](int index, const char* port) {
+    const auto items = grips();
+    return items.size() == 3 && items[index]->property("port") == port &&
+           items[index]->hasActiveFocus();
+  };
+  const auto items = grips();
+  ASSERT_EQ(items[1]->property("port"), "land");
+  ASSERT_EQ(items[2]->property("port"), "direct");
+  EXPECT_GT(items[1]->width(), 0);
+  const auto start = SceneCenterOf(items[1]);
+  const auto end   = SceneCenterOf(items[0]);
+  QTest::mousePress(window_, Qt::LeftButton, Qt::NoModifier, start);
+  QTest::mouseMove(window_, end);
+  ASSERT_TRUE(
+      QTest::qWaitFor([&] { return Find("editorMaskGroupDropIndicator")->isVisible(); }, 1000));
+  EXPECT_EQ(backend_.edit_node_graph_count(), 0);
+  QTest::mouseRelease(window_, Qt::LeftButton, Qt::NoModifier, end);
+  ASSERT_TRUE(QTest::qWaitFor([&] { return check(0, "land"); }, 2000))
+      << nodes->last_error().toStdString() << warnings_.join('\n').toStdString();
+  ASSERT_EQ(backend_.edit_node_graph_count(), 1);
+  const auto moved = doc.ToJson();
+  EXPECT_EQ(moved.at("edges"), before.at("edges"));
+  EXPECT_EQ(nodes->selected_node_id(), NodeId{"Lake"});
+  EXPECT_EQ(nodes->insertionTargets("inner").first().toMap()["position"], 3);
+  const auto replay = [&](PipelineEditApplyDirection direction) {
+    EXPECT_TRUE(
+        ApplyNodeGraphTopologyChange(doc, backend_.last_topology_change(), direction).empty());
+    EXPECT_TRUE(nodes->refreshFromSession());
+  };
+  replay(PipelineEditApplyDirection::Inverse);
+  ASSERT_TRUE(QTest::qWaitFor([&] { return check(1, "land"); }, 2000));
+  EXPECT_EQ(doc.ToJson(), before);
+  replay(PipelineEditApplyDirection::Forward);
+  ASSERT_TRUE(QTest::qWaitFor([&] { return check(0, "land"); }, 2000));
+  EXPECT_EQ(doc.ToJson(), moved);
+  QTest::keyClick(window_, Qt::Key_Up, Qt::ControlModifier);
+  EXPECT_EQ(backend_.edit_node_graph_count(), 1);
+  QTest::keyClick(window_, Qt::Key_Down, Qt::ControlModifier);
+  ASSERT_TRUE(QTest::qWaitFor([&] { return check(1, "land"); }, 2000));
+  EXPECT_EQ(doc.ToJson(), before);
+  QTest::keyClick(window_, Qt::Key_Space);
+  ProcessEvents();
+  QTest::keyClick(window_, Qt::Key_Down);
+  QTest::keyClick(window_, Qt::Key_Return);
+  ASSERT_TRUE(QTest::qWaitFor([&] { return check(0, "land"); }, 2000));
+  EXPECT_EQ(doc.ToJson(), moved);
+  EXPECT_EQ(backend_.edit_node_graph_count(), 3);
+}
+
+TEST_F(EditorNodesPanelQmlTest, RejectedInputMoveKeepsOrderAndFocus) {
+  ASSERT_NE(window_, nullptr);
+  auto& doc = *backend_.document();
+  altraw::test::AddLandscapeLayers(doc);
+  auto* nodes = Controller();
+  ASSERT_TRUE(nodes->refreshFromSession());
+  OpenMaskGroupsPage();
+  const auto grips = [&] { return LayerItems("editorLayerInputGrip"); };
+  ASSERT_TRUE(QTest::qWaitFor([&] { return grips().size() == 3; }, 2000));
+  const auto before    = doc.ToJson();
+  const auto selection = nodes->selected_node_id();
+  const auto drag      = [&](QQuickItem* target, bool cancel) {
+    const auto from = SceneCenterOf(grips()[1]);
+    const auto to   = SceneCenterOf(target);
+    QTest::mousePress(window_, Qt::LeftButton, Qt::NoModifier, from);
+    QTest::mouseMove(window_, to);
+    if (cancel) QTest::keyClick(window_, Qt::Key_Escape);
+    QTest::mouseRelease(window_, Qt::LeftButton, Qt::NoModifier, to);
+    ProcessEvents();
+    EXPECT_FALSE(Find("editorMaskGroupDropIndicator")->isVisible());
+    EXPECT_TRUE(grips()[1]->hasActiveFocus());
+    EXPECT_EQ(grips()[1]->property("port"), "land");
+    EXPECT_EQ(nodes->selected_node_id(), selection);
+    EXPECT_EQ(doc.ToJson(), before);
+    EXPECT_EQ(backend_.edit_node_graph_count(), 0);
+  };
+  drag(grips()[0], true);
+  drag(MaskGroupDelegateFor("Ridge"), false);
+  EXPECT_FALSE(nodes->moveLayerInput("outer", "land", "outer", "missing"));
+  EXPECT_TRUE(nodes->last_error().contains("missing"));
+  ProcessEvents();
+  drag(MaskGroupDelegateFor("grade.primary"), false);
+  EXPECT_TRUE(nodes->last_error().contains("same Layer Mixer"));
+  backend_.SetFailNodeCommands(true);
+  drag(grips()[0], false);
+  EXPECT_TRUE(nodes->last_error().contains("journal")) << nodes->last_error().toStdString();
+  backend_.SetFailNodeCommands(false);
+  DragMaskGroupHeaderTo("Sky", SceneCenterOf(MaskGroupDelegateFor("Ridge")));
+  EXPECT_EQ(Find("editorMaskGroupsCommandError")->property("text").toString(),
+            "Choose a single branch in Layers");
+  EXPECT_EQ(doc.ToJson(), before);
+  EXPECT_EQ(backend_.edit_node_graph_count(), 0);
+}
+
 TEST_F(EditorNodesPanelQmlTest, ThreeInputsKeepOneEditableSplit) {
   ASSERT_NE(window_, nullptr);
   altraw::test::AddLandscapeLayers(*backend_.document());

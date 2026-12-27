@@ -382,6 +382,33 @@ TEST_F(EditorSessionNodeCommandTest, ChangedConsumerRejectsTheCapturedEdgeBefore
   EXPECT_EQ(doc->ToJson(), before);
 }
 
+TEST_F(EditorSessionNodeCommandTest, OnlyAnAcceptedPermutationPublishesAndRendersOnce) {
+  auto doc = std::make_shared<PipelineDocument>(CreateDefaultPipelineDocument());
+  test::EditGroup(*doc, test::CreateGroup(MixerKind::Layer));
+  test::EditGroup(*doc, {NodeId{"mix"}, AddCleanMixerInput{}});
+  pipeline_->working_document = std::make_shared<EditorWorkingDocument>(10, doc);
+  const auto revision         = service_->history_revision();
+  const auto renders          = scheduler_->requests.size();
+  const auto ports            = test::MixerPorts(*doc);
+  ASSERT_EQ(ports.size(), 3u);
+  const NodeId id{"mix"};
+  EXPECT_EQ(service_->EditMixer({id, ReorderMixerInputs{{ports[1], ports[2], PortId{"old"}}}}).kind,
+            EditorSessionResultKind::Rejected);
+  EXPECT_EQ(history_->edit_node_graph_count, 0);
+  const MixerEdit move{id, ReorderMixerInputs{{ports[1], ports[2], ports[0]}}};
+  history_->fail_node_command = true;
+  EXPECT_EQ(service_->EditMixer(move).kind, EditorSessionResultKind::Rejected);
+  EXPECT_EQ(test::MixerPorts(*doc), ports);
+  EXPECT_EQ(service_->history_revision(), revision);
+  EXPECT_EQ(scheduler_->requests.size(), renders);
+  history_->fail_node_command = false;
+  ASSERT_EQ(service_->EditMixer(move).kind, EditorSessionResultKind::RenderRouted);
+  EXPECT_EQ(service_->history_revision(), revision + 1);
+  EXPECT_EQ(scheduler_->requests.size(), renders + 1);
+  EXPECT_TRUE(history_->last_topology_change.connected_edges.empty());
+  EXPECT_TRUE(history_->last_topology_change.disconnected_edges.empty());
+}
+
 TEST_F(EditorSessionNodeCommandTest, MixerCommandPublishesOneChangeAndNoRenderOnFailure) {
   pipeline_->working_document = std::make_shared<EditorWorkingDocument>(
       10, std::make_shared<PipelineDocument>(CreateDefaultPipelineDocument()));
