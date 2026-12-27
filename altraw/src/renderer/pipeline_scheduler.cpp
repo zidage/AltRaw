@@ -106,6 +106,7 @@ auto PipelineTask::MakeApplyRequest() const -> PipelineApplyRequest {
   request.cancel_requested = cancel_requested_;
   request.prepared_input   = prepared_input_;
   request.progress         = render_progress_;
+  request.memory_usage                    = memory_usage_;
   auto&      desc          = options_.render_desc_;
   const auto requested_render_type        = desc.render_type_;
 
@@ -186,6 +187,7 @@ auto PipelineTask::MakeApplyRequest() const -> PipelineApplyRequest {
     quality.cancel_requested = request.cancel_requested;
     quality.prepared_input   = request.prepared_input;
     quality.progress         = request.progress;
+    quality.memory_usage     = request.memory_usage;
     // A settled frame carries the Mask coverage probe like an interactive frame does, so the
     // coverage follows the committed document and "Show selection" presents without a drag.
     if (desc.present_frame_ && desc.mask_coverage_probe_.has_value() &&

@@ -229,7 +229,7 @@ void CheckLayerDrag(ApplicationModuleHost& host, QQuickWindow* window) {
 class EditorRealRawGpuE2eTest : public ApplicationModuleHostTestFixture {
  protected:
   /// Open the native workspace and wait for the real session to accept edits.
-  void RunWorkspace(bool test_layer_drag);
+  void RunWorkspace(bool test_layer_drag, bool inspect_memory = false);
 };
 
 TEST_F(EditorRealRawGpuE2eTest, LayerInputDragRetainsFocusAcrossUndoAndRedo) {
@@ -246,7 +246,12 @@ TEST_F(EditorRealRawGpuE2eTest, RealRawGpuFramesRemainReadyAcrossSustainedImageS
   RunWorkspace(false);
 }
 
-void EditorRealRawGpuE2eTest::RunWorkspace(bool test_layer_drag) {
+TEST_F(EditorRealRawGpuE2eTest, InspectingMemoryLeavesThePresentedRawFrameUnchanged) {
+  if (!qEnvironmentVariableIsSet("ALCEDO_RUN_MEMORY_REPORT")) GTEST_SKIP() << "Requires a desktop";
+  RunWorkspace(false, true);
+}
+
+void EditorRealRawGpuE2eTest::RunWorkspace(bool test_layer_drag, bool inspect_memory) {
   if (!g_startup.ok) {
     GTEST_SKIP() << g_startup.error;
   }
@@ -359,6 +364,40 @@ void EditorRealRawGpuE2eTest::RunWorkspace(bool test_layer_drag) {
           << "Editor never reached Interactive/canEdit before zoom; state="
           << EditorSessionStateName(host.editor_session_service()->state());
 
+      if (inspect_memory) {
+        auto* icon = window->findChild<QQuickItem*>("editorMemoryIndicator");
+        ASSERT_TRUE(icon && icon->isVisible());
+        ASSERT_TRUE(WaitUntil([&] { return !host.editor_session()->render_busy(); },
+                              std::chrono::seconds(30)));
+        ProcessEvents(500);
+        const auto count     = host.editor_session_scheduler()->last_scheduled().size();
+        const auto presented = viewport->lastPresentedRequestId();
+        const auto point =
+            icon->mapToScene(QPointF(icon->width() / 2, icon->height() / 2)).toPoint();
+        QTest::mouseMove(window, point);
+        auto* memory = host.editor_memory();
+        ASSERT_TRUE(
+            WaitUntil([&] { return memory->Reading().contains("full"); }, std::chrono::seconds(15)))
+            << memory->Reason().toStdString()
+            << memory->Reading()["problem"].toString().toStdString();
+        EXPECT_GT(memory->Reading()["edit"].toMap()["device"].toDouble(), 0);
+        EXPECT_GT(memory->Reading()["full"].toMap()["device"].toDouble(), 0);
+        auto* bar = window->findChild<QQuickItem*>("editMemoryBar");
+        ASSERT_TRUE(bar && bar->isVisible());
+        QTest::mouseMove(window,
+                         bar->mapToScene(QPointF(bar->width() / 2, bar->height() / 2)).toPoint());
+        ProcessEvents(400);
+        EXPECT_TRUE(bar->isVisible());
+        EXPECT_TRUE(memory->Reading().contains("full"));
+        EXPECT_EQ(host.editor_session_scheduler()->last_scheduled().size(), count);
+        EXPECT_EQ(viewport->lastPresentedRequestId(), presented);
+        QTest::keyClick(window, Qt::Key_Escape);
+        EXPECT_TRUE(
+            WaitUntil([&] { return memory->Reading().isEmpty(); }, std::chrono::seconds(2)));
+        host.workspace_router()->OpenLibrary();
+        ProcessEvents(500);
+        return;
+      }
       if (test_layer_drag) {
         CheckLayerDrag(host, window);
         host.workspace_router()->OpenLibrary();

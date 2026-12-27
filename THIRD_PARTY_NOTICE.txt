@@ -147,6 +147,14 @@ Icon source: https://github.com/tabler/tabler-icons/blob/main/icons/outline/data
 Usage note: The temporary Photoshop tab uses the unmodified brand-adobe-photoshop outline.
 Icon source: https://github.com/tabler/tabler-icons/blob/main/icons/outline/brand-adobe-photoshop.svg
 
+Icon source: https://github.com/tabler/tabler-icons/blob/main/icons/outline/exclamation-mark.svg
+
+20d) Lucide gpu
+Upstream: https://github.com/lucide-icons/lucide/blob/main/icons/gpu.svg
+Copyright (c) 2026 Lucide Icons and Contributors
+License: ISC
+License text file: third_party_licenses/Lucide-LICENSE.txt
+
 20) OpenMP / OpenGL
 Status: Referenced by CMake as system/runtime/toolchain components. They are not mirrored here from GitHub in this folder.
 Note: Distribution must comply with the respective vendor/runtime licenses used in the actual build environment.

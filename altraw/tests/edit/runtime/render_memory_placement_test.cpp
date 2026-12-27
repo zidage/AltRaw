@@ -92,6 +92,9 @@ TEST(RenderPlacementTest, WholeBranchNeedsMoreSwapThanTheDeviceDeficit) {
   EXPECT_EQ(p.peak.mandatory.bytes, 5888 * mib);
   EXPECT_EQ(p.peak.planned.bytes, 5888 * mib);
   EXPECT_EQ(p.peak.swap.bytes, 1088 * mib);
+  EXPECT_EQ(p.peak.combined.bytes, 6912 * mib);
+  EXPECT_EQ(p.peak.device_at_combined, 5888 * mib);
+  EXPECT_EQ(p.peak.combined.event, p.peak.planned.event);
   EXPECT_EQ(p.peak.staging.bytes, 64 * mib);
   EXPECT_EQ(p.peak.bytes_out, 1024 * mib);
   EXPECT_EQ(p.peak.bytes_in, 1024 * mib);

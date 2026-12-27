@@ -930,6 +930,23 @@ beside it so workspace routing remains available while the sidebar is folded.
 
 ---
 
+### Editor GPU memory and Compare
+
+Keep a 28 px focus target (spaceLg + spaceMd) to the right of the task lamp. The Lucide
+gpu is spaceLg wide. Use textMutedColor, backgroundTaskWorkingColor for swap, or
+memoryLimitColor (#F17A70) with a separate Tabler exclamation-mark for a limit.
+The lamp keeps its own status. Hover or focus opens a bgDeepColor readout up to
+memoryReportWidth (352 px) with spaceLg padding. Put the status first and keep details folded.
+
+Use a single spaceMd track for each operation. Both tracks use the same byte scale.
+Draw device bytes with editorSliderHandleColor. Draw last frame swap in yellow diagonal
+stripes, then current swap in solid yellow from the same origin. Only the part of the earlier
+peak beyond current use remains striped. A missed measurement has no segment. For export
+draw the simultaneous device and swap values at the largest combined footprint.
+Use Manrope tabular figures below the bar. Keep limits and separate peaks in the details.
+The upper left Compare entry uses the existing columns-2 icon and a compact IconActionButton
+at a spaceSm inset. Retain its keyboard action, tooltip and disabled reason.
+
 ## Welcome surface
 
 The welcome surface (`WelcomeDialog.qml`) is the modal start screen. It shows
@@ -1972,7 +1989,7 @@ Visible strings are product language only. Ban developer placeholders such as
 | Comparison, rendering | “Rendering comparison images” |
 | Comparison, image load failure | “The comparison images could not be loaded.” |
 | Comparison, HDR output | “Comparison is unavailable for HDR output.” |
-| Comparison, entry action (viewport and Versions header) | “Compare” |
+| Comparison, entry action (Versions header) | “Compare” |
 | Comparison, Root source | “Before (imported)” |
 | Comparison, current source | “Current working state” |
 | Comparison, active Version source | “<Version name> (working state)” |

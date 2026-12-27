@@ -716,6 +716,7 @@ void EditorSessionRenderSchedulerPort::DispatchComparisonFrame(
           return token && token->IsCancelled();
         };
       }
+      task.memory_usage_    = job.memory;
       task.render_progress_ = job.request.intent.render_progress;
       tasks.push_back(std::move(task));
     }
@@ -847,6 +848,7 @@ void EditorSessionRenderSchedulerPort::DispatchPipelineFrame(
         return token && token->IsCancelled();
       };
     }
+    task.memory_usage_           = job.memory;
     task.render_progress_ = job.request.intent.render_progress;
     const auto request_for_trace = job.request;
     task.on_complete_            = [this, job, request_for_trace](bool success,
@@ -888,6 +890,35 @@ void EditorSessionRenderSchedulerPort::Cancel(std::uint64_t scheduler_job_id) {
     cancellation->Cancel();
   }
   // Completion arrives from the pipeline pool via on_complete_ / FinishJob.
+}
+
+auto EditorSessionRenderSchedulerPort::RunningMemory(image_id_t image) const
+    -> std::shared_ptr<const FrameMemoryUsage> {
+  std::scoped_lock lock(mutex_);
+  if (shutting_down_ || !running_job_ || !session_context_ || session_context_->image_id != image ||
+      !ContextMatchesRequest(*session_context_, running_job_->request))
+    return {};
+  return running_job_->memory;
+}
+
+auto EditorSessionRenderSchedulerPort::MemoryPreview(image_id_t image) const
+    -> std::shared_ptr<const PipelineGraphSnapshot> {
+  std::shared_ptr<EditorSessionPipelinePort> pipeline;
+  sl_element_id_t                            element;
+  {
+    std::scoped_lock lock(mutex_);
+    if (shutting_down_ || !session_context_ || session_context_->image_id != image) return {};
+    pipeline = pipeline_port_;
+    element  = session_context_->element_id;
+  }
+  auto edit = pipeline ? pipeline->CurrentPreview(element) : nullptr;
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  std::scoped_lock lock(mutex_);
+  if (edit && session_context_ && session_context_->image_id == image &&
+      session_context_->brush_edit && session_context_->brush_source.lock() == edit)
+    return session_context_->brush_edit;
+#endif
+  return edit;
 }
 
 auto EditorSessionRenderSchedulerPort::ScheduleMemoryInspection(EditorMemoryCompletion complete)

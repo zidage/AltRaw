@@ -40,6 +40,8 @@ struct InteractiveMemoryUsage {
 struct PlannedMemoryPeaks {
   RenderMemoryPeak device, additional, host, swap, staging;
   std::uint64_t    bytes_out, bytes_in;
+  RenderMemoryPeak combined;
+  std::uint64_t    device_at_combined;
 };
 
 struct MemoryStageReport {

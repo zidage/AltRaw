@@ -13,6 +13,7 @@
 
 #include "edit/runtime/basic_render_workspace.hpp"
 #include "edit/runtime/bound_scene.hpp"
+#include "edit/runtime/frame_memory_usage.hpp"
 #include "edit/runtime/render_memory_plan.hpp"
 #include "edit/runtime/vulkan/vulkan_backend.hpp"
 #include "edit/runtime/vulkan/vulkan_swap_range.hpp"
@@ -68,6 +69,7 @@ class VulkanMemoryTransfer {
   const BoundScene&            bound_;
   InputMemoryPlan              trace_;
   const std::function<bool()>& cancelled_;
+  std::shared_ptr<FrameMemoryUsage> usage_;
   RenderMemoryPlan             placement_;
   std::size_t                  next_ = 0;
   std::map<std::size_t, Saved> saved_;

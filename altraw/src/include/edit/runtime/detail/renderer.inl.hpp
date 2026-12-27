@@ -264,7 +264,7 @@ auto Renderer<Backend>::RenderImageOnce(const PipelineGraphSnapshot&        snap
   }
   EnsureDevice();
   if constexpr (requires { requires Backend::kEnforcesDeviceMemoryLimit; }) {
-    if (interactive) device_->Workspace().Device().BeginFrameMeasurement();
+    if (interactive) device_->Workspace().Device().BeginFrameMeasurement(request.memory_usage);
   }
   if constexpr (requires(RenderDevice& device) { device.CommandContext().SetExportSplit(true); }) {
     // Vulkan (plan #1036 section 4.2): a full-resolution export goes to the queue in submissions

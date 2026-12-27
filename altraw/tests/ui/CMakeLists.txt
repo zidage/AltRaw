@@ -2388,6 +2388,17 @@ alcedo_ui_gtest_discover_tests(ComparisonPresentationImageTest
     PROPERTIES LABELS "editor_comparison")
 alcedo_register_test_target(ComparisonPresentationImageTest ui)
 
+add_executable(EditorMemoryIndicatorTest
+    ${ALCEDO_TEST_ROOT}/ui/editor_memory_indicator_test.cpp
+    ${ALCEDO_TEST_ROOT}/ui/widget_test_main.cpp)
+target_include_directories(EditorMemoryIndicatorTest PRIVATE ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR})
+target_link_libraries(EditorMemoryIndicatorTest PRIVATE AlbumBackendLib GTest::gtest Qt6::Test
+    Qt6::QuickControls2 Qt6::Widgets Qt6::Svg Qt6::QuickEffects)
+target_compile_definitions(EditorMemoryIndicatorTest PRIVATE ALCEDO_TEST_SRC_DIR="${ALCEDO_SRC_DIR}")
+alcedo_ui_gtest_discover_tests(EditorMemoryIndicatorTest TEST_PREFIX "EditorMemoryIndicatorTest."
+    PROPERTIES LABELS "editor_session")
+alcedo_register_test_target(EditorMemoryIndicatorTest ui)
+
 add_executable(EditorComparisonControllerTest
     ${ALCEDO_TEST_ROOT}/ui/editor_comparison_controller_test.cpp
     ${ALCEDO_TEST_ROOT}/ui/widget_test_main.cpp

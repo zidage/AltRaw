@@ -32,6 +32,7 @@ class QQmlEngine;
 #include "ui/alcedo_main/album_backend/editor_ai_mask_tool.hpp"
 #include "ui/alcedo_main/album_backend/editor_behavior_preferences.hpp"
 #include "ui/alcedo_main/album_backend/editor_comparison_controller.hpp"
+#include "ui/alcedo_main/album_backend/editor_memory_indicator.hpp"
 #include "ui/alcedo_main/album_backend/editor_session_controller.hpp"
 #include "ui/alcedo_main/album_backend/editor_session_render_scheduler_port.hpp"
 #include "ui/alcedo_main/album_backend/editor_viewport_placeholder.hpp"
@@ -39,7 +40,6 @@ class QQmlEngine;
 #include "ui/alcedo_main/album_backend/export_ai_denoise_control.hpp"
 #include "ui/alcedo_main/album_backend/export_queue.hpp"
 #include "ui/alcedo_main/album_backend/export_recipe_builder.hpp"
-#include "ui/alcedo_main/album_backend/photoshop_handoff.hpp"
 #include "ui/alcedo_main/album_backend/folder_controller.hpp"
 #include "ui/alcedo_main/album_backend/image_controller.hpp"
 #include "ui/alcedo_main/album_backend/import_export.hpp"
@@ -57,6 +57,7 @@ class QQmlEngine;
 #include "ui/alcedo_main/album_backend/mount_scan_coordinator.hpp"
 #include "ui/alcedo_main/album_backend/nikon_he_recovery_controller.hpp"
 #include "ui/alcedo_main/album_backend/photo_stack_controller.hpp"
+#include "ui/alcedo_main/album_backend/photoshop_handoff.hpp"
 #include "ui/alcedo_main/album_backend/preset_controller.hpp"
 #include "ui/alcedo_main/album_backend/preset_preview_controller.hpp"
 #include "ui/alcedo_main/album_backend/project_launch_coordinator.hpp"
@@ -121,6 +122,7 @@ class ApplicationModuleHost final : public QObject {
   Q_PROPERTY(AdjustmentTransferController* adjustmentTransfer READ adjustment_transfer CONSTANT)
   Q_PROPERTY(EditorSessionController* editorSession READ editor_session CONSTANT)
   /// The editor comparison of the open image (Compare actions, panel, and view).
+  Q_PROPERTY(EditorMemoryIndicator* editorMemory READ editor_memory CONSTANT)
   Q_PROPERTY(EditorComparisonController* editorComparison READ editor_comparison CONSTANT)
   /// The AI Mask tool of the open image (SM9 MVP).
   Q_PROPERTY(EditorAiMaskTool* aiMaskTool READ ai_mask_tool CONSTANT)
@@ -233,6 +235,7 @@ class ApplicationModuleHost final : public QObject {
   [[nodiscard]] auto presets() -> PresetController* { return presets_.get(); }
 
   [[nodiscard]] auto editor_session() -> EditorSessionController* { return editor_session_.get(); }
+  [[nodiscard]] auto editor_memory() -> EditorMemoryIndicator* { return editor_memory_.get(); }
   [[nodiscard]] auto editor_comparison() -> EditorComparisonController* {
     return editor_comparison_.get();
   }
@@ -353,6 +356,7 @@ class ApplicationModuleHost final : public QObject {
   std::shared_ptr<EditorSessionRenderSchedulerPort>    editor_session_scheduler_;
   std::unique_ptr<EditorSessionController>             editor_session_;
   std::unique_ptr<EditorComparisonController>          editor_comparison_;
+  std::unique_ptr<EditorMemoryIndicator>               editor_memory_;
   std::unique_ptr<EditorAiMaskTool>                    ai_mask_tool_;
   std::unique_ptr<EditorAiDenoiseControl>              ai_denoise_;
   std::unique_ptr<ExportAiDenoiseControl>              export_ai_denoise_;

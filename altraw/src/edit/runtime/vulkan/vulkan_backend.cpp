@@ -356,6 +356,7 @@ void VulkanBackend::NotePeakBytes() noexcept {
 void VulkanBackend::NoteAllocation(std::size_t bytes) {
   ++malloc_count_;
   live_bytes_ += bytes;
+  if (frame_usage_) frame_usage_->device.store(live_bytes_, std::memory_order_relaxed);
   VulkanMemoryEvents::Record(VulkanMemoryEvent::Kind::Allocate, bytes, live_bytes_);
   ++live_allocations_;
   NotePeakBytes();
@@ -726,6 +727,7 @@ void VulkanBackend::FreeAllocation(VmaAllocation allocation) noexcept {
   vmaGetAllocationInfo(allocator_, allocation, &info);
   context_->FreeMemoryAfterQueuedWork(allocation);
   live_bytes_ -= std::min(live_bytes_, static_cast<std::size_t>(info.size));
+  if (frame_usage_) frame_usage_->device.store(live_bytes_, std::memory_order_relaxed);
   VulkanMemoryEvents::Record(VulkanMemoryEvent::Kind::Release, info.size, live_bytes_);
   --live_allocations_;
   ++free_count_;

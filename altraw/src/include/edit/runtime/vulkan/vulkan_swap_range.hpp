@@ -4,8 +4,10 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 
+#include "edit/runtime/frame_memory_usage.hpp"
 #include "vulkan/render_memory_manager.hpp"
 
 namespace altraw {
@@ -31,7 +33,8 @@ struct VulkanMemoryPlacement {
 /// One live result. The recording and each submitted copy retain it through completion.
 class VulkanSwapRange {
  public:
-  explicit VulkanSwapRange(const VulkanSwapLayout& layout);
+  explicit VulkanSwapRange(const VulkanSwapLayout&           layout,
+                           std::shared_ptr<FrameMemoryUsage> usage = {});
   ~VulkanSwapRange();
   VulkanSwapRange(const VulkanSwapRange&)                                  = delete;
   auto               operator=(const VulkanSwapRange&) -> VulkanSwapRange& = delete;
@@ -40,6 +43,8 @@ class VulkanSwapRange {
   [[nodiscard]] auto Pitch() const -> std::uint32_t { return pitch_; }
 
  private:
+  std::shared_ptr<FrameMemoryUsage>       usage_;
+  std::uint64_t                           capacity_;
   VmaAllocator                            allocator_;
   std::uint32_t                           pitch_;
   VkBuffer                                buffer_{};

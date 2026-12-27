@@ -1277,6 +1277,7 @@ auto AppTheme::dangerTintColor() const -> QColor {
 auto AppTheme::alertBadgeFillColor() const -> QColor { return dangerColor(); }
 auto AppTheme::alertBadgeTextColor() const -> QColor { return QColor(0xFF, 0xFF, 0xFF); }
 auto AppTheme::backgroundTaskFinishedColor() const -> QColor { return QColor(0x3F, 0xB9, 0x50); }
+auto AppTheme::memoryLimitColor() const -> QColor { return QColor(0xF1, 0x7A, 0x70); }
 auto AppTheme::backgroundTaskWorkingColor() const -> QColor { return QColor(0xD2, 0xA8, 0x3A); }
 auto AppTheme::importRawRingColor() const -> QColor { return accentColor(); }
 // Green apart from the blue and the gold accents of the themes.

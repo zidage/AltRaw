@@ -170,6 +170,7 @@ VulkanMemoryTransfer::VulkanMemoryTransfer(Workspace& workspace, VulkanCommandCo
       bound_(bound),
       trace_(std::move(trace)),
       cancelled_(request.cancel_requested),
+      usage_(request.memory_usage),
       placement_(PlanVulkanScene(trace_, workspace.Device().GrowthLimit(), &workspace.Device())) {
   if (workspace.Device().KeptMemoryBytes() && placement_.status != RenderPlacement::Fits) {
     workspace.Device().ReleaseKeptMemory();
@@ -284,7 +285,7 @@ void VulkanMemoryTransfer::Apply(const RenderMemoryAction& action) {
       saved.handle = MaskHandle(action);
       textures.CheckMovableMask(saved.handle, workspace_.Images().UnpublishedAliases(saved.handle));
     }
-    saved.ram = std::make_shared<VulkanSwapRange>(*layout);
+    saved.ram = std::make_shared<VulkanSwapRange>(*layout, usage_);
     if (buffer) {
       const auto member = bound_.Member(value);
       Copy(allocation, saved.ram, &pool.Resident(member).Storage(), nullptr, true);

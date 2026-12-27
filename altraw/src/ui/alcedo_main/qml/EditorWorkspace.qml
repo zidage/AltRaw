@@ -999,43 +999,14 @@ Item {
                         }
                     }
 
-                    // Viewport action row: opens unadjusted vs. current. Hidden while comparing; the
-                    // Compare panel then owns the comparison controls.
-                    Item {
-                        id: viewportCompareAction
-                        objectName: "editorViewportCompareAction"
+                    EditorCompareAction {
                         anchors.left: parent.left
                         anchors.top: parent.top
                         anchors.margins: appTheme.spaceSm
-                        width: viewportCompareButton.implicitWidth
-                        height: viewportCompareButton.implicitHeight
-                        visible: root.hasImage && !root.comparisonActive
                         z: 6
-
-                        DialogActionButton {
-                            id: viewportCompareButton
-                            objectName: "editorViewportCompareButton"
-                            anchors.fill: parent
-                            buttonHeight: appTheme.iconButtonHitSizeCompact
-                            buttonWidth: contentItem.implicitWidth + 2 * appTheme.spaceMd
-                            font.pixelSize: appTheme.fontSizeBody
-                            text: qsTr("Compare")
-                            enabled: !root.exportOpen && !!(root.comparison && root.comparison.canOpen)
-                            Accessible.name: qsTr("Compare before and after")
-                            Accessible.description: compareReason.reason
-                            onClicked: root.comparison.openBeforeAfter()
-                        }
-
-                        // A disabled button gets no hover; the wrapper shows why entry is off.
-                        HoverHandler {
-                            id: compareReason
-                            readonly property string reason: root.comparison
-                                                             ? String(root.comparison.openUnavailableReason || "")
-                                                             : ""
-                        }
-                        ToolTip.visible: compareReason.hovered && !viewportCompareButton.enabled
-                                         && compareReason.reason.length > 0
-                        ToolTip.text: compareReason.reason
+                        visible: root.hasImage && !root.comparisonActive
+                        comparison: root.comparison
+                        exportOpen: root.exportOpen
                     }
 
                     // Comparison captions and divider over the photo slots of the viewport, with

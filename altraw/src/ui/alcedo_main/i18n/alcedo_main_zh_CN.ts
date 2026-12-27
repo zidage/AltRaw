@@ -12499,4 +12499,57 @@ The verified backup was restored and reopened.</source>
     <message><source>%1 (%2)</source><translation>%1（%2）</translation></message>
     <message><source>Choose a source for every output</source><translation>请为每个输出选择来源</translation></message>
 </context>
+<context>
+    <name>EditorCompareAction</name>
+    <message><source>Close export to compare</source><translation>关闭导出面板后即可对比</translation></message>
+    <message><source>Compare before and after</source><translation>对比调整前后</translation></message>
+</context>
+<context>
+    <name>EditorMemoryIndicator</name>
+    <message><source>GPU memory</source><translation>GPU 显存</translation></message>
+    <message><source>Full-resolution export peak</source><translation>全分辨率导出峰值估算</translation></message>
+    <message><source>Current edit</source><translation>当前编辑</translation></message>
+    <message><source>Earlier frame</source><translation>较早的帧</translation></message>
+    <message><source>Rendering</source><translation>渲染中</translation></message>
+    <message><source>Measured</source><translation>实测</translation></message>
+    <message><source>GPU</source><translation>显存</translation></message>
+    <message><source>Last swap</source><translation>上帧交换</translation></message>
+    <message><source>Est. swap</source><translation>预计交换</translation></message>
+    <message><source>Swap</source><translation>本次交换</translation></message>
+    <message><source>No measured frame</source><translation>暂无已完成帧</translation></message>
+    <message><source>Memory details</source><translation>用量明细</translation></message>
+</context>
+<context>
+    <name>altraw::ui::EditorMemoryIndicator</name>
+    <message><source>Full export exceeds GPU memory</source><translation>预计全分辨率导出显存不足</translation></message>
+    <message><source>Full export exceeds system RAM</source><translation>预计全分辨率导出系统内存不足</translation></message>
+    <message><source>Full export exceeds the swap limit</source><translation>预计全分辨率导出超出交换额度</translation></message>
+    <message><source>Editing is using swap</source><translation>正在使用系统内存交换</translation></message>
+    <message><source>Checking memory</source><translation>正在检查内存</translation></message>
+    <message><source>Estimate unavailable</source><translation>暂无法估算</translation></message>
+    <message><source>Export needs swap</source><translation>预计导出时需要内存交换</translation></message>
+    <message><source>Last frame used swap</source><translation>上一帧使用了内存交换</translation></message>
+    <message><source>No swap expected</source><translation>预计无需交换</translation></message>
+    <message><source>Memory temporarily reserved</source><translation>内存暂被占用</translation></message>
+    <message><source>Largest allocation: %1 (%2)</source><translation>最大分配项 %1（%2）</translation></message>
+    <message><source>Stage: %1</source><translation>阶段 %1</translation></message>
+    <message><source>Node: %1</source><translation>节点 %1</translation></message>
+    <message><source>Device capacity: %1</source><translation>总显存 %1</translation></message>
+    <message><source>Available GPU memory: %1</source><translation>可用显存 %1</translation></message>
+    <message><source>Available RAM: %1</source><translation>可用系统内存 %1</translation></message>
+    <message><source>Available swap: %1</source><translation>可用交换额度 %1</translation></message>
+    <message><source>%1 available: %2</source><translation>%1 可用 %2</translation></message>
+    <message><source>Retained in measured use: %1</source><translation>实测用量中可复用 %1</translation></message>
+    <message><source>Last frame peak: %1</source><translation>上帧显存峰值 %1</translation></message>
+    <message><source>Last frame swap: %1</source><translation>上帧交换峰值 %1</translation></message>
+    <message><source>%1 × %2</source><translation>%1 × %2</translation></message>
+    <message><source>Without swap: %1</source><translation>无交换峰值 %1</translation></message>
+    <message><source>Device peak: %1</source><translation>显存峰值 %1</translation></message>
+    <message><source>Swap peak: %1</source><translation>交换峰值 %1</translation></message>
+    <message><source>Required device memory, at least %1</source><translation>至少需要 %1 显存</translation></message>
+    <message><source>Short by %1</source><translation>还差 %1</translation></message>
+    <message><source>Reserved by %1</source><translation>%1 已预留内存</translation></message>
+    <message><source>Feasible with %1 of swap</source><translation>交换额度为 %1 时可行</translation></message>
+    <message><source>0 – %1</source><translation>0 – %1</translation></message>
+</context>
 </TS>

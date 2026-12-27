@@ -779,7 +779,13 @@ ApplicationModuleHost::ApplicationModuleHost(QObject* parent, LifecycleObserver 
   RecordConstruction("PresetPreviewController", preset_dialog_preview_.get());
   workspace_router_ = std::make_unique<WorkspaceRouter>(editor_session_.get(), this);
   workspace_router_->SetInteractionPolicy(interaction_policy_.get());
+  editor_memory_ = std::make_unique<EditorMemoryIndicator>([this](EditorMemoryCompletion done) {
+    return editor_session_scheduler_->ScheduleMemoryInspection(std::move(done));
+  });
+  editor_memory_->Bind(*editor_session_, *editor_session_scheduler_, *workspace_router_,
+                       *background_tasks_);
   RecordConstruction("WorkspaceRouter", workspace_router_.get());
+  RecordConstruction("EditorMemoryIndicator", editor_memory_.get());
   editor_behavior_ = std::make_unique<EditorBehaviorPreferences>(this);
   RecordConstruction("EditorBehaviorPreferences", editor_behavior_.get());
   library_behavior_ = std::make_unique<LibraryBehaviorPreferences>(this);
@@ -1150,6 +1156,7 @@ void ApplicationModuleHost::ShutdownModules() {
       workspace_router_->OpenLibrary();
     }
     if (editor_session_) {
+      editor_memory_->Shutdown();
       editor_session_->Shutdown();
     }
     // The in-flight editor frame presents to the viewport sink or the scope sink of the editor
@@ -1222,6 +1229,7 @@ ApplicationModuleHost::~ApplicationModuleHost() {
   destroy(library_view_, "LibraryViewPreferences");
   destroy(library_behavior_, "LibraryBehaviorPreferences");
   destroy(editor_behavior_, "EditorBehaviorPreferences");
+  destroy(editor_memory_, "EditorMemoryIndicator");
   destroy(workspace_router_, "WorkspaceRouter");
   destroy(preset_dialog_preview_, "PresetPreviewController");
   destroy(preset_preview_, "PresetPreviewController");

@@ -76,8 +76,9 @@ auto Row(const InputMemoryPlan& trace, const RenderStageMemory& row, bool fits)
                            NodeFor(trace, fits ? row.planned.event : row.without_swap.event),
                            row.without_swap, row.mandatory};
   if (fits)
-    result.planned = PlannedMemoryPeaks{row.planned, row.additional, row.host,    row.swap,
-                                        row.staging, row.bytes_out,  row.bytes_in};
+    result.planned = PlannedMemoryPeaks{row.planned,  row.additional, row.host,
+                                        row.swap,     row.staging,    row.bytes_out,
+                                        row.bytes_in, row.combined,   row.device_at_combined};
   for (const auto index : row.peak_ranges) {
     const auto& range = trace.ranges.at(index);
     result.contributors.push_back({std::string(range.owner), range.capacity});

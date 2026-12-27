@@ -4,10 +4,10 @@
 # Edit parallel corrections in Nodes and Layers
 
 2026-12-26. **In progress.** [#1737](https://github.com/zidage/AltRaw/issues/1737), plan 3 of 3.
-Implementation progress **7/10**. Keep all ten steps on `feature/mixer-editor` in [PR #1744](https://github.com/zidage/AltRaw/pull/1744).
+Implementation progress **8/10**. Keep all ten steps on `feature/mixer-editor` in [PR #1744](https://github.com/zidage/AltRaw/pull/1744).
 ME5a covers the two views. ME5b covers changes to the graph from Layers. Keep ME6–ME9 in their original order.
 Audit revision [a341f9054](https://github.com/zidage/AltRaw/commit/a341f90549efdacd68185ace78299cf4494788d2) on [#1743](https://github.com/zidage/AltRaw/pull/1743).
-ME1 through ME6 are complete. Each record includes the Windows test results.
+ME1 through ME7 are complete. Each record includes the Windows test results.
 
 [CLI automation for nodes and masks, #1745](https://github.com/zidage/AltRaw/issues/1745) uses the ME1 and ME2 editing operations.
 Its three phases cover named graph connections, masks on a specific Grade and repeatable tests through the CLI.
@@ -276,6 +276,12 @@ Keep the existing task lamp independent. A failed background task must never tur
 | Current swap is positive, the matching last frame used swap, or the full forecast reports UsesSwap | Yellow GPU | Distinguish current use, last frame and projected export. State which operation needs system RAM. Keep a separate forecast failure reason if present. |
 | Busy, Unresolved, missing report or scheduling refusal without observed swap | Muted gray GPU | Show the holder or the reason the estimate is unavailable. Never claim a fit. |
 | Fits without any of those pressures | Muted gray GPU | Show measured and estimated figures separately. |
+
+Use one bar per operation and a common byte scale. Follow the device segment with swap.
+Start both swap amounts at the same point. Draw the previous frame in yellow diagonal stripes.
+Draw the current amount in solid yellow over it. Only the part above current use stays striped.
+For export, draw the two amounts at the instant when their sum is largest. Keep separate peaks in the details.
+Put short values under each bar. Show available device memory when the edit has no swap.
 
 These are advisory results. A prediction cannot disable export, queueing, saving or editing.
 Only the real request can fail. Keep the normal export error path. Add no memory check to export.
@@ -1174,9 +1180,73 @@ Run `Test-MixerEditor 7`. Extend the new target and `EditorComparisonControllerT
 - `TaskExpansionKeepsTheIndicatorFixed` checks position, reading order and no persistent figures.
 - `CompareIconPreservesBeforeAfterAndRefusal` checks enabled, disabled, open and return states.
 
-- [ ] The indicator causes no render, reservation or export decision. Hover reads current facts without triggering work per move.
+- [x] The indicator causes no render, reservation or export decision. Hover reads current facts without triggering work per move.
 
-**Record ME7** — Planned. Use the [record format](#record-format).
+#### ME7 completion record (2026-12-26)
+
+**Status.** Complete on `feature/mixer-editor` after `2a1438804`. The ME7 links in #1737 and #1744 identify the tested commit.
+The user approved two bars on one scale and short values below each bar. The toolbar shows only the GPU icon and any limit mark.
+The report is advisory. This step changes no export decision, image quality or RAM preference.
+
+**Success.** `ApplicationModuleHost` binds `EditorMemoryIndicator` to the editor scheduler.
+A presented frame, settled edit or task completion starts a 160 ms timer. Inspection also refreshes on open.
+`ScheduleMemoryInspection` → worker under the render lock → `InspectEditorMemory` → queued GUI delivery → hover or focus.
+The GUI formats details only while the report is open. A pointer move submits no work.
+During a render the GUI samples two counters every 80 ms. `PipelineTask` passes them to the Vulkan backend
+and swap ranges. Allocation, release and the last reference to a swap buffer determine the readings.
+Replay records the simultaneous device and swap amounts at the largest combined use for inspection only.
+The largest individual allocations and their stage refer to the device peak.
+`EditorCompareAction` calls `openBeforeAfter()` once and leaves panel restoration to the comparison controller.
+
+**Failure.** The GUI withdraws the pending result on photo, preview or Version replacement, exit and shutdown.
+A refused request or empty completion frees the slot. A late callback checks the receiver on the GUI thread.
+A busy holder, a missing estimate and an earlier frame keep distinct labels. A known limit takes priority over swap.
+A failed placement has no planned bar. The report preserves the reason and any known shortfall.
+
+**Windows Debug.** Configure, builds, discovery and tests returned 0. CTest found 176 tests. All 173 enabled tests passed in 121.51 s. None failed or skipped.
+The three disabled export tests were `ExportHdrJpeg_WritesUltraHdrFile`,
+`BatchExport_LimitedCount_WritesReadableFiles` and `Manual_KeepExportFiles`.
+
+```powershell
+$env:_LINK_='/CGTHREADS:2'
+cmd /c scripts\msvc_env.cmd --preset win_debug -DALCEDO_BUILD_TESTS=ON -DALCEDO_ENABLE_VULKAN=ON -DALCEDO_ENABLE_BRUSH_MASK=ON
+$targets = 'EditorMemoryIndicatorTest EditorComparisonControllerTest EditorSessionRenderSchedulerPortTest EditorComparisonViewQmlTest EditorWorkspaceNavigationQmlTest ExportServiceTest ApplicationModuleHostLifecycleTest ApplicationModuleHostShutdownTest ApplicationModuleHostIdleTest PipelineSchedulerRequestIdTest SimplifiedChineseCatalogTest RenderMemoryPlanTest RenderMemoryServiceTest'.Split(' ')
+foreach ($target in ($targets + @('VulkanPrimaryGradeTest','EditorRealRawGpuE2eTest','alcedo_main'))) {
+    cmd /c scripts\msvc_env.cmd --build --preset win_debug --parallel 4 --target $target
+}
+$pattern = '^(' + ($targets -join '|') + '|VulkanPrimaryGradeTest\.VulkanMoves)\.'
+ctest --test-dir build/debug -N -R $pattern
+ctest --test-dir build/debug -j 1 -R $pattern --no-tests=error --output-on-failure
+Push-Location build/debug/altraw/tests/ui/EditorRealRawGpuE2eTest_runtime
+$env:ALCEDO_RUN_MEMORY_REPORT='1'
+$env:QT_QPA_PLATFORM='windows'
+$env:QT_FORCE_STDERR_LOGGING='1'
+.\EditorRealRawGpuE2eTest.exe '--gtest_filter=*InspectingMemoryLeavesThePresentedRawFrameUnchanged'
+Pop-Location
+```
+
+- `LimitOverridesSwapAndBusyDoesNotClaimFailure` checks all seven placement states, the local heap and missing measurements.
+- `ReplacementBeforeGuiDeliveryDropsTheOldReport` checks a worker completion before GUI delivery. Other cases cover refusal, retry and destruction.
+- `TaskExpansionKeepsTheIndicatorFixed` checks the actual toolbar with controlled data. Both swap segments start at the same point. Their widths have the ratio 1.2 to 3.2.
+- `CompareIconPreservesBeforeAfterAndRefusal` checks the icon, keyboard access, disabled reason, single open and return.
+- `WholeBranchNeedsMoreSwapThanTheDeviceDeficit` measures 6,912 MiB together. The separate peaks are 5,888 and 1,088 MiB.
+- `VulkanMoves` checks device and swap counters on real allocations, recovery and a refused transfer.
+- `InspectingMemoryLeavesThePresentedRawFrameUnchanged` passed in 23.40 s on the RTX 3080 Laptop GPU (exit 0).
+  In a native Windows window, hover showed both readings. Moving onto the bar kept them visible.
+  The scheduled request count and presented ID stayed fixed. Escape closed the report.
+  The window reported the existing warnings in #1133 and #1673.
+
+**Corrections.** The first CTest run returned 8. The comparison panel test could not load `KeyCapCombo`.
+Its test setup now registers the shortcut module used by the shared icon button, as the two new QML checks do.
+The report connects to the exact photo signal and bounds the segments during data replacement.
+The native test exposed a missed Escape. The shortcut now belongs to the popup content.
+
+**Size and limits.** This commit adds 1,374 lines and removes 51 in 46 files.
+The PR adds 9,649 lines over `ffa345add`. The extra lines above the ME7 estimate cover live allocation
+counters, simultaneous peak accounting and the native check. The backend, host, scheduler port, workspace,
+theme, UI build lists, catalog, design guide and plan already exceed 1,000 lines.
+The new receiver has 257 implementation lines, the QML readout 318 and the dedicated test 256.
+The native RAW check did not force swap. No manual input, scaling, Release, macOS, Linux or full-suite run.
 
 ### ME8 — Apply the shared RAM allowance
 

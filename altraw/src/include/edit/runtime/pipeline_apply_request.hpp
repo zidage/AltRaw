@@ -12,6 +12,7 @@
 #include "edit/geometry/render_request.hpp"
 #include "edit/runtime/curve_input_histogram.hpp"
 #include "edit/runtime/executor_role.hpp"
+#include "edit/runtime/frame_memory_usage.hpp"
 #include "edit/runtime/mask_coverage_probe.hpp"
 #include "edit/runtime/pipeline_point_sample.hpp"
 #include "edit/runtime/render_progress.hpp"
@@ -65,6 +66,7 @@ struct PipelineApplyRequest {
   /// (AI Denoise plan, DN14); a render that reads only the caches reports nothing. Called on the
   /// render thread. Not part of any key.
   RenderProgressCallback                      progress;
+  std::shared_ptr<FrameMemoryUsage>           memory_usage;
 };
 
 /// Long-edge limit, in output pixels, of the editor's full-image Quality Base render.

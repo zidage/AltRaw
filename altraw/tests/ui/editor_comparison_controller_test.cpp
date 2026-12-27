@@ -12,6 +12,10 @@
 #include <gtest/gtest.h>
 
 #include <QCoreApplication>
+#include <QQmlComponent>
+#include <QQmlContext>
+#include <QQmlEngine>
+#include <QQuickItem>
 #include <QSettings>
 #include <QVariantList>
 #include <QVariantMap>
@@ -25,6 +29,8 @@
 #include "type/hash_type.hpp"
 #include "ui/alcedo_main/album_backend/editor_session_controller.hpp"
 #include "ui/alcedo_main/album_backend/workspace_router.hpp"
+#include "ui/alcedo_main/app_theme.hpp"
+#include "ui/alcedo_main/shortcut_registry.hpp"
 #include "ui/editor_rhi/editor_viewport_item.hpp"
 #include "ui/editor_rhi/viewport_photo_slots.hpp"
 
@@ -145,6 +151,36 @@ class EditorComparisonControllerTest : public ::testing::Test {
   std::unique_ptr<EditorSessionController>    session_;
   std::unique_ptr<EditorComparisonController> comparison_;
 };
+
+TEST_F(EditorComparisonControllerTest, CompareIconPreservesBeforeAfterAndRefusal) {
+  session_->set_active_adjustment_panel("look");
+  AppTheme::RegisterFonts();
+  RegisterShortcutRegistryQmlType();
+  QQmlEngine engine;
+  engine.rootContext()->setContextProperty("appTheme", &AppTheme::Instance());
+  QQmlComponent component(
+      &engine, QUrl::fromLocalFile(QStringLiteral(ALCEDO_TEST_SRC_DIR
+                                                  "/ui/alcedo_main/qml/EditorCompareAction.qml")));
+  std::unique_ptr<QObject> action(component.createWithInitialProperties(
+      {{"comparison", QVariant::fromValue(comparison_.get())}, {"exportOpen", true}}));
+  ASSERT_TRUE(action) << component.errorString().toStdString();
+  auto* icon = action->findChild<QQuickItem*>("editorViewportCompareButton");
+  ASSERT_TRUE(icon);
+  EXPECT_FALSE(icon->isEnabled());
+  EXPECT_FALSE(action->property("reason").toString().isEmpty());
+  EXPECT_TRUE(backend_.opened_kinds.empty());
+  action->setProperty("exportOpen", false);
+  ASSERT_TRUE(icon->isEnabled());
+  EXPECT_EQ(icon->implicitWidth(), 40);
+  EXPECT_TRUE(icon->activeFocusOnTab());
+  EXPECT_EQ(icon->property("iconSrc").toUrl().path(), "/panel_icons/compare.svg");
+  ASSERT_TRUE(QMetaObject::invokeMethod(icon, "clicked"));
+  EXPECT_EQ(backend_.opened_kinds, std::vector{EditorComparisonKind::BeforeAfter});
+  backend_.Publish(OpenState(11, EditorComparisonStatus::Rendering, 5));
+  EXPECT_EQ(session_->active_adjustment_panel(), "compare");
+  backend_.Publish({});
+  EXPECT_EQ(session_->active_adjustment_panel(), "look");
+}
 
 TEST_F(EditorComparisonControllerTest, CompareNavPageRestoresPreviousPanelAfterClose) {
   session_->set_active_adjustment_panel(QStringLiteral("look"));

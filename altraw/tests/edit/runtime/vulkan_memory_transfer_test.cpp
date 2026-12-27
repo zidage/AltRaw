@@ -18,6 +18,7 @@
 #include "../graph/test_camera_profile.hpp"
 #include "../input/prepared_raw_test_support.hpp"
 #include "edit/input/raw_input_loader.hpp"
+#include "edit/runtime/frame_memory_usage.hpp"
 #include "edit/runtime/graph_compiler.hpp"
 #include "edit/runtime/scene_memory.hpp"
 #include "edit/runtime/vulkan/vulkan_pass_encoder.hpp"
@@ -116,8 +117,11 @@ struct Gap {
 TEST_F(VulkanMoves, RestoredBufferUsesItsNewDeviceAddress) {
   if (Limits().unified) GTEST_SKIP() << "Unified memory cannot relieve pressure by copying";
   Gap                  g;
+  g.request.memory_usage = std::make_shared<FrameMemoryUsage>();
   VulkanMemoryTransfer moves(g.ws, g.command, g.bound, std::move(g.trace), g.request);
   ASSERT_EQ(moves.Placement().status, RenderPlacement::UsesSwap);
+  g.backend.BeginFrameMeasurement(g.request.memory_usage);
+  ASSERT_GT(g.request.memory_usage->device.load(), 0U);
   const auto binding = FrameSceneBinding::WorkImage(g.Member());
   const auto pixels  = vulkan_workspace_test::RampRgba32f(kWidth, kHeight, 0.0001f);
   g.backend.UploadBufferRange(g.Buffer(), 0, std::as_bytes(std::span(pixels)), g.command);
@@ -127,6 +131,8 @@ TEST_F(VulkanMoves, RestoredBufferUsesItsNewDeviceAddress) {
   EXPECT_EQ(g.ws.SceneWork().CurrentBytes(), 0U);
   EXPECT_THROW((void)VulkanBindScene(g.device, binding), std::runtime_error);
   EXPECT_EQ(Limits().held_swap, moves.Placement().peak.swap.bytes);
+  EXPECT_EQ(g.request.memory_usage->swap.load(), Limits().held_swap);
+  EXPECT_EQ(g.request.memory_usage->device.load(), g.backend.AllocationTotals().live_bytes);
   // Occupy the released capacity with a different use, then return half before restoring.
   auto scratch = g.backend.CreateBuffer(g.capacity);
   g.backend.FillBufferRange(scratch, 0, g.capacity, 0xffffffff, g.command);
@@ -134,6 +140,8 @@ TEST_F(VulkanMoves, RestoredBufferUsesItsNewDeviceAddress) {
   temporary.Reset();
   moves.Advance(2);
   EXPECT_EQ(Limits().held_swap, 0U);
+  EXPECT_EQ(g.request.memory_usage->swap.load(), 0U);
+  EXPECT_EQ(g.request.memory_usage->device.load(), g.backend.AllocationTotals().live_bytes);
   for (int i = 0; i < 2; ++i) {
     const auto view = VulkanBindScene(g.device, binding);
     EXPECT_NE(view.buffer, address);
@@ -258,6 +266,7 @@ TEST_F(VulkanMoves, PendingDownloadPreventsEarlyReuse) {
 TEST_F(VulkanMoves, LaterSwapClaimStopsTheDownloadBeforeItReleasesTheSource) {
   if (Limits().unified) GTEST_SKIP() << "Unified memory cannot relieve pressure by copying";
   Gap                  g;
+  g.request.memory_usage = std::make_shared<FrameMemoryUsage>();
   VulkanMemoryTransfer moves(g.ws, g.command, g.bound, std::move(g.trace), g.request);
   const auto           address = g.Buffer().DeviceAddress();
   g.backend.FillBufferRange(g.Buffer(), 0, g.Buffer().Bytes(), 0, g.command);
@@ -275,6 +284,7 @@ TEST_F(VulkanMoves, LaterSwapClaimStopsTheDownloadBeforeItReleasesTheSource) {
   }
   EXPECT_EQ(g.Buffer().DeviceAddress(), address);
   EXPECT_EQ(g.backend.SubmitCount(), submissions);
+  EXPECT_EQ(g.request.memory_usage->swap.load(), 0U);
   EXPECT_EQ(Limits().held_swap, 0u);
   EXPECT_EQ(Limits().pending_swap, available);
 }

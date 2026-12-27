@@ -1,0 +1,256 @@
+//  Copyright 2026 Yurun Zi
+//  SPDX-License-Identifier: Apache-2.0
+
+#include "ui/alcedo_main/album_backend/editor_memory_indicator.hpp"
+
+#include <gtest/gtest.h>
+
+#include <QCoreApplication>
+#include <QPointer>
+#include <QQmlComponent>
+#include <QQmlContext>
+#include <QQmlEngine>
+#include <QQuickItem>
+#include <QQuickStyle>
+#include <QQuickWindow>
+#include <QTest>
+#include <memory>
+#include <thread>
+#include <utility>
+
+#include "edit/graph/pipeline_document.hpp"
+#include "ui/alcedo_main/app_theme.hpp"
+#include "ui/alcedo_main/shortcut_registry.hpp"
+
+namespace altraw::ui::test {
+namespace {
+using enum RenderPlacement;
+constexpr std::uint64_t mib = 1ULL << 20;
+
+auto                    Preview() {
+  return PipelineGraphSnapshot::Preview(std::make_shared<PipelineDocument>(), 22,
+                                                           PipelineLineageId::Next(), {});
+}
+
+auto Report(RenderPlacement status) {
+  EditorMemoryReport r{22, 11, 7};
+  r.full.status = status;
+  r.heaps.resize(2);
+  r.local_heap         = 1;
+  r.heaps[1].heap.size = 12 * 1024 * mib;
+  r.interactive        = InteractiveMemoryUsage{.device_bytes         = 3600 * mib,
+                                                .current_swap_bytes   = 1200 * mib,
+                                                .last_frame_swap_peak = 3200 * mib,
+                                                .matches_preview      = true};
+  if (status == UsesSwap || status == Fits) {
+    r.full.extent = Extent2D{8256, 5504};
+    auto& p       = r.full.peak.emplace();
+    p.planned     = PlannedMemoryPeaks{.device   = {6600 * mib},
+                                       .swap     = {status == Fits ? 0 : 4000 * mib},
+                                       .combined = {status == Fits ? 6600 * mib : 10200 * mib},
+                                       .device_at_combined = 6600 * mib};
+  }
+  return r;
+}
+
+TEST(EditorMemoryIndicatorTest, LimitOverridesSwapAndBusyDoesNotClaimFailure) {
+  auto                   preview = Preview();
+  EditorMemoryCompletion finish;
+  EditorMemoryIndicator  model([&](EditorMemoryCompletion cb) {
+    finish = std::move(cb);
+    return true;
+  });
+  model.Observe("photo", preview, false, true);
+  auto publish = [&](EditorMemoryReport r) {
+    model.inspect(false);
+    EXPECT_TRUE(model.Reading().isEmpty());
+    model.inspect(true);
+    finish(std::move(r));
+    QCoreApplication::processEvents();
+  };
+  for (auto status : {DeviceLimit, HostLimit, SwapLimit}) {
+    auto report         = Report(status);
+    report.full.deficit = 64 * mib;
+    publish(std::move(report));
+    EXPECT_EQ(model.Severity(), 2);
+    EXPECT_FALSE(model.Reading().contains("full"));
+    EXPECT_TRUE(model.Reading()["problem"].toString().contains("64"));
+  }
+  for (auto status : {Busy, Unresolved, Fits, UsesSwap}) {
+    auto r                            = Report(status);
+    r.full.reason                     = "source unavailable";
+    r.heaps[1].headroom               = 876 * mib;
+    r.interactive->current_swap_bytes = 0;
+    publish(r);
+    EXPECT_EQ(model.Severity(), 1);
+    r.interactive->matches_preview = false;
+    publish(r);
+    EXPECT_EQ(model.Severity(), status == UsesSwap ? 1 : 0);
+    EXPECT_EQ(model.Reading()["edit"].toMap()["last"].toDouble(), 0);
+    EXPECT_TRUE(model.Reading()["available"].toString().contains("876"));
+    r.interactive.reset();
+    publish(r);
+    EXPECT_FALSE(model.Reading().contains("edit"));
+    if (status == Busy || status == Unresolved) {
+      EXPECT_FALSE(model.Reading().contains("full"));
+      EXPECT_TRUE(model.Reading()["problem"].toString().contains("source unavailable"));
+    }
+  }
+  auto r = Report(UsesSwap);
+  publish(r);
+  const auto data = model.Reading();
+  EXPECT_EQ(data["scale"].toDouble(), 12288 * mib);
+  EXPECT_EQ(data["full"].toMap()["swap"].toDouble(), 3600 * mib);
+  EXPECT_EQ(data["edit"].toMap()["last"].toDouble(), 3200 * mib);
+  r.full.status                       = Busy;
+  r.interactive->last_frame_swap_peak = 0;
+  publish(r);
+  EXPECT_EQ(model.Severity(), 1);
+}
+
+TEST(EditorMemoryIndicatorTest, ReplacementBeforeGuiDeliveryDropsTheOldReport) {
+  EditorMemoryCompletion finish;
+  EditorMemoryIndicator  model([&](EditorMemoryCompletion cb) {
+    finish = std::move(cb);
+    return true;
+  });
+  auto                   preview = Preview();
+  for (const QString cause : {"photo", "same-image edit", "Version", "close", "shutdown"}) {
+    SCOPED_TRACE(cause.toStdString());
+    model.Observe("A", preview, false, true);
+    model.inspect(true);
+    ASSERT_TRUE(finish);
+    std::thread worker([cb = std::move(finish)] { cb(Report(DeviceLimit)); });
+    worker.join();
+    preview = Preview();
+    if (cause == "shutdown")
+      model.Shutdown();
+    else if (cause == "close")
+      model.Observe({}, {}, false, false);
+    else
+      model.Observe(cause == "photo" ? "B" : "A", preview, false, true);
+    QCoreApplication::processEvents();
+    EXPECT_EQ(model.Severity(), 0);
+    EXPECT_FALSE(model.Reading().contains("edit"));
+    model.inspect(false);
+  }
+}
+
+TEST(EditorMemoryIndicatorTest, RefusalAndEmptyDeliveryReleaseThePendingSlotAndKeepTheLatestFrame) {
+  int                    count = 0;
+  EditorMemoryCompletion finish;
+  auto                   preview = Preview();
+  EditorMemoryIndicator  model([&](EditorMemoryCompletion cb) {
+    finish = std::move(cb);
+    return ++count > 1;
+  });
+  model.Observe("A", preview, false, true);
+  model.inspect(true);
+  EXPECT_EQ(count, 1);
+  model.inspect(false);
+  model.inspect(true);
+  EXPECT_EQ(count, 2);
+  model.Observe("A", preview, true, true);
+  model.Observe("A", preview, false, true);
+  QTest::qWait(220);
+  EXPECT_EQ(count, 2);
+  finish({});
+  QTest::qWait(240);
+  ASSERT_EQ(count, 3);
+  finish(Report(SwapLimit));
+  QCoreApplication::processEvents();
+  EXPECT_EQ(model.Severity(), 2);
+}
+
+TEST(EditorMemoryIndicatorTest, WorkerCanFinishAfterTheReadoutIsDestroyed) {
+  EditorMemoryCompletion          finish;
+  auto                            preview = Preview();
+  QPointer<EditorMemoryIndicator> owner;
+  {
+    EditorMemoryIndicator model([&](EditorMemoryCompletion cb) {
+      finish = std::move(cb);
+      return true;
+    });
+    owner = &model;
+    model.Observe("A", preview, false, true);
+    model.inspect(true);
+    ASSERT_TRUE(finish);
+  }
+  ASSERT_TRUE(owner.isNull());
+  std::thread worker([cb = std::move(finish)] { cb(Report(DeviceLimit)); });
+  worker.join();
+  QCoreApplication::processEvents();
+}
+
+TEST(EditorMemoryIndicatorTest, TaskExpansionKeepsTheIndicatorFixed) {
+  auto                  preview = Preview();
+  int                   count   = 0;
+  EditorMemoryIndicator model([&](EditorMemoryCompletion cb) {
+    ++count;
+    cb(Report(UsesSwap));
+    return true;
+  });
+  model.Observe("A", preview, false, true);
+  AppTheme::RegisterFonts();
+  QQuickStyle::setStyle("Basic");
+  RegisterShortcutRegistryQmlType();
+  QQmlEngine engine;
+  engine.rootContext()->setContextProperty("appTheme", &AppTheme::Instance());
+  engine.rootContext()->setContextProperty("memoryOwner", &model);
+  QQmlComponent component(&engine);
+  component.setData(R"(
+import QtQuick
+Window {
+  width: 940; height: 530; visible: true; color: "#111111"
+  property QtObject appModules: QtObject {
+    property var editorMemory: memoryOwner
+    property var editorSession: ({hasImage:true})
+    property var workspaceRouter: ({workspace:"editor"})
+    property var interactionPolicy: ({canSwitchWorkspace:true})
+    property var project: ({serviceReady:true})
+    property var backgroundTasks: null
+    property var updates: null
+  }
+  TopToolbar {width: parent.width; height: 48}
+})",
+                    QUrl::fromLocalFile(
+                        QStringLiteral(ALCEDO_TEST_SRC_DIR "/ui/alcedo_main/qml/MemoryHost.qml")));
+  std::unique_ptr<QObject> owner(component.create());
+  ASSERT_TRUE(owner) << component.errorString().toStdString();
+  auto* window = qobject_cast<QQuickWindow*>(owner.get());
+  ASSERT_TRUE(window);
+  auto* icon  = window->findChild<QQuickItem*>("editorMemoryIndicator");
+  auto* task  = window->findChild<QQuickItem*>("backgroundTaskBar");
+  auto* popup = window->findChild<QObject*>("memoryReport");
+  ASSERT_TRUE(icon && task && popup);
+  QTest::qWait(100);
+  ASSERT_TRUE(icon->isVisible());
+  EXPECT_EQ(icon->width(), 28);
+  EXPECT_FALSE(popup->property("visible").toBool());
+  EXPECT_TRUE(model.Reading().isEmpty());
+  const auto pos       = icon->mapToScene(QPointF{});
+  const auto taskWidth = task->width();
+  EXPECT_GE(pos.x(), task->mapToScene(QPointF{}).x() + taskWidth);
+  ASSERT_TRUE(QMetaObject::invokeMethod(icon, "showReport"));
+  QTest::qWait(100);
+  const int inspections = count;
+  task->setProperty("reveal", 1.);
+  QTest::qWait(100);
+  EXPECT_GT(task->width(), taskWidth);
+  EXPECT_EQ(icon->mapToScene(QPointF{}), pos);
+  EXPECT_TRUE(popup->property("visible").toBool());
+  EXPECT_EQ(count, inspections);
+  auto* swap = window->findChild<QQuickItem*>("currentSwap");
+  auto* last = window->findChild<QQuickItem*>("lastSwap");
+  ASSERT_TRUE(swap && last);
+  EXPECT_GT(swap->width(), 0);
+  EXPECT_EQ(swap->x(), last->x());
+  EXPECT_NEAR(swap->width() / last->width(), 1.2 / 3.2, 0.001);
+  if (qEnvironmentVariableIsSet("ALTRAW_MEMORY_CAPTURE"))
+    EXPECT_TRUE(window->grabWindow().save(qEnvironmentVariable("ALTRAW_MEMORY_CAPTURE")));
+  model.Observe("B", Preview(), false, true);
+  QCoreApplication::processEvents();
+  EXPECT_FALSE(popup->property("visible").toBool());
+}
+}  // namespace
+}  // namespace altraw::ui::test

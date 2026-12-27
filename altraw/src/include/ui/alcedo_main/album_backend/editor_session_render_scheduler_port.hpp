@@ -20,6 +20,7 @@
 #include "app/editor_render_intent.hpp"
 #include "app/render_memory_service.hpp"
 #include "edit/pipeline/pipeline_executor.hpp"
+#include "edit/runtime/frame_memory_usage.hpp"
 #include "image/image.hpp"
 #include "image/image_buffer.hpp"
 #include "renderer/pipeline_scheduler.hpp"
@@ -137,6 +138,12 @@ class EditorSessionRenderSchedulerPort final : public altraw::IEditorPipelineSch
    * Idempotent; the destructor calls it.
    */
   void Shutdown();
+
+  /// The preview and counters for this editor only. Neither query takes the render lock.
+  [[nodiscard]] auto MemoryPreview(image_id_t image) const
+      -> std::shared_ptr<const PipelineGraphSnapshot>;
+  [[nodiscard]] auto RunningMemory(image_id_t image) const
+      -> std::shared_ptr<const FrameMemoryUsage>;
 
   /// Queue one inspection independently of frame submission. Returns false without a bound
   /// preview or during shutdown. Accepted callbacks run on the worker and receive no report
@@ -259,6 +266,7 @@ class EditorSessionRenderSchedulerPort final : public altraw::IEditorPipelineSch
     altraw::EditorRenderRequest                request{};
     altraw::EditorPipelineScheduleCompletion   on_complete;
     bool                                       cancelled = false;
+    std::shared_ptr<FrameMemoryUsage>          memory    = std::make_shared<FrameMemoryUsage>();
   };
 
   /// One accepted image job; the worker removes it when the job completes.

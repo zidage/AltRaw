@@ -75,6 +75,9 @@ struct RenderStageMemory {
   std::uint64_t    bytes_out = 0, bytes_in = 0;
   /// Physical ranges at the planned peak, or the no-swap peak when placement fails.
   std::vector<std::size_t> peak_ranges;
+  /// Device and swap held at the same maximum of their sum, for inspection only.
+  RenderMemoryPeak         combined;
+  std::uint64_t            device_at_combined = 0;
 };
 
 struct RenderMemoryPlan {

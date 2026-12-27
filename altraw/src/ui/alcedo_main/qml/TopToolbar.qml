@@ -184,6 +184,12 @@ Rectangle {
             host: root.host
         }
 
+        EditorMemoryIndicator {
+            model: appModules.editorMemory
+            visible: appModules.workspaceRouter.workspace === "editor" && appModules.editorSession.hasImage
+            Layout.alignment: Qt.AlignVCenter
+        }
+
         // Inspector toggle: compact IconActionButton, same hit as the
         // collections sidebar control. Visible only in the Library workspace.
         InspectorToggleButton {
