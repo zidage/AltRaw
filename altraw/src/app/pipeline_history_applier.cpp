@@ -72,8 +72,7 @@ auto RequireColorGrade(const PipelineDocument& document, const NodeId& node_id, 
   return grade;
 }
 
-auto ApplyGraph(PipelineDocument& document, std::vector<GraphValidationError> errors,
-                std::string* error) -> bool {
+auto ApplyGraph(std::vector<GraphValidationError> errors, std::string* error) -> bool {
   if (!errors.empty()) {
     return SetError(error, JoinValidation(errors));
   }
@@ -204,7 +203,7 @@ auto ApplySetNodeEnabled(PipelineDocument& document, const SetNodeEnabledChange&
   }
   const bool next = direction == PipelineEditApplyDirection::Forward ? change.after_enabled
                                                                     : change.before_enabled;
-  return ApplyGraph(document, SetColorGradeEnabled(document, change.node_id, next), error);
+  return ApplyGraph(SetColorGradeEnabled(document, change.node_id, next), error);
 }
 
 auto ApplySetNodeMix(PipelineDocument& document, const SetNodeMixChange& change,
@@ -220,7 +219,7 @@ auto ApplySetNodeMix(PipelineDocument& document, const SetNodeMixChange& change,
   }
   const float next =
       direction == PipelineEditApplyDirection::Forward ? change.after_mix : change.before_mix;
-  return ApplyGraph(document, SetColorGradeMix(document, change.node_id, next), error);
+  return ApplyGraph(SetColorGradeMix(document, change.node_id, next), error);
 }
 
 auto ApplyRename(PipelineDocument& document, const RenameColorGradeChange& change,
@@ -237,7 +236,7 @@ auto ApplyRename(PipelineDocument& document, const RenameColorGradeChange& chang
   }
   const auto& next = direction == PipelineEditApplyDirection::Forward ? change.after_display_name
                                                                       : change.before_display_name;
-  return ApplyGraph(document, RenameColorGrade(document, change.node_id, next), error);
+  return ApplyGraph(RenameColorGrade(document, change.node_id, next), error);
 }
 
 auto ApplyAddColorGrade(PipelineDocument& document, const AddColorGradeChange& change,
@@ -249,19 +248,19 @@ auto ApplyAddColorGrade(PipelineDocument& document, const AddColorGradeChange& c
     if (document.NextColorGradeNameNumber() != change.before_next_color_grade_name_number) {
       return SetError(error, "AddColorGrade expected the before name-counter value");
     }
-    if (document.Graph().FindNode(change.node_id) != nullptr) {
+    if (std::as_const(document).Graph().FindNode(change.node_id) != nullptr) {
       return SetError(error, "AddColorGrade expected the stored node to be absent");
     }
     const auto* split =
         FindSceneImageEdge(document.Graph(), change.predecessor_id, change.successor_id);
-    if (split == nullptr) {
+    if (!split || split->from_port != change.incoming_edge.from_port ||
+        split->to_port != change.outgoing_edge.to_port) {
       return SetError(error, "AddColorGrade expected predecessor-to-successor edge is missing");
     }
-    if (!ApplyGraph(document,
-                    InsertColorGradeFromJson(document, change.node,
-                                             ToGraphEdge(change.incoming_edge),
-                                             ToGraphEdge(change.outgoing_edge)),
-                    error)) {
+    if (!ApplyGraph(
+            InsertColorGradeFromJson(document, change.node, ToGraphEdge(change.incoming_edge),
+                                     ToGraphEdge(change.outgoing_edge)),
+            error)) {
       return false;
     }
     document.SetNextColorGradeNameNumber(change.after_next_color_grade_name_number);
@@ -274,10 +273,13 @@ auto ApplyAddColorGrade(PipelineDocument& document, const AddColorGradeChange& c
   if (document.NextColorGradeNameNumber() != change.after_next_color_grade_name_number) {
     return SetError(error, "AddColorGrade inverse expected the after name-counter value");
   }
-  if (document.Graph().FindNode(change.node_id) == nullptr) {
-    return SetError(error, "AddColorGrade inverse expected the stored node to be present");
+  const auto* incoming = FindSceneImagePredecessor(document.Graph(), change.node_id);
+  const auto* outgoing = FindSceneImageSuccessor(document.Graph(), change.node_id);
+  if (!incoming || !outgoing || !EdgesEqual(*incoming, change.incoming_edge) ||
+      !EdgesEqual(*outgoing, change.outgoing_edge)) {
+    return SetError(error, "AddColorGrade inverse requires the stored connections");
   }
-  if (!ApplyGraph(document, RemoveColorGradeAndBridge(document, change.node_id), error)) {
+  if (!ApplyGraph(RemoveColorGradeAndBridge(document, change.node_id), error)) {
     return false;
   }
   document.SetNextColorGradeNameNumber(change.before_next_color_grade_name_number);
@@ -297,18 +299,18 @@ auto ApplyRemoveColorGrade(PipelineDocument& document, const RemoveColorGradeCha
         !EdgesEqual(*outgoing, change.removed_outgoing_edge)) {
       return SetError(error, "RemoveColorGrade expected current edges do not match stored values");
     }
-    return ApplyGraph(document, RemoveColorGradeAndBridge(document, change.node_id), error);
+    return ApplyGraph(RemoveColorGradeAndBridge(document, change.node_id), error);
   }
-  if (document.Graph().FindNode(change.node_id) != nullptr) {
+  if (std::as_const(document).Graph().FindNode(change.node_id) != nullptr) {
     return SetError(error, "RemoveColorGrade inverse expected the stored node to be absent");
   }
   if (change.was_default_grade && !document.DefaultGradeId().Empty()) {
     return SetError(error, "RemoveColorGrade inverse requires an empty default identity");
   }
-  if (!ApplyGraph(document,
-                  InsertColorGradeFromJson(document, change.node,
-                                           ToGraphEdge(change.removed_incoming_edge),
-                                           ToGraphEdge(change.removed_outgoing_edge)), error)) {
+  if (!ApplyGraph(
+          InsertColorGradeFromJson(document, change.node, ToGraphEdge(change.removed_incoming_edge),
+                                   ToGraphEdge(change.removed_outgoing_edge)),
+          error)) {
     return false;
   }
   if (change.was_default_grade) {
@@ -337,7 +339,19 @@ auto ApplyReconnect(PipelineDocument& document, const ReconnectColorGradeChange&
   const auto& succ = direction == PipelineEditApplyDirection::Forward
                          ? change.after_successor_id
                          : change.before_successor_id;
-  return ApplyGraph(document, ReconnectColorGrade(document, change.node_id, pred, succ), error);
+  const auto& target_in   = direction == PipelineEditApplyDirection::Forward
+                                ? change.after_incoming_edge
+                                : change.before_incoming_edge;
+  const auto& target_out  = direction == PipelineEditApplyDirection::Forward
+                                ? change.after_outgoing_edge
+                                : change.before_outgoing_edge;
+  const auto* destination = FindSceneImageEdge(document.Graph(), pred, succ);
+  if (!destination || destination->from_port != target_in.from_port ||
+      destination->to_port != target_out.to_port || target_in.to_port != incoming->to_port ||
+      target_out.from_port != outgoing->from_port) {
+    return SetError(error, "ReconnectColorGrade requires the stored destination ports");
+  }
+  return ApplyGraph(ReconnectColorGrade(document, change.node_id, pred, succ), error);
 }
 
 auto MaskIndex(const ColorGradeNodeModel& grade, const MaskId& mask_id) -> std::optional<std::size_t> {
@@ -562,10 +576,9 @@ auto ApplyOneChange(PipelineDocument& document, const PipelineEditChange& change
         } else if constexpr (std::is_same_v<Typed, SetMaskFieldChange>) {
           return ApplySetMaskField(document, typed, direction, error);
         } else if constexpr (std::is_same_v<Typed, NodeGraphTopologyChange>) {
-          return ApplyGraph(document,
-                            ApplyNodeGraphTopologyChange(document, typed, direction,
-                                                         context.after_topology_step),
-                            error);
+          return ApplyGraph(
+              ApplyNodeGraphTopologyChange(document, typed, direction, context.after_topology_step),
+              error);
         } else {
           return SetError(error, "PipelineEditChange: unhandled typed change");
         }
@@ -612,10 +625,9 @@ auto ApplyPipelineEditBatch(PipelineDocument& document, const PipelineEditBatch&
       return SetError(error, "EditNodeGraph requires a NodeGraphTopologyChange");
     }
     try {
-      return ApplyGraph(document,
-                        ApplyNodeGraphTopologyChange(document, *change, direction,
-                                                     context.after_topology_step),
-                        error);
+      return ApplyGraph(
+          ApplyNodeGraphTopologyChange(document, *change, direction, context.after_topology_step),
+          error);
     } catch (const std::exception& ex) {
       return SetError(error, ex.what());
     }

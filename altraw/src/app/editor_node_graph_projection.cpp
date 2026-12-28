@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "edit/graph/color_grade_node_model.hpp"
+#include "edit/graph/scene_topology.hpp"
 #include "edit/operators/models/builtin_type_ids.hpp"
 
 namespace altraw {
@@ -57,7 +58,7 @@ auto EditorNodeGraphProjection::ProjectNode(const INodeModel& node) -> EditorNod
 
 auto EditorNodeGraphProjection::Build(const PipelineDocument& document,
                                       std::uint64_t session_generation) -> EditorNodeGraphSnapshot {
-  const auto backbone = document.Graph().ImageBackboneNodeIds();
+  const auto backbone = ConnectedSceneNodeIds(document.Graph());
   if (backbone.empty()) {
     throw std::invalid_argument("EditorNodeGraphProjection requires a valid image backbone");
   }
@@ -83,12 +84,9 @@ auto EditorNodeGraphProjection::Build(const PipelineDocument& document,
     snapshot.nodes.push_back(std::move(projected));
   }
 
-  // A detached Color Grade has no edge, so the backbone holds every edge endpoint.
+  // Reachability already checked every endpoint. Preserve the original edge indices.
   snapshot.edges.reserve(document.Graph().Edges().size());
   for (const auto& edge : document.Graph().Edges()) {
-    if (!ContainsNode(backbone, edge.from_node) || !ContainsNode(backbone, edge.to_node)) {
-      continue;
-    }
     snapshot.edges.push_back({edge.from_node, edge.from_port, edge.to_node, edge.to_port});
   }
   snapshot.default_grade_id = document.DefaultGradeId();
@@ -202,7 +200,7 @@ auto MakeMaskRowEdit(const PipelineDocument& document, const NodeId& node, const
 
 auto EditorNodeGraphProjection::BuildMaskGroups(const PipelineDocument& document)
     -> EditorMaskGroupSnapshot {
-  const auto backbone = document.Graph().ImageBackboneNodeIds();
+  const auto backbone = ConnectedSceneNodeIds(document.Graph());
   if (backbone.empty()) {
     throw std::invalid_argument("EditorMaskGroupProjection requires a valid image backbone");
   }
@@ -221,7 +219,7 @@ auto EditorNodeGraphProjection::BuildMaskGroups(const PipelineDocument& document
       throw std::invalid_argument(
           "EditorMaskGroupProjection image backbone contains an unknown node");
     }
-    if (KindOf(*node) != EditorNodeKind::ColorGrade) {
+    if (node->Type() != type_ids::ColorGradeNode()) {
       continue;
     }
     const auto* grade = dynamic_cast<const ColorGradeNodeModel*>(node);

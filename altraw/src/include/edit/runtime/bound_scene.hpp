@@ -1,0 +1,163 @@
+//  Copyright 2026 Yurun Zi
+//  SPDX-License-Identifier: Apache-2.0
+
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <functional>
+#include <map>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "edit/graph/adjustment_ownership.hpp"
+#include "edit/graph/color_grade_node_model.hpp"
+#include "edit/runtime/frame_scene_binding.hpp"
+#include "edit/runtime/frame_work.hpp"
+#include "edit/runtime/grade_schedule.hpp"
+#include "edit/runtime/graph_compiler.hpp"
+#include "edit/runtime/parameter_arena.hpp"
+
+namespace altraw {
+
+/// One recording's parameter decisions and physical bindings. The plan and workspace outlive
+/// this object. No GPU work image is acquired until an encoder uses its assigned slot.
+class BoundScene {
+ public:
+  template <class Backend>
+  BoundScene(ParameterArena<Backend>& arena, const ExecutionPlan& plan,
+             const PipelineDocument& document, const CurveInputHistogramRecord* histogram,
+             const PipelinePointSampleRecord* sample, const MaskCoverageProbe* probe,
+             bool retain_masks, bool decode_in_drt,
+             const std::function<bool(const CompiledPassOutput&)>& bind) {
+    std::size_t bytes = 0;
+    for (const auto& grade : plan.grade_nodes) {
+      for (const auto& adjustment : grade.adjustments) {
+        const auto behavior = TryResolveAdjustmentBehavior(adjustment.type);
+        bytes += (behavior ? GradeRuntimeParamBytes(*behavior) : kGradeRuntimeParamBytes) +
+                 ParameterArena<Backend>::kSlotAlignment;
+      }
+    }
+    // Bind only Grades that survived cache lookup. Reserve once before the first binding.
+    const auto bind_grade = [&](const NodeId& id, bool needs_output) {
+      if (grades_.empty()) arena.Reserve(bytes);
+      const auto* grade = plan.FindGrade(id);
+      const auto* model = dynamic_cast<const ColorGradeNodeModel*>(document.Graph().FindNode(id));
+      if (!model || !grade) throw std::runtime_error("Missing compiled Grade");
+      auto& schedule =
+          grades_
+              .emplace(id, BindAndScheduleGrade(arena, *model, *grade, plan.geometry, "BoundScene"))
+              .first->second;
+      if (!needs_output && !schedule.alias_to_input) {
+        // The sampling kernels apply Basic Tone and Curve themselves unless Local Laplacian
+        // supplies the adjusted image. Stop at the last stage they actually read.
+        while (!schedule.ops.empty() &&
+               schedule.ops.back().kind == CompiledGradeStageKind::Pointwise)
+          schedule.ops.pop_back();
+        schedule.skip_final_mix  = true;
+        schedule.alias_to_input  = schedule.ops.empty();
+        schedule.gpu_write_count = schedule.ops.size();
+      }
+      return schedule.alias_to_input;
+    };
+
+    CurveInputHistogramRequest curve;
+    PipelinePointSampleRequest point;
+    if (histogram) curve.grade_id = histogram->grade_id;
+    if (sample) {
+      point.grade_id = sample->grade_id;
+      point.stage    = sample->stage;
+    }
+    const auto reads =
+        GraphCompiler::BindFrameReads(plan, document,
+                                      {histogram ? &curve : nullptr, sample ? &point : nullptr,
+                                       probe, retain_masks, bind_grade, decode_in_drt},
+                                      bind);
+    work_ = ScheduleFrameWork(plan, reads);
+    for (const auto& slot : work_.work_slots) {
+      if (slot.storage == WorkStorage::Buffer) {
+        if (slot.format != WorkFormat::Rgba32f || slot.extent != plan.geometry.render_extent)
+          throw std::runtime_error("Invalid scene buffer format or extent");
+        slots_.push_back(SceneWorkMember{count_++});
+      } else {
+        slots_.emplace_back();
+      }
+    }
+    for (std::size_t i = 0; i < reads.roots.size(); ++i) {
+      const auto kind = reads.roots[i].kind;
+      if (kind == FrameReadKind::GradeInput) sample_ = work_.root_values[i];
+      if (kind == FrameReadKind::MaskCandidate && reads.roots[i].source != plan.geometry_output)
+        candidate_ = work_.root_values[i];
+    }
+  }
+
+  auto Work() const -> const FrameWork& { return work_; }
+  auto SlotCount() const -> std::size_t { return count_; }
+  /// True when a requested Grade only forwards its input.
+  auto Aliased(const NodeId& id) const -> bool {
+    const auto it = grades_.find(id);
+    return it != grades_.end() && it->second.alias_to_input;
+  }
+  auto Grade(const NodeId& id) const -> const GradeSchedule& { return grades_.at(id); }
+  auto Writes(const GraphValueId& id) const -> bool {
+    return std::ranges::any_of(work_.values,
+                               [&](const WorkValue& v) { return !v.leased && v.id == id; });
+  }
+  auto Runs(const ExecutionPlan& plan, GpuPassKind kind) const -> bool {
+    return std::ranges::any_of(
+        work_.steps, [&](const WorkStep& step) { return plan.passes[step.pass].kind == kind; });
+  }
+
+  /// Map only RGBA32F scene values. Textures stay with the graph image cache.
+  auto Scene(std::size_t index) const -> FrameSceneBinding {
+    const auto& value = work_.values.at(index);
+    if (value.resource.storage == WorkStorage::Image &&
+        value.resource.format == WorkFormat::Rgba32f)
+      return FrameSceneBinding::CachedImage(value.id);
+    if (!value.slot || value.resource.storage != WorkStorage::Buffer)
+      throw std::runtime_error("Missing scene buffer binding");
+    return FrameSceneBinding::WorkImage(slots_.at(*value.slot));
+  }
+
+  auto Input(const GpuPassDesc& pass, const WorkStep& step, std::string_view port = "image") const
+      -> FrameSceneBinding {
+    for (auto read : step.reads)
+      if (pass.inputs.at(read.input).port.Value() == port) return Scene(read.value);
+    throw std::runtime_error("Missing input " + std::string{port} + " on " +
+                             std::string{pass.owner.Value()});
+  }
+
+  /// A Grade that runs only for an aliased observation has no write.
+  auto Destination(const WorkStep& step, const FrameSceneBinding& input) const
+      -> FrameSceneBinding {
+    if (step.writes.empty()) return input;
+    const auto dest = Scene(step.writes.at(0));
+    if (!dest.IsWorkImage() || dest == input) throw std::runtime_error("Invalid scene destination");
+    return dest;
+  }
+
+  /// A display pass can precede an independent observation. Protect every overlapping slot.
+  auto DisplayScratch(std::size_t position) const -> SceneWorkMember {
+    std::vector<bool> busy(count_ + 1);
+    for (const auto& v : work_.values)
+      if (v.resource.storage == WorkStorage::Buffer && v.first <= position && position <= v.last)
+        busy.at(static_cast<std::size_t>(slots_.at(v.slot.value()))) = true;
+    return SceneWorkMember{static_cast<std::size_t>(std::ranges::find(busy, false) - busy.begin())};
+  }
+
+  auto Sample() const -> std::optional<std::size_t> { return sample_; }
+  auto Candidate() const -> std::optional<std::size_t> { return candidate_; }
+
+ private:
+  FrameWork                       work_;
+  std::map<NodeId, GradeSchedule> grades_;
+  std::vector<SceneWorkMember>    slots_;
+  std::size_t                     count_ = 0;
+  std::optional<std::size_t>      sample_;
+  std::optional<std::size_t>      candidate_;
+};
+
+}  // namespace altraw

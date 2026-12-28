@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "edit/graph/graph_ids.hpp"
+#include "edit/graph/pipeline_document.hpp"
 #include "edit/input/prepared_raw_input.hpp"
 #include "edit/mask/mask_id.hpp"
 #include "edit/operators/models/parameter_revision.hpp"
@@ -21,8 +22,6 @@
 #include "edit/runtime/texture_format.hpp"
 
 namespace altraw {
-
-class PipelineDocument;
 
 /**
  * @brief Owner-maintained result validity: revisions, compiled downstream edges,
@@ -171,18 +170,12 @@ class RuntimeInvalidationState {
     }
   };
 
-  /**
-   * @brief Record @p revision for @p key in @p seen and report a change against the last frame.
-   *
-   * A key absent from the last frame counts as changed.
-   */
+  /// Compare one owner stamp and retain the slot until the topology removes it.
   template <class Key>
-  [[nodiscard]] static auto ObserveRevision(const std::map<Key, ParameterRevision>& previous,
-                                            std::map<Key, ParameterRevision>& seen, const Key& key,
-                                            ParameterRevision revision) -> bool {
-    seen[key]     = revision;
-    const auto it = previous.find(key);
-    return it == previous.end() || it->second != revision;
+  static auto ObserveRevision(std::map<Key, ParameterRevision>& previous, const Key& key,
+                              ParameterRevision revision) -> bool {
+    auto [it, inserted] = previous.try_emplace(key, revision);
+    return inserted || std::exchange(it->second, revision) != revision;
   }
 
   struct MaskKey {
@@ -204,18 +197,11 @@ class RuntimeInvalidationState {
   void CollectDevelopChanges(const ExecutionPlan& plan, const PipelineDocument& document,
                              std::vector<GraphValueId>& origins);
   void CollectGradeChanges(const ExecutionPlan& plan, const PipelineDocument& document,
-                           const LutResourceResolver&                  lut_resources,
-                           std::map<AdjustmentKey, ParameterRevision>& seen_adjustments,
-                           std::vector<GraphValueId>&                  origins);
+                           const LutResourceResolver& lut_resources,
+                           std::vector<GraphValueId>& origins);
   void CollectDrtChanges(const ExecutionPlan& plan, const PipelineDocument& document,
-                         std::map<AdjustmentKey, ParameterRevision>& seen_adjustments,
-                         std::vector<GraphValueId>&                  origins);
+                         std::vector<GraphValueId>& origins);
   void CollectStructureChanges(const ExecutionPlan& plan, std::vector<GraphValueId>& origins);
-
-  struct GradeBindState {
-    GraphValueId        scene_input{};
-    std::vector<MaskId> mask_ids{};
-  };
 
   std::map<GraphValueId, std::vector<GraphValueId>> outgoing_;
   std::map<GraphValueId, Record>                    records_;
@@ -232,8 +218,10 @@ class RuntimeInvalidationState {
   ParameterRevision last_film_exposure_revision_                          = kNoParameterRevision;
   ParameterRevision last_film_halation_revision_                          = kNoParameterRevision;
   ParameterRevision last_film_scanner_revision_                           = kNoParameterRevision;
-  std::map<NodeId, GradeBindState>                  last_grade_bind_;
-  GraphValueId                                      last_drt_input_{};
+  /// Recompute port associations only on a static plan change.
+  std::map<GraphValueId, std::uint64_t> last_bindings_;
+  bool                                  bindings_changed_ = false;
+  std::uint64_t                         display_identity_ = 0;
   StaticPlanKey                                     bound_plan_{};
   RuntimeRevision                                   document_epoch_      = 1;
   RuntimeRevision                                   change_version_      = 0;
@@ -241,8 +229,6 @@ class RuntimeInvalidationState {
   std::uint64_t                                     frame_identity_      = 0;
   std::uint64_t                                     canonical_identity_  = 0;
   GraphValueId                                      sensor_output_{};
-  GraphValueId                                      geometry_output_{};
-  GraphValueId                                      develop_output_{};
   GraphValueId                                      display_output_{};
 };
 

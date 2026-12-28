@@ -5,11 +5,13 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <filesystem>
 #include <memory>
 #include <span>
 #include <vector>
 
+#include "../../support/scene_join.hpp"
 #include "../graph/grade_owned_mask_support.hpp"
 #include "../graph/test_camera_profile.hpp"
 #include "../input/prepared_raw_test_support.hpp"
@@ -253,7 +255,10 @@ TEST(RuntimeInvalidation, FilmPrintResultsFollowANewDrtInput) {
   const auto halation = FilmHalationResultId(harness.plan.drt.node_id);
   const auto flare    = FilmFlareResultId(harness.plan.drt.node_id);
   const auto required = harness.Required(halation);
-  harness.plan.grade_nodes.clear();
+  ASSERT_EQ(harness.plan.SceneInputForDrt(), harness.Primary().scene_output);
+  harness.document.PrimaryGrade()->SetEnabled(false);
+  harness.Recompile();
+  ASSERT_EQ(harness.plan.SceneInputForDrt(), harness.plan.develop_output);
   harness.Collect();
   EXPECT_GT(harness.Required(halation), required);
   EXPECT_EQ(harness.Required(flare), harness.Required(halation));
@@ -955,6 +960,47 @@ TEST(RuntimeInvalidation, LutResourceChangeInvalidatesGradeWithoutModelRevision)
   collect();
   EXPECT_FALSE(harness.Current(harness.Primary().scene_output));
   EXPECT_EQ(lmt->Revision(), revision);
+}
+
+TEST(RuntimeInvalidation, JoinRebindAndGradeEditReachOnlyTheirReaders) {
+  ValidityHarness h;
+  h.document = test::JoinedDocument();
+  const std::array ops{SceneOperation{OperatorTypeId{"test.join"}, GpuPassKind::SceneJoin}};
+  const auto       compile = [&] {
+    h.plan = GraphCompiler::CompileStatic(h.document, h.prepared.CompileSource(), 0, ops);
+    GraphCompiler::BindFrameGeometry(h.plan, h.document, {});
+    h.Collect();
+  };
+  compile();
+  const NodeId left{"left"}, right{"right"}, join{"join"};
+  const auto   sibling = h.plan.FindGrade(right)->scene_output;
+  const auto   joined  = h.plan.SceneInputForDrt();
+  const auto&  drt     = h.plan.drt.node_id;
+  h.Complete();
+  const auto start = h.Required(h.plan.display_output);
+  multi_grade_test::GradeAdjustment<ExposureModel>(h.document, left, type_ids::Exposure())
+      .SetValue(0.8f);
+  h.Collect();
+  const auto downstream = h.Required(h.plan.display_output);
+  EXPECT_GT(downstream, start);
+  EXPECT_TRUE(h.Current(sibling));
+  EXPECT_TRUE(h.Current(LocalToneResultId(right)));
+  EXPECT_EQ(h.Required(joined), downstream);
+  EXPECT_EQ(h.Required(DiffusionScatterId(drt)), downstream);
+  EXPECT_EQ(h.Required(FilmFlareResultId(drt)), downstream);
+  auto& graph = h.document.Graph();
+  graph.RemoveNode(join);
+  graph.AddNode(std::make_unique<test::SceneJoin>(true));
+  const PortId image{"image"};
+  graph.Connect(left, image, join, PortId{"base"});
+  graph.Connect(right, image, join, PortId{"layer"});
+  graph.Connect(join, PortId{"result"}, NodeId{"drt"}, image);
+  compile();
+  EXPECT_GT(h.Required(joined), downstream);
+  EXPECT_GT(h.Required(h.plan.display_output), downstream);
+  EXPECT_GT(h.Required(FilmScanPrescanResultId(drt)), downstream);
+  EXPECT_TRUE(h.Current(sibling));
+  EXPECT_TRUE(h.Current(LocalToneResultId(right)));
 }
 
 }  // namespace

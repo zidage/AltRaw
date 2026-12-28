@@ -713,8 +713,8 @@ auto EditorHistoryMutation::InsertColorGradeAtTop(const altraw::EditorHistoryGua
   try {
     auto change = altraw::CaptureAddColorGradeAtTopChange(state->document->Document(), new_id,
                                                           expected_predecessor_id);
-    return PublishAppliedTypedBatch(
-        *state, state_, altraw::MakeAddColorGradeBatch(std::move(change)), false, error);
+    auto batch  = MakeGradeInsertionBatch(state->document->Document(), std::move(change));
+    return PublishAppliedTypedBatch(*state, state_, batch, false, error);
   } catch (const std::exception& ex) {
     if (error) *error = ex.what();
     return false;
@@ -731,9 +731,8 @@ auto EditorHistoryMutation::RemoveColorGradeAndBridge(const altraw::EditorHistor
     return false;
   }
   try {
-    auto change = altraw::CaptureRemoveColorGradeChange(state->document->Document(), node_id);
-    return PublishAppliedTypedBatch(
-        *state, state_, altraw::MakeRemoveColorGradeBatch(std::move(change)), false, error);
+    auto batch = MakeGradeRemovalBatch(state->document->Document(), node_id);
+    return PublishAppliedTypedBatch(*state, state_, batch, false, error);
   } catch (const std::exception& ex) {
     if (error) *error = ex.what();
     return false;

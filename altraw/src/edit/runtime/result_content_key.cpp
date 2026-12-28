@@ -10,6 +10,7 @@
 #include <variant>
 #include <vector>
 
+#include "compiler/scene_lowering.hpp"
 #include "edit/graph/adjustment_ownership.hpp"
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/graph/develop_node_model.hpp"
@@ -20,6 +21,9 @@
 #include "edit/mask/mask_model.hpp"
 #include "edit/operators/models/builtin_type_ids.hpp"
 #include "edit/runtime/compiled_mask_stack.hpp"
+#include "edit/runtime/diffusion_filter_plan.hpp"
+#include "edit/runtime/film_print_plan.hpp"
+#include "edit/runtime/local_tone_cache_ids.hpp"
 
 namespace altraw {
 namespace {
@@ -147,32 +151,6 @@ auto MixCameraColorParams(ContentHash& hash, const DevelopPayload& params) -> vo
   }
 }
 
-/**
- * @brief Adjustment indices of @p grade in the compiled execution order.
- *
- * Content keys hash parameters in the order they execute, so a stored document
- * reorder that does not change execution keeps the same derived-image identity.
- */
-auto GradeCompileIndices(const ColorGradeNodeModel& grade) -> std::vector<std::size_t> {
-  std::vector<OperatorTypeId> types;
-  types.reserve(grade.AdjustmentCount());
-  for (std::size_t index = 0; index < grade.AdjustmentCount(); ++index) {
-    types.push_back(grade.AdjustmentAt(index).Type());
-  }
-  return ColorGradeCompileIndexOrder(types);
-}
-
-auto MixGrade(ContentHash& hash, const ColorGradeNodeModel& grade) -> void {
-  hash.MixBool(grade.Enabled());
-  hash.MixF32(grade.Mix());
-  hash.MixU64(grade.AdjustmentCount());
-  for (const auto index : GradeCompileIndices(grade)) {
-    hash.MixText(grade.AdjustmentIdAt(index).Value());
-    hash.MixText(grade.AdjustmentAt(index).Type().Text());
-    hash.MixText(grade.AdjustmentAt(index).ToJson().dump());
-  }
-}
-
 auto MixDrtPost(ContentHash& hash, const DrtNodeModel& drt) -> void {
   hash.MixU64(drt.AdjustmentCount());
   for (std::size_t index = 0; index < drt.AdjustmentCount(); ++index) {
@@ -199,32 +177,6 @@ auto FilmPrintTableKey(const FilmPrintParams& film) -> ContentKey {
   hash.MixText(film.scene_light);
   hash.MixU32(kFilmPrintImplementationVersion);
   return hash.Key();
-}
-
-/**
- * @brief Mix the adjustments of @p grade that the LLF stage of this Grade reads.
- *
- * The LLF stage runs after Basic Tone and before Color (ColorGradeCompileOrder), so
- * the Color adjustments (Curve through LMT) are left out. @p include_local_tone_values
- * false also leaves out the Shadows and Highlights values (the LLF source key).
- */
-auto MixGradeThroughLocalTone(ContentHash& hash, const ColorGradeNodeModel& grade,
-                              bool include_local_tone_values) -> void {
-  hash.MixBool(grade.Enabled());
-  hash.MixF32(grade.Mix());
-  for (const auto index : GradeCompileIndices(grade)) {
-    const auto& type  = grade.AdjustmentAt(index).Type();
-    const auto  group = ColorGradeCompileGroupOf(type);
-    if (group == ColorGradeCompileGroup::Color) {
-      break;
-    }
-    hash.MixText(grade.AdjustmentIdAt(index).Value());
-    hash.MixText(type.Text());
-    if (group == ColorGradeCompileGroup::LocalTone && !include_local_tone_values) {
-      continue;
-    }
-    hash.MixText(grade.AdjustmentAt(index).ToJson().dump());
-  }
 }
 
 auto MixNormalizedRect(ContentHash& hash, NormalizedRect rect) -> void {
@@ -315,83 +267,6 @@ void MixMaskExpression(ContentHash& hash, const MaskExpression& expression) {
   }
 }
 
-auto MixCompiledMaskStack(ContentHash& hash, const PipelineDocument& document,
-                          const CompiledMaskStack& stack) -> void {
-  const auto* grade =
-      dynamic_cast<const ColorGradeNodeModel*>(document.Graph().FindNode(stack.owner_node_id));
-  if (grade == nullptr) {
-    return;
-  }
-  hash.MixText(stack.owner_node_id.Value());
-  MixMaskExpression(hash, grade->Expression());
-  hash.MixU64(stack.sources.size());
-  for (const auto& source : stack.sources) {
-    const auto* model = grade->FindMask(source.mask_id);
-    if (model == nullptr) {
-      continue;
-    }
-    MixMaskSourceModel(hash, *model, stack.owner_node_id);
-  }
-}
-
-auto MixLlfSharedIdentity(ContentHash& hash, const ExecutionPlan& plan,
-                          const PreparedRawInput& input, const PipelineDocument& document) -> void {
-  MixPreparedSource(hash, input.source_key);
-  MixExtent(hash, plan.geometry.full_reference_extent);
-  MixExtent(hash, plan.geometry.edit_extent);
-  MixMatrix(hash, plan.geometry.reference_to_edit);
-  MixExtent(hash, plan.source.host_extent);
-  MixExtent(hash, plan.source.develop_output_extent);
-  MixExtent(hash, plan.source.full_reference_extent);
-  hash.MixU32(static_cast<std::uint32_t>(plan.source.kind));
-  hash.MixU32(plan.source.downsample_passes);
-  MixRect(hash, plan.source.sensor_active_area);
-  const auto* develop = document.Develop();
-  MixCameraColorParams(hash, develop == nullptr ? DevelopPayload{} : develop->Params().Params());
-}
-
-auto RequireCompiledGrade(const ExecutionPlan& plan, const PipelineDocument& document,
-                          const NodeId& grade_id) -> const ColorGradeNodeModel& {
-  if (plan.FindGrade(grade_id) == nullptr) {
-    throw std::runtime_error("HashLlf: compiled Color Grade '" + std::string{grade_id.Value()} +
-                             "' is missing");
-  }
-  const auto* grade =
-      dynamic_cast<const ColorGradeNodeModel*>(document.Graph().FindNode(grade_id));
-  if (grade == nullptr) {
-    throw std::runtime_error("HashLlf: Color Grade '" + std::string{grade_id.Value()} +
-                             "' is missing from the document");
-  }
-  return *grade;
-}
-
-auto MixLlfGradeChain(ContentHash& hash, const ExecutionPlan& plan,
-                      const PipelineDocument& document, const NodeId& grade_id,
-                      bool include_local_tone_values) -> void {
-  RequireCompiledGrade(plan, document, grade_id);
-  for (const auto& compiled : plan.grade_nodes) {
-    const auto* grade =
-        dynamic_cast<const ColorGradeNodeModel*>(document.Graph().FindNode(compiled.node_id));
-    if (grade == nullptr) {
-      throw std::runtime_error("HashLlf: Color Grade '" + std::string{compiled.node_id.Value()} +
-                               "' is missing from the document");
-    }
-    hash.MixText(compiled.node_id.Value());
-    if (compiled.mask_stack.has_value()) {
-      MixCompiledMaskStack(hash, document, *compiled.mask_stack);
-    }
-    const bool target = compiled.node_id == grade_id;
-    if (target) {
-      MixGradeThroughLocalTone(hash, *grade, include_local_tone_values);
-    } else {
-      MixGrade(hash, *grade);
-    }
-    if (target) {
-      return;
-    }
-  }
-}
-
 }  // namespace
 
 auto AllDisabledMaskUnionKey() -> ContentKey {
@@ -456,56 +331,11 @@ auto HashFrameImageIdentity(const ExecutionPlan& plan, const PreparedRawInput& i
   return hash.Key();
 }
 
-auto HashLlfReferenceKey(const ExecutionPlan& plan, const PreparedRawInput& input,
-                         const PipelineDocument& document, const NodeId& grade_id) -> ContentKey {
-  ContentHash hash;
-  MixLlfSharedIdentity(hash, plan, input, document);
-  MixLlfGradeChain(hash, plan, document, grade_id, /*include_local_tone_values=*/true);
-  hash.MixU32(kLlfReferenceImplementationVersion);
-  return hash.Key();
-}
-
-auto HashLlfReferenceKey(const ExecutionPlan& plan, const PreparedRawInput& input,
-                         const PipelineDocument& document) -> ContentKey {
-  if (plan.FirstGrade() == nullptr) {
-    ContentHash hash;
-    MixLlfSharedIdentity(hash, plan, input, document);
-    hash.MixU32(kLlfReferenceImplementationVersion);
-    return hash.Key();
-  }
-  return HashLlfReferenceKey(plan, input, document, plan.FirstGrade()->node_id);
-}
-
-auto HashLlfSourceKey(const ExecutionPlan& plan, const PreparedRawInput& input,
-                      const PipelineDocument& document, const NodeId& grade_id) -> ContentKey {
-  ContentHash hash;
-  MixLlfSharedIdentity(hash, plan, input, document);
-  MixLlfGradeChain(hash, plan, document, grade_id, /*include_local_tone_values=*/false);
-  hash.MixU32(kLlfReferenceImplementationVersion);
-  return hash.Key();
-}
-
-auto HashLlfSourceKey(const ExecutionPlan& plan, const PreparedRawInput& input,
-                      const PipelineDocument& document) -> ContentKey {
-  if (plan.FirstGrade() == nullptr) {
-    ContentHash hash;
-    MixLlfSharedIdentity(hash, plan, input, document);
-    hash.MixU32(kLlfReferenceImplementationVersion);
-    return hash.Key();
-  }
-  return HashLlfSourceKey(plan, input, document, plan.FirstGrade()->node_id);
-}
-
 auto HashBoundInputs(std::span<const CompiledPassInput>        inputs,
                      const std::map<GraphValueId, ContentKey>& produced) -> ContentKey {
-  std::vector<CompiledPassInput> ordered(inputs.begin(), inputs.end());
-  std::sort(ordered.begin(), ordered.end(),
-            [](const CompiledPassInput& lhs, const CompiledPassInput& rhs) {
-              return lhs.port < rhs.port;
-            });
   ContentHash hash;
-  hash.MixU64(ordered.size());
-  for (const auto& input : ordered) {
+  hash.MixU64(inputs.size());
+  const auto mix = [&](const CompiledPassInput& input) {
     hash.MixText(input.port.Value());
     const auto it = produced.find(input.source);
     if (it == produced.end()) {
@@ -514,6 +344,16 @@ auto HashBoundInputs(std::span<const CompiledPassInput>        inputs,
                                std::string{input.source.output_port.Value()});
     }
     hash.MixKey(it->second);
+  };
+  const auto by_port = [](const auto& a, const auto& b) { return a.port < b.port; };
+  if (std::is_sorted(inputs.begin(), inputs.end(), by_port)) {
+    for (const auto& input : inputs) mix(input);
+  } else {
+    std::vector<const CompiledPassInput*> ordered;
+    ordered.reserve(inputs.size());
+    for (const auto& input : inputs) ordered.push_back(&input);
+    std::sort(ordered.begin(), ordered.end(), [&](auto a, auto b) { return by_port(*a, *b); });
+    for (const auto* input : ordered) mix(*input);
   }
   return hash.Key();
 }
@@ -548,146 +388,243 @@ auto HashResolvedRenderGeometry(const ResolvedRenderGeometry& geometry) -> Conte
   return hash.Key();
 }
 
+namespace {
+
+/// Hash each adjustment once, at its compiled position. The two LLF reads precede the mask and Mix.
+void GradeKeys(const GpuPassDesc& pass, const ColorGradeNodeModel& grade,
+               FrameResultContentKeys& keys) {
+  const auto  scene = keys.values.at(compiler::ImageInput(pass));
+  ContentHash detail, tone, color;
+  detail.MixKey(scene).MixText(grade.Id().Value()).MixU32(kLlfReferenceImplementationVersion);
+  for (const auto& id : pass.parameters) {
+    const auto* model = grade.FindAdjustment(id);
+    if (!model) throw std::runtime_error("Missing Grade adjustment " + std::string{id.Value()});
+    const auto group = ColorGradeCompileGroupOf(model->Type());
+    auto&      hash  = group == ColorGradeCompileGroup::Color       ? color
+                       : group == ColorGradeCompileGroup::LocalTone ? tone
+                                                                    : detail;
+    hash.MixText(id.Value()).MixText(model->Type().Text()).MixText(model->ToJson().dump());
+  }
+  keys.values[LocalToneSourceId(pass.owner)] = detail.Key();
+  const auto result                          = tone.MixKey(detail.Key()).Key();
+  keys.values[LocalToneResultId(pass.owner)] = result;
+  keys.values[pass.outputs.at(0).value] =
+      grade.Mix() == 0.0f ? scene
+                          : color.MixKey(result)
+                                .MixKey(HashBoundInputs(pass.inputs, keys.values))
+                                .MixF32(grade.Mix())
+                                .MixU32(kPrimaryGradeImplementationVersion)
+                                .Key();
+}
+
+/// MaskEvaluate binds the geometry and its own Grade input. Union inputs are compiled by MaskId.
+void MaskKeys(const GpuPassDesc& pass, const ColorGradeNodeModel& grade,
+              FrameResultContentKeys& keys) {
+  ContentHash hash;
+  hash.MixU32(kMaskImplementationVersion);
+  const auto& output = pass.outputs.at(0).value;
+  if (pass.kind == GpuPassKind::MaskEvaluate) {
+    const auto* mask = grade.FindMask(pass.instance.mask_id);
+    if (!mask)
+      throw std::runtime_error("Missing Mask " + std::string{pass.instance.mask_id.Value()});
+    hash.MixKey(HashBoundInputs(pass.inputs, keys.values));
+    MixMaskSourceModel(hash, *mask, pass.owner);
+    keys.values[output] = hash.Key();
+    return;
+  }
+  if (pass.inputs.size() != grade.MaskCount())
+    throw std::runtime_error("Mask stack membership changed");
+  MixMaskExpression(hash, grade.Expression());
+  bool enabled = false;
+  for (const auto& input : pass.inputs) {
+    const auto* mask = grade.FindMask(MaskId{std::string{input.port.Value()}});
+    if (!mask) throw std::runtime_error("Missing mask union input");
+    if (!mask->enabled) continue;
+    enabled = true;
+    hash.MixText(input.port.Value()).MixKey(keys.values.at(input.source));
+  }
+  keys.values[output] =
+      !enabled && grade.Expression().empty() ? AllDisabledMaskUnionKey() : hash.Key();
+}
+
+/// Canonical film reads share the diffused input. Flare strength and scan rendering are downstream.
+void FilmKeys(const DrtNodeModel& drt, ContentKey linear, FrameResultContentKeys& keys) {
+  drt.Params().Read([&](const DrtPayload& params) {
+    const auto& film      = params.film_print;
+    keys.film_uv_table    = FilmUvTableKey(film);
+    keys.film_print_table = FilmPrintTableKey(film);
+    ContentHash exposure;
+    exposure.MixKey(linear)
+        .MixKey(keys.film_uv_table)
+        .MixKey(keys.film_print_table)
+        .MixU32(static_cast<std::uint32_t>(params.film_format))
+        .MixF32(film.light_spread);
+    keys.values[FilmHalationResultId(drt.Id())] = exposure.Key();
+    exposure.MixF32(film.halation);
+    keys.values[FilmFlareResultId(drt.Id())] =
+        ContentHash{}.MixText("flare").MixKey(exposure.Key()).Key();
+    keys.values[FilmLoupeFlareResultId(drt.Id())] =
+        ContentHash{}.MixText("loupe").MixKey(exposure.Key()).Key();
+    const auto& scan                               = film.scan;
+    keys.values[FilmScanPrescanResultId(drt.Id())] = exposure.MixText(scan.scanner_light)
+                                                         .MixF32(scan.scanner_red_nm)
+                                                         .MixF32(scan.scanner_green_nm)
+                                                         .MixF32(scan.scanner_blue_nm)
+                                                         .MixF32(scan.scanner_width_nm)
+                                                         .Key();
+  });
+}
+
+/// Walk canonical inputs once. Only frame-sized outputs acquire the viewport mapping afterwards.
+/// Stop at the requested local tone stage when the caller needs only its reference.
+auto CanonicalKeys(const ExecutionPlan& plan, const PreparedRawInput& input,
+                   const PipelineDocument& document, const NodeId* target)
+    -> FrameResultContentKeys {
+  FrameResultContentKeys keys;
+  const auto*            develop = document.Develop();
+  const auto*            drt     = document.Drt();
+  if (!develop || !drt) throw std::runtime_error("Missing Develop or DRT");
+  ContentHash sensor, camera;
+  sensor.MixKey(HashSensorSourceIdentity(input));
+  develop->Params().Read([&](const DevelopPayload& params) {
+    MixSensorDevelopParams(sensor, params);
+    MixCameraColorParams(camera, params);
+  });
+  keys.sensor_linear                     = sensor.Key();
+  keys.values[plan.sensor_linear_output] = keys.sensor_linear;
+  for (const auto& pass : plan.passes) {
+    const auto& output = pass.outputs.at(0).value;
+    switch (pass.kind) {
+      case GpuPassKind::GeometryResample:
+        keys.values[output] = ContentHash{}
+                                  .MixKey(HashBoundInputs(pass.inputs, keys.values))
+                                  .MixKey(HashCanonicalReferenceIdentity(plan, input))
+                                  .Key();
+        break;
+      case GpuPassKind::CameraToAp1:
+      case GpuPassKind::DisplayToAp1:
+        keys.develop_image = camera.MixKey(HashBoundInputs(pass.inputs, keys.values))
+                                 .MixU32(static_cast<std::uint32_t>(pass.kind))
+                                 .MixU32(kCameraColorImplementationVersion)
+                                 .Key();
+        keys.values[output] = keys.develop_image;
+        break;
+      case GpuPassKind::MaskEvaluate:
+      case GpuPassKind::MaskUnion:
+      case GpuPassKind::PrimaryColorGrade: {
+        const auto* grade =
+            dynamic_cast<const ColorGradeNodeModel*>(document.Graph().FindNode(pass.owner));
+        if (!grade)
+          throw std::runtime_error("Missing Color Grade " + std::string{pass.owner.Value()});
+        if (pass.kind != GpuPassKind::PrimaryColorGrade) {
+          MaskKeys(pass, *grade, keys);
+        } else {
+          GradeKeys(pass, *grade, keys);
+          if (target && *target == pass.owner) return keys;
+        }
+        break;
+      }
+      case GpuPassKind::SceneJoin: {
+        ContentHash join;
+        join.MixText("scene.join").MixKey(HashBoundInputs(pass.inputs, keys.values));
+        for (const auto& port : pass.inputs) join.MixText(port.port.Value());
+        keys.values[output] = join.Key();
+        break;
+      }
+      case GpuPassKind::DiffusionFilter: {
+        ContentHash scatter;
+        scatter.MixKey(HashBoundInputs(pass.inputs, keys.values))
+            .MixF32(drt->Params().DiffusionStrength())
+            .MixU32(kDrtImplementationVersion);
+        keys.values[DiffusionScatterId(pass.owner)] = scatter.Key();
+        keys.values[output]                         = scatter.MixText("linear").Key();
+        break;
+      }
+      case GpuPassKind::Drt: {
+        ContentHash display;
+        const auto  linear = HashBoundInputs(pass.inputs, keys.values);
+        display.MixKey(linear)
+            .MixText(drt->Params().ToJson().dump())
+            .MixU32(kDrtImplementationVersion);
+        if (drt->Params().Method() == DrtMethod::FilmPrint) {
+          FilmKeys(*drt, linear, keys);
+          display.MixKey(keys.film_uv_table).MixKey(keys.film_print_table);
+        }
+        if (const auto& profile = plan.output_color_override) {
+          display.MixU32(static_cast<std::uint32_t>(profile->encoding_space))
+              .MixU32(static_cast<std::uint32_t>(profile->encoding_eotf))
+              .MixF32(profile->peak_luminance);
+        }
+        keys.values[plan.drt.scene_output] = display.Key();
+        MixDrtPost(display, *drt);
+        keys.values[plan.display_output] = display.Key();
+        break;
+      }
+      default:
+        // The sensor encoder owns all private Develop intermediates through Lens.
+        break;
+    }
+  }
+  if (target) throw std::runtime_error("Missing compiled Grade " + std::string{target->Value()});
+  return keys;
+}
+
+}  // namespace
+
 auto BuildFrameResultContentKeys(const ExecutionPlan& plan, const PreparedRawInput& input,
                                  const PipelineDocument& document) -> FrameResultContentKeys {
-  FrameResultContentKeys keys;
-  keys.sensor_extent = ImageExtent{plan.source.develop_output_extent.width,
-                                   plan.source.develop_output_extent.height};
-  keys.geometry_extent =
-      ImageExtent{plan.geometry.render_extent.width, plan.geometry.render_extent.height};
-
-  const auto* develop = document.Develop();
-  const auto  params  = develop == nullptr ? DevelopPayload{} : develop->Params().Params();
-
-  ContentHash sensor;
-  MixPreparedSource(sensor, input.source_key);
-  MixLinearization(sensor, input.linearization);
-  MixSensorDevelopParams(sensor, params);
-  sensor.MixU32(static_cast<std::uint32_t>(input.input_kind));
-  sensor.MixU32(kSensorDevelopImplementationVersion);
-  keys.sensor_linear = sensor.Key();
-
-  ContentHash geometry;
-  geometry.MixKey(keys.sensor_linear);
-  geometry.MixKey(HashResolvedRenderGeometry(plan.geometry));
-  keys.geometry_scene_source = geometry.Key();
-
-  ContentHash camera;
-  camera.MixKey(keys.geometry_scene_source);
-  MixCameraColorParams(camera, params);
-  camera.MixU32(kCameraColorImplementationVersion);
-  keys.develop_image = camera.Key();
-  keys.values[plan.sensor_linear_output] = keys.sensor_linear;
-  keys.values[plan.geometry_output]      = keys.geometry_scene_source;
-  keys.values[plan.develop_output]       = keys.develop_image;
-
-  ContentKey scene = keys.develop_image;
-  for (const auto& compiled : plan.grade_nodes) {
-    ContentKey mask_key{};
-    if (compiled.mask_stack.has_value()) {
-      const auto* grade_model =
-          dynamic_cast<const ColorGradeNodeModel*>(document.Graph().FindNode(compiled.node_id));
-      if (grade_model == nullptr) {
-        throw std::runtime_error("BuildFrameResultContentKeys: Color Grade '" +
-                                 std::string{compiled.node_id.Value()} +
-                                 "' is missing from the document");
-      }
-      if (compiled.mask_stack->sources.size() != grade_model->MaskCount()) {
-        throw std::runtime_error("Mask stack membership changed");
-      }
-      std::vector<std::pair<MaskId, ContentKey>> enabled_source_keys;
-      for (const auto& source : compiled.mask_stack->sources) {
-        const auto* model = grade_model->FindMask(source.mask_id);
-        if (model == nullptr) {
-          throw std::runtime_error("BuildFrameResultContentKeys: MaskId '" +
-                                   std::string{source.mask_id.Value()} +
-                                   "' is missing from the Color Grade");
-        }
-        ContentHash source_hash;
-        source_hash.MixKey(keys.geometry_scene_source);
-        source_hash.MixKey(scene);
-        MixMaskSourceModel(source_hash, *model, compiled.node_id);
-        source_hash.MixU32(kMaskImplementationVersion);
-        const auto source_key = source_hash.Key();
-        keys.values[source.effective_output] = source_key;
-        if (model->enabled) {
-          enabled_source_keys.emplace_back(source.mask_id, source_key);
-        }
-      }
-      if (enabled_source_keys.empty() && grade_model->Expression().empty()) {
-        mask_key = AllDisabledMaskUnionKey();
-      } else {
-        std::sort(enabled_source_keys.begin(), enabled_source_keys.end(),
-                  [](const std::pair<MaskId, ContentKey>& lhs,
-                     const std::pair<MaskId, ContentKey>& rhs) { return lhs.first < rhs.first; });
-        ContentHash union_hash;
-        union_hash.MixKey(keys.geometry_scene_source);
-        MixMaskExpression(union_hash, grade_model->Expression());
-        union_hash.MixU64(enabled_source_keys.size());
-        for (const auto& [mask_id, source_key] : enabled_source_keys) {
-          union_hash.MixText(mask_id.Value());
-          union_hash.MixKey(source_key);
-        }
-        union_hash.MixU32(kMaskImplementationVersion);
-        mask_key = union_hash.Key();
-      }
-      keys.values[compiled.mask_output] = mask_key;
-      if (keys.mask.Empty()) {
-        keys.mask = mask_key;
-      }
-    }
-    const auto* grade =
-        dynamic_cast<const ColorGradeNodeModel*>(document.Graph().FindNode(compiled.node_id));
-    if (grade == nullptr) {
-      throw std::runtime_error("BuildFrameResultContentKeys: Color Grade '" +
-                               std::string{compiled.node_id.Value()} +
-                               "' is missing from the document");
-    }
-    ContentHash grade_hash;
-    grade_hash.MixKey(scene);
-    MixGrade(grade_hash, *grade);
-    grade_hash.MixKey(mask_key);
-    grade_hash.MixU32(kPrimaryGradeImplementationVersion);
-    scene = grade_hash.Key();
-    keys.values[compiled.scene_output] = scene;
-    if (keys.primary_grade.Empty()) {
-      keys.primary_grade = scene;
+  auto keys            = CanonicalKeys(plan, input, document, nullptr);
+  keys.sensor_extent   = {plan.source.develop_output_extent.width,
+                          plan.source.develop_output_extent.height};
+  keys.geometry_extent = {plan.geometry.render_extent.width, plan.geometry.render_extent.height};
+  const auto grid      = HashResolvedRenderGeometry(plan.geometry);
+  const auto disabled  = AllDisabledMaskUnionKey();
+  for (const auto& pass : plan.passes) {
+    for (const auto& output : pass.outputs) {
+      if (output.kind == CompiledValueKind::DevelopIntermediate ||
+          output.value == plan.sensor_linear_output)
+        continue;
+      auto& key = keys.values.at(output.value);
+      if (pass.kind == GpuPassKind::MaskUnion && key == disabled) continue;
+      key = ContentHash{}.MixKey(key).MixKey(grid).Key();
     }
   }
-  if (keys.primary_grade.Empty()) {
-    ContentHash grade;
-    grade.MixKey(keys.develop_image);
-    grade.MixKey(keys.mask);
-    grade.MixU32(kPrimaryGradeImplementationVersion);
-    keys.primary_grade = grade.Key();
-  }
-
-  ContentHash drt;
-  drt.MixKey(scene);
-  if (document.Drt() != nullptr) {
-    drt.MixText(document.Drt()->Params().ToJson().dump());
-    MixDrtPost(drt, *document.Drt());
-    // Other methods keep their keys: only a film print mixes its table keys and version.
-    if (document.Drt()->Params().Method() == DrtMethod::FilmPrint) {
-      const auto film       = document.Drt()->Params().FilmPrint();
-      keys.film_uv_table    = FilmUvTableKey(film);
-      keys.film_print_table = FilmPrintTableKey(film);
-      drt.MixKey(keys.film_uv_table);
-      drt.MixKey(keys.film_print_table);
-      drt.MixU32(kFilmPrintImplementationVersion);
+  keys.geometry_scene_source = keys.values.at(plan.geometry_output);
+  keys.develop_image         = keys.values.at(plan.develop_output);
+  keys.drt_display           = keys.values.at(plan.display_output);
+  keys.primary_grade =
+      plan.FirstGrade() ? keys.values.at(plan.FirstGrade()->scene_output) : keys.develop_image;
+  for (const auto& grade : plan.grade_nodes) {
+    if (grade.mask_stack) {
+      keys.mask = keys.values.at(grade.mask_output);
+      break;
     }
   }
-  if (plan.output_color_override.has_value()) {
-    drt.MixU32(static_cast<std::uint32_t>(plan.output_color_override->encoding_space));
-    drt.MixU32(static_cast<std::uint32_t>(plan.output_color_override->encoding_eotf));
-    drt.MixF32(plan.output_color_override->peak_luminance);
-  } else {
-    drt.MixU32(0);
-  }
-  drt.MixU32(kDrtImplementationVersion);
-  keys.drt_display = drt.Key();
-  keys.values[plan.display_output] = keys.drt_display;
   return keys;
+}
+
+auto HashLlfReferenceKey(const ExecutionPlan& plan, const PreparedRawInput& input,
+                         const PipelineDocument& document, const NodeId& grade_id) -> ContentKey {
+  return CanonicalKeys(plan, input, document, &grade_id).values.at(LocalToneResultId(grade_id));
+}
+
+auto HashLlfReferenceKey(const ExecutionPlan& plan, const PreparedRawInput& input,
+                         const PipelineDocument& document) -> ContentKey {
+  if (const auto* grade = plan.FirstGrade())
+    return HashLlfReferenceKey(plan, input, document, grade->node_id);
+  return CanonicalKeys(plan, input, document, nullptr).develop_image;
+}
+
+auto HashLlfSourceKey(const ExecutionPlan& plan, const PreparedRawInput& input,
+                      const PipelineDocument& document, const NodeId& grade_id) -> ContentKey {
+  return CanonicalKeys(plan, input, document, &grade_id).values.at(LocalToneSourceId(grade_id));
+}
+
+auto HashLlfSourceKey(const ExecutionPlan& plan, const PreparedRawInput& input,
+                      const PipelineDocument& document) -> ContentKey {
+  if (const auto* grade = plan.FirstGrade())
+    return HashLlfSourceKey(plan, input, document, grade->node_id);
+  return CanonicalKeys(plan, input, document, nullptr).develop_image;
 }
 
 }  // namespace altraw

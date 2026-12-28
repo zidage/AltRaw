@@ -17,6 +17,7 @@
 
 #include "color/color_encoding_catalog.hpp"
 #include "color/color_encoding_math.h"
+#include "edit/graph/scene_topology.hpp"
 #include "edit/operators/models/builtin_type_ids.hpp"
 #include "edit/operators/models/curve_model.hpp"
 #include "edit/operators/models/tone_curve_presets.hpp"
@@ -75,7 +76,7 @@ void ValidateDocumentShape(const nlohmann::json& json) {
     throw std::runtime_error("Pipeline document must be an object");
   }
   if (!json.contains("format_version") || !json["format_version"].is_number_integer() ||
-      json["format_version"].get<std::uint32_t>() != kPipelineDocumentFormatVersion) {
+      json["format_version"] != kPipelineDocumentFormatVersion) {
     throw std::runtime_error("Unsupported pipeline document format_version");
   }
   if (!json.contains("geometry") || !json["geometry"].is_object()) {
@@ -147,6 +148,8 @@ void ValidateDocumentShape(const nlohmann::json& json) {
         throw std::runtime_error(
             "Pipeline document ColorGrade requires a non-empty display_name at " + path);
       }
+    } else if (type != type_ids::DevelopNode().Text()) {
+      throw std::runtime_error("Unknown node type: " + type + " at " + path);
     } else if (!node.contains("params") || !node["params"].is_object()) {
       throw std::runtime_error("Pipeline document node is missing object params at " + path);
     }
@@ -193,7 +196,8 @@ auto InClosedRange(float value, float min, float max) -> bool {
 }  // namespace
 
 void PipelineDocument::SetDefaultGradeId(NodeId id) {
-  if (!id.Empty() && dynamic_cast<const ColorGradeNodeModel*>(graph_.FindNode(id)) == nullptr) {
+  if (!id.Empty() &&
+      dynamic_cast<const ColorGradeNodeModel*>(std::as_const(graph_).FindNode(id)) == nullptr) {
     throw std::invalid_argument("Default Grade identity does not name a Color Grade: " +
                                 std::string{id.Value()});
   }
@@ -271,7 +275,7 @@ auto PipelineDocument::PrimaryGrade() const -> const ColorGradeNodeModel* {
   if (const auto* named = Downcast<ColorGradeNodeModel>(graph_.FindNode("grade.primary"))) {
     return named;
   }
-  for (const auto& id : graph_.ImageBackboneNodeIds()) {
+  for (const auto& id : ConnectedSceneNodeIds(graph_)) {
     if (const auto* grade = Downcast<ColorGradeNodeModel>(graph_.FindNode(id))) {
       return grade;
     }
@@ -336,6 +340,10 @@ void PipelineDocument::InsertAdjustment(const NodeId& grade_id, std::size_t inde
 auto PipelineDocument::ToJson() const -> nlohmann::json {
   nlohmann::json nodes = nlohmann::json::array();
   for (const auto& node : graph_.Nodes()) {
+    if (node->Type() != type_ids::DevelopNode() && node->Type() != type_ids::DrtNode() &&
+        node->Type() != type_ids::ColorGradeNode()) {
+      throw std::runtime_error("Unsupported document node: " + std::string{node->Type().Text()});
+    }
     nodes.push_back(node->ToJson());
   }
   nlohmann::json edges = nlohmann::json::array();
@@ -369,6 +377,12 @@ auto PipelineDocument::FromJson(const nlohmann::json& json) -> PipelineDocument 
     document.graph_.Connect(NodeId{from.at(0).get<std::string>()},
                             PortId{from.at(1).get<std::string>()},
                             NodeId{to.at(0).get<std::string>()}, PortId{to.at(1).get<std::string>()});
+  }
+  if (const auto errors = document.graph_.Validate(); !errors.empty()) {
+    throw std::runtime_error(errors.front().message);
+  }
+  if (const auto errors = ValidateSceneTopology(document.graph_); !errors.empty()) {
+    throw std::runtime_error(errors.front().message);
   }
   if (!json.contains("default_grade_id") ||
       (!json.at("default_grade_id").is_null() &&
@@ -623,7 +637,7 @@ auto ClonePipelineDocument(const PipelineDocument& src) -> PipelineDocument {
 auto ColorGradesOnImageBackbone(const PipelineDocument& document)
     -> std::vector<const ColorGradeNodeModel*> {
   std::vector<const ColorGradeNodeModel*> grades;
-  for (const auto& id : document.Graph().ImageBackboneNodeIds()) {
+  for (const auto& id : ConnectedSceneNodeIds(document.Graph())) {
     const auto* grade = Downcast<ColorGradeNodeModel>(document.Graph().FindNode(id));
     if (grade != nullptr) {
       grades.push_back(grade);

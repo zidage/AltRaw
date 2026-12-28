@@ -10,6 +10,7 @@
 
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/graph/port.hpp"
+#include "edit/graph/scene_topology.hpp"
 #include "edit/operators/models/builtin_type_ids.hpp"
 
 namespace altraw {
@@ -57,27 +58,12 @@ auto FindSceneImagePredecessor(const PipelineGraph& graph, const NodeId& node_id
     return nullptr;
   }
   const GraphEdge* found = nullptr;
-  for (const auto& edge : graph.Edges()) {
-    if (edge.to_node != node_id) {
-      continue;
-    }
-    const auto* to_port = [&]() -> const PortDescriptor* {
-      for (const auto& port : node->InputPorts()) {
-        if (port.id == edge.to_port) {
-          return &port;
-        }
-      }
-      return nullptr;
-    }();
-    if (to_port == nullptr || to_port->data_type != PortDataType::SceneImage) {
-      continue;
-    }
-    if (found != nullptr) {
-      return nullptr;
-    }
+  std::size_t      count = 0;
+  VisitSceneInputs(graph, *node, [&](const GraphEdge& edge) {
     found = &edge;
-  }
-  return found;
+    ++count;
+  });
+  return count == 1 ? found : nullptr;
 }
 
 auto FindSceneImageSuccessor(const PipelineGraph& graph, const NodeId& node_id)
@@ -112,13 +98,16 @@ auto FindSceneImageSuccessor(const PipelineGraph& graph, const NodeId& node_id)
 
 auto FindSceneImageEdge(const PipelineGraph& graph, const NodeId& from, const NodeId& to)
     -> const GraphEdge* {
-  for (const auto& edge : graph.Edges()) {
-    if (edge.from_node == from && edge.to_node == to && edge.from_port == kImagePort &&
-        edge.to_port == kImagePort) {
-      return &edge;
-    }
-  }
-  return nullptr;
+  const auto* target = graph.FindNode(to);
+  if (!target) return nullptr;
+  const GraphEdge* found = nullptr;
+  std::size_t      count = 0;
+  VisitSceneInputs(graph, *target, [&](const GraphEdge& edge) {
+    if (edge.from_node != from) return;
+    found = &edge;
+    ++count;
+  });
+  return count == 1 ? found : nullptr;
 }
 
 auto AddCleanColorGrade(PipelineDocument& document, const NodeId& before_node_id, NodeId new_id)
@@ -126,11 +115,11 @@ auto AddCleanColorGrade(PipelineDocument& document, const NodeId& before_node_id
   if (new_id.Empty()) {
     return {Error(GraphValidationCode::UnknownNode, "AddCleanColorGrade requires a NodeId")};
   }
-  if (document.Graph().FindNode(new_id) != nullptr) {
+  if (std::as_const(document).Graph().FindNode(new_id) != nullptr) {
     return {Error(GraphValidationCode::DuplicateNodeId,
                   "Duplicate node id: " + std::string{new_id.Value()})};
   }
-  const auto* before = document.Graph().FindNode(before_node_id);
+  const auto* before = std::as_const(document).Graph().FindNode(before_node_id);
   if (before == nullptr) {
     return {Error(GraphValidationCode::UnknownNode,
                   "Unknown insert point: " + std::string{before_node_id.Value()})};
@@ -199,11 +188,11 @@ auto ReconnectColorGrade(PipelineDocument& document, const NodeId& node_id,
     return {Error(GraphValidationCode::BrokenImageBackbone,
                   "Reconnect requires distinct node, predecessor, and successor")};
   }
-  if (document.Graph().FindNode(new_predecessor_id) == nullptr) {
+  if (std::as_const(document).Graph().FindNode(new_predecessor_id) == nullptr) {
     return {Error(GraphValidationCode::UnknownNode,
                   "Unknown predecessor: " + std::string{new_predecessor_id.Value()})};
   }
-  if (document.Graph().FindNode(new_successor_id) == nullptr) {
+  if (std::as_const(document).Graph().FindNode(new_successor_id) == nullptr) {
     return {Error(GraphValidationCode::UnknownNode,
                   "Unknown successor: " + std::string{new_successor_id.Value()})};
   }
@@ -221,14 +210,18 @@ auto ReconnectColorGrade(PipelineDocument& document, const NodeId& node_id,
   }
   const auto* insert_edge =
       FindSceneImageEdge(document.Graph(), new_predecessor_id, new_successor_id);
-  std::vector<GraphEdge> disconnected{*incoming, *outgoing};
-  if (insert_edge != nullptr) disconnected.push_back(*insert_edge);
-  return FinishEdit(document,
-                    document.Graph().ApplyBackboneEdit(
-                        disconnected, {{incoming->from_node, incoming->from_port, outgoing->to_node,
-                                        outgoing->to_port},
-                                       {new_predecessor_id, kImagePort, node_id, kImagePort},
-                                       {node_id, kImagePort, new_successor_id, kImagePort}}));
+  if (!insert_edge) {
+    return {Error(GraphValidationCode::BrokenImageBackbone,
+                  "Reconnect requires one unambiguous destination edge")};
+  }
+  std::vector<GraphEdge> disconnected{*incoming, *outgoing, *insert_edge};
+  return FinishEdit(
+      document,
+      document.Graph().ApplyBackboneEdit(
+          disconnected,
+          {{incoming->from_node, incoming->from_port, outgoing->to_node, outgoing->to_port},
+           {new_predecessor_id, insert_edge->from_port, node_id, kImagePort},
+           {node_id, kImagePort, new_successor_id, insert_edge->to_port}}));
 }
 
 auto RenameColorGrade(PipelineDocument& document, const NodeId& node_id, std::string display_name)
@@ -299,7 +292,7 @@ auto InsertColorGradeFromJson(PipelineDocument& document, nlohmann::json node_js
     return {Error(GraphValidationCode::BrokenImageBackbone,
                   "InsertColorGradeFromJson edges must attach to the stored node")};
   }
-  if (document.Graph().FindNode(node->Id()) != nullptr) {
+  if (std::as_const(document).Graph().FindNode(node->Id()) != nullptr) {
     return {Error(GraphValidationCode::DuplicateNodeId,
                   "Duplicate node id: " + std::string{node->Id().Value()})};
   }

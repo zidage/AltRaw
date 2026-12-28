@@ -3,6 +3,7 @@
 
 #include "app/pipeline_document_history.hpp"
 
+#include <algorithm>
 #include <limits>
 #include <stdexcept>
 #include <utility>
@@ -213,15 +214,13 @@ auto CaptureAddColorGradeChange(const PipelineDocument& document, const NodeId& 
 
 auto CaptureAddColorGradeAtTopChange(const PipelineDocument& document, const NodeId& new_id,
                                      const NodeId& expected_predecessor_id) -> AddColorGradeChange {
-  const auto backbone = document.Graph().ImageBackboneNodeIds();
-  if (backbone.size() < 2) {
-    Fail("AddColorGrade at top requires a Develop to DRT image backbone");
-  }
-  const NodeId& predecessor = backbone[backbone.size() - 2];
-  if (predecessor != expected_predecessor_id) {
+  const auto* drt   = document.Drt();
+  const auto* input = drt ? FindSceneImagePredecessor(document.Graph(), drt->Id()) : nullptr;
+  if (!input) Fail("AddColorGrade requires one DRT input");
+  if (input->from_node != expected_predecessor_id) {
     Fail("The Mask Groups insertion point changed since the request was issued");
   }
-  return CaptureAddColorGradeChange(document, backbone.back(), new_id);
+  return CaptureAddColorGradeChange(document, drt->Id(), new_id);
 }
 
 auto MakeAddColorGradeBatch(AddColorGradeChange change) -> PipelineEditBatch {
@@ -276,6 +275,11 @@ auto CaptureReconnectColorGradeChange(const PipelineDocument& document, const No
   if (incoming == nullptr || outgoing == nullptr) {
     Fail("ReconnectColorGrade requires a scene-image edge pair");
   }
+  const auto* destination =
+      FindSceneImageEdge(document.Graph(), new_predecessor_id, new_successor_id);
+  if (!destination || new_predecessor_id == node_id || new_successor_id == node_id) {
+    Fail("ReconnectColorGrade requires one unambiguous destination edge");
+  }
   ReconnectColorGradeChange change;
   change.node_id               = node_id;
   change.before_predecessor_id = incoming->from_node;
@@ -284,10 +288,10 @@ auto CaptureReconnectColorGradeChange(const PipelineDocument& document, const No
   change.after_successor_id    = new_successor_id;
   change.before_incoming_edge  = ToPipelineSceneEdge(*incoming);
   change.before_outgoing_edge  = ToPipelineSceneEdge(*outgoing);
-  change.after_incoming_edge   = PipelineSceneEdge{new_predecessor_id, ImagePort(), node_id,
-                                                   ImagePort()};
-  change.after_outgoing_edge   = PipelineSceneEdge{node_id, ImagePort(), new_successor_id,
-                                                   ImagePort()};
+  change.after_incoming_edge =
+      PipelineSceneEdge{new_predecessor_id, destination->from_port, node_id, ImagePort()};
+  change.after_outgoing_edge =
+      PipelineSceneEdge{node_id, ImagePort(), new_successor_id, destination->to_port};
   return change;
 }
 
@@ -444,6 +448,60 @@ auto MakeEditNodeGraphBatch(NodeGraphTopologyChange change) -> PipelineEditBatch
 
 namespace {
 
+auto OriginalEdgeIndex(const PipelineGraph& graph, const PipelineSceneEdge& edge) -> std::uint32_t {
+  const auto& edges = graph.Edges();
+  const auto  it    = std::find(edges.begin(), edges.end(), ToGraphEdge(edge));
+  if (it == edges.end()) Fail("Grade edit requires the original edge");
+  return static_cast<std::uint32_t>(it - edges.begin());
+}
+
+}  // namespace
+
+auto MakeGradeInsertionBatch(const PipelineDocument& document, AddColorGradeChange add)
+    -> PipelineEditBatch {
+  const auto&             graph = document.Graph();
+  const PipelineSceneEdge original{add.predecessor_id, add.incoming_edge.from_port,
+                                   add.successor_id, add.outgoing_edge.to_port};
+  const auto              index = OriginalEdgeIndex(graph, original);
+  NodeGraphTopologyChange change;
+  change.before_next_color_grade_name_number = add.before_next_color_grade_name_number;
+  change.after_next_color_grade_name_number  = add.after_next_color_grade_name_number;
+  change.inserted_nodes.push_back(
+      {std::move(add.node), static_cast<std::uint32_t>(graph.NodeCount())});
+  change.disconnected_edges.push_back({original, index});
+  change.connected_edges.push_back({std::move(add.incoming_edge), index});
+  change.connected_edges.push_back({std::move(add.outgoing_edge), index + 1});
+  auto batch             = MakeEditNodeGraphBatch(std::move(change));
+  batch.presentation_key = PresentationKeyForOperation(PipelineEditOperationKind::AddColorGrade);
+  batch.presentation_args["node_id"] = add.node_id.Value();
+  return batch;
+}
+
+auto MakeGradeRemovalBatch(const PipelineDocument& document, const NodeId& id)
+    -> PipelineEditBatch {
+  auto        remove = CaptureRemoveColorGradeChange(document, id);
+  const auto& graph  = document.Graph();
+  const auto& nodes  = graph.Nodes();
+  const auto  it =
+      std::find_if(nodes.begin(), nodes.end(), [&](const auto& n) { return n->Id() == id; });
+  const auto              in  = OriginalEdgeIndex(graph, remove.removed_incoming_edge);
+  const auto              out = OriginalEdgeIndex(graph, remove.removed_outgoing_edge);
+  NodeGraphTopologyChange change;
+  change.before_next_color_grade_name_number = document.NextColorGradeNameNumber();
+  change.after_next_color_grade_name_number  = document.NextColorGradeNameNumber();
+  if (remove.was_default_grade) change.removed_default_grade_id = id;
+  change.removed_nodes.push_back(
+      {std::move(remove.node), static_cast<std::uint32_t>(it - nodes.begin())});
+  change.disconnected_edges.push_back({std::move(remove.removed_incoming_edge), in});
+  change.disconnected_edges.push_back({std::move(remove.removed_outgoing_edge), out});
+  change.connected_edges.push_back({std::move(remove.bridge_edge), std::min(in, out)});
+  auto batch             = MakeEditNodeGraphBatch(std::move(change));
+  batch.presentation_key = PresentationKeyForOperation(PipelineEditOperationKind::RemoveColorGrade);
+  batch.presentation_args["node_id"] = id.Value();
+  return batch;
+}
+
+namespace {
 auto NodeIdFromStoredJson(const nlohmann::json& node) -> NodeId {
   return NodeId{node.at("id").get<std::string>()};
 }
@@ -564,6 +622,8 @@ auto ApplyNodeGraphTopologyChange(PipelineDocument& document, const NodeGraphTop
     return error(ex.what());
   }
 
+  // Prepare the only potentially allocating default-ID update before mutating the graph.
+  NodeId     next_default  = forward ? NodeId{} : removed_default;
   const auto prior_counter = document.NextColorGradeNameNumber();
   try {
     document.SetNextColorGradeNameNumber(next_counter);
@@ -577,7 +637,7 @@ auto ApplyNodeGraphTopologyChange(PipelineDocument& document, const NodeGraphTop
       return errors;
     }
     if (!removed_default.Empty()) {
-      document.SetDefaultGradeId(forward ? NodeId{} : removed_default);
+      document.SetDefaultGradeId(std::move(next_default));
     }
     document.MarkTopologyChanged();
     return {};

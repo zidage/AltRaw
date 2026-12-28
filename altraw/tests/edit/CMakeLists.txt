@@ -263,12 +263,22 @@ if(ALCEDO_VULKAN_ENABLED)
 
   # The point stages of the Color Grade on Vulkan, the host curve input histogram, and the LUT
   # cache (#1036, phase VK8).
+  include("${ALCEDO_TEST_ROOT}/../src/cmake/AlcedoSlangKernels.cmake")
+  set(_join_kernels "${CMAKE_CURRENT_BINARY_DIR}/scene_join_kernels")
+  alcedo_add_slang_kernels(VulkanSceneJoinKernels
+    GROUP scene_join
+    SOURCE "${ALCEDO_TEST_ROOT}/edit/runtime/select_scene_channels.slang"
+    OUTPUT_DIR "${_join_kernels}"
+    KERNELS select_scene_channels)
   add_executable(VulkanPrimaryGradeTest
+    ${ALCEDO_TEST_ROOT}/edit/runtime/serial_scene_cost_test.cpp
+    ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_scene_schedule_test.cpp
     ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_primary_grade_test.cpp)
   target_include_directories(VulkanPrimaryGradeTest PUBLIC ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR})
   target_link_libraries(VulkanPrimaryGradeTest PRIVATE
     GTest::gtest_main EditRuntimeVulkanPasses EditInput EditGraph)
-  add_dependencies(VulkanPrimaryGradeTest AlcedoVulkanKernels)
+  target_compile_definitions(VulkanPrimaryGradeTest PRIVATE ALTRAW_JOIN_KERNELS="${_join_kernels}")
+  add_dependencies(VulkanPrimaryGradeTest AlcedoVulkanKernels VulkanSceneJoinKernels)
   gtest_discover_tests(VulkanPrimaryGradeTest TEST_PREFIX "VulkanPrimaryGradeTest."
     DISCOVERY_TIMEOUT 60
     PROPERTIES LABELS "gpu;edit;runtime;vulkan;grade")
@@ -833,6 +843,7 @@ add_executable(GpuDagRawInputTest
   ${ALCEDO_TEST_ROOT}/edit/runtime/runtime_invalidation_test.cpp
   ${ALCEDO_TEST_ROOT}/edit/runtime/cached_versus_fresh_pixel_fixture_test.cpp
   ${ALCEDO_TEST_ROOT}/edit/runtime/branch_join_plan_test.cpp
+  ${ALCEDO_TEST_ROOT}/edit/runtime/frame_work_test.cpp
   ${ALCEDO_TEST_ROOT}/edit/runtime/grade_lut_cache_test.cpp
   ${ALCEDO_TEST_ROOT}/edit/runtime/static_execution_plan_cache_test.cpp
   ${ALCEDO_TEST_ROOT}/edit/runtime/transient_buffer_arena_test.cpp

@@ -198,8 +198,8 @@ void EncodeMix(VulkanRenderDevice& device, const VulkanSceneView& source,
 }  // namespace
 
 auto ExecuteVulkanDiffusionFilter(VulkanRenderDevice& device, const ExecutionPlan& plan,
-                                  const PipelineDocument& document, const FrameSceneBinding& scene)
-    -> FrameSceneBinding {
+                                  const PipelineDocument& document, const FrameSceneBinding& scene,
+                                  SceneWorkMember destination) -> FrameSceneBinding {
   auto& workspace = device.Workspace();
   if (!workspace.IsRendering()) {
     Fail("BeginRender has not been called");
@@ -208,7 +208,8 @@ auto ExecuteVulkanDiffusionFilter(VulkanRenderDevice& device, const ExecutionPla
   if (drt == nullptr) {
     Fail("missing DRT endpoint");
   }
-  const auto output_binding = FrameSceneBinding::WorkImage(DestinationWorkMember(scene));
+  const auto output_binding = FrameSceneBinding::WorkImage(destination);
+  if (output_binding == scene) Fail("diffusion destination overlaps the input");
   const auto source         = VulkanBindScene(device, scene);
   const auto output         = VulkanBindScene(device, output_binding);
   if (output.width != source.width || output.height != source.height) {

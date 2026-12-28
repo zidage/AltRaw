@@ -335,7 +335,8 @@ gtest_discover_tests(PipelineGraphTopologyDeltaTest
 alcedo_register_test_target(PipelineGraphTopologyDeltaTest app)
 
 add_executable(DocumentTransferTest
-    ${ALCEDO_TEST_ROOT}/app/document_transfer_test.cpp)
+    ${ALCEDO_TEST_ROOT}/app/document_transfer_test.cpp
+    ${ALCEDO_TEST_ROOT}/app/scene_transfer_test.cpp)
 target_include_directories(DocumentTransferTest
     PUBLIC ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR} ${ALCEDO_TEST_ROOT}/edit/graph)
 target_link_libraries(DocumentTransferTest

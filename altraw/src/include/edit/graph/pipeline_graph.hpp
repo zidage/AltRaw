@@ -58,11 +58,8 @@ using TopologyDeltaStepHook = std::function<void(std::string_view step, std::siz
  * @brief Simple directed graph of INodeModel instances.
  *
  * Does not own GPU resources. @ref Validate reports endpoint, port-type, fan-in, and
- * cycle errors. @ref ValidateImageBackbone additionally requires a unique Develop to
- * DRT scene-image path that visits every Color Grade that has a scene-image edge. A
- * detached Color Grade (no edge at all, @ref IsDetachedColorGrade) stays in the graph
- * outside that path and outside the execution plan. Product graph edits go through
- * pipeline graph commands; this type does not expose a mutable node container.
+ * cycle errors. @ref ValidateImageBackbone checks that all connected scene nodes
+ * lie on paths from Develop to DRT. Detached Grades stay outside those paths.
  *
  * Nodes are held as `shared_ptr<const INodeModel>` so that @ref PipelineDocument::Freeze can
  * share them with an immutable frozen document. A non-const @ref FindNode copies the one node
@@ -130,12 +127,8 @@ class PipelineGraph {
    */
   [[nodiscard]] auto Validate() const -> std::vector<GraphValidationError>;
   /**
-   * @brief Scene-image backbone rules on top of @ref Validate.
-   *
-   * Rejects scene-image fan-out, a path that does not run Develop to DRT, Color
-   * Grades off that path that still have a scene-image edge (half connected), and
-   * non-image node types on the path. A detached Color Grade is valid. Color Grade
-   * has no Mask graph port. Does not replace @ref Validate.
+   * @brief Check scene reachability in both directions, in addition to @ref Validate.
+   * A shared output can feed multiple inputs. Only a Grade can be fully detached.
    */
   [[nodiscard]] auto ValidateImageBackbone() const -> std::vector<GraphValidationError>;
   /**
@@ -149,7 +142,7 @@ class PipelineGraph {
   /// Detached Color Grades in node storage order.
   [[nodiscard]] auto DetachedColorGradeNodeIds() const -> std::vector<NodeId>;
   /**
-   * @brief Develop through Color Grades to DRT along unique scene-image edges.
+   * @brief Serial path only. Use ConnectedSceneNodeIds for all branches.
    * @return Empty when the unique backbone cannot be walked.
    */
   [[nodiscard]] auto ImageBackboneNodeIds() const -> std::vector<NodeId>;

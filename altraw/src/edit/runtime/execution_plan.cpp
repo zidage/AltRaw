@@ -25,11 +25,13 @@ auto DescribePass(const GpuPassDesc& pass) -> std::string {
 }  // namespace
 
 void ValidateExecutionPlan(const ExecutionPlan& plan) {
+  struct Definition {
+    const GpuPassDesc* pass;
+    CompiledValueKind  kind;
+  };
   std::set<PassInstanceId> seen_instances;
-  std::map<GraphValueId, std::pair<std::size_t, CompiledValueKind>> defined;
-
-  for (std::size_t index = 0; index < plan.passes.size(); ++index) {
-    const auto& pass = plan.passes[index];
+  std::map<GraphValueId, Definition> defined;
+  for (const auto& pass : plan.passes) {
     if (pass.kind != pass.instance.kind) {
       throw std::runtime_error("ExecutionPlan: pass kind does not match instance kind for " +
                                DescribePass(pass));
@@ -42,46 +44,75 @@ void ValidateExecutionPlan(const ExecutionPlan& plan) {
       throw std::runtime_error("ExecutionPlan: duplicate pass instance for " + DescribePass(pass));
     }
 
+    std::set<PortId> ports;
     for (const auto& input : pass.inputs) {
+      const auto fail = [&](const char* reason) {
+        throw std::runtime_error("ExecutionPlan: " + std::string{reason} + " for " +
+                                 DescribeValue(input.source) + " at " + DescribePass(pass) +
+                                 " port=" + std::string{input.port.Value()});
+      };
+      if (input.port.Empty() || !ports.insert(input.port).second) fail("invalid input port");
       const auto found = defined.find(input.source);
-      if (found == defined.end()) {
-        throw std::runtime_error("ExecutionPlan: missing producer for " + DescribeValue(input.source) +
-                                 " consumed by " + DescribePass(pass));
-      }
-      if (found->second.first >= index) {
-        throw std::runtime_error("ExecutionPlan: consumer does not follow producer for " +
-                                 DescribeValue(input.source) + " in " + DescribePass(pass));
-      }
-      if (found->second.second != input.expected_kind) {
-        throw std::runtime_error("ExecutionPlan: invalid input type for " +
-                                 DescribeValue(input.source) + " in " + DescribePass(pass));
+      if (found == defined.end()) fail("missing producer");
+      if (found->second.kind != input.expected_kind) fail("invalid input type");
+      if (pass.kind == GpuPassKind::SceneJoin &&
+          input.expected_kind != CompiledValueKind::SceneImage) {
+        fail("join requires ACEScc AP1");
       }
     }
-
+    if (pass.kind == GpuPassKind::SceneJoin &&
+        (pass.inputs.size() < 2 || pass.outputs.size() != 1 ||
+         pass.outputs.front().kind != CompiledValueKind::SceneImage)) {
+      throw std::runtime_error("ExecutionPlan: invalid scene join for " + DescribePass(pass));
+    }
+    if (pass.outputs.empty())
+      throw std::runtime_error("ExecutionPlan: no output for " + DescribePass(pass));
     for (const auto& output : pass.outputs) {
-      const auto existing = defined.find(output.value);
-      if (existing != defined.end()) {
-        bool in_place = false;
-        for (const auto& input : pass.inputs) {
-          if (input.source == output.value) {
-            in_place = true;
-            break;
-          }
-        }
-        if (!in_place) {
-          throw std::runtime_error("ExecutionPlan: duplicate output definition for " +
-                                   DescribeValue(output.value) + " in " + DescribePass(pass));
-        }
-        if (existing->second.second != output.kind) {
-          throw std::runtime_error("ExecutionPlan: in-place output kind mismatch for " +
-                                   DescribeValue(output.value) + " in " + DescribePass(pass));
-        }
+      if (output.value.producer != pass.owner || output.value.output_port.Empty() ||
+          !defined.emplace(output.value, Definition{&pass, output.kind}).second) {
+        throw std::runtime_error("ExecutionPlan: invalid or duplicate definition of " +
+                                 DescribeValue(output.value) + " in " + DescribePass(pass));
       }
-      defined[output.value] = {index, output.kind};
     }
   }
 
+  const auto producer = [&](const GraphValueId& value, GpuPassKind kind,
+                            CompiledValueKind type) -> const GpuPassDesc& {
+    const auto it = defined.find(value);
+    if (it != defined.end() && it->second.pass->kind == kind && it->second.kind == type) {
+      return *it->second.pass;
+    }
+    throw std::runtime_error("ExecutionPlan: invalid producer of " + DescribeValue(value));
+  };
+  const auto require_read = [](const GpuPassDesc& pass, const PortId& port,
+                               const GraphValueId& value, CompiledValueKind type) {
+    for (const auto& input : pass.inputs) {
+      if (input.port == port && input.source == value && input.expected_kind == type) return;
+    }
+    throw std::runtime_error("ExecutionPlan: expected " + DescribeValue(value) + " at " +
+                             DescribePass(pass) + " port=" + std::string{port.Value()});
+  };
+  const PortId image{"image"};
+  const auto&  diffusion =
+      producer(plan.drt.scene_linear, GpuPassKind::DiffusionFilter, CompiledValueKind::LinearAp1);
+  require_read(diffusion, image, plan.SceneInputForDrt(), CompiledValueKind::SceneImage);
+  const auto& drt =
+      producer(plan.display_output, GpuPassKind::Drt, CompiledValueKind::DisplayImage);
+  require_read(drt, image, plan.drt.scene_linear, CompiledValueKind::LinearAp1);
+  if (drt.inputs.size() != 1 || diffusion.inputs.size() != 1 ||
+      plan.display_output != plan.drt.display_output || drt.owner != plan.drt.node_id ||
+      diffusion.owner != plan.drt.node_id) {
+    throw std::runtime_error("ExecutionPlan: invalid display binding " +
+                             DescribeValue(plan.display_output));
+  }
   for (const auto& grade : plan.grade_nodes) {
+    const auto& pass =
+        producer(grade.scene_output, GpuPassKind::PrimaryColorGrade, CompiledValueKind::SceneImage);
+    require_read(pass, image, grade.scene_input, CompiledValueKind::SceneImage);
+    if (pass.owner != grade.node_id || pass.inputs.size() != (grade.mask_stack ? 2U : 1U)) {
+      throw std::runtime_error("ExecutionPlan: invalid Grade bindings for " +
+                               DescribeValue(grade.scene_output));
+    }
     if (!grade.mask_stack.has_value()) {
       continue;
     }
@@ -95,32 +126,48 @@ void ValidateExecutionPlan(const ExecutionPlan& plan) {
                                std::string{grade.node_id.Value()});
     }
     if (stack.union_output != grade.mask_output) {
-      throw std::runtime_error("ExecutionPlan: Mask Union output does not match Grade mask output");
+      throw std::runtime_error(
+          "ExecutionPlan: Mask Union output does not match Grade mask output for " +
+          DescribeValue(grade.mask_output));
     }
-    const auto union_def = defined.find(stack.union_output);
-    if (union_def == defined.end() || union_def->second.second != CompiledValueKind::Mask) {
-      throw std::runtime_error("ExecutionPlan: missing Mask Union producer for " +
+    require_read(pass, PortId{"mask"}, grade.mask_output, CompiledValueKind::Mask);
+    const auto& combine =
+        producer(stack.union_output, GpuPassKind::MaskUnion, CompiledValueKind::Mask);
+    if (combine.owner != grade.node_id || combine.inputs.size() != stack.sources.size()) {
+      throw std::runtime_error("ExecutionPlan: wrong Mask inputs for " +
                                DescribeValue(stack.union_output));
     }
     for (std::size_t index = 0; index < stack.sources.size(); ++index) {
       const auto& source = stack.sources[index];
       if (source.owner_node_id != grade.node_id) {
-        throw std::runtime_error("ExecutionPlan: Mask source owner is not the Color Grade");
+        throw std::runtime_error("ExecutionPlan: Mask source owner is not the Color Grade for " +
+                                 DescribeValue(grade.mask_output));
       }
       if (source.mask_id.Empty()) {
-        throw std::runtime_error("ExecutionPlan: compiled Mask source has an empty MaskId");
+        throw std::runtime_error("ExecutionPlan: compiled Mask source has an empty MaskId for " +
+                                 DescribeValue(grade.mask_output));
       }
       if (index > 0 && !(stack.sources[index - 1].mask_id < source.mask_id)) {
-        throw std::runtime_error("ExecutionPlan: Mask sources are not sorted by MaskId");
+        throw std::runtime_error("ExecutionPlan: Mask sources are not sorted by MaskId for " +
+                                 DescribeValue(grade.mask_output));
       }
       if (source.range_input != grade.scene_input) {
-        throw std::runtime_error("ExecutionPlan: Mask range input is not the owning Grade scene input");
+        throw std::runtime_error(
+            "ExecutionPlan: Mask range input is not the owning Grade scene input for " +
+            DescribeValue(grade.mask_output));
       }
-      const auto source_def = defined.find(source.effective_output);
-      if (source_def == defined.end() || source_def->second.second != CompiledValueKind::Mask) {
-        throw std::runtime_error("ExecutionPlan: missing Mask source producer for " +
+      const auto& evaluate =
+          producer(source.effective_output, GpuPassKind::MaskEvaluate, CompiledValueKind::Mask);
+      if (evaluate.inputs.size() != 2 || evaluate.owner != grade.node_id ||
+          evaluate.instance.mask_id != source.mask_id ||
+          source.source_output != source.effective_output) {
+        throw std::runtime_error("ExecutionPlan: wrong Mask producer for " +
                                  DescribeValue(source.effective_output));
       }
+      require_read(evaluate, image, plan.geometry_output, CompiledValueKind::SourceRgb);
+      require_read(evaluate, PortId{"range"}, grade.scene_input, CompiledValueKind::SceneImage);
+      require_read(combine, PortId{std::string{source.mask_id.Value()}}, source.effective_output,
+                   CompiledValueKind::Mask);
     }
   }
 }

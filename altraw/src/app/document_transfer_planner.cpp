@@ -27,6 +27,7 @@
 #include "edit/mask/ai_mask_asset_references.hpp"
 #include "edit/mask/mask_model.hpp"
 #include "edit/operators/models/builtin_type_ids.hpp"
+#include "transfer_scene_path.hpp"
 #include "type/hash_type.hpp"
 
 namespace altraw {
@@ -35,8 +36,6 @@ namespace {
 TransferIdentitySource* g_identity_for_testing = nullptr;
 
 [[noreturn]] void       Fail(std::string message) { throw std::runtime_error(std::move(message)); }
-
-auto                    ImagePort() -> PortId { return PortId{"image"}; }
 
 auto OccupiedIdentities(const PipelineDocument& document) -> std::set<std::string> {
   std::set<std::string> occupied;
@@ -417,25 +416,24 @@ auto BuildPasteBatch(const PipelineDocument&            root,
       Fail("Target root default Grade is not on the image backbone");
     }
 
-    const auto* develop = working.Develop();
-    const auto* drt     = working.Drt();
-    if (develop == nullptr || drt == nullptr) {
+    const auto* drt = working.Drt();
+    if (!working.Develop() || !drt) {
       Fail("Target root is missing Develop or DRT");
     }
-    NodeId       predecessor = develop->Id();
-    const NodeId successor   = drt->Id();
     for (const auto& node : materialized_grades) {
+      const auto* input = FindSceneImagePredecessor(working.Graph(), drt->Id());
+      if (!input) Fail("Paste requires one scene input at DRT");
       const NodeId        new_id{node.at("id").get<std::string>()};
       AddColorGradeChange change;
       change.node_id                   = new_id;
       change.establishes_default_grade = new_id == default_grade_id;
       change.node                      = node;
-      change.predecessor_id            = predecessor;
-      change.successor_id              = successor;
-      change.incoming_edge = PipelineSceneEdge{predecessor, ImagePort(), new_id, ImagePort()};
+      change.predecessor_id            = input->from_node;
+      change.successor_id              = input->to_node;
+      change.incoming_edge = {input->from_node, input->from_port, new_id, PortId{"image"}};
       change.before_next_color_grade_name_number = working.NextColorGradeNameNumber();
       change.after_next_color_grade_name_number  = working.NextColorGradeNameNumber();
-      change.outgoing_edge = PipelineSceneEdge{new_id, ImagePort(), successor, ImagePort()};
+      change.outgoing_edge = {new_id, PortId{"image"}, input->to_node, input->to_port};
       const auto errors =
           InsertColorGradeFromJson(working, change.node, ToGraphEdge(change.incoming_edge),
                                    ToGraphEdge(change.outgoing_edge));
@@ -446,7 +444,6 @@ auto BuildPasteBatch(const PipelineDocument&            root,
         working.SetDefaultGradeId(new_id);
       }
       changes.emplace_back(std::move(change));
-      predecessor = new_id;
     }
   }
   AppendDrtParameterChanges(root, drt_post, &changes);
@@ -487,6 +484,7 @@ auto DocumentTransferPlanner::Plan(const AdjustmentTransferPackage&    package,
                                    const DocumentTransferPasteOptions& options)
     -> PreparedDocumentPaste {
   ValidateDocumentTransfer(package);
+  RequireSerialTransferPath(root_document);
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
   MaskReferences references;
   // Paste creates independent mask IDs. The immutable stroke chain and raster stay in this project.
@@ -523,6 +521,7 @@ auto DocumentTransferPlanner::Plan(const AdjustmentTransferPackage&    package,
   prepared.package.default_grade_id_ = NodeId{};
   std::vector<nlohmann::json> materialized_grades;
   materialized_grades.reserve(package.color_grades_.size());
+  const auto* base = RootDefaultGrade(root_document);
   for (std::size_t index = 0; index < package.color_grades_.size(); ++index) {
     const auto& grade           = package.color_grades_[index];
     // The remapped source default stays default. When the package omits the
@@ -531,9 +530,8 @@ auto DocumentTransferPlanner::Plan(const AdjustmentTransferPackage&    package,
     const bool  becomes_default = !package.default_grade_id_.Empty()
                                       ? grade.source_node_id == package.default_grade_id_
                                       : index == 0;
-    auto        remapped =
-        RemapGradeEntry(grade, source, &occupied, becomes_default, RootDefaultGrade(root_document));
-    materialized_grades.push_back(remapped.node);
+    auto        remapped        = RemapGradeEntry(grade, source, &occupied, becomes_default, base);
+    materialized_grades.push_back(std::move(remapped.node));
     if (becomes_default) {
       prepared.package.default_grade_id_ = remapped.value.source_node_id;
     }

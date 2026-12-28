@@ -5,11 +5,14 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
 #include <memory>
 #include <optional>
 #include <variant>
 #include <vector>
 
+#include "../../support/scene_join.hpp"
 #include "../graph/grade_owned_mask_support.hpp"
 #include "../graph/test_camera_profile.hpp"
 #include "../input/prepared_raw_test_support.hpp"
@@ -21,7 +24,11 @@
 #include "edit/operators/models/clarity_model.hpp"
 #include "edit/operators/models/curve_model.hpp"
 #include "edit/operators/models/scalar_operator_model.hpp"
+#include "edit/runtime/diffusion_filter_plan.hpp"
+#include "edit/runtime/film_print_plan.hpp"
 #include "edit/runtime/graph_compiler.hpp"
+#include "edit/runtime/local_tone_cache_ids.hpp"
+#include "multi_grade_runtime_test_support.hpp"
 
 namespace altraw {
 namespace {
@@ -720,6 +727,118 @@ TEST(GpuDagResultContentKey, OneMaskEditReusesSiblingAndUpstreamResults) {
   EXPECT_EQ(edited.Value(sources[1].effective_output), base.Value(sources[1].effective_output));
   EXPECT_NE(edited.mask, base.mask);
   EXPECT_NE(edited.primary_grade, base.primary_grade);
+}
+
+auto CompileBranches(const PipelineDocument& document, const PreparedRawInput& prepared)
+    -> ExecutionPlan {
+  const std::array operations{SceneOperation{OperatorTypeId{"test.join"}, GpuPassKind::SceneJoin}};
+  auto plan = GraphCompiler::CompileStatic(document, prepared.CompileSource(), 0, operations);
+  GraphCompiler::BindFrameGeometry(plan, document, {});
+  return plan;
+}
+
+TEST(GpuDagResultContentKey, PreparedIdentityAndParametersNeedNoPixelAccess) {
+  auto       doc   = test::JoinedDocument();
+  auto       input = MakePrepared();
+  const auto plan  = CompileBranches(doc, input);
+  const auto base  = BuildFrameResultContentKeys(plan, input, doc);
+  ASSERT_FALSE(input.pixels.Span().empty());
+  input.pixels.bytes.reset();
+  EXPECT_EQ(base.values, BuildFrameResultContentKeys(plan, input, doc).values);
+  ++input.source_key.encoded_content_hash;
+  const auto changed = BuildFrameResultContentKeys(plan, input, doc);
+  EXPECT_NE(changed.sensor_linear, base.sensor_linear);
+  EXPECT_NE(changed.drt_display, base.drt_display);
+}
+
+TEST(GpuDagResultContentKey, SiblingKeySurvivesGradeEdit) {
+  auto               document = test::JoinedDocument();
+  const auto         prepared = MakePrepared();
+  const NodeId       left{"left"}, right{"right"};
+  DrtParameterUpdate film;
+  film.method = DrtMethod::FilmPrint;
+  document.Drt()->Params().ApplyUpdate(film);
+  auto mask            = grade_mask_test::MakeRadialMask(MaskId{"range"});
+  mask.luminance_range = LuminanceRangeModel{0.2f, 0.5f};
+  grade_mask_test::AddMask(*multi_grade_test::GradeNode(document, "right"), std::move(mask));
+  auto       plan   = CompileBranches(document, prepared);
+  const auto keys   = [&] { return BuildFrameResultContentKeys(plan, prepared, document); };
+  const auto before = keys();
+  auto&      exposure =
+      multi_grade_test::GradeAdjustment<ExposureModel>(document, left, type_ids::Exposure());
+  exposure.SetValue(1.0f);
+  const auto  edited = keys();
+  const auto& drt    = plan.drt.node_id;
+  for (const auto& id :
+       {plan.SceneInputForDrt(), plan.drt.scene_linear, DiffusionScatterId(drt),
+        FilmHalationResultId(drt), FilmFlareResultId(drt), FilmLoupeFlareResultId(drt),
+        FilmScanPrescanResultId(drt), plan.display_output, LocalToneSourceId(left)}) {
+    EXPECT_FALSE(before.Value(id).Empty()) << id.output_port.Value();
+    EXPECT_NE(edited.Value(id), before.Value(id)) << id.output_port.Value();
+  }
+  EXPECT_NE(before.GradeScene(left), edited.GradeScene(left));
+  EXPECT_EQ(before.GradeScene(right), edited.GradeScene(right));
+  EXPECT_EQ(before.mask, edited.mask);
+  EXPECT_EQ(before.Value(LocalToneSourceId(right)),
+            HashLlfSourceKey(plan, prepared, document, right));
+  EXPECT_EQ(before.Value(LocalToneResultId(right)),
+            HashLlfReferenceKey(plan, prepared, document, right));
+  EXPECT_EQ(before.film_print_table, edited.film_print_table);
+  std::ranges::reverse(plan.grade_nodes);
+  EXPECT_EQ(edited.values, keys().values);
+  RenderRequest roi;
+  roi.view.visible_rect_in_edit_space = {0.25f, 0.25f, 0.5f, 0.5f};
+  GraphCompiler::BindFrameGeometry(plan, document, roi);
+  const auto cropped = keys();
+  EXPECT_NE(cropped.drt_display, edited.drt_display);
+  EXPECT_EQ(cropped.Value(DiffusionScatterId(drt)), edited.Value(DiffusionScatterId(drt)));
+  EXPECT_EQ(cropped.Value(FilmScanPrescanResultId(drt)),
+            edited.Value(FilmScanPrescanResultId(drt)));
+}
+
+TEST(GpuDagResultContentKey, PortPriorityChangesCompositionKey) {
+  auto         document = test::JoinedDocument();
+  const auto   prepared = MakePrepared();
+  const auto   plan     = CompileBranches(document, prepared);
+  const auto   before   = BuildFrameResultContentKeys(plan, prepared, document);
+  auto&        graph    = document.Graph();
+  const NodeId left{"left"}, join{"join"};
+  graph.Disconnect(NodeId{"right"}, PortId{"image"}, join, PortId{"layer"});
+  graph.Connect(NodeId{"right"}, PortId{"image"}, join, PortId{"layer"});
+  ASSERT_EQ(graph.Edges().back().to_port, PortId{"layer"});
+  const auto reordered = CompileBranches(document, prepared);
+  EXPECT_EQ(plan.static_key, reordered.static_key);
+  EXPECT_EQ(before.values, BuildFrameResultContentKeys(reordered, prepared, document).values);
+  const auto reversed = test::JoinedDocument(true);
+  const auto changed  = CompileBranches(reversed, prepared);
+  const auto after    = BuildFrameResultContentKeys(changed, prepared, reversed);
+  EXPECT_NE(plan.static_key, changed.static_key);
+  EXPECT_EQ(before.GradeScene(left), after.GradeScene(left));
+  EXPECT_EQ(before.GradeScene(NodeId{"right"}), after.GradeScene(NodeId{"right"}));
+  EXPECT_NE(before.Value(plan.SceneInputForDrt()), after.Value(changed.SceneInputForDrt()));
+  EXPECT_NE(before.drt_display, after.drt_display);
+}
+
+TEST(GpuDagResultContentKey, ZeroMixForwardsSceneAndKeepsLocalToneIndependentOfTheMask) {
+  auto document = CreateDefaultPipelineDocument();
+  ConnectRadialMask(document);
+  const auto prepared = MakePrepared();
+  auto       plan     = GraphCompiler::Compile(document, prepared.CompileSource(), {});
+  const auto before   = BuildFrameResultContentKeys(plan, prepared, document);
+  auto&      inputs   = plan.passes.at(plan.IndexOf(GpuPassKind::PrimaryColorGrade)).inputs;
+  std::ranges::reverse(inputs);
+  ValidateExecutionPlan(plan);
+  EXPECT_EQ(before.values, BuildFrameResultContentKeys(plan, prepared, document).values);
+  auto* grade = document.PrimaryGrade();
+  grade->SetMix(0.0f);
+  const auto reads = GraphCompiler::BindFrameReads(plan, document);
+  EXPECT_EQ(reads.aliases.at(plan.FirstGrade()->scene_output), plan.develop_output);
+  grade->SetMaskOpacity(MaskId{"mask.radial"}, 0.25f);
+  const auto after = BuildFrameResultContentKeys(plan, prepared, document);
+  EXPECT_EQ(after.primary_grade, after.develop_image);
+  EXPECT_NE(after.mask, before.mask);
+  EXPECT_EQ(after.Value(LocalToneResultId(grade->Id())),
+            before.Value(LocalToneResultId(grade->Id())));
 }
 
 }  // namespace

@@ -777,8 +777,13 @@ auto RenderMaskedGrades(VulkanRenderDevice& device, const ExecutionPlan& plan,
         PassEncoder<Backend, GpuPassKind::MaskUnion>::Encode(device, plan, input, document, grade);
         device.Workspace().TransientBuffers().Reset();
       }
-      scene = PassEncoder<Backend, GpuPassKind::PrimaryColorGrade>::Encode(device, plan, input,
-                                                                           document, grade, scene);
+      scene = PassEncoder<Backend, GpuPassKind::PrimaryColorGrade>::Encode(
+          device, plan, input, document, grade, scene,
+          FrameSceneBinding::WorkImage(SingleInputScratch(scene)),
+          BindAndScheduleGrade(
+              device.Workspace().Parameters(),
+              dynamic_cast<const ColorGradeNodeModel&>(*document.Graph().FindNode(grade.node_id)),
+              grade, plan.geometry, "Mask test"));
     }
     device.EndRender();
     device.WaitIdle();

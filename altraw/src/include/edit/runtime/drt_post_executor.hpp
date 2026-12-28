@@ -72,8 +72,9 @@ class DrtPostExecutor {
    *        Ops::DispatchDisplayTransform) receives it and decodes an ACEScc scene.
    */
   static auto Execute(Device& device, const ExecutionPlan& plan, const PipelineDocument& document,
-                      const FrameSceneBinding& scene,
-                      SceneEncoding encoding = SceneEncoding::LinearAp1) -> DrtPostExecutionResult {
+                      const FrameSceneBinding&       scene,
+                      SceneEncoding                  encoding = SceneEncoding::LinearAp1,
+                      std::optional<SceneWorkMember> scratch  = {}) -> DrtPostExecutionResult {
     auto& workspace = device.Workspace();
     if (!workspace.IsRendering()) {
       throw std::runtime_error(std::string{Ops::kErrorPrefix} + ": BeginRender has not been called");
@@ -165,8 +166,9 @@ class DrtPostExecutor {
     result.post_neighborhood_count = static_cast<std::uint32_t>(schedule.enabled.size());
     result.trace                   = MakeDrtPostDecisionTrace(schedule);
 
-    const auto free_member =
-        scene.IsWorkImage() ? PeerOf(scene.member) : SceneWorkMember::Member0;
+    const auto free_member         = scratch.value_or(SingleInputScratch(scene));
+    if (scene.IsWorkImage() && scene.member == free_member)
+      throw std::runtime_error("DRT scratch overlaps the scene input");
     const auto sequence = DrtWriteSequence(works.size());
     auto MakeDest = [&](DrtWriteTarget target) -> FrameSceneBinding {
       if (target == DrtWriteTarget::Display) {

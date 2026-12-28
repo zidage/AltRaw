@@ -4,21 +4,22 @@
 #include "edit/graph/pipeline_graph.hpp"
 
 #include <algorithm>
+#include <map>
 #include <queue>
+#include <set>
 #include <stdexcept>
 #include <string>
-#include <unordered_map>
-#include <unordered_set>
 #include <utility>
 
 #include "edit/graph/copy_on_write.hpp"
+#include "edit/graph/scene_topology.hpp"
 #include "edit/operators/models/builtin_type_ids.hpp"
 
 namespace altraw {
 
 void PipelineGraph::AddNode(std::unique_ptr<INodeModel> node) {
-  if (node == nullptr) {
-    throw std::invalid_argument("AddNode requires a node");
+  if (node == nullptr || node->Id().Empty()) {
+    throw std::invalid_argument("AddNode requires a node with an ID");
   }
   if (std::as_const(*this).FindNode(node->Id()) != nullptr) {
     throw std::invalid_argument("Duplicate node id: " + std::string{node->Id().Value()});
@@ -84,16 +85,18 @@ auto PipelineGraph::ApplyBackboneEdit(const std::vector<GraphEdge>& disconnected
       (!removed.Empty() && !graph.FindNode(removed))) {
     throw std::invalid_argument("Invalid backbone node insertion/removal");
   }
-  const auto matches = [](const GraphEdge& a, const GraphEdge& b) {
-    return a.from_node == b.from_node && a.from_port == b.from_port && a.to_node == b.to_node &&
-           a.to_port == b.to_port;
-  };
+  for (const auto& edge : disconnected) {
+    if (std::count(edges_.begin(), edges_.end(), edge) != 1) {
+      return {{GraphValidationCode::BrokenImageBackbone, "Expected one exact edge to disconnect",
+               edge.to_node}};
+    }
+  }
   std::vector<std::pair<std::size_t, GraphEdge>> retained;
   for (std::size_t i = 0; i < edges_.size(); ++i) {
     const auto& edge = edges_[i];
     if ((!removed.Empty() && (edge.from_node == removed || edge.to_node == removed)) ||
         std::any_of(disconnected.begin(), disconnected.end(),
-                    [&](const auto& other) { return matches(edge, other); })) {
+                    [&](const auto& other) { return edge == other; })) {
       retained.emplace_back(i, edge);
     }
   }
@@ -104,13 +107,14 @@ auto PipelineGraph::ApplyBackboneEdit(const std::vector<GraphEdge>& disconnected
       nodes_.begin(), std::find_if(nodes_.begin(), nodes_.end(),
                                                     [&](const auto& node) { return node->Id() == removed; })));
   std::shared_ptr<const INodeModel> retained_node;
-  const bool                        has_insert = inserted != nullptr;
+  std::shared_ptr<const INodeModel> new_node   = std::move(inserted);
+  const bool                        has_insert = new_node != nullptr;
   for (auto it = retained.rbegin(); it != retained.rend(); ++it) {
     edges_.erase(edges_.begin() + it->first);
   }
   const auto kept_edge_count = edges_.size();
   for (auto& edge : connected) edges_.push_back(std::move(edge));
-  if (has_insert) nodes_.push_back(std::move(inserted));
+  if (has_insert) nodes_.push_back(std::move(new_node));
   if (!removed.Empty()) {
     retained_node = std::move(nodes_[removed_index]);
     nodes_.erase(nodes_.begin() + removed_index);
@@ -174,11 +178,13 @@ auto PipelineGraph::ApplyTopologyDelta(const std::vector<TopologyNodeRemoval>&  
     remove_edge[removal.original_index] = 1;
   }
 
+  std::set<NodeId> inserted_ids;
   for (const auto& insertion : inserted_nodes) {
     if (insertion.node == nullptr) {
       return error("Topology delta inserted node is null");
     }
     const auto& id = insertion.node->Id();
+    if (id.Empty() || !inserted_ids.insert(id).second) return error("Invalid inserted node ID");
     bool        replacing_removed = false;
     for (const auto& removal : removed_nodes) {
       if (removal.id == id) {
@@ -194,9 +200,6 @@ auto PipelineGraph::ApplyTopologyDelta(const std::vector<TopologyNodeRemoval>&  
   const auto remaining_edge_count = edges_.size() - disconnected_edges.size();
   const auto remaining_node_count = nodes_.size() - removed_nodes.size();
   for (const auto& insertion : connected_edges) {
-    if (insertion.final_index > remaining_edge_count + connected_edges.size()) {
-      return error("Topology delta connected edge index is past the final edge list");
-    }
     const bool exists = std::any_of(edges_.begin(), edges_.end(), [&](const GraphEdge& edge) {
       return matches(edge, insertion.edge);
     });
@@ -207,14 +210,6 @@ auto PipelineGraph::ApplyTopologyDelta(const std::vector<TopologyNodeRemoval>&  
       return error("Topology delta connected edge already exists");
     }
   }
-  for (const auto& insertion : inserted_nodes) {
-    if (insertion.final_index > remaining_node_count + inserted_nodes.size()) {
-      return error("Topology delta inserted node index is past the final node list");
-    }
-  }
-
-  nodes_.reserve(nodes_.size() + inserted_nodes.size());
-  edges_.reserve(edges_.size() + connected_edges.size());
 
   auto sorted_disconnected = disconnected_edges;
   std::sort(sorted_disconnected.begin(), sorted_disconnected.end(),
@@ -229,6 +224,21 @@ auto PipelineGraph::ApplyTopologyDelta(const std::vector<TopologyNodeRemoval>&  
   std::sort(sorted_connected.begin(), sorted_connected.end(),
             [](const auto& lhs, const auto& rhs) { return lhs.final_index < rhs.final_index; });
 
+  const auto invalid_indices = [](const auto& items, std::size_t kept) {
+    for (std::size_t i = 0; i < items.size(); ++i) {
+      if (items[i].final_index > kept + i ||
+          (i && items[i].final_index == items[i - 1].final_index))
+        return true;
+    }
+    return false;
+  };
+  if (invalid_indices(sorted_inserted, remaining_node_count) ||
+      invalid_indices(sorted_connected, remaining_edge_count)) {
+    return error("Topology delta requires distinct final indices within the result");
+  }
+
+  nodes_.reserve(nodes_.size() + sorted_inserted.size());
+  edges_.reserve(edges_.size() + sorted_connected.size());
   std::vector<std::pair<std::size_t, GraphEdge>> held_edges;
   held_edges.reserve(sorted_disconnected.size());
   std::vector<std::pair<std::size_t, std::shared_ptr<const INodeModel>>> held_nodes;
@@ -279,22 +289,14 @@ auto PipelineGraph::ApplyTopologyDelta(const std::vector<TopologyNodeRemoval>&  
       run_step("remove_node", removal.original_index);
     }
     for (auto& insertion : sorted_inserted) {
-      if (insertion.final_index > nodes_.size()) {
-        restore();
-        return error("Topology delta inserted node index is past the live node list");
-      }
       nodes_.insert(nodes_.begin() + static_cast<std::ptrdiff_t>(insertion.final_index),
                     std::move(insertion.node));
       inserted_at.push_back(insertion.final_index);
       run_step("insert_node", insertion.final_index);
     }
-    for (const auto& insertion : sorted_connected) {
-      if (insertion.final_index > edges_.size()) {
-        restore();
-        return error("Topology delta connected edge index is past the live edge list");
-      }
+    for (auto& insertion : sorted_connected) {
       edges_.insert(edges_.begin() + static_cast<std::ptrdiff_t>(insertion.final_index),
-                    insertion.edge);
+                    std::move(insertion.edge));
       connected_at.push_back(insertion.final_index);
       run_step("connect", insertion.final_index);
     }
@@ -345,6 +347,32 @@ auto PipelineGraph::FindPort(const INodeModel& node, const PortId& id, bool inpu
   return nullptr;
 }
 
+namespace {
+auto SortNodes(const PipelineGraph& graph) -> std::vector<NodeId> {
+  std::map<NodeId, std::size_t>                degree;
+  std::map<NodeId, std::vector<const NodeId*>> readers;
+  for (const auto& node : graph.Nodes()) degree.emplace(node->Id(), 0);
+  for (const auto& edge : graph.Edges()) {
+    if (!degree.contains(edge.from_node) || !degree.contains(edge.to_node)) continue;
+    readers[edge.from_node].push_back(&edge.to_node);
+    ++degree.at(edge.to_node);
+  }
+  std::queue<NodeId> ready;
+  for (const auto& node : graph.Nodes()) {
+    if (!degree.at(node->Id())) ready.push(node->Id());
+  }
+  std::vector<NodeId> order;
+  while (!ready.empty()) {
+    order.push_back(ready.front());
+    ready.pop();
+    for (const auto* next : readers[order.back()]) {
+      if (--degree.at(*next) == 0) ready.push(*next);
+    }
+  }
+  return order;
+}
+}  // namespace
+
 auto PipelineGraph::Validate() const -> std::vector<GraphValidationError> {
   std::vector<GraphValidationError> errors;
   int develop_count = 0;
@@ -369,13 +397,17 @@ auto PipelineGraph::Validate() const -> std::vector<GraphValidationError> {
     errors.push_back({GraphValidationCode::MultipleDrtEndpoints, "Graph has more than one DRT node"});
   }
 
-  std::unordered_map<std::string, int> incoming_count;
+  std::map<std::pair<NodeId, PortId>, int> incoming_count;
   for (const auto& edge : edges_) {
     const auto* from = FindNode(edge.from_node);
     const auto* to   = FindNode(edge.to_node);
     if (from == nullptr) {
       errors.push_back({GraphValidationCode::UnknownNode,
-                        "Unknown from node: " + std::string{edge.from_node.Value()}});
+                        "Unknown from node: " + std::string{edge.from_node.Value()} + "." +
+                            std::string{edge.from_port.Value()} + " for " +
+                            std::string{edge.to_node.Value()} + "." +
+                            std::string{edge.to_port.Value()},
+                        edge.to_node});
       continue;
     }
     if (to == nullptr) {
@@ -387,67 +419,44 @@ auto PipelineGraph::Validate() const -> std::vector<GraphValidationError> {
     const auto* to_port   = FindPort(*to, edge.to_port, true);
     if (from_port == nullptr) {
       errors.push_back({GraphValidationCode::UnknownPort,
-                        "Unknown output port: " + std::string{edge.from_port.Value()}});
+                        "Unknown output port: " + std::string{edge.from_node.Value()} + "." +
+                            std::string{edge.from_port.Value()},
+                        edge.from_node});
       continue;
     }
     if (to_port == nullptr) {
       errors.push_back({GraphValidationCode::UnknownPort,
-                        "Unknown input port: " + std::string{edge.to_port.Value()}});
+                        "Unknown input port: " + std::string{edge.to_node.Value()} + "." +
+                            std::string{edge.to_port.Value()},
+                        edge.to_node});
       continue;
     }
     if (from_port->data_type != to_port->data_type) {
       errors.push_back({GraphValidationCode::PortTypeMismatch,
                         "Port type mismatch: " + std::string{from->Id().Value()} + "." +
                             std::string{from_port->id.Value()} + " -> " +
-                            std::string{to->Id().Value()} + "." + std::string{to_port->id.Value()}});
+                            std::string{to->Id().Value()} + "." + std::string{to_port->id.Value()},
+                        edge.to_node});
     }
-    const std::string key =
-        std::string{to->Id().Value()} + "/" + std::string{to_port->id.Value()};
-    incoming_count[key] += 1;
+    ++incoming_count[{edge.to_node, edge.to_port}];
   }
 
   for (const auto& node : nodes_) {
     for (const auto& port : node->InputPorts()) {
       const std::string key = std::string{node->Id().Value()} + "/" + std::string{port.id.Value()};
-      const int         count = incoming_count[key];
+      const int         count = incoming_count[{node->Id(), port.id}];
       if (port.required && count == 0 && !IsDetachedColorGrade(node->Id())) {
         errors.push_back({GraphValidationCode::MissingRequiredInput,
-                          "Missing required input: " + key});
+                          "Missing required input: " + key, node->Id()});
       }
       if (count > 1) {
-        errors.push_back({GraphValidationCode::MultipleInputsOnPort, "Multiple inputs on " + key});
+        errors.push_back(
+            {GraphValidationCode::MultipleInputsOnPort, "Multiple inputs on " + key, node->Id()});
       }
     }
   }
 
-  std::unordered_map<std::string, int> indegree;
-  std::unordered_map<std::string, std::vector<std::string>> adjacency;
-  for (const auto& node : nodes_) {
-    indegree[std::string{node->Id().Value()}] = 0;
-  }
-  for (const auto& edge : edges_) {
-    adjacency[std::string{edge.from_node.Value()}].push_back(std::string{edge.to_node.Value()});
-    indegree[std::string{edge.to_node.Value()}] += 1;
-  }
-  std::queue<std::string> ready;
-  for (const auto& [id, degree] : indegree) {
-    if (degree == 0) {
-      ready.push(id);
-    }
-  }
-  std::size_t visited = 0;
-  while (!ready.empty()) {
-    const auto id = ready.front();
-    ready.pop();
-    ++visited;
-    for (const auto& next : adjacency[id]) {
-      indegree[next] -= 1;
-      if (indegree[next] == 0) {
-        ready.push(next);
-      }
-    }
-  }
-  if (visited != nodes_.size()) {
+  if (SortNodes(*this).size() != nodes_.size()) {
     errors.push_back({GraphValidationCode::Cycle, "PipelineGraph contains a cycle"});
   }
   return errors;
@@ -474,168 +483,19 @@ auto PipelineGraph::DetachedColorGradeNodeIds() const -> std::vector<NodeId> {
 }
 
 auto PipelineGraph::ImageBackboneNodeIds() const -> std::vector<NodeId> {
-  const INodeModel* develop = nullptr;
-  const INodeModel* drt      = nullptr;
-  int               develop_count = 0;
-  int               drt_count      = 0;
-  for (const auto& node : nodes_) {
-    if (node->Type() == type_ids::DevelopNode()) {
-      ++develop_count;
-      develop = node.get();
-    }
-    if (node->Type() == type_ids::DrtNode()) {
-      ++drt_count;
-      drt = node.get();
-    }
-  }
-  if (develop == nullptr || drt == nullptr || develop_count != 1 || drt_count != 1) {
-    return {};
-  }
-
-  std::vector<NodeId> path;
-  std::unordered_set<std::string> visited;
-  NodeId current = develop->Id();
-  while (true) {
-    const std::string key{current.Value()};
-    if (visited.contains(key)) {
-      return {};
-    }
-    visited.insert(key);
-    path.push_back(current);
-    const auto* node = FindNode(current);
-    if (node == nullptr) {
-      return {};
-    }
-    std::vector<NodeId> outgoing;
-    for (const auto& edge : edges_) {
-      if (edge.from_node != current) {
-        continue;
-      }
-      const auto* from_port = FindPort(*node, edge.from_port, false);
-      if (from_port == nullptr || from_port->data_type != PortDataType::SceneImage) {
-        continue;
-      }
-      outgoing.push_back(edge.to_node);
-    }
-    if (outgoing.size() > 1) {
-      return {};
-    }
-    if (outgoing.empty()) {
-      if (current == drt->Id()) {
-        return path;
-      }
-      return {};
-    }
-    current = outgoing.front();
-  }
+  auto order = ConnectedSceneNodeIds(*this);
+  // In a connected DAG, a split or a join needs at least one extra edge.
+  if (order.size() != edges_.size() + 1) return {};
+  return order;
 }
 
 auto PipelineGraph::ValidateImageBackbone() const -> std::vector<GraphValidationError> {
-  std::vector<GraphValidationError> errors;
-  const INodeModel* develop = nullptr;
-  const INodeModel* drt      = nullptr;
-  for (const auto& node : nodes_) {
-    if (node->Type() == type_ids::DevelopNode()) {
-      develop = node.get();
-    }
-    if (node->Type() == type_ids::DrtNode()) {
-      drt = node.get();
-    }
-  }
-  if (develop == nullptr || drt == nullptr) {
-    errors.push_back({GraphValidationCode::BrokenImageBackbone,
-                       "Image backbone requires one Develop and one DRT"});
-    return errors;
-  }
-
-  for (const auto& node : nodes_) {
-    std::size_t scene_out = 0;
-    for (const auto& edge : edges_) {
-      if (edge.from_node != node->Id()) {
-        continue;
-      }
-      const auto* from_port = FindPort(*node, edge.from_port, false);
-      if (from_port != nullptr && from_port->data_type == PortDataType::SceneImage) {
-        ++scene_out;
-      }
-    }
-    if (scene_out > 1) {
-      errors.push_back({GraphValidationCode::SceneImageFanOut,
-                        "Scene-image fan-out from " + std::string{node->Id().Value()}});
-    }
-  }
-
-  const auto path = ImageBackboneNodeIds();
-  if (path.empty()) {
-    errors.push_back({GraphValidationCode::BrokenImageBackbone,
-                       "Graph has no unique Develop to DRT scene-image path"});
-    return errors;
-  }
-  if (path.front() != develop->Id() || path.back() != drt->Id()) {
-    errors.push_back({GraphValidationCode::BrokenImageBackbone,
-                       "Image backbone does not start at Develop and end at DRT"});
-  }
-
-  std::unordered_set<std::string> on_path;
-  for (const auto& id : path) {
-    on_path.insert(std::string{id.Value()});
-    const auto* node = FindNode(id);
-    if (node == nullptr) {
-      continue;
-    }
-    const auto& type = node->Type();
-    if (type != type_ids::DevelopNode() && type != type_ids::ColorGradeNode() &&
-        type != type_ids::DrtNode()) {
-      errors.push_back({GraphValidationCode::BrokenImageBackbone,
-                        "Non-image node on backbone: " + std::string{id.Value()}});
-    }
-  }
-  for (const auto& node : nodes_) {
-    if (node->Type() != type_ids::ColorGradeNode()) {
-      continue;
-    }
-    if (!on_path.contains(std::string{node->Id().Value()}) &&
-        !IsDetachedColorGrade(node->Id())) {
-      errors.push_back({GraphValidationCode::ColorGradeNotOnImageBackbone,
-                        "Color Grade is not on the image backbone: " +
-                            std::string{node->Id().Value()}});
-    }
-  }
-  return errors;
+  return ValidateSceneTopology(*this);
 }
 
 auto PipelineGraph::TopologicalOrder() const -> std::vector<NodeId> {
-  if (!Validate().empty()) {
-    throw std::runtime_error("TopologicalOrder requires a valid graph");
-  }
-  std::unordered_map<std::string, int> indegree;
-  std::unordered_map<std::string, std::vector<std::string>> adjacency;
-  for (const auto& node : nodes_) {
-    indegree[std::string{node->Id().Value()}] = 0;
-  }
-  for (const auto& edge : edges_) {
-    adjacency[std::string{edge.from_node.Value()}].push_back(std::string{edge.to_node.Value()});
-    indegree[std::string{edge.to_node.Value()}] += 1;
-  }
-  std::queue<std::string> ready;
-  for (const auto& node : nodes_) {
-    if (indegree[std::string{node->Id().Value()}] == 0) {
-      ready.push(std::string{node->Id().Value()});
-    }
-  }
-  std::vector<NodeId> order;
-  while (!ready.empty()) {
-    const auto id = ready.front();
-    ready.pop();
-    order.emplace_back(id);
-    for (const auto& next : adjacency[id]) {
-      indegree[next] -= 1;
-      if (indegree[next] == 0) {
-        ready.push(next);
-      }
-    }
-  }
-  return order;
+  if (!Validate().empty()) throw std::runtime_error("TopologicalOrder requires a valid graph");
+  return SortNodes(*this);
 }
 
 }  // namespace altraw

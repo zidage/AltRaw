@@ -100,6 +100,7 @@ class BasicRenderDevice {
     } catch (...) {
     }
     if (wait_succeeded) {
+      workspace_.SceneWork().Release();
       if constexpr (requires(Backend& backend) { backend.ReleaseUnsubmittedResourceUses(); }) {
         workspace_.Device().ReleaseUnsubmittedResourceUses();
       }

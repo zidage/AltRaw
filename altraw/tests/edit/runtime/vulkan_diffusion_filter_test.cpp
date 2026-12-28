@@ -113,7 +113,7 @@ auto RenderDiffusion(VulkanRenderDevice& device, const ExecutionPlan& plan,
   // With strength 0 the pass encoder gives the scene to the DRT pass, which decodes it; the pass
   // itself still decodes for a caller of its own.
   const auto pass_scene = PassEncoder<VulkanBackend, GpuPassKind::DiffusionFilter>::Encode(
-      device, plan, prepared, document, scene);
+      device, plan, prepared, document, scene, SingleInputScratch(scene));
   const bool active  = VulkanDrtSceneEncoding(document) == SceneEncoding::LinearAp1;
   EXPECT_EQ(pass_scene.IsWorkImage() && pass_scene != scene, active);
   const auto output =

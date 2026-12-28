@@ -67,15 +67,15 @@ be closed before the phase is complete.
 
 ### Report problems as GitHub issues
 
-When you find a problem during the work, open a GitHub issue for it. Do not report it only at the
-end of a long final report. This includes a defect in existing code, a test failure that the change
-did not cause, a missing owner API, a plan error, and a blocker that stops the work.
+Record problems within a plan in its existing issue. Include the evidence and the affected
+phase. Open a separate issue only for an independent problem outside the plan, such as an
+unrelated test failure or a defect in another feature.
 
 - Follow the issue rules of [CONTRIBUTING.md](CONTRIBUTING.md): the title type, the labels, and the
-  project status. Search the open issues first and comment on an existing issue instead of opening
-  a duplicate.
-- Write one issue for each problem. Give the facts that the user needs to act: the behavior, the
-  evidence (command, test name, log path), and the cause when it is known. Link the plan section.
+  project status. Search open issues first. Reuse an existing issue and follow the rules for
+  human replies.
+- Write one issue for each independent problem. Describe the behavior, evidence (command,
+  test name, log path) and cause when known. Link the plan section.
 - Keep the final report of the task short. List the issue numbers that you opened instead of
   repeating their content.
 
@@ -156,9 +156,12 @@ Do not include `codex` in a branch name. Use a functional name such as
 
 ### Changes, pull requests, and merge tests
 
-- Open a pull request for every change. Build the affected targets and run the targeted tests
-  before you open the pull request. A request to commit or open a pull request still requires
-  this verification. Report the results and any checks you did not run.
+- Use one issue, one branch and one pull request for each plan. Reuse them for all phases
+  and subphases. Do not create a separate issue, sub-issue or pull request for a phase.
+  Commit each completed phase on the same branch. Record progress in the issue and the pull
+  request body. Put verification evidence in the corresponding section of the plan.
+- Submit every change through a pull request. Build the affected targets and run targeted tests
+  before committing or opening a pull request. Report skipped checks.
 - When the only task is to merge one pull request that follows `main` directly and needs no
   integration changes, use the existing verification. You do not need to repeat the tests.
 - When merging several pull requests, check for shared files and dependencies. If either
@@ -170,9 +173,9 @@ Do not include `codex` in a branch name. Use a functional name such as
 - A pull request that resolves an issue has one line `Closes #<number>` (or `Fixes #<number>`)
   for each issue. GitHub reads only the closing keywords. `Issue: #<number>`,
   `Tracking issue: #<number>`, `Part of #<number>`, and `Stacked on #<number>` close nothing.
-- A tracking issue shows its progress through its sub-issues. Do not keep a list of phases with
-  check boxes in its body. A phase pull request does not name the tracking issue with a closing
-  keyword; close the tracking issue after its last sub-issue.
+- Include one closing line for the plan issue in its shared pull request. Keep the issue open
+  until the plan is complete. A tracking issue can group independent plans as sub-issues.
+  Close that tracking issue only after all its plans are complete.
 - Open a pull request from `main` when it does not need the code of another open pull request.
   Stack only pull requests that depend on each other.
 - Make a dependent chain a GitHub stack: `gh stack init`, `gh stack add`, and `gh stack submit`,

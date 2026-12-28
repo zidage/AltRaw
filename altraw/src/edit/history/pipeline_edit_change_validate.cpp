@@ -1,6 +1,7 @@
 //  Copyright 2026 Yurun Zi
 //  SPDX-License-Identifier: Apache-2.0
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -109,6 +110,10 @@ void ValidateRemoveColorGrade(const RemoveColorGradeChange& change) {
                        "RemoveColorGrade removed_outgoing_edge");
   RequireEdgeEndpoints(change.bridge_edge, change.predecessor_id, change.successor_id,
                        "RemoveColorGrade bridge_edge");
+  if (change.bridge_edge.from_port != change.removed_incoming_edge.from_port ||
+      change.bridge_edge.to_port != change.removed_outgoing_edge.to_port) {
+    Fail("RemoveColorGrade: bridge ports must match the removed edges");
+  }
 }
 
 void ValidateReconnect(const ReconnectColorGradeChange& change) {
@@ -126,9 +131,15 @@ void ValidateReconnect(const ReconnectColorGradeChange& change) {
   RequireEdgeEndpoints(change.after_outgoing_edge, change.node_id, change.after_successor_id,
                        "ReconnectColorGrade after_outgoing_edge");
 }
-auto EdgeIdentityKey(const PipelineSceneEdge& edge) -> std::string {
-  return std::string{edge.from_node.Value()} + "/" + std::string{edge.from_port.Value()} + "->" +
-         std::string{edge.to_node.Value()} + "/" + std::string{edge.to_port.Value()};
+
+using EdgeKey = std::array<std::string_view, 4>;
+
+auto EdgeIdentityKey(const PipelineSceneEdge& edge) -> EdgeKey {
+  if (edge.from_port.Empty() || edge.to_port.Empty()) {
+    Fail("NodeGraphTopologyChange: edge port IDs are required");
+  }
+  return {edge.from_node.Value(), edge.from_port.Value(), edge.to_node.Value(),
+          edge.to_port.Value()};
 }
 
 void ValidateNodeGraphTopology(const NodeGraphTopologyChange& change) {
@@ -178,7 +189,7 @@ void ValidateNodeGraphTopology(const NodeGraphTopologyChange& change) {
       !removed_ids.contains(std::string{change.removed_default_grade_id.Value()})) {
     Fail("NodeGraphTopologyChange: removed default identity must name a removed Grade");
   }
-  std::set<std::string>   disconnected_keys;
+  std::set<EdgeKey>       disconnected_keys;
   std::set<std::uint32_t> disconnected_indexes;
   for (const auto& item : change.disconnected_edges) {
     if (item.edge.from_node.Empty() || item.edge.to_node.Empty()) {
@@ -192,7 +203,7 @@ void ValidateNodeGraphTopology(const NodeGraphTopologyChange& change) {
       Fail("NodeGraphTopologyChange: duplicate disconnected edge index");
     }
   }
-  std::set<std::string>   connected_keys;
+  std::set<EdgeKey>       connected_keys;
   std::set<std::uint32_t> connected_indexes;
   for (const auto& item : change.connected_edges) {
     if (item.edge.from_node.Empty() || item.edge.to_node.Empty()) {

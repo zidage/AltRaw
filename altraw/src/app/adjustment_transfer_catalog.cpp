@@ -22,6 +22,7 @@
 #include "edit/operators/models/builtin_type_ids.hpp"
 #include "edit/operators/models/lmt_model.hpp"
 #include "json.hpp"
+#include "transfer_scene_path.hpp"
 
 namespace altraw {
 namespace {
@@ -451,6 +452,7 @@ auto AdjustmentTransferCatalogService::BuildNodeDescriptors(const PipelineDocume
                                                             std::string*            error)
     -> std::optional<std::vector<AdjustmentTransferNodeDescriptor>> {
   try {
+    RequireSerialTransferPath(document);
     std::vector<AdjustmentTransferNodeDescriptor> nodes;
     const auto* develop = document.Develop();
     if (develop == nullptr) {

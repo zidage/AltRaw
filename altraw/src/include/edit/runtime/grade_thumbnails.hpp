@@ -9,7 +9,9 @@
 #include <span>
 #include <vector>
 
-#include "edit/runtime/result_content_key.hpp"
+#include "edit/runtime/content_key.hpp"
+#include "edit/runtime/execution_plan.hpp"
+#include "edit/runtime/runtime_invalidation.hpp"
 #include "edit/runtime/texture_pool.hpp"
 #include "ui/edit_viewer/frame_sink.hpp"
 
@@ -20,22 +22,25 @@ template <class Backend>
 class GradeThumbnailBatch {
  public:
   template <class Device>
-  void Record(Device& device, const ExecutionPlan& plan, const PreparedRawInput& input,
-              const PipelineDocument& document, const GradeThumbnails& current) {
+  void Record(Device& device, const ExecutionPlan& plan, const GradeThumbnails& current) {
     if (std::ranges::none_of(plan.grade_nodes,
                              [](const auto& grade) { return grade.mask_stack.has_value(); })) {
       if (!current.empty()) images_ = std::make_shared<GradeThumbnails>();
       return;
     }
-    const auto keys = BuildFrameResultContentKeys(plan, input, document);
+    // Execute already propagated upstream edits and resolved the LUTs for this workspace.
+    const auto&       validity = device.Workspace().ResultInvalidation();
+    const ImageExtent extent{plan.geometry.render_extent.width, plan.geometry.render_extent.height};
     images_         = std::make_shared<GradeThumbnails>();
     for (const auto& grade : plan.grade_nodes) {
       if (!grade.mask_stack) continue;
-      const auto key = ContentHash{}
-                           .MixKey(keys.geometry_scene_source)
-                           .MixKey(keys.values.at(grade.mask_output))
-                           .Key()
-                           .hash;
+      const auto key =
+          ContentHash{}
+              .MixU64(validity.MakeImageRepresentation(grade.mask_output, extent, TextureFormat::R8)
+                          .identity)
+              .MixU64(validity.RequiredRevision(grade.mask_output))
+              .Key()
+              .hash;
       const auto found = std::ranges::find_if(current, [&](const GradeThumbnail& item) {
         return item.grade_id == grade.node_id && item.key == key;
       });

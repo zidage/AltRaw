@@ -5,13 +5,17 @@
 
 #include <algorithm>
 #include <exception>
+#include <functional>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/input/prepared_raw_input.hpp"
+#include "edit/runtime/bound_scene.hpp"
 #include "edit/runtime/compiled_grade_mask.hpp"
 #include "edit/runtime/curve_input_histogram.hpp"
 #include "edit/runtime/develop_ai_denoise.hpp"
@@ -37,7 +41,7 @@ namespace altraw {
 /**
  * @brief Shared validity skip, encode, cancel, and publish flow for one plan.
  *
- * Skip units match CUDA DAG cache boundaries. A failed encode cancels the
+ * A cache hit supplies only the requested value. A failed encode cancels the
  * incomplete submission and does not publish new revisions. There is no
  * CPU or alternate-backend substitute.
  *
@@ -69,9 +73,11 @@ class PlanExecutor {
    *        with a wait for the device; the later groups wait only with ExactRelease.
    * @param point_sample Optional pipeline point sample (issue #1457). DevelopCameraRgb records
    *        the square of `geometry:scene_source` after GeometryResample (or its valid result) and
-   *        before ExactRelease releases it. GradeInput and GradeHlsInput are recorded by the grade
-   *        pass of the Grade with `point_sample->grade_id`. Sets `recorded`; when the plan has no
+   *        before ExactRelease releases it. GradeInput reads the retained input. GradeHlsInput
+   *        runs inside the named Grade. Sets `recorded`; when the plan has no
    *        such Grade, `recorded` stays false. It changes no result key and no photo pixel.
+   * @param join Optional encoder for a registered operation. It receives the declared port
+   *        order and a distinct destination. The caller owns its resources through completion.
    * @return Display GraphValueId of the compiled plan.
    * @throws std::exception from encode, upload, or submit after CancelRender.
    */
@@ -83,7 +89,9 @@ class PlanExecutor {
       ResultPersistenceScope            persistence = ResultPersistenceScope::AllCurrentResults,
       MaskCoverageProbeRecord<Backend>* probe       = nullptr,
       CurveInputHistogramRecord* histogram = nullptr, RenderProgressReporter* progress = nullptr,
-      PipelinePointSampleRecord* point_sample = nullptr) -> GraphValueId {
+      PipelinePointSampleRecord*                           point_sample = nullptr,
+      const std::function<void(Device&, const GpuPassDesc&, std::span<const FrameSceneBinding>,
+                               const FrameSceneBinding&)>& join         = {}) -> GraphValueId {
     try {
       const int  grade_count = static_cast<int>(plan.grade_nodes.size());
       const int  group_count = DevelopGroupCount(grade_count);
@@ -133,6 +141,33 @@ class PlanExecutor {
       const auto represent_before = workspace.Images().RepresentationMissCount();
       const auto publishes_before = workspace.Images().PersistentPublishCount();
 
+      const bool        raster           = plan.Contains(GpuPassKind::DisplayToAp1);
+      const bool        geometry_with_color =
+          !raster && plan.encode_geometry_resample &&
+          (exact_release || !workspace.PersistsResult(plan.geometry_output)) &&
+          !(point_sample && point_sample->stage == PipelineSampleStage::DevelopCameraRgb);
+      const bool retain_masks =
+          (!exact_release && persistence == ResultPersistenceScope::AllCurrentResults) ||
+          std::ranges::any_of(plan.frame_reads.roots, [](const FrameRead& r) {
+            return r.kind == FrameReadKind::Thumbnail;
+          });
+      const bool decode_in_drt =
+          PassEncoder<Backend, GpuPassKind::DiffusionFilter>::DecodeInDrt(document);
+      const BoundScene bound(
+          workspace.Parameters(), plan, document, histogram, point_sample,
+          probe ? &probe->probe : nullptr, retain_masks, decode_in_drt,
+          [&](const CompiledPassOutput& output) {
+            const auto& id   = output.value;
+            const bool  mask = output.kind == CompiledValueKind::Mask;
+            if (!mask && id != plan.sensor_linear_output && id != plan.develop_output &&
+                id != plan.display_output && (id != plan.geometry_output || geometry_with_color))
+              return false;
+            return BindOrMiss(workspace, invalidation, id,
+                              id == plan.sensor_linear_output ? sensor_extent : geometry_extent,
+                              completed, stats, mask ? TextureFormat::R8 : kResultFormat);
+          });
+      if (!join && bound.Runs(plan, GpuPassKind::SceneJoin))
+        throw std::runtime_error("Missing scene join encoder");
       report_group(DevelopGroup::Sensor, 0);
       bool sensor_developed = false;
       {
@@ -146,8 +181,7 @@ class PlanExecutor {
         if (const auto* develop_node = document.Develop(); develop_node != nullptr) {
           RequireDevelopInputForAiDenoise(develop_node->Params().Params(), plan.source);
         }
-        if (BindOrMiss(workspace, invalidation, plan.sensor_linear_output, sensor_extent, completed,
-                       stats)) {
+        if (!bound.Writes(plan.sensor_linear_output)) {
           develop_pass.SetState(diag::PreviewExecutionState::Skipped);
           ++stats.sensor_develop_skip;
         } else {
@@ -202,22 +236,11 @@ class PlanExecutor {
         workspace.TransientBuffers().ReleaseDeviceMemory();
       }
 
-      // A render that keeps no geometry result (a settled frame, an export) resamples and converts
-      // the camera color in one pass, so no full-frame image exists between the two. The Develop
-      // point sample reads that image.
-      const bool raster = plan.Contains(GpuPassKind::DisplayToAp1);
-      const bool geometry_with_color =
-          !raster && plan.encode_geometry_resample &&
-          (exact_release || !workspace.PersistsResult(plan.geometry_output)) &&
-          !(point_sample != nullptr &&
-            point_sample->stage == PipelineSampleStage::DevelopCameraRgb);
-
       report_group(DevelopGroup::LensAndGeometry, 1);
       if (!geometry_with_color) {
         diag::PreviewPassInterval geometry_pass(plan.geometry_output.producer.Value(),
                                                 diag::PreviewPassKind::GeometryResample);
-        if (BindOrMiss(workspace, invalidation, plan.geometry_output, geometry_extent, completed,
-                       stats)) {
+        if (!bound.Runs(plan, GpuPassKind::GeometryResample)) {
           geometry_pass.SetState(diag::PreviewExecutionState::Skipped);
           ++stats.geometry_skip;
         } else {
@@ -245,8 +268,7 @@ class PlanExecutor {
         diag::PreviewPassInterval camera_pass(
             plan.develop_output.producer.Value(),
             raster ? diag::PreviewPassKind::DisplayToAp1 : diag::PreviewPassKind::CameraToAp1);
-        if (BindOrMiss(workspace, invalidation, plan.develop_output, geometry_extent, completed,
-                       stats)) {
+        if (!bound.Writes(plan.develop_output)) {
           camera_pass.SetState(diag::PreviewExecutionState::Skipped);
           ++(raster ? stats.display_to_ap1_skip : stats.camera_color_skip);
         } else {
@@ -277,170 +299,207 @@ class PlanExecutor {
         // back to the device before the scene-work images come.
         workspace.Textures().ReleaseUnleased();
       }
-      // The DiffusionFilter pass writes linear AP1 into a scene-work member in every plan.
       workspace.EnsureSceneWorkImages(geometry_extent);
-
-      FrameSceneBinding scene = FrameSceneBinding::CachedImage(plan.develop_output);
-      bool released_key_stage = false;
-      if (plan.grade_nodes.empty()) {
-        ++stats.primary_grade_skip;
-      }
-      int grade_index = 0;
-      for (const auto& compiled_grade : plan.grade_nodes) {
+      workspace.SceneWork().Trim(bound.SlotCount() + 1);
+      const auto& work         = bound.Work();
+      const auto& steps        = work.steps;
+      int         grade_index  = 0;
+      const auto  report_grade = [&] {
         report_group(DevelopGroup::ColorGrade, 3 + grade_index, grade_index);
         ++grade_index;
-        if (compiled_grade.mask_stack.has_value()) {
-          for (const auto& source : compiled_grade.mask_stack->sources) {
-            if (!MaskSourceIsEnabled(document, compiled_grade.node_id, source.mask_id)) {
-              continue;
-            }
-            {
-              diag::PreviewPassInterval mask_pass(compiled_grade.node_id.Value(),
-                                                  diag::PreviewPassKind::MaskEvaluate, 0,
-                                                  source.mask_id.Value());
-              if (BindOrMiss(workspace, invalidation, source.effective_output, geometry_extent,
-                             completed, stats, TextureFormat::R8)) {
-                mask_pass.SetState(diag::PreviewExecutionState::Skipped);
-                ++stats.mask_skip;
-              } else {
-                GpuWorkSample<Device> gpu(device);
-                // `scene` is still this Grade's input: the ranges never read its output.
-                PassEncoder<Backend, GpuPassKind::MaskEvaluate>::Encode(
-                    device, plan, input, document, compiled_grade, source, scene);
-                Record(device, invalidation, source.effective_output, geometry_extent,
-                       TextureFormat::R8);
-                ++stats.mask_execute;
-              }
-            }
-            if (probe != nullptr && compiled_grade.node_id == probe->probe.grade_id &&
-                probe->probe.target == MaskCoverageTarget::Leaf &&
-                source.mask_id == probe->probe.mask_id) {
-              RecordProbedMask(device, plan, source.effective_output, *probe);
-            }
+      };
+      const auto report_display = [&] {
+        while (grade_index < grade_count) report_grade();
+        report_group(DevelopGroup::Display, group_count - 1);
+      };
+      const bool             display_valid = !bound.Writes(plan.display_output);
+      std::set<GraphValueId> held;
+      std::set<NodeId>       scheduled;
+      for (const auto& value : work.values)
+        if (value.leased && value.resource.format == WorkFormat::R8) held.insert(value.id);
+      for (const auto& step : steps) {
+        const auto& pass = plan.passes[step.pass];
+        if (pass.kind == GpuPassKind::PrimaryColorGrade) scheduled.insert(pass.owner);
+      }
+      for (const auto& grade : plan.grade_nodes) {
+        if (!scheduled.contains(grade.node_id)) {
+          diag::PreviewPassInterval interval(grade.node_id.Value(),
+                                             diag::PreviewPassKind::PrimaryColorGrade);
+          interval.SetState(bound.Aliased(grade.node_id) ? diag::PreviewExecutionState::Aliased
+                                                         : diag::PreviewExecutionState::Skipped);
+          ++stats.primary_grade_skip;
+        }
+        if (!grade.mask_stack) continue;
+        for (const auto& source : grade.mask_stack->sources) {
+          if (!held.contains(source.effective_output)) continue;
+          diag::PreviewPassInterval interval(grade.node_id.Value(),
+                                             diag::PreviewPassKind::MaskEvaluate, 0,
+                                             source.mask_id.Value());
+          interval.SetState(diag::PreviewExecutionState::Skipped);
+          ++stats.mask_skip;
+        }
+        if (held.contains(grade.mask_output)) {
+          diag::PreviewPassInterval interval(grade.node_id.Value(),
+                                             diag::PreviewPassKind::MaskUnion);
+          interval.SetState(diag::PreviewExecutionState::Skipped);
+          ++stats.mask_union_skip;
+        }
+      }
+      if (!grade_count) ++stats.primary_grade_skip;
+      for (std::size_t position = 0; position < steps.size(); ++position) {
+        const auto& step  = steps[position];
+        const auto& pass  = plan.passes[step.pass];
+        const auto* grade = plan.FindGrade(pass.owner);
+        if (!grade &&
+            (pass.kind == GpuPassKind::PrimaryColorGrade ||
+             pass.kind == GpuPassKind::MaskEvaluate || pass.kind == GpuPassKind::MaskUnion))
+          throw std::runtime_error("Missing Grade for " + std::string{pass.owner.Value()});
+        const bool requested = probe && probe->probe.grade_id == pass.owner;
+        switch (pass.kind) {
+          case GpuPassKind::MaskEvaluate: {
+            if (!MaskSourceIsEnabled(document, pass.owner, pass.instance.mask_id)) continue;
+            const auto* source = RequireMaskStack(*grade).FindSource(pass.instance.mask_id);
+            if (!source) throw std::runtime_error("Missing compiled mask source");
+            diag::PreviewPassInterval interval(pass.owner.Value(),
+                                               diag::PreviewPassKind::MaskEvaluate, 0,
+                                               source->mask_id.Value());
+            GpuWorkSample<Device>     gpu(device);
+            PassEncoder<Backend, GpuPassKind::MaskEvaluate>::Encode(
+                device, plan, input, document, *grade, *source, bound.Input(pass, step, "range"));
+            Record(device, invalidation, source->effective_output, geometry_extent,
+                   TextureFormat::R8);
+            ++stats.mask_execute;
+            break;
           }
-          {
-            diag::PreviewPassInterval union_pass(compiled_grade.node_id.Value(),
-                                                 diag::PreviewPassKind::MaskUnion);
-            const bool requested = probe && compiled_grade.node_id == probe->probe.grade_id;
-            auto*      relation =
+          case GpuPassKind::MaskUnion: {
+            diag::PreviewPassInterval interval(pass.owner.Value(),
+                                               diag::PreviewPassKind::MaskUnion);
+            auto*                     relation =
                 requested && probe->probe.target == MaskCoverageTarget::Relation ? probe : nullptr;
-            const bool cached = BindOrMiss(workspace, invalidation, compiled_grade.mask_output,
-                                           geometry_extent, completed, stats, TextureFormat::R8);
-            if (!cached || relation) {
-              GpuWorkSample<Device> gpu(device);
-              const auto            result = PassEncoder<Backend, GpuPassKind::MaskUnion>::Encode(
-                  device, plan, input, document, compiled_grade, relation, cached);
-              stats.mask_composition_dispatches += result.dispatches;
-              stats.mask_peak_scratch_images = std::max<std::uint64_t>(
-                  stats.mask_peak_scratch_images, result.peak_scratch_images);
-            }
+            // A cached union still needs the selected intermediate expression.
+            const bool cached =
+                relation && BindOrMiss(workspace, invalidation, grade->mask_output, geometry_extent,
+                                       completed, stats, TextureFormat::R8);
+            GpuWorkSample<Device> gpu(device);
+            const auto            result = PassEncoder<Backend, GpuPassKind::MaskUnion>::Encode(
+                device, plan, input, document, *grade, relation, cached);
+            stats.mask_composition_dispatches += result.dispatches;
+            stats.mask_peak_scratch_images =
+                std::max<std::uint64_t>(stats.mask_peak_scratch_images, result.peak_scratch_images);
             if (cached) {
-              union_pass.SetState(diag::PreviewExecutionState::Skipped);
+              interval.SetState(diag::PreviewExecutionState::Skipped);
               ++stats.mask_union_skip;
             } else {
-              Record(device, invalidation, compiled_grade.mask_output, geometry_extent,
-                     TextureFormat::R8);
+              Record(device, invalidation, grade->mask_output, geometry_extent, TextureFormat::R8);
               ++stats.mask_union_execute;
             }
-            if (requested && probe->probe.target == MaskCoverageTarget::Grade) {
-              RecordProbedMask(device, plan, compiled_grade.mask_output, *probe);
-            }
+            if (!exact_release) workspace.TransientBuffers().Reset();
+            break;
           }
-          workspace.TransientBuffers().Reset();
-        }
-        if (probe != nullptr && probe->probe.candidate.has_value() &&
-            compiled_grade.node_id == probe->probe.grade_id) {
-          // `scene` is still this Grade's input, as for its own Masks.
-          RecordProbedCandidate(device, plan, *probe->probe.candidate, scene, *probe);
-        }
-
-        {
-          diag::PreviewPassInterval grade_pass(compiled_grade.node_id.Value(),
+          case GpuPassKind::PrimaryColorGrade: {
+            if (grade_index < grade_count) report_grade();
+            diag::PreviewPassInterval interval(pass.owner.Value(),
                                                diag::PreviewPassKind::PrimaryColorGrade);
-          GpuWorkSample<Device> gpu(device);
-          auto*                     grade_histogram =
-              histogram != nullptr && histogram->grade_id == compiled_grade.node_id ? histogram
-                                                                                                        : nullptr;
-          auto* grade_point_sample =
-              point_sample != nullptr && point_sample->ReadsGrade(compiled_grade.node_id)
-                  ? point_sample
-                  : nullptr;
-          scene = PassEncoder<Backend, GpuPassKind::PrimaryColorGrade>::Encode(
-              device, plan, input, document, compiled_grade, scene, grade_histogram,
-              grade_point_sample);
-          ++stats.primary_grade_execute;
-        }
-        if (exact_release) {
-          workspace.Device().SynchronizeRecordedWork(device.CommandContext());
-          if (compiled_grade.mask_stack.has_value()) {
-            for (const auto& source : compiled_grade.mask_stack->sources) {
-              if (workspace.Images().Find(source.effective_output) != nullptr &&
-                  source.effective_output != compiled_grade.mask_output) {
-                workspace.ReleaseConsumedImage(source.effective_output);
-              }
-            }
-            workspace.ReleaseConsumedImage(compiled_grade.mask_output);
+            GpuWorkSample<Device>     gpu(device);
+            const auto                scene = bound.Input(pass, step);
+            const auto                dest  = bound.Destination(step, scene);
+            const auto output = PassEncoder<Backend, GpuPassKind::PrimaryColorGrade>::Encode(
+                device, plan, input, document, *grade, scene, dest, bound.Grade(pass.owner),
+                histogram && histogram->grade_id == pass.owner ? histogram : nullptr,
+                point_sample && point_sample->stage == PipelineSampleStage::GradeHlsInput &&
+                        point_sample->ReadsGrade(pass.owner)
+                    ? point_sample
+                    : nullptr);
+            if (output != dest) throw std::runtime_error("Unexpected Grade output binding");
+            ++stats.primary_grade_execute;
+            break;
           }
-          if (scene.IsWorkImage() && !released_key_stage) {
-            workspace.ReleaseConsumedImage(plan.develop_output);
-            workspace.Textures().ReleaseUnleased();
-            released_key_stage = true;
-          }
-          // The transients of this Grade have no reader after the wait above (#1615): the next
-          // Grade and the display transform take their memory.
-          workspace.TransientBuffers().Reset();
-        } else if (scene.IsWorkImage() && !workspace.PersistsResult(plan.develop_output)) {
-          // Later passes of the same recording read the scene-work member; the display transform
-          // takes this image for its output.
-          workspace.ReleaseConsumedImage(plan.develop_output);
-        }
-      }
-      if (exact_release) {
-        // The images that the stages above gave back have no reader (#1615). The display
-        // transform allocates its planes next, so their memory goes back to the device first;
-        // every recorded reader is complete after the waits above.
-        workspace.Textures().ReleaseUnleased();
-      }
-
-      report_group(DevelopGroup::Display, group_count - 1);
-      {
-        // The display result covers both passes: a valid display skips the scene decode too.
-        const bool display_valid = BindOrMiss(workspace, invalidation, plan.display_output,
-                                              geometry_extent, completed, stats);
-        FrameSceneBinding linear_scene = scene;
-        {
-          diag::PreviewPassInterval diffusion_pass(plan.drt.node_id.Value(),
-                                                   diag::PreviewPassKind::DiffusionFilter);
-          if (display_valid) {
-            diffusion_pass.SetState(diag::PreviewExecutionState::Skipped);
-            ++stats.diffusion_filter_skip;
-          } else {
+          case GpuPassKind::SceneJoin: {
+            std::vector<FrameSceneBinding> inputs;
+            for (const auto read : step.reads) inputs.push_back(bound.Scene(read.value));
+            const auto dest = bound.Scene(step.writes.at(0));
+            if (!dest.IsWorkImage() || std::ranges::find(inputs, dest) != inputs.end())
+              throw std::runtime_error("Invalid scene join destination");
             GpuWorkSample<Device> gpu(device);
-            linear_scene = PassEncoder<Backend, GpuPassKind::DiffusionFilter>::Encode(
-                device, plan, input, document, scene);
-            ++stats.diffusion_filter_execute;
+            join(device, pass, inputs, dest);
+            break;
           }
+          case GpuPassKind::DiffusionFilter: {
+            diag::PreviewPassInterval interval(pass.owner.Value(),
+                                               diag::PreviewPassKind::DiffusionFilter);
+            GpuWorkSample<Device> gpu(device);
+            const auto                scene = bound.Input(pass, step);
+            const auto                dest  = bound.Destination(step, scene);
+            if (PassEncoder<Backend, GpuPassKind::DiffusionFilter>::Encode(
+                    device, plan, input, document, scene, dest.member) != dest)
+              throw std::runtime_error("Unexpected diffusion output binding");
+            ++stats.diffusion_filter_execute;
+            break;
+          }
+          case GpuPassKind::Drt: {
+            report_display();
+            if (exact_release) {
+              workspace.Device().SynchronizeRecordedWork(device.CommandContext());
+              workspace.Textures().ReleaseUnleased();
+              workspace.TransientBuffers().Reset();
+            }
+            diag::PreviewPassInterval interval(pass.owner.Value(), diag::PreviewPassKind::Drt);
+            GpuWorkSample<Device>     gpu(device);
+            PassEncoder<Backend, GpuPassKind::Drt>::Encode(device, plan, input, document,
+                                                           bound.Input(pass, step),
+                                                           bound.DisplayScratch(position));
+            Record(device, invalidation, plan.display_output, geometry_extent);
+            ++stats.drt_execute;
+            break;
+          }
+          default:
+            continue;  // Develop owns the steps through CameraToAp1 or DisplayToAp1.
         }
-        diag::PreviewPassInterval drt_pass(plan.display_output.producer.Value(),
-                                           diag::PreviewPassKind::Drt);
-        if (display_valid) {
-          drt_pass.SetState(diag::PreviewExecutionState::Skipped);
-          ++stats.drt_skip;
-        } else {
-          GpuWorkSample<Device> gpu(device);
-          PassEncoder<Backend, GpuPassKind::Drt>::Encode(device, plan, input, document,
-                                                         linear_scene);
-          Record(device, invalidation, plan.display_output, geometry_extent);
-          ++stats.drt_execute;
+        // Returning an unpublished texture lease does not destroy its storage. The next
+        // dispatch on this queue waits for all earlier accesses before it can reuse it.
+        for (const auto read : step.reads) {
+          const auto& value = work.values[read.value];
+          if (value.last == position && value.resource.storage == WorkStorage::Image &&
+              (exact_release || !workspace.PersistsResult(value.id)))
+            workspace.ReleaseConsumedImage(value.id);
+        }
+      }
+      if (display_valid) {
+        report_display();
+        diag::PreviewPassInterval interval(plan.drt.node_id.Value(), diag::PreviewPassKind::Drt);
+        interval.SetState(diag::PreviewExecutionState::Skipped);
+        ++stats.drt_skip;
+      }
+      if (display_valid || decode_in_drt) {
+        diag::PreviewPassInterval interval(plan.drt.node_id.Value(),
+                                           diag::PreviewPassKind::DiffusionFilter);
+        interval.SetState(display_valid ? diag::PreviewExecutionState::Skipped
+                                        : diag::PreviewExecutionState::Aliased);
+        ++stats.diffusion_filter_skip;
+      }
+      if (bound.Sample())
+        RecordPipelinePointSample(device, bound.Scene(*bound.Sample()), {}, *point_sample);
+      if (bound.Candidate())
+        RecordProbedCandidate(device, plan, *probe->probe.candidate,
+                              bound.Scene(*bound.Candidate()), *probe);
+      if (probe) {
+        if (const auto* grade = plan.FindGrade(probe->probe.grade_id); grade && grade->mask_stack) {
+          if (probe->probe.target == MaskCoverageTarget::Grade)
+            RecordProbedMask(device, plan, grade->mask_output, *probe);
+          if (probe->probe.target == MaskCoverageTarget::Leaf) {
+            if (const auto* source = grade->mask_stack->FindSource(probe->probe.mask_id);
+                source && MaskSourceIsEnabled(document, grade->node_id, source->mask_id))
+              RecordProbedMask(device, plan, source->effective_output, *probe);
+          }
         }
       }
       if (exact_release) {
         workspace.Device().SynchronizeRecordedWork(device.CommandContext());
-        if (scene.IsCachedImage()) {
-          workspace.ReleaseConsumedImage(scene.graph_id);
-        }
-        // The transients of the display transform end here, before the download of the result.
         workspace.TransientBuffers().Reset();
+        // Observed roots remain live past the last scheduled step.
+        workspace.ReleaseConsumedImage(plan.develop_output);
+        workspace.SceneWork().Release();
+        workspace.Textures().ReleaseUnleased();
       }
 
       if (probe && probe->target) ++stats.mask_display_dispatches;

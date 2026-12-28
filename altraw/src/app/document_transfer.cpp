@@ -433,7 +433,8 @@ auto ImportDocumentTransfer(const nlohmann::json& json) -> AdjustmentTransferPac
   AdjustmentTransferPackage package;
   package.schema_ = json.at("schema").get<std::string>();
   if (!json.contains("document_format_version") ||
-      !json.at("document_format_version").is_number_unsigned()) {
+      !json.at("document_format_version").is_number_unsigned() ||
+      json.at("document_format_version") != kPipelineDocumentFormatVersion) {
     Fail("transfer package requires document_format_version");
   }
   package.document_format_version_ = json.at("document_format_version").get<std::uint32_t>();

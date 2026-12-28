@@ -13,6 +13,7 @@
 #include "edit/runtime/curve_input_histogram.hpp"
 #include "edit/runtime/execution_plan.hpp"
 #include "edit/runtime/frame_scene_binding.hpp"
+#include "edit/runtime/grade_schedule.hpp"
 #include "edit/runtime/pipeline_point_sample.hpp"
 #include "edit/runtime/vulkan/vulkan_render_device.hpp"
 
@@ -62,7 +63,8 @@ struct VulkanPrimaryGradeResult {
 [[nodiscard]] auto ExecuteVulkanPrimaryGrade(
     VulkanRenderDevice& device, const ExecutionPlan& plan, const PreparedRawInput& prepared,
     const PipelineDocument& document, const CompiledGradeNode& compiled_grade,
-    const FrameSceneBinding& scene, CurveInputHistogramRecord* histogram = nullptr,
+    const FrameSceneBinding& scene, const FrameSceneBinding& destination,
+    const GradeSchedule& schedule, CurveInputHistogramRecord* histogram = nullptr,
     PipelinePointSampleRecord* point_sample = nullptr) -> VulkanPrimaryGradeResult;
 
 /**

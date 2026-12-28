@@ -43,11 +43,10 @@ auto RequireUint32(const nlohmann::json& json, const char* key, std::uint32_t ex
   if (!value.is_number_unsigned() && !value.is_number_integer()) {
     Fail(std::string{context} + ": '" + key + "' must be an integer");
   }
-  const auto parsed = value.get<std::uint32_t>();
-  if (parsed != expected) {
+  if (value != expected) {
     Fail(std::string{context} + ": unsupported " + key);
   }
-  return parsed;
+  return expected;
 }
 
 auto RequireString(const nlohmann::json& json, const char* key, std::string_view context)

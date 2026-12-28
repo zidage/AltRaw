@@ -279,7 +279,7 @@ TEST_F(GradeThumbnailTest, GroupThumbnailUsesOperationAndGradeInput) {
     const auto plan = Compile(doc, input);
     (void)device.Execute(plan, input, doc);
     GradeThumbnailBatch<VulkanBackend> batch;
-    batch.Record(device, plan, input, doc, *current);
+    batch.Record(device, plan, *current);
     if (auto changed = batch.Download(device)) {
       current = std::move(changed);
       coordinator.SetGradeThumbnails(current);

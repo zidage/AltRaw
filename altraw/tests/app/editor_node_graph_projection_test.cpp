@@ -9,6 +9,7 @@
 #include <string>
 #include <utility>
 
+#include "../support/scene_join.hpp"
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/graph/pipeline_graph_commands.hpp"
@@ -27,6 +28,19 @@ auto MakeMask(MaskId id, MaskSource source) -> MaskModel {
 }
 
 }  // namespace
+
+TEST(EditorNodeGraphProjection, MaskGroupsIncludeBothReadersAndShowTheirProducerOnce) {
+  auto document = test::JoinedDocument();
+  document.Graph().AddNode(CreateCleanColorGradeNode(NodeId{"local"}));
+  const auto snapshot = EditorNodeGraphProjection::BuildMaskGroups(document);
+  ASSERT_EQ(snapshot.groups.size(), 4u);
+  EXPECT_EQ(snapshot.groups[0].node_id, NodeId{"right"});
+  EXPECT_EQ(snapshot.groups[1].node_id, NodeId{"left"});
+  EXPECT_EQ(snapshot.groups[2].node_id, NodeId{"grade.primary"});
+  EXPECT_EQ(snapshot.groups[3].node_id, NodeId{"local"});
+  EXPECT_TRUE(snapshot.groups[3].detached);
+  EXPECT_THROW((void)EditorNodeGraphProjection::Build(document, 1), std::invalid_argument);
+}
 
 TEST(EditorNodeGraphProjection, DefaultSnapshotContainsBackboneValuesAndEdges) {
   const auto document = CreateDefaultPipelineDocument();

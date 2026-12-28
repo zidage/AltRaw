@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <stdexcept>
 #include <string>
 
@@ -16,8 +17,9 @@ namespace {
 constexpr float kPi = 3.14159265358979323846f;
 
 void            ThrowIfInvalidExtent(const Extent2D& extent, const char* name) {
-  if (extent.Empty()) {
-    throw std::runtime_error(std::string("ResolveRenderGeometry: ") + name + " must be positive");
+  if (extent.Empty() || extent.width > INT32_MAX || extent.height > INT32_MAX) {
+    throw std::runtime_error(std::string("ResolveRenderGeometry: ") + name +
+                             " must fit positive pixel coordinates");
   }
 }
 
@@ -37,6 +39,9 @@ auto RoundExtent(float width, float height) -> Extent2D {
   if (!std::isfinite(width) || !std::isfinite(height) || width <= 0.0f || height <= 0.0f) {
     throw std::runtime_error(
         "ResolveRenderGeometry: extent components must be positive and finite");
+  }
+  if (width >= static_cast<float>(INT32_MAX) || height >= static_cast<float>(INT32_MAX)) {
+    throw std::overflow_error("Render extent exceeds pixel coordinates");
   }
   const auto rounded_w = static_cast<std::uint32_t>(std::max(1L, std::lround(width)));
   const auto rounded_h = static_cast<std::uint32_t>(std::max(1L, std::lround(height)));
@@ -323,6 +328,10 @@ auto PadRenderGeometry(const ResolvedRenderGeometry& geometry, std::uint32_t mar
   const auto bottom = trailing(whole(m[4] * edit_h + m[5] - render_h));
   if (left == 0 && top == 0 && right == 0 && bottom == 0) {
     return padded;
+  }
+  if (static_cast<std::int64_t>(left) + right + geometry.render_extent.width > INT32_MAX ||
+      static_cast<std::int64_t>(top) + bottom + geometry.render_extent.height > INT32_MAX) {
+    throw std::overflow_error("Padded render exceeds pixel coordinates");
   }
   auto& result = padded.geometry;
   result.render_extent =

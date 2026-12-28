@@ -35,6 +35,7 @@
 #include "app/preset_preview_image.hpp"
 #include "app/project_service.hpp"
 #include "app/semantic_input_image_service.hpp"
+#include "app/thumbnail_memory_budget.hpp"
 #include "app/thumbnail_service.hpp"
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/graph/pipeline_document.hpp"
@@ -509,11 +510,14 @@ TEST_F(ThumbnailCommittedRenderTest, DiskCacheEntriesAreLabelledWithTheRenderedC
     (void)CommitExposure(editor, 1.5f);
     committed_state = PublishWorkingAsCommitted(*pipelines, editor);
     ASSERT_EQ(pipelines->AcquireCommittedSnapshot(ids.first), committed_state);
-    // Drop only the memory entry; InvalidateThumbnail would also delete the disk entries.
+    // A release only removes the pin. Trim the unpinned entry so the next state must render.
+    thumbnails.memory_budget()->SetLimitBytes(0);
     thumbnails.ReleaseThumbnail(ids.first);
+    ASSERT_EQ(thumbnails.GetMemoryCacheStats().entries, 0u);
     committed_pixels = ThumbnailPixels(
         RequestThumbnail(thumbnails, ids.first, ids.second, ThumbnailResolution::k256));
     ASSERT_FALSE(committed_pixels.empty());
+    ASSERT_GT(MeanAbsoluteDifference(root_pixels, committed_pixels), kDistinctStateDifference);
     thumbnails.ReleaseThumbnail(ids.first);
     thumbnails.FlushDiskCacheMetadata();
   }  // the destructor waits for the queued disk writes of this service's cache
@@ -522,10 +526,13 @@ TEST_F(ThumbnailCommittedRenderTest, DiskCacheEntriesAreLabelledWithTheRenderedC
   // entry of the label of whatever state is published at that moment.
   ThumbnailService reopened(project.GetSleeveService(), project.GetImagePoolService(), pipelines,
                             project.GetStorage(), project.GetProjectUUID(), cache_root_);
+  // Each read must reach disk, including the one after the change back to the root.
+  reopened.memory_budget()->SetLimitBytes(0);
   const auto       hits_before = reopened.GetDiskCacheStats().hit_count;
   const auto       committed_from_disk =
       ThumbnailPixels(RequestThumbnail(reopened, ids.first, ids.second, ThumbnailResolution::k256));
   reopened.ReleaseThumbnail(ids.first);
+  ASSERT_EQ(reopened.GetMemoryCacheStats().entries, 0u);
   pipelines->PublishCommitted(root_state);
   const auto root_from_disk =
       ThumbnailPixels(RequestThumbnail(reopened, ids.first, ids.second, ThumbnailResolution::k256));

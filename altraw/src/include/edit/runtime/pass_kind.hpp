@@ -35,6 +35,7 @@ enum class GpuPassKind : std::uint8_t {
   /// Raster input: ACES 2.0 inverse (display-referred) or matrix (scene-linear) to ACEScc AP1.
   /// Takes the slot of CameraToAp1 and writes develop_output.
   DisplayToAp1      = 16,
+  SceneJoin         = 17,
 };
 
 [[nodiscard]] inline auto GpuPassKindName(GpuPassKind kind) -> const char* {
@@ -69,6 +70,8 @@ enum class GpuPassKind : std::uint8_t {
       return "MaskUnion";
     case GpuPassKind::DiffusionFilter:
       return "DiffusionFilter";
+    case GpuPassKind::SceneJoin:
+      return "SceneJoin";
     case GpuPassKind::DisplayToAp1:
       return "DisplayToAp1";
   }

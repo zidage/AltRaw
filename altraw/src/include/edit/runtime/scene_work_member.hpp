@@ -3,25 +3,11 @@
 
 #pragma once
 
-#include <cstdint>
+#include <cstddef>
 
 namespace altraw {
 
-/**
- * @brief Index of one RGBA32F member in the render-workspace scene work pair.
- *
- * The pair has exactly two members. Grades and DRT/Post alternate between them.
- * This value does not identify a GraphValueId or a published result.
- */
-enum class SceneWorkMember : std::uint8_t { Member0 = 0, Member1 = 1 };
-
-/**
- * @brief Return the other member of the two-image pair.
- *
- * @param member One allocated work member.
- */
-[[nodiscard]] constexpr auto PeerOf(SceneWorkMember member) -> SceneWorkMember {
-  return member == SceneWorkMember::Member0 ? SceneWorkMember::Member1 : SceneWorkMember::Member0;
-}
+/// Index into the workspace pool. The named indices are convenient for isolated pass callers.
+enum class SceneWorkMember : std::size_t { Member0 = 0, Member1 = 1 };
 
 }  // namespace altraw

@@ -732,7 +732,10 @@ TEST_F(VulkanPrimaryGradeTest, GradeRecordsIntoTheOpenRecordingWithoutASubmissio
   backend.ResetCounters();
   const auto binding = PassEncoder<VulkanBackend, GpuPassKind::PrimaryColorGrade>::Encode(
       device, plan, input, document, *plan.FirstGrade(),
-      FrameSceneBinding::CachedImage(plan.develop_output));
+      FrameSceneBinding::CachedImage(plan.develop_output),
+      FrameSceneBinding::WorkImage(SceneWorkMember::Member0),
+      BindAndScheduleGrade(device.Workspace().Parameters(), *document.PrimaryGrade(),
+                           *plan.FirstGrade(), plan.geometry, "Grade test"));
   EXPECT_TRUE(binding.IsWorkImage());
   EXPECT_EQ(backend.SubmitCount(), 0U);
   EXPECT_EQ(backend.WaitCount(), 0U);
@@ -751,10 +754,10 @@ TEST_F(VulkanPrimaryGradeTest, InvalidRequestsFail) {
     VulkanRenderDevice device;
     EXPECT_THROW((void)ExecuteVulkanPrimaryGrade(device, plan, input, document),
                  std::runtime_error);
-    EXPECT_THROW(
-        (void)ExecuteVulkanPrimaryGrade(device, plan, input, document, *plan.FirstGrade(),
-                                        FrameSceneBinding::CachedImage(plan.develop_output)),
-        std::runtime_error);
+    EXPECT_THROW((void)ExecuteVulkanPrimaryGrade(
+                     device, plan, input, document, *plan.FirstGrade(),
+                     FrameSceneBinding::CachedImage(plan.develop_output), {}, {}),
+                 std::runtime_error);
     auto no_grades = plan;
     no_grades.grade_nodes.clear();
     device.BeginRender();
