@@ -195,13 +195,21 @@ if(ALCEDO_VULKAN_ENABLED)
   add_executable(RenderMemoryPlanTest
     ${ALCEDO_TEST_ROOT}/edit/runtime/render_memory_plan_test.cpp
     ${ALCEDO_TEST_ROOT}/edit/runtime/render_memory_placement_test.cpp
+    ${ALCEDO_TEST_ROOT}/edit/runtime/render_schedule_test.cpp
     ${ALCEDO_TEST_ROOT}/edit/runtime/input_memory_test.cpp
     ${ALCEDO_TEST_ROOT}/edit/runtime/scene_memory_test.cpp)
   target_compile_definitions(RenderMemoryPlanTest PRIVATE
     ALCEDO_RASTER_FIXTURE_DIR="${ALCEDO_TEST_ROOT}/resources/raster"
     ALCEDO_AI_DENOISE_TEST_TEMP_ROOT="${CMAKE_SOURCE_DIR}/build/tmp/render_memory/inputs")
   target_include_directories(RenderMemoryPlanTest PRIVATE ${ALCEDO_INCLUDE_DIR})
-  target_link_libraries(RenderMemoryPlanTest PRIVATE GTest::gtest_main EditRuntimeVulkanPasses VulkanDemosaicNet RawProcessorOpVulkan Image)
+  target_link_libraries(RenderMemoryPlanTest PRIVATE GTest::gtest_main PipelineHistory EditRuntimeVulkanPasses VulkanDemosaicNet RawProcessorOpVulkan Image)
+  if(ALCEDO_FILM_PRINT_RESOURCE_DIR)
+    add_custom_command(TARGET RenderMemoryPlanTest POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
+        "${ALCEDO_FILM_PRINT_RESOURCE_DIR}"
+        "$<TARGET_FILE_DIR:RenderMemoryPlanTest>/config/film_print"
+      VERBATIM)
+  endif()
   gtest_discover_tests(RenderMemoryPlanTest TEST_PREFIX "RenderMemoryPlanTest."
     PROPERTIES LABELS "ci_core_flow;edit;runtime")
   alcedo_register_test_target(RenderMemoryPlanTest edit)
@@ -298,6 +306,8 @@ if(ALCEDO_VULKAN_ENABLED)
   target_link_libraries(VulkanPrimaryGradeTest PRIVATE
     GTest::gtest_main EditRuntimeVulkanPasses EditInput EditGraph)
   target_compile_definitions(VulkanPrimaryGradeTest PRIVATE ALTRAW_JOIN_KERNELS="${_join_kernels}")
+  set_property(SOURCE ${ALCEDO_TEST_ROOT}/edit/runtime/mixer_cost_test.cpp APPEND PROPERTY
+    COMPILE_DEFINITIONS "$<$<CONFIG:Release>:ALTRAW_MEASURE_MIXER_COST>")
   add_dependencies(VulkanPrimaryGradeTest AlcedoVulkanKernels VulkanSceneJoinKernels)
   gtest_discover_tests(VulkanPrimaryGradeTest TEST_PREFIX "VulkanPrimaryGradeTest."
     DISCOVERY_TIMEOUT 60

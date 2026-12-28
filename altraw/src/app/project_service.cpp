@@ -242,6 +242,9 @@ class ProjectSemanticSearchProvider final : public SemanticSearchProvider {
     if (!client_session) {
       throw std::runtime_error("Semantic runtime client session is unavailable.");
     }
+    auto memory = runtime_status.memory.lock();
+    if (!memory) throw std::runtime_error("Semantic process exited");
+    auto use       = memory->Semantic(info, 1, true);
     auto embedding = client_session->semantic().EmbedText(request_id, text,
                                                           EmbeddingTimeoutForModel(model));
     if (const auto validation =

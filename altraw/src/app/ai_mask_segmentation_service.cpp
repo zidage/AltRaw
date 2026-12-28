@@ -22,8 +22,11 @@ auto TaskEncodes(SegmentationTask task) -> bool {
 
 AiMaskSegmentationService::AiMaskSegmentationService(
     std::shared_ptr<void> sidecar_lease, std::unique_ptr<sidecar_client::SegmentationClient> client,
-    AiMaskSegmentationTimeouts timeouts)
-    : sidecar_lease_(std::move(sidecar_lease)), client_(std::move(client)), timeouts_(timeouts) {
+    AiMaskSegmentationTimeouts timeouts, std::shared_ptr<SidecarMemory> memory)
+    : memory_(std::move(memory)),
+      sidecar_lease_(std::move(sidecar_lease)),
+      client_(std::move(client)),
+      timeouts_(timeouts) {
   closed_ = client_ == nullptr;
 }
 
@@ -41,7 +44,15 @@ auto AiMaskSegmentationService::LoadModels(const std::filesystem::path& model_di
   if (closed_) {
     return LocalFailure(kClosedMessage);
   }
-  return client_->LoadModels(model_directory.string(), device, timeouts_.load);
+  auto result = client_->LoadModels(model_directory.string(), device, timeouts_.load);
+  if (result.ok && memory_) {
+    try {
+      memory_->Select(Status());
+    } catch (const std::exception& error) {
+      return LocalFailure(error.what());
+    }
+  }
+  return result;
 }
 
 auto AiMaskSegmentationService::Status() -> SegmentationStatus {
@@ -82,7 +93,21 @@ auto AiMaskSegmentationService::StartSession(const SegmentationRgb8Image& image,
     result.status = ended;
     return result;
   }
+  if (memory_) {
+    try {
+      memory_->StartImage(image, !image_key.empty());
+    } catch (const std::exception& error) {
+      result.status = LocalFailure(error.what());
+      return result;
+    }
+  }
   result = client_->StartSession(image, image_key, timeouts_.start);
+  if (memory_) {
+    if (!image_key.empty() && image.width)
+      memory_->ConfirmCache(Status());
+    else if (!result.status.ok && result.status.status)
+      memory_->EndImage();
+  }
   if (result.status.ok) {
     session_id_    = result.session_id;
     image_encoded_ = false;
@@ -116,6 +141,16 @@ void AiMaskSegmentationService::MarkUsed(const UsedModels& needed, bool encodes)
   image_encoded_        = image_encoded_ || encodes;
 }
 
+void AiMaskSegmentationService::FinishInference(const SegmentationCallStatus& status) {
+  if (!memory_) return;
+  if (status.ok)
+    memory_->FinishMask();
+  else {
+    const auto resident = Status();
+    memory_->FinishMask(&resident);
+  }
+}
+
 auto AiMaskSegmentationService::Decode(const SegmentationPrompt& prompt)
     -> SegmentationDecodeResult {
   SegmentationDecodeResult result;
@@ -128,7 +163,16 @@ auto AiMaskSegmentationService::Decode(const SegmentationPrompt& prompt)
     return result;
   }
   const UsedModels needed{.encoder = true, .decoder = true};
+  if (memory_) {
+    try {
+      memory_->BeginMask(std::nullopt);
+    } catch (const std::exception& error) {
+      result.status = LocalFailure(error.what());
+      return result;
+    }
+  }
   result = client_->Decode(session_id_, prompt, Timeout(timeouts_.decode, needed, true));
+  FinishInference(result.status);
   if (result.status.ok) {
     MarkUsed(needed, true);
   }
@@ -153,8 +197,17 @@ auto AiMaskSegmentationService::RunTask(SegmentationTask        task,
   needed.head     = task == SegmentationTask::kPeople || task == SegmentationTask::kPerson;
   needed.subject  = task != SegmentationTask::kSky;
   needed.sky_head = task == SegmentationTask::kSky;
+  if (memory_) {
+    try {
+      memory_->BeginMask(task);
+    } catch (const std::exception& error) {
+      result.status = LocalFailure(error.what());
+      return result;
+    }
+  }
   result =
       client_->RunTask(session_id_, task, person_index, Timeout(timeouts_.task, needed, encodes));
+  FinishInference(result.status);
   if (result.status.ok) {
     MarkUsed(needed, encodes);
   }
@@ -172,6 +225,7 @@ auto AiMaskSegmentationService::EndImage() -> SegmentationCallStatus {
   }
   auto status = client_->EndSession(session_id_, timeouts_.control);
   if (status.ok) {
+    if (memory_) memory_->EndImage();
     session_id_.clear();
   }
   return status;
@@ -186,6 +240,8 @@ auto AiMaskSegmentationService::Close() -> SegmentationCallStatus {
   }
   const auto ended    = EndImage();
   const auto unloaded = client_->UnloadModels(timeouts_.control);
+  if (memory_ && unloaded.ok) memory_->Unloaded();
+  memory_.reset();
   closed_             = true;
   session_id_.clear();
   client_.reset();

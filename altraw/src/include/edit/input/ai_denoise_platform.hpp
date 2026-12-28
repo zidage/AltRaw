@@ -9,6 +9,7 @@
 #include <string_view>
 
 #include "decoders/processor/nn/utnet2_tile_loop.hpp"
+#include "vulkan/render_memory_manager.hpp"
 
 namespace altraw {
 
@@ -22,6 +23,8 @@ namespace altraw {
  */
 class AiDenoisePlatform {
  public:
+  /// Physical adapter used for inference. Host-only test platforms have no GPU allocation.
+  virtual auto MemoryOwner(const std::string&) -> vulkan::RenderMemoryManager* { return nullptr; }
   /// Memory and measured run sizes for the selected device before creating a session.
   /// An empty table means this provider cannot give a cold estimate.
   [[nodiscard]] virtual auto ColdMemory() -> nn::DeviceMemoryState { return {}; }

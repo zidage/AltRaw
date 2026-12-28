@@ -144,7 +144,8 @@ TEST_F(VulkanMoves, RestoredBufferUsesItsNewDeviceAddress) {
                                   g.command);
     ExpectFiniteImage("restored branch", result, kWidth, kHeight);
     ExpectInRange("restored branch", result, -4, 1);
-    EXPECT_EQ(result, pixels);
+    EXPECT_TRUE(
+        std::ranges::equal(std::as_bytes(std::span(result)), std::as_bytes(std::span(pixels))));
   }
   EXPECT_EQ(g.command.SubmittedBatchCount(), 0U);
   std::printf("Buffer swap %llu bytes, address %llu -> %llu\n", moves.Placement().peak.swap.bytes,
@@ -183,6 +184,50 @@ TEST_F(VulkanMoves, R8RowsSurvivePaddedChunkBoundaries) {
   g.backend.DownloadTexture2D(other.Texture(), actual, g.command);
   EXPECT_EQ(actual, pixels);
   std::printf("R8 swap %llu bytes for %zu pixels\n", held, pixels.size());
+}
+
+/// A single band in each direction has a check before the action, before recording,
+/// after submission and after its fence. Cancel at each check on a fresh workspace.
+TEST_F(VulkanMoves, CancellationAtEveryBoundaryReturnsToIdle) {
+  if (Limits().unified) GTEST_SKIP() << "No transfer on unified memory";
+  for (unsigned stop = 1; stop <= 8; ++stop) {
+    SCOPED_TRACE(stop);
+    unsigned checks = 0;
+    {
+      Gap g;
+      g.request.cancel_requested = [&] {
+        ++checks;
+        if (checks != stop) return false;
+        EXPECT_EQ(g.command.SubmittedBatchCount(), stop % 4 == 3 ? 1u : 0u);
+        EXPECT_EQ(Limits().held_swap != 0, stop != 1);
+        return true;
+      };
+      try {
+        VulkanMemoryTransfer moves(g.ws, g.command, g.bound, std::move(g.trace), g.request);
+        g.backend.FillBufferRange(g.Buffer(), 0, g.Buffer().Bytes(), 0, g.command);
+        moves.Advance(1);
+        moves.Advance(2);
+        FAIL() << "Missing cancellation check";
+      } catch (const std::runtime_error& error) {
+        EXPECT_STREQ(error.what(), "Render cancelled during Vulkan transfer");
+        EXPECT_EQ(checks, stop);
+      }
+      g.device.CancelRender();
+      EXPECT_FALSE(g.ws.IsRendering());
+      EXPECT_FALSE(g.command.IsRecording());
+      EXPECT_EQ(g.command.SubmittedBatchCount(), 0u);
+      EXPECT_EQ(g.ws.Images().UnpublishedWriteCount(), 0u);
+      EXPECT_EQ(g.ws.Textures().LeasedBytes(), 0u);
+      EXPECT_EQ(g.ws.SceneWork().CurrentBytes(), 0u);
+      EXPECT_EQ(g.backend.RetiredResourceCount(), 0u);
+      EXPECT_EQ(Limits().held_swap, 0u);
+    }
+    const auto usage = Limits();
+    EXPECT_EQ(usage.pending, 0u);
+    EXPECT_EQ(usage.pending_host, 0u);
+    EXPECT_EQ(usage.pending_swap, 0u);
+    EXPECT_EQ(usage.held_swap, 0u);
+  }
 }
 
 TEST_F(VulkanMoves, PendingDownloadPreventsEarlyReuse) {
@@ -424,7 +469,8 @@ TEST_F(VulkanMoves, CancelledMixerTransferKeepsThePreviousDisplayLease) {
   request.role                        = ExecutorRole::Batch;
   request.geometry.resolution.quality = RenderQuality::Export;
   const auto plan  = GraphCompiler::Compile(doc, input.CompileSource(), request.geometry);
-  const auto trace = DescribeSceneMemory(plan, doc, request, VulkanInputRequirements);
+  const auto trace = DescribePreparedFrame(plan, doc, input, request, VulkanInputRequirements,
+                                           false, false, *DefaultLutResourceResolver(), {});
   ASSERT_TRUE(trace.plan) << trace.reason;
   const auto full = PlanVulkanScene(*trace.plan, {});
   ASSERT_EQ(full.status, RenderPlacement::Fits);
@@ -461,7 +507,8 @@ TEST_F(VulkanMoves, DelayedMaskConsumerReadsTheRestoredCoverageAfterDisplay) {
   MaskCoverageProbeRecord<VulkanBackend> probe{*request.mask_coverage_probe};
   auto plan = GraphCompiler::Compile(doc, input.CompileSource(), request.geometry);
   GraphCompiler::BindFrameGeometry(plan, doc, request.geometry, {.probe = &probe.probe});
-  const auto trace = DescribeSceneMemory(plan, doc, request, VulkanInputRequirements);
+  const auto trace = DescribePreparedFrame(plan, doc, input, request, VulkanInputRequirements,
+                                           false, false, *DefaultLutResourceResolver(), {});
   ASSERT_TRUE(trace.plan) << trace.reason;
   const auto full = PlanVulkanScene(*trace.plan, {});
   ASSERT_EQ(full.status, RenderPlacement::Fits);
@@ -508,7 +555,8 @@ TEST_F(VulkanMoves, NestedMixerCompletesAfterPlannedTransfers) {
   request.role                        = ExecutorRole::Batch;
   request.geometry.resolution.quality = RenderQuality::Export;
   const auto plan   = GraphCompiler::Compile(doc, input.CompileSource(), request.geometry);
-  const auto result = DescribeSceneMemory(plan, doc, request, VulkanInputRequirements);
+  const auto result = DescribePreparedFrame(plan, doc, input, request, VulkanInputRequirements,
+                                            false, false, *DefaultLutResourceResolver(), {});
   ASSERT_TRUE(result.plan) << result.reason;
   const auto full = PlanVulkanScene(*result.plan, {});
   ASSERT_EQ(full.status, RenderPlacement::Fits) << full.reason;
@@ -532,12 +580,7 @@ TEST_F(VulkanMoves, NestedMixerCompletesAfterPlannedTransfers) {
   device.WaitIdle();
   EXPECT_GT(peak, 0u);
   EXPECT_LE(backend.PeakLiveBytes(), limit);
-  const auto develop = DescribeInputMemory(doc, input, request, VulkanInputRequirements);
-  ASSERT_TRUE(develop.plan) << develop.reason;
-  const auto& ranges = develop.plan->ranges;
-  const auto  table  = std::ranges::find(ranges, "DNG profile", &InputRange::owner);
-  ASSERT_NE(table, ranges.end());
-  EXPECT_EQ(backend.PeakLiveBytes(), tight.peak.planned.bytes + table->capacity);
+  EXPECT_EQ(backend.PeakLiveBytes(), tight.peak.planned.bytes);
   EXPECT_EQ(peak, tight.peak.swap.bytes);
   EXPECT_EQ(Limits().held_swap, 0u);
   EXPECT_EQ(ws.SceneWork().CurrentBytes(), 0u);

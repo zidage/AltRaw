@@ -28,11 +28,6 @@ struct VulkanMemoryPlacement {
 /// Select the same heap for the trace and the dedicated allocation.
 [[nodiscard]] auto VulkanPlacementFor(std::uint32_t bits, bool staging) -> VulkanMemoryPlacement;
 
-/// Reserve incremental storage before VMA runs. A policy refusal never reports a driver error.
-[[nodiscard]] auto ReserveRenderAllocation(const char* owner, std::uint32_t heap,
-                                           VkDeviceSize bytes, bool swap)
-    -> vulkan::RenderMemoryManager::Reservation;
-
 /// One live result. The recording and each submitted copy retain it through completion.
 class VulkanSwapRange {
  public:
@@ -49,7 +44,6 @@ class VulkanSwapRange {
   std::uint32_t                           pitch_;
   VkBuffer                                buffer_{};
   VmaAllocation                           allocation_{};
-  vulkan::RenderMemoryManager::Allocation charge_;
 };
 
 }  // namespace altraw

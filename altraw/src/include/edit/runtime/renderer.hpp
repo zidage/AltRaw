@@ -222,6 +222,18 @@ class Renderer {
     return presented_frame_geometry_;
   }
 
+  /// Scalar facts of the last completed interactive request. The weak reference identifies
+  /// the preview without keeping an old document or its pixels alive.
+  struct FrameMemory {
+    std::weak_ptr<const PipelineDocument> edit;
+    PreparedSourceLookup                  source;
+    Extent2D                              extent;
+    std::uint64_t                         request_id, image, session, peak, swap_peak;
+  };
+  [[nodiscard]] auto LastFrameMemory() const -> const std::optional<FrameMemory>& {
+    return last_frame_memory_;
+  }
+
   /// Estimate the cold input path on the render thread without creating a device or changing the
   /// binding. Supply the installed model version when inference is required.
   [[nodiscard]] auto InspectInputMemory(
@@ -279,6 +291,7 @@ class Renderer {
   PreparedSourceCache::UnpackFn   unpack_;
   PreparedSourceCache             source_cache_;
   StaticExecutionPlanCache        plan_cache_{Backend::kCapabilityVersion};
+  std::optional<FrameMemory>                 last_frame_memory_;
   std::optional<RenderBindingKey> binding_;
   std::optional<ResolvedRenderGeometry>      presented_frame_geometry_;
   std::shared_ptr<const LutResourceResolver> lut_resources_;
@@ -386,6 +399,7 @@ void Renderer<Backend>::ReleaseBinding() {
   source_cache_.Clear();
   plan_cache_.Clear();
   binding_.reset();
+  last_frame_memory_.reset();
   presented_frame_geometry_.reset();
   ReleaseDeviceResources();
   if (device_) {

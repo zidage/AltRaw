@@ -5,6 +5,7 @@
 
 #include <QCoreApplication>
 #include <QEventLoop>
+#include <QScopeGuard>
 #include <QString>
 #include <QThread>
 #include <algorithm>
@@ -146,7 +147,7 @@ void EditorSessionRenderSchedulerPort::Shutdown() {
   // needs the GUI thread, so a GUI-thread caller keeps delivering events while it waits.
   const auto drained = [this] {
     return !running_job_.has_value() && image_jobs_.empty() && !mask_coverage_job_ &&
-           pending_mask_coverage_clears_ == 0;
+           pending_mask_coverage_clears_ == 0 && memory_inspections_ == 0;
   };
   for (;;) {
     {
@@ -812,7 +813,8 @@ void EditorSessionRenderSchedulerPort::DispatchPipelineFrame(
     // when the frame goes to another target.
     task.prepare_                    = [
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
-                        brush = job.request.intent.brush_preview,
+                        brush = job.request.intent.brush_preview, epoch = context->epoch,
+                        element = context->element_id, image = context->image_id,
 #endif
                         this, sink, stale_detail_coverage](altraw::PipelineTask& prepared_task) {
       // Read on the worker, which orders it against the release work item: a frame that runs
@@ -825,7 +827,15 @@ void EditorSessionRenderSchedulerPort::DispatchPipelineFrame(
         executor.AttachFrameSink(sink);
       }
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
+      const std::weak_ptr<const PipelineGraphSnapshot> prior = prepared_task.snapshot_;
       executor.PrepareBrushPreview(brush, prepared_task.snapshot_);
+      {
+        std::scoped_lock lock(mutex_);
+        if (session_context_ && ContextMatches(*session_context_, epoch, element, image)) {
+          session_context_->brush_source = prior;
+          session_context_->brush_edit   = brush ? prepared_task.snapshot_ : nullptr;
+        }
+      }
 #endif
       if (stale_detail_coverage != nullptr) {
         stale_detail_coverage->ClearCoverage();
@@ -878,6 +888,75 @@ void EditorSessionRenderSchedulerPort::Cancel(std::uint64_t scheduler_job_id) {
     cancellation->Cancel();
   }
   // Completion arrives from the pipeline pool via on_complete_ / FinishJob.
+}
+
+auto EditorSessionRenderSchedulerPort::ScheduleMemoryInspection(EditorMemoryCompletion complete)
+    -> bool {
+  if (!complete) return false;
+  std::shared_ptr<PipelineExecutor>          executor;
+  std::shared_ptr<EditorSessionPipelinePort> pipeline;
+  std::uint64_t                              session;
+  sl_element_id_t                            element;
+  image_id_t                                 image;
+  {
+    std::scoped_lock lock(mutex_);
+    if (shutting_down_ || !session_context_ || !pipeline_port_ || !executor_) return false;
+    executor = executor_;
+    pipeline = pipeline_port_;
+    session  = session_context_->epoch;
+    element  = session_context_->element_id;
+    image    = session_context_->image_id;
+  }
+  const auto preview = pipeline->CurrentPreview(element);
+  if (!preview) return false;
+  auto scheduler = EnsurePipelineScheduler();
+  {
+    std::scoped_lock lock(mutex_);
+    if (shutting_down_) return false;
+    ++memory_inspections_;
+  }
+  scheduler->ScheduleWork([this, pipeline, preview, executor, session, element, image,
+                           complete = std::move(complete)] {
+    const auto finished = qScopeGuard([this] {
+      std::scoped_lock lock(mutex_);
+      --memory_inspections_;
+      jobs_changed_.notify_all();
+    });
+    const auto selected = [&] {
+      return !shutting_down_ && session_context_ && pipeline == pipeline_port_ &&
+             ContextMatches(*session_context_, session, element, image);
+    };
+    std::optional<EditorMemoryReport> report;
+    auto                              edit = preview;
+    {
+      std::scoped_lock lock(mutex_);
+      if (!selected())
+        edit.reset();
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+      else if (session_context_->brush_edit && session_context_->brush_source.lock() == preview)
+        edit = session_context_->brush_edit;
+#endif
+    }
+    if (edit && pipeline->CurrentPreview(element) == preview) {
+      std::scoped_lock render_lock(executor->GetRenderLock());
+      report = InspectEditorMemory(*executor, *edit, image, session);
+    }
+    if (report && pipeline->CurrentPreview(element) != preview) report.reset();
+    if (report) {
+      std::scoped_lock lock(mutex_);
+      if (!selected()) {
+        report.reset();
+      } else if (running_job_ && ContextMatchesRequest(*session_context_, running_job_->request)) {
+        report->pending_request = running_job_->request.request_id;
+      }
+    }
+    try {
+      complete(std::move(report));
+    } catch (const std::exception& error) {
+      qCWarning(editorPresentLog) << "Editor memory receiver failed" << error.what();
+    }
+  });
+  return true;
 }
 
 auto EditorSessionRenderSchedulerPort::ScheduleImages(

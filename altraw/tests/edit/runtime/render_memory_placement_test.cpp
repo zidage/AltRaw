@@ -5,6 +5,7 @@
 
 #include <array>
 #include <limits>
+#include <string>
 #include <vector>
 
 #include "edit/runtime/render_memory_plan.hpp"
@@ -60,6 +61,7 @@ struct Order {
                                RenderCopyLayout{r.allocation.bytes, staging, {}, staging_heap}};
         },
         allowance};
+    request.collect_stage_ranges = true;
     auto result = PlanRenderMemory(request);
     if (result.status == Fits || result.status == UsesSwap) {
       auto replay = ReplayRenderMemory(request, result.actions);
@@ -97,11 +99,31 @@ TEST(RenderPlacementTest, WholeBranchNeedsMoreSwapThanTheDeviceDeficit) {
   EXPECT_EQ(p.actions[0].move, RenderMove::Download);
   EXPECT_EQ(p.actions[1].move, RenderMove::Restore);
   EXPECT_EQ(p.peak_ranges, std::vector<Id>{1});
+  ASSERT_EQ(p.stages.size(), 2u);
+  EXPECT_EQ(p.stages[0].stage, "Mixer");
+  EXPECT_EQ(p.stages[0].peak_ranges, std::vector<Id>{0});
+  EXPECT_EQ(p.stages[1].stage, "Grade");
+  EXPECT_EQ(p.stages[1].peak_ranges, std::vector<Id>{1});
   EXPECT_EQ(o.Plan(6144 * mib, 1088 * mib - 1).status, SwapLimit);
   const auto fail = o.Plan(6144 * mib, 1024 * mib);
   EXPECT_EQ(fail.status, SwapLimit);
   EXPECT_EQ(fail.swap_witness, 1088 * mib);
+  ASSERT_EQ(fail.stages.size(), 2u);
+  EXPECT_EQ(fail.stages[1].peak_ranges, (std::vector<Id>{0, 1}));
   EXPECT_TRUE(fail.actions.empty());
+}
+
+TEST(RenderPlacementTest, DownloadStillHoldsTheSourceAtStageEntry) {
+  auto order                               = Branch();
+  // Enter Grade with the branch still resident. The following scratch is smaller.
+  order.trace.ranges[1].allocation.bytes   = 128 * mib;
+  order.trace.ranges[1].requirements.bytes = 128 * mib;
+  order.trace.ranges[1].capacity           = 128 * mib;
+  const auto plan                          = order.Plan(1024 * mib, 1088 * mib);
+  ASSERT_EQ(plan.status, UsesSwap) << plan.reason;
+  ASSERT_EQ(plan.stages.size(), 2u);
+  EXPECT_EQ(plan.stages[1].planned.bytes, 1024 * mib);
+  EXPECT_EQ(plan.stages[1].peak_ranges, std::vector<Id>{0});
 }
 
 TEST(RenderPlacementTest, RequiredInputsCannotMoveDuringTheirRead) {
@@ -157,7 +179,11 @@ TEST(RenderPlacementTest, RepeatedCopiesReuseHostCapacity) {
 TEST(RenderPlacementTest, SharedMemoryCopyCannotCreateHeadroom) {
   auto o = Branch();
   EXPECT_EQ(o.Plan(6144 * mib, 8192 * mib, 50000, true).status, DeviceLimit);
-  EXPECT_EQ(o.Plan(6912 * mib, 8192 * mib, 50000, true, 6912 * mib - 1).status, HostLimit);
+  const auto refused = o.Plan(6912 * mib, 8192 * mib, 50000, true, 6912 * mib - 1);
+  ASSERT_EQ(refused.status, HostLimit);
+  EXPECT_EQ(refused.deficit, 1U);
+  EXPECT_NE(refused.reason.find(std::to_string(6912 * mib)), std::string::npos);
+  EXPECT_NE(refused.reason.find(std::to_string(6912 * mib - 1)), std::string::npos);
   o.staging_heap = 0;
   o.staging      = 5120 * mib + 1;
   EXPECT_EQ(o.Plan(6144 * mib, 8192 * mib).status, DeviceLimit);

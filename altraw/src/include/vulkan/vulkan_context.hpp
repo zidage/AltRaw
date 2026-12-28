@@ -5,11 +5,13 @@
 
 #include <atomic>
 #include <cstdint>
+#include <exception>
 #include <filesystem>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 // volk.h first: it defines VK_NO_PROTOTYPES for the Vulkan headers that VMA includes.
@@ -25,6 +27,28 @@
 #include "vulkan/vulkan_shader_module_registry.hpp"
 
 namespace altraw::vulkan {
+
+/// VMA can translate a rejected block to a driver error. Keep the original reason on
+/// the allocating thread until the enclosing allocation returns.
+class VulkanBlockRequest {
+ public:
+  explicit VulkanBlockRequest(const char* operation, bool swap = false);
+  ~VulkanBlockRequest();
+  VulkanBlockRequest(const VulkanBlockRequest&)                           = delete;
+  auto        operator=(const VulkanBlockRequest&) -> VulkanBlockRequest& = delete;
+  /// Restore a policy failure after VMA has cleaned up. Preserve real driver results.
+  auto        Check(VkResult status) const -> VkResult;
+  /// The enclosing renderer holds the pending peak through download or cancellation.
+  static void ReserveFrame(uint64_t local, uint64_t host, uint64_t swap);
+  const char* operation;
+  RenderMemoryManager::Reservation frame;
+  [[nodiscard]] auto               Parent() const -> VulkanBlockRequest* { return previous_; }
+  bool                             swap;
+  std::exception_ptr               error;
+
+ private:
+  VulkanBlockRequest* previous_;
+};
 
 /// The options of `VulkanContext::Create`.
 struct VulkanInitializationOptions {
@@ -202,6 +226,8 @@ class VulkanContext {
   /// The VMA allocator of the pipeline device (`VK_EXT_memory_budget`, buffer device addresses,
   /// and `VK_EXT_memory_priority` when the device has it).
   [[nodiscard]] auto PipelineAllocator() const -> VmaAllocator { return pipeline_allocator_; }
+  /// Resolve a DirectML ordinal or a denoise adapter key by LUID. Reject unknown devices.
+  [[nodiscard]] auto ProviderMemory(const std::string& device) -> RenderMemoryManager&;
   /// Shared accounting for clients of this physical device. Valid until context destruction.
   [[nodiscard]] auto RenderMemory() const -> RenderMemoryManager& { return *render_memory_; }
   /// The extensions that the pipeline device has enabled, sorted.
@@ -357,6 +383,14 @@ class VulkanContext {
   PFN_vkVoidFunction       export_metal_objects_ = nullptr;
   VmaAllocator             pipeline_allocator_ = VK_NULL_HANDLE;
   std::unique_ptr<RenderMemoryManager> render_memory_;
+  std::mutex                                  provider_mutex_;
+  std::unordered_map<VkPhysicalDevice, std::unique_ptr<RenderMemoryManager>> providers_;
+  std::mutex                                                                 block_mutex_;
+  std::unordered_map<VkDeviceMemory, RenderMemoryManager::Allocation>        blocks_;
+  static VKAPI_ATTR VkResult VKAPI_CALL       AllocateBlock(VkDevice                     device,
+                                                            const VkMemoryAllocateInfo*  info,
+                                                            const VkAllocationCallbacks* callbacks,
+                                                            VkDeviceMemory*              memory);
   std::unique_ptr<VulkanShaderModuleRegistry> shader_modules_;
   std::unique_ptr<VulkanComputePipelineCache> compute_pipelines_;
   bool                     loader_initialized_ = false;

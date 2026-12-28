@@ -266,6 +266,7 @@ alcedo_add_slang_kernels(AlcedoVulkanKernels
 
 set(_alcedo_vulkan_context_sources
     "${ALCEDO_SRC_ROOT}/vulkan/render_memory_manager.cpp"
+    "${ALCEDO_SRC_ROOT}/vulkan/provider_memory.cpp"
     "${ALCEDO_SRC_ROOT}/vulkan/vulkan_api_counters.cpp"
     "${ALCEDO_SRC_ROOT}/vulkan/vulkan_compute_pipeline_cache.cpp"
     "${ALCEDO_SRC_ROOT}/vulkan/vulkan_context.cpp"
@@ -293,6 +294,7 @@ if(WIN32)
         PUBLIC_DEPS volk::volk_headers GPUOpen::VulkanMemoryAllocator ErrorRecord
         PRIVATE_DEPS volk::volk AlcedoLog Sha256Digest
     )
+    target_link_libraries(VulkanContext PRIVATE dxgi)
     set_target_properties(VulkanContext PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
     # CMake cannot extract an automatic .def from MSVC /GL objects: the export scan needs regular
     # COFF. A DLL is already an optimization boundary.

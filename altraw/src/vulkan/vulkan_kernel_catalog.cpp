@@ -24,6 +24,7 @@
 #include "vulkan/vulkan_lmmse_kernels.hpp"
 #include "vulkan/vulkan_local_tone_kernels.hpp"
 #include "vulkan/vulkan_mask_kernels.hpp"
+#include "vulkan/vulkan_mixer_kernels.hpp"
 #include "vulkan/vulkan_nn_conv_kernels.hpp"
 #include "vulkan/vulkan_primary_grade_kernels.hpp"
 #include "vulkan/vulkan_primary_grade_neighbor_kernels.hpp"
@@ -75,6 +76,9 @@ auto VulkanKernelCatalog() -> std::vector<VulkanKernelDescriptor> {
     catalog.push_back(std::move(kernel));
   }
   for (auto& kernel : mask_kernels::AllDescriptors()) {
+    catalog.push_back(std::move(kernel));
+  }
+  for (auto& kernel : mixer_kernels::AllDescriptors()) {
     catalog.push_back(std::move(kernel));
   }
 #ifdef ALCEDO_ENABLE_BRUSH_MASK

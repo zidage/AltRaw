@@ -69,6 +69,15 @@ class PreparedSourceCache {
     std::shared_ptr<Entry> entry_;
   };
 
+  /// Borrow the original full-size source between renders without taking a lease or touching LRU.
+  /// Returns null if the encoded source has left the cache.
+  [[nodiscard]] auto FindFullSource(const PreparedSourceLookup& source) const
+      -> const PreparedRawInput* {
+    const auto it = entries_.find(
+        {source.encoded_content_hash, source.encoded_byte_count, 0, source.preparation_version});
+    return it == entries_.end() ? nullptr : it->second->input.get();
+  }
+
   PreparedSourceCache();
   explicit PreparedSourceCache(UnpackFn unpack);
 

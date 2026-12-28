@@ -176,8 +176,8 @@ class PlanExecutor {
 #ifdef HAVE_VULKAN
       std::optional<VulkanMemoryTransfer> moves;
       if constexpr (std::is_same_v<Backend, VulkanBackend>) {
-        if (request && !bound.Work().steps.empty())
-          moves.emplace(workspace, device.CommandContext(), bound, plan, document, *request);
+        if (request)
+          moves.emplace(workspace, device.CommandContext(), bound, plan, document, *request, input);
       }
 #endif
       report_group(DevelopGroup::Sensor, 0);

@@ -148,6 +148,10 @@ class BasicRenderWorkspace {
   }
   /// The current image owns the draft. Discarding it leaves outstanding reads valid.
   void DiscardBrushDraft() { brush_.reset(); }
+  /// Borrow the displayed raster for read-only inspection between frames.
+  auto CurrentBrushDraft() const -> const BrushDraft<Backend>* {
+    return brush_ ? &*brush_ : nullptr;
+  }
   auto CurrentBrushDraft() -> BrushDraft<Backend>* { return brush_ ? &*brush_ : nullptr; }
 
   /// Resolve a draft key only in its workspace. Other keys must exist in the project.

@@ -239,6 +239,10 @@ class PipelineExecutor {
   [[nodiscard]] auto DeviceResourceBytes() const -> std::size_t;
 
 #ifdef HAVE_VULKAN
+  /// Borrow the active renderer between frames under the render lock. Never creates a device.
+  [[nodiscard]] auto InteractiveRenderer() const -> const VulkanRenderer* {
+    return vulkan_renderers_.interactive.get();
+  }
   [[nodiscard]] auto DebugVulkanRenderer() -> VulkanRenderer* {
     return vulkan_renderers_.interactive.get();
   }

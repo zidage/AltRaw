@@ -5,6 +5,7 @@
 #include <iterator>
 #include <map>
 #include <queue>
+#include <string>
 #include <tuple>
 #include <unordered_map>
 #include <utility>
@@ -214,7 +215,8 @@ auto Schedule::Check(const Use& u) const -> Failure {
     if (!u.heaps[i]) continue;
     const auto& h        = request.heaps[i];
     auto        capacity = *h.headroom;
-    if (ignore_pending && h.reconciled) capacity = Excess(h.heap.Limit(), *h.reconciled);
+    if (ignore_pending && h.reconciled)
+      capacity = h.heap_without_pending.value_or(Excess(h.heap.Limit(), *h.reconciled));
     if (u.heaps[i] > capacity)
       return {DeviceLimit, u.heaps[i] - capacity, "Device heap limit", h.heap_holder};
   }
@@ -236,6 +238,12 @@ void Schedule::Fail(Id index, Failure f, std::optional<Id> range) {
   result.status  = f.status;
   result.event   = index;
   result.reason  = f.reason;
+  if (f.status == HostLimit) {
+    const auto& h    = request.heaps.front();
+    const auto  room = (ignore_pending ? h.host_without_pending : h.host_headroom).value();
+    result.reason += ", need " + std::to_string(room + f.deficit) + " bytes, headroom " +
+                     std::to_string(room) + " bytes";
+  }
   result.deficit = f.deficit;
   result.holder  = f.holder;
   if (index >= request.trace.events.size()) return;

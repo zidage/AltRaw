@@ -468,51 +468,57 @@ TEST(EditorSessionRenderSchedulerPortTest, ExportReleaseRefusesFramesAndImageJob
 
 // An export and semantic generation hold the release together: the editor renders again only
 // after both ended, in either order. Ending a holder that holds nothing changes nothing.
-TEST(EditorSessionRenderSchedulerPortTest, TwoReleaseHoldersKeepFramesRefusedUntilBothEnd) {
-  HeldImage held;
-  auto      scheduler = MakeSchedulerHoldingImage(held);
-  ASSERT_TRUE(held.lease.has_value()) << held.error;
-  RecordingFrameSink sink;
-  const auto registry = PresentTo(*scheduler, sink);
-  scheduler->InstallSessionContext(MakeReadyContext(53, 22, 11));
+TEST(EditorSessionRenderSchedulerPortTest, TwoHoldersResumeOnlyAfterTheLastRelease) {
+  for (bool export_first : {true, false}) {
+    const auto earlier =
+        export_first ? EditorGpuReleaseHolder::Export : EditorGpuReleaseHolder::SemanticGeneration;
+    const auto later =
+        export_first ? EditorGpuReleaseHolder::SemanticGeneration : EditorGpuReleaseHolder::Export;
+    HeldImage held;
+    auto      scheduler = MakeSchedulerHoldingImage(held);
+    ASSERT_TRUE(held.lease.has_value()) << held.error;
+    RecordingFrameSink sink;
+    const auto         registry = PresentTo(*scheduler, sink);
+    scheduler->InstallSessionContext(MakeReadyContext(53, 22, 11));
 
-  bool       first = false;
-  const auto release =
-      ReleaseForHolderAndWait(*scheduler, EditorGpuReleaseHolder::SemanticGeneration, &first);
-  ASSERT_TRUE(release.has_value());
-  EXPECT_TRUE(release->success) << release->error;
-  EXPECT_TRUE(first);
-  const auto second = ReleaseForHolderAndWait(*scheduler, EditorGpuReleaseHolder::Export, &first);
-  ASSERT_TRUE(second.has_value());
-  EXPECT_TRUE(second->success) << second->error;
-  // The editor was already released for semantic generation.
-  EXPECT_FALSE(first);
+    bool       first = false;
+    const auto release =
+        ReleaseForHolderAndWait(*scheduler, EditorGpuReleaseHolder::SemanticGeneration, &first);
+    ASSERT_TRUE(release.has_value());
+    EXPECT_TRUE(release->success) << release->error;
+    EXPECT_TRUE(first);
+    const auto second = ReleaseForHolderAndWait(*scheduler, EditorGpuReleaseHolder::Export, &first);
+    ASSERT_TRUE(second.has_value());
+    EXPECT_TRUE(second->success) << second->error;
+    // The editor was already released for semantic generation.
+    EXPECT_FALSE(first);
 
-  const auto both = ScheduleAndWait(*scheduler, MakeRequest(94, 53));
-  ASSERT_TRUE(both.has_value());
-  EXPECT_TRUE(altraw::IsPresentationSuspendedMessage(both->message)) << both->message;
-  EXPECT_NE(both->message.find("export and semantic generation"), std::string::npos)
-      << both->message;
+    const auto both = ScheduleAndWait(*scheduler, MakeRequest(94, 53));
+    ASSERT_TRUE(both.has_value());
+    EXPECT_TRUE(altraw::IsPresentationSuspendedMessage(both->message)) << both->message;
+    EXPECT_NE(both->message.find("export and semantic generation"), std::string::npos)
+        << both->message;
 
-  // The export ends first: semantic generation still holds the GPU.
-  EXPECT_FALSE(scheduler->EndGpuResourceRelease(EditorGpuReleaseHolder::Export));
-  EXPECT_FALSE(scheduler->EndGpuResourceRelease(EditorGpuReleaseHolder::Export));
-  EXPECT_TRUE(scheduler->gpu_resources_released());
-  const auto one = ScheduleAndWait(*scheduler, MakeRequest(95, 53));
-  ASSERT_TRUE(one.has_value());
-  EXPECT_TRUE(altraw::IsPresentationSuspendedMessage(one->message)) << one->message;
-  EXPECT_EQ(one->message.find("export"), std::string::npos) << one->message;
-  const auto executor = scheduler->interactive_executor();
-  ASSERT_NE(executor, nullptr);
-  EXPECT_EQ(executor->GetFrameSink(), nullptr);
+    EXPECT_FALSE(scheduler->EndGpuResourceRelease(earlier));
+    EXPECT_FALSE(scheduler->EndGpuResourceRelease(earlier));
+    EXPECT_TRUE(scheduler->gpu_resources_released());
+    const auto one = ScheduleAndWait(*scheduler, MakeRequest(95, 53));
+    ASSERT_TRUE(one.has_value());
+    EXPECT_TRUE(altraw::IsPresentationSuspendedMessage(one->message)) << one->message;
+    EXPECT_EQ(one->message.find(EditorGpuReleaseHolderName(earlier)), std::string::npos)
+        << one->message;
+    const auto executor = scheduler->interactive_executor();
+    ASSERT_NE(executor, nullptr);
+    EXPECT_EQ(executor->GetFrameSink(), nullptr);
 
-  EXPECT_TRUE(scheduler->EndGpuResourceRelease(EditorGpuReleaseHolder::SemanticGeneration));
-  EXPECT_FALSE(scheduler->gpu_resources_released());
-  const auto resumed = ScheduleAndWait(*scheduler, MakeRequest(96, 53));
-  ASSERT_TRUE(resumed.has_value());
-  // The fixture has no image bytes, so the render fails, but the port no longer refuses it.
-  EXPECT_FALSE(altraw::IsPresentationSuspendedMessage(resumed->message)) << resumed->message;
-  EXPECT_EQ(executor->GetFrameSink(), registry->FrameSink(7));
+    EXPECT_TRUE(scheduler->EndGpuResourceRelease(later));
+    EXPECT_FALSE(scheduler->gpu_resources_released());
+    const auto resumed = ScheduleAndWait(*scheduler, MakeRequest(96, 53));
+    ASSERT_TRUE(resumed.has_value());
+    // The fixture has no image bytes, so the render fails, but the port no longer refuses it.
+    EXPECT_FALSE(altraw::IsPresentationSuspendedMessage(resumed->message)) << resumed->message;
+    EXPECT_EQ(executor->GetFrameSink(), registry->FrameSink(7));
+  }
 }
 
 TEST(EditorSessionRenderSchedulerPortTest, ViewDrivenReasonsDisableScopeFrameReplacement) {

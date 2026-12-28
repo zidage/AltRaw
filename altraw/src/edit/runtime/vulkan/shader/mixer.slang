@@ -8,7 +8,7 @@
 [[vk::binding(1, 0)]] [vk::image_format("rgba32f")] RWTexture2D<float4> original_image;
 [[vk::binding(2, 0)]] [vk::image_format("r8")] RWTexture2D<float> mask_image;
 
-// MixerPush in vulkan_mixer_pass.cpp. Only a scene can be a texture. An aliased
+// MixerPush in vulkan_mixer_kernels.hpp. Only a scene can be a texture. An aliased
 // adjustment uses the Grade input. Contributions always own packed float4 buffers.
 struct MixerPush {
   uint64_t reference;

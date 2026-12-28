@@ -133,7 +133,21 @@ auto DenoiseModelSession::Denoise(const PreparedRawInput& cfa, std::string_view 
   if (session_ && (session_device_ != device || session_version_ != model_version)) {
     ReleaseLocked();
   }
+  vulkan::RenderMemoryManager::Reservation claim;
+  uint64_t                                 requested_bytes = 0;
   try {
+    auto options                = options_;
+    options.reserve_bytes       = memory.reserve_bytes;
+    options.keep_held_tile_size = memory.keep_held_tile_size;
+    if (auto* manager = platform_->MemoryOwner(device)) {
+      const auto estimate = InspectLocked(model_version, memory);
+      options.tile_size   = estimate.tile.tile_size;
+      if (estimate.tile.device_bytes > charged_bytes_) {
+        requested_bytes = estimate.tile.device_bytes;
+        claim = manager->ReserveLocal("AI Denoise tile " + std::to_string(options.tile_size),
+                                      requested_bytes - charged_bytes_);
+      }
+    }
     const auto started = std::chrono::steady_clock::now();
     if (!session_) {
       session_         = platform_->CreateSession(graph, model_version);
@@ -145,19 +159,20 @@ auto DenoiseModelSession::Denoise(const PreparedRawInput& cfa, std::string_view 
     std::vector<float>      output(std::size_t{3} * mosaic.OutputWidth() * mosaic.OutputHeight());
     const nn::RgbPlanesView view{output, mosaic.OutputWidth(), mosaic.OutputHeight()};
     AiDenoiseOutputSums     sums(mosaic);
-    auto                    options = options_;
-    options.reserve_bytes           = memory.reserve_bytes;
-    options.keep_held_tile_size     = memory.keep_held_tile_size;
-    const auto              record  = nn::DenoiseBayerMosaic(
+    const auto              record = nn::DenoiseBayerMosaic(
         *session_, mosaic.View(), view,
         [&](const nn::UtNet2TileResult& tile) {
+          // The first completed tile confirms that the session acquired its arena.
+          if (claim) {
+            arena_.push_back(claim.Commit());
+            charged_bytes_ = requested_bytes;
+          }
           sums.AddKept(view, tile.kept);
           if (on_tile) {
             on_tile(tile.index + 1, tile.tile_count);
           }
         },
-        {},
-        [] { return std::chrono::steady_clock::now(); }, options);
+        {}, [] { return std::chrono::steady_clock::now(); }, options);
     ++stats_.denoise_runs;
     stats_.last_input_gain = mosaic.curve.gain;
     const double gain      = AiDenoiseGainFactor(weights, mosaic.input_means, sums.Means());
@@ -192,6 +207,12 @@ auto DenoiseModelSession::InspectRun(std::string_view        model_version,
                                      const DenoiseRunMemory& memory) const
     -> DenoiseMemoryEstimate {
   std::scoped_lock lock(run_mutex_);
+  return InspectLocked(model_version, memory);
+}
+
+auto DenoiseModelSession::InspectLocked(std::string_view        model_version,
+                                        const DenoiseRunMemory& memory) const
+    -> DenoiseMemoryEstimate {
   if (!platform_) throw std::runtime_error("No AI Denoise provider");
   const auto device = platform_->DeviceKey();
   if (device.empty() || model_version.empty())
@@ -222,6 +243,8 @@ void DenoiseModelSession::Release() {
 
 void DenoiseModelSession::ReleaseLocked() {
   session_.reset();
+  arena_.clear();
+  charged_bytes_ = 0;
   session_device_.clear();
   session_version_.clear();
 }

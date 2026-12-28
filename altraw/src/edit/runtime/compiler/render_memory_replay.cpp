@@ -32,11 +32,13 @@ struct Binding {
 
 /// Recover contributors once at the winning event. Rebuilding this set on every new peak
 /// would make a sequence of acquisitions quadratic.
-void Contributors(Schedule& s, std::span<const RenderMemoryAction> actions, bool before_event) {
+void Contributors(const Schedule& s, std::span<const RenderMemoryAction> actions, bool before_event,
+                  RenderMemoryPeak peak, std::vector<Id>& ranges) {
+  if (!peak.bytes) return;
   const auto&                    t = s.request.trace;
   std::vector<std::optional<Id>> active(t.ranges.size());
   Id                             j = 0;
-  for (Id i = 0; i <= s.result.peak.planned.event; ++i) {
+  for (Id i = 0; i <= peak.event; ++i) {
     while (j < actions.size() && actions[j].before == i) {
       const auto& a    = actions[j++];
       auto&       slot = active[t.ranges[a.range].backing];
@@ -45,7 +47,7 @@ void Contributors(Schedule& s, std::span<const RenderMemoryAction> actions, bool
       else
         slot = a.range;
     }
-    if (before_event && i == s.result.peak.planned.event) break;
+    if (before_event && i == peak.event) break;
     const auto& e = t.events[i];
     if (!e.range || !s.costs[*e.range].resident.device) continue;
     auto& slot = active[t.ranges[*e.range].backing];
@@ -53,7 +55,7 @@ void Contributors(Schedule& s, std::span<const RenderMemoryAction> actions, bool
     if (e.action == Acquire || e.action == Reuse) slot = e.range;
   }
   for (auto id : active)
-    if (id) s.result.peak_ranges.push_back(*id);
+    if (id) ranges.push_back(*id);
 }
 }  // namespace
 
@@ -63,6 +65,9 @@ auto Schedule::Replay(std::span<const RenderMemoryAction> actions, bool relaxed)
   Use                  held;
   Id                   cursor = 0, peak_cursor = 0;
   bool                 peak_before_event = false;
+  // A restore can reach the peak just before the event reads the returned storage.
+  std::vector<std::pair<Id, bool>> positions;
+  if (request.collect_stage_ranges) positions.resize(result.stages.size());
   auto                 reject = [&](Id i, std::string_view reason, std::optional<Id> range = {}) {
     Fail(i, {Unresolved, 0, reason}, range);
     return false;
@@ -71,7 +76,7 @@ auto Schedule::Replay(std::span<const RenderMemoryAction> actions, bool relaxed)
     if (result.reason.empty()) result.event = i;
     const auto& e      = t.events[i];
     auto&       stage  = result.stages[points[i].stage];
-    const auto  record = [&](std::optional<Id> range, bool moving = true) {
+    const auto record = [&](std::optional<Id> range, bool moving = true, bool downloading = false) {
       if (const auto f = Check(held); f) {
         if (!relaxed || f.status != SwapLimit) {
           Fail(i, f, range);
@@ -79,8 +84,12 @@ auto Schedule::Replay(std::span<const RenderMemoryAction> actions, bool relaxed)
         }
         if (result.reason.empty()) Fail(i, f, range);
       }
+      // A download still holds its source until the copy has completed.
+      const auto applied = downloading ? cursor - 1 : cursor;
+      if (request.collect_stage_ranges && held.device > stage.planned.bytes)
+        positions[points[i].stage] = {applied, moving};
       if (held.device > result.peak.planned.bytes) {
-        peak_cursor       = cursor;
+        peak_cursor       = applied;
         peak_before_event = moving;
       }
       for (auto* row : {&result.peak, &stage}) {
@@ -123,7 +132,7 @@ auto Schedule::Replay(std::span<const RenderMemoryAction> actions, bool relaxed)
           return reject(i, "Invalid transfer boundary or source", a.range);
         held.Apply(out ? c.copy : c.resident, true);
         held.Apply(c.staging, true);
-        if (!record(a.range)) return false;
+        if (!record(a.range, true, out)) return false;
         held.Apply(c.staging, false);
         held.Apply(out ? c.resident : c.copy, false);
         b.at = out ? Location::Host : Location::Device;
@@ -184,7 +193,13 @@ auto Schedule::Replay(std::span<const RenderMemoryAction> actions, bool relaxed)
   result.evidence = PlacementEvidence::Replayed;
   result.status   = result.peak.swap.bytes ? UsesSwap : Fits;
   result.actions.assign(actions.begin(), actions.end());
-  Contributors(*this, actions.first(peak_cursor), peak_before_event);
+  Contributors(*this, actions.first(peak_cursor), peak_before_event, result.peak.planned,
+               result.peak_ranges);
+  for (Id i = 0; i < positions.size(); ++i) {
+    auto& row = result.stages[i];
+    Contributors(*this, actions.first(positions[i].first), positions[i].second, row.planned,
+                 row.peak_ranges);
+  }
   return true;
 }
 
@@ -200,6 +215,11 @@ auto Inspect(const RenderMemoryRequest&                         request,
       s.Replay(*replay);
     else
       s.Solve();
+    if (request.collect_stage_ranges && result.status != Fits && result.status != UsesSwap &&
+        result.status != Unresolved) {
+      for (auto& row : result.stages)
+        Contributors(s, s.trim, false, row.without_swap, row.peak_ranges);
+    }
   } catch (const std::exception& error) {
     s.Fail(result.event, {Unresolved, 0, error.what()});
   }

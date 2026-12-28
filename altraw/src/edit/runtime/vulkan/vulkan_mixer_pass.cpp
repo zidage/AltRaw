@@ -18,22 +18,12 @@
 #include "edit/graph/mixer_node_model.hpp"
 #include "edit/runtime/vulkan/vulkan_kernel_dispatch.hpp"
 #include "edit/runtime/vulkan/vulkan_scene_view.hpp"
-#include "vulkan/vulkan_compute_pipeline_cache.hpp"
+#include "vulkan/vulkan_mixer_kernels.hpp"
 
 namespace altraw {
 namespace {
 using Pass = GpuPassKind;
 using Kind = CompiledValueKind;
-
-// Scalar layout shared with mixer.slang. A zero scene address selects the image binding.
-struct MixerPush {
-  VkDeviceAddress reference = 0, original = 0, adjusted = 0, prior = 0, next = 0;
-  VkDeviceAddress destination = 0, scene = 0, error = 0;
-  std::uint32_t   width, height, operation, mode = 8;
-  float           weight   = 0;
-  std::uint32_t   has_mask = 0;
-};
-static_assert(sizeof(MixerPush) == 88);
 
 /// Reuse a workspace buffer across submissions. Never retain a pointer across value insertions.
 auto ErrorWord(VulkanRenderWorkspace& workspace) -> VulkanBackend::Buffer& {
@@ -129,7 +119,7 @@ void VulkanMixerSubmission::Record(VulkanRenderDevice& device, const ExecutionPl
   auto&          workspace = device.Workspace();
   auto&          backend   = workspace.Device();
   auto&          context   = device.CommandContext();
-  MixerPush      push{};
+  vulkan::mixer_kernels::MixerPush push{};
   push.width           = extent.width;
   push.height          = extent.height;
   push.operation       = static_cast<std::uint32_t>(step.pass + 1);
@@ -152,12 +142,12 @@ void VulkanMixerSubmission::Record(VulkanRenderDevice& device, const ExecutionPl
   switch (pass.kind) {
     case Pass::DirectContribution:
     case Pass::EmptyContribution:
-      kernel      = "mixer_initial";
+      kernel      = vulkan::mixer_kernels::kInitial;
       push.weight = pass.kind == Pass::DirectContribution ? 1.0f : 0.0f;
       break;
     case Pass::GradeMix:
     case Pass::GradeContribution: {
-      kernel = "mixer_grade";
+      kernel = vulkan::mixer_kernels::kGrade;
       const auto* model =
           dynamic_cast<const ColorGradeNodeModel*>(document.Graph().FindNode(pass.owner));
       const auto* compiled = plan.FindGrade(pass.owner);
@@ -184,7 +174,7 @@ void VulkanMixerSubmission::Record(VulkanRenderDevice& device, const ExecutionPl
     }
     case Pass::LayerMix:
     case Pass::ParallelMix: {
-      kernel = "mixer_combine";
+      kernel = vulkan::mixer_kernels::kCombine;
       const auto* model =
           dynamic_cast<const MixerNodeModel*>(document.Graph().FindNode(pass.owner));
       if (!model || model->Mode().has_value() != (pass.kind == Pass::LayerMix))
@@ -199,13 +189,13 @@ void VulkanMixerSubmission::Record(VulkanRenderDevice& device, const ExecutionPl
       break;
     }
     case Pass::RebaseContribution:
-      kernel = "mixer_combine";
+      kernel = vulkan::mixer_kernels::kCombine;
       (void)bindings.Scene(1);
       push.prior = bindings.Change(2);
       push.next  = bindings.Change(3);
       break;
     case Pass::MixerScene:
-      kernel     = "mixer_scene";
+      kernel     = vulkan::mixer_kernels::kScene;
       push.prior = bindings.Change(1);
       break;
     default:
@@ -217,12 +207,7 @@ void VulkanMixerSubmission::Record(VulkanRenderDevice& device, const ExecutionPl
   push.error = error.DeviceAddress();
   // BeginCommand waits for earlier image and buffer writes. RecordKernelDispatch marks
   // this write for the next reader, including the final transfer of the status word.
-  const vulkan::VulkanKernelDescriptor    descriptor{kernel,
-                                                     {{0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
-                                                      {1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
-                                                      {2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}},
-                                                  sizeof(push),
-                                                     {}};
+  const auto                              descriptor = vulkan::mixer_kernels::Descriptor(kernel);
   const std::array<VulkanImageBinding, 3> images{{{0, VulkanSceneImageBinding(backend, reference)},
                                                   {1, VulkanSceneImageBinding(backend, original)},
                                                   {2, mask}}};

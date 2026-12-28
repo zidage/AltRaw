@@ -14,7 +14,6 @@
 #include <memory>
 #include <mutex>
 #include <opencv2/core.hpp>
-#include <opencv2/imgcodecs.hpp>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -407,9 +406,17 @@ TEST_F(CommittedMixer, ReopenedMixerReachesThumbnailAndExport) {
     thumbnails.ReleaseThumbnail(element_);
     auto result = Export(exports);
     ASSERT_TRUE(result.success_) << result.message_;
-    const auto image = cv::imread((dir_ / "result.tif").string(), cv::IMREAD_UNCHANGED);
-    ASSERT_EQ(image.size(), cv::Size(kWidth, kHeight));
-    ASSERT_EQ(image.depth(), CV_16U);
+    auto file = OIIO::ImageInput::open((dir_ / "result.tif").string());
+    ASSERT_TRUE(file) << OIIO::geterror();
+    const auto& spec = file->spec();
+    ASSERT_EQ(spec.width, kWidth);
+    ASSERT_EQ(spec.height, kHeight);
+    ASSERT_GE(spec.nchannels, 3);
+    ASSERT_EQ(spec.format, OIIO::TypeDesc::UINT16);
+    cv::Mat image(kHeight, kWidth, CV_16UC3);
+    ASSERT_TRUE(file->read_image(0, 0, 0, 3, OIIO::TypeDesc::UINT16, image.data))
+        << file->geterror();
+    ASSERT_TRUE(file->close());
     if (!reverse) {
       first_thumbnail = pixels;
       first_export    = image;

@@ -216,6 +216,8 @@ jobs:
         run: touch "${RUNNER_TEMP}/alcedo-test-start"
 
       - name: Test
+        env:
+          ALCEDO_TRACE_HOST_MEMORY: "1"
         run: ctest --preset macos_arm_vulkan_ci --output-on-failure
 
       # The file management fuzz (#1188, #1193): 20 minutes over the watcher-off and watcher-on

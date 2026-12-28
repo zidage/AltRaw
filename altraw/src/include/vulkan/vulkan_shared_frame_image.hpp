@@ -47,6 +47,7 @@ struct VulkanSharedFrameImage {
   std::uint32_t  width           = 0;
   std::uint32_t  height          = 0;
   VkDeviceSize   bytes           = 0;
+  RenderMemoryManager::Allocation charge;
 };
 
 #if defined(_WIN32)

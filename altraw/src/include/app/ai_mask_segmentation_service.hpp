@@ -4,13 +4,14 @@
 #pragma once
 
 #include <chrono>
-#include <filesystem>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
+#include "app/sidecar_memory.hpp"
 #include "sidecar_client/dto/segmentation.hpp"
 #include "sidecar_client/segmentation_client.hpp"
 
@@ -72,7 +73,8 @@ class AiMaskSegmentationService final : public IAiMaskSegmentationRunner {
   /// @p client talks to that process.
   AiMaskSegmentationService(std::shared_ptr<void>                               sidecar_lease,
                             std::unique_ptr<sidecar_client::SegmentationClient> client,
-                            AiMaskSegmentationTimeouts                          timeouts = {});
+                            AiMaskSegmentationTimeouts                          timeouts = {},
+                            std::shared_ptr<SidecarMemory>                      memory   = {});
   ~AiMaskSegmentationService() override;
 
   AiMaskSegmentationService(const AiMaskSegmentationService&)                    = delete;
@@ -133,6 +135,8 @@ class AiMaskSegmentationService final : public IAiMaskSegmentationRunner {
                              bool encodes) const -> std::chrono::milliseconds;
   void               MarkUsed(const UsedModels& needed, bool encodes);
 
+  std::shared_ptr<SidecarMemory> memory_;
+  void                           FinishInference(const SegmentationCallStatus& status);
   std::shared_ptr<void>     sidecar_lease_;
   std::unique_ptr<sidecar_client::SegmentationClient> client_;
   AiMaskSegmentationTimeouts                          timeouts_;

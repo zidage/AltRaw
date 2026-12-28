@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "edit/geometry/types.hpp"
+#include "edit/graph/graph_ids.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/input/ai_denoise_model_session.hpp"
 #include "edit/input/prepared_raw_input.hpp"
@@ -105,6 +106,8 @@ struct InputMemoryPlan {
   Extent2D                             sensor{}, decoded{}, render{}, output{};
   std::vector<InputRange>              ranges;
   std::vector<InputMemoryEvent>        events;
+  /// The cold report outlives the compiler plan. Index its node IDs by FrameWork step.
+  std::vector<NodeId>                  step_nodes;
   std::size_t                          device_peak = 0;
   std::size_t                          host_peak   = 0;
   std::optional<DenoiseMemoryEstimate> denoise;
@@ -121,17 +124,21 @@ struct InputMemoryResult {
   std::string                    reason;
 };
 
+/// Unpublished brush source on the editor worker. The cold simulation must upload it.
+struct DraftRasterExtent {
+  std::string_view key;
+  Extent2D         extent;
+};
+
 /// Inspect a cold frame on the render thread. Borrow the unpacked plane and the active provider.
 /// Supply the LUT resolver to continue through scene, display and requested host output.
 /// A prepared denoised plane skips inference. Pass the installed version for a new run.
-[[nodiscard]] auto DescribeInputMemory(const PipelineDocument&      document,
-                                       const PreparedRawInput&      input,
-                                       const PipelineApplyRequest&  request,
-                                       const InputRequirementQuery& query,
-                                       const DenoiseModelSession*   denoise = nullptr,
-                                       std::string_view version = {}, std::uint64_t kept_bytes = 0,
-                                       bool                       weights_loaded = false,
-                                       const LutResourceResolver* through_scene  = nullptr,
-                                       const MaskAssetReader* masks = nullptr) -> InputMemoryResult;
+[[nodiscard]] auto DescribeInputMemory(
+    const PipelineDocument& document, const PreparedRawInput& input,
+    const PipelineApplyRequest& request, const InputRequirementQuery& query,
+    const DenoiseModelSession* denoise = nullptr, std::string_view version = {},
+    std::uint64_t kept_bytes = 0, bool weights_loaded = false,
+    const LutResourceResolver* through_scene = nullptr, const MaskAssetReader* masks = nullptr,
+    std::optional<DraftRasterExtent> draft = {}) -> InputMemoryResult;
 
 }  // namespace altraw

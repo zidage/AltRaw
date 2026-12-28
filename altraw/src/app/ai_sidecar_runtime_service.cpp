@@ -345,6 +345,7 @@ AiSidecarRuntimeService::AiSidecarRuntimeService(AiSidecarClientFactory client_f
     }
   });
   connect(&process_, &QProcess::finished, this, [this]() {
+    memory_.reset();
     if (idle_stop_pending_) {
       FinishIdleStop();
     }
@@ -477,6 +478,8 @@ auto AiSidecarRuntimeService::StartAndWaitBody(const AiSidecarRuntimeOptions& op
               process_.errorString().toStdString());
     return false;
   }
+  memory_            = std::make_shared<SidecarMemory>();
+  status_.memory     = memory_;
   status_.process_id = static_cast<int64_t>(process_.processId());
   qCInfo(diag::semanticLog).noquote()
       << QStringLiteral("semantic.runtime.started pid=%1 endpoint=%2")
@@ -699,7 +702,10 @@ auto AiSidecarRuntimeService::Status() -> AiSidecarRuntimeStatusSnapshot {
   if (status_.state == AiSidecarRuntimeState::kReady && client_) {
     AiSidecarRuntimeRemoteStatus remote;
     std::string                  error;
-    if (client_->semantic().GetRuntimeStatus(std::chrono::milliseconds(250), &remote, &error)) {
+    const auto                   query = [&] {
+      return client_->semantic().GetRuntimeStatus(std::chrono::milliseconds(250), &remote, &error);
+    };
+    if (memory_ && memory_->ReadStatus(remote, query)) {
       status_.remote_status = remote;
     }
   }
@@ -858,6 +864,11 @@ auto AiSidecarRuntimeService::BuildArguments() const -> QStringList {
   args << "--text-device" << QString::fromStdString(options_.text_device);
   if (!options_.vision_device.empty()) {
     args << "--vision-device" << QString::fromStdString(options_.vision_device);
+#ifdef _WIN32
+  } else if (options_.device == "auto") {
+    // Name the ordinal of the default DirectML adapter in the provider report.
+    args << "--vision-device" << "directml:0";
+#endif
   }
   // The idle stop delay is in milliseconds; a negative delay keeps the text encoder loaded.
   const auto text_idle_unload = options_.text_idle_unload.value_or(
