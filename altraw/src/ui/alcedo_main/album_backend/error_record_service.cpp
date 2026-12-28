@@ -3,6 +3,7 @@
 
 #include "ui/alcedo_main/album_backend/error_record_service.hpp"
 
+#include <QRegularExpression>
 #include <utility>
 
 #include "alcedo_version.hpp"
@@ -34,10 +35,17 @@ auto ErrorRecordTitle(const ErrorRecord& record) -> i18n::LocalizedText {
       return PL_TEXT("The GPU start check failed");
     case ErrorCategory::AiDenoiseModelNotInstalled:
       return PL_TEXT("AI Denoise model not installed");
-    case ErrorCategory::AiDenoiseDeviceTooSlow:
-      return PL_TEXT("This GPU is too slow for AI Denoise");
-    case ErrorCategory::AiDenoiseRunFailed:
+    case ErrorCategory::AiDenoiseRunFailed: {
+      // Match only the context written by DenoiseModelSession and DenoiseBayerMosaic.
+      // Provider messages can contain arbitrary text and stay in the detail.
+      static const QRegularExpression tile(QStringLiteral(
+          R"(AI Denoise error \(run_failed\): Process tiles \[.*?\]: Tile (\d+) of (\d+) \()"));
+      const auto                      match = tile.match(QString::fromStdString(record.detail));
+      if (match.hasMatch()) {
+        return PL_TEXT("AI Denoise failed on tile %1 of %2", match.captured(1), match.captured(2));
+      }
       return PL_TEXT("AI Denoise failed");
+    }
     case ErrorCategory::AiDenoiseSensorNotSupported:
       return PL_TEXT("AI Denoise does not support this sensor");
     case ErrorCategory::ColorTransformFailed:

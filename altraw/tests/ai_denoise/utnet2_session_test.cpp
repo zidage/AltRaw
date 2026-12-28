@@ -30,7 +30,6 @@
 #include <functional>
 #include <iostream>
 #include <iterator>
-#include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -267,7 +266,6 @@ TEST_F(UtNet2SessionTest, TiledOutputEqualsOnePassOnTheExpectedCrop) {
   const auto             run_loop = [&](int tile_size, std::vector<float>& output, int& tiles) {
     UtNet2TileLoopOptions options;
     options.tile_size = tile_size;
-    options.slow_device_limit_seconds_per_megapixel = std::numeric_limits<double>::infinity();
     return DenoiseBayerMosaic(
         *session_, mosaic, RgbPlanesView{output, 2 * mosaic.width, 2 * mosaic.height},
         [&](const UtNet2TileResult&) { ++tiles; }, [] { return false; },
@@ -300,8 +298,7 @@ TEST_F(UtNet2SessionTest, TiledOutputEqualsOnePassOnTheExpectedCrop) {
 }
 
 // DN3, DN10: DirectML compiles the graph at the first run of each input shape, Core ML creates a
-// session for each shape, so the slow-device check measures a tile only when its shape ran on the
-// loaded session.
+// session for each shape. Only subsequent runs count as prepared tiles.
 TEST_F(UtNet2SessionTest, SessionIsReadyOnlyForATileShapeThatRan) {
   session_->Release();
   EXPECT_FALSE(session_->IsReadyFor(64, 64));

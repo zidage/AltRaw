@@ -24,12 +24,10 @@ ViewportRenderAlert {
         switch (root.category) {
         case "ai_denoise_model_not_installed":
             return qsTr("The model file is not in the AI model folder.")
-        case "ai_denoise_device_too_slow":
-            return qsTr("This photo would take too long on this GPU.")
         case "ai_denoise_sensor_not_supported":
             return qsTr("AI Denoise supports Bayer RAW photos only.")
         default:
-            return qsTr("The model stopped while processing this photo.")
+            return qsTr("Turn off AI Denoise to render this photo with the previous demosaic method.")
         }
     }
 

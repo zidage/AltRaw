@@ -24,8 +24,7 @@ Popup {
         border.color: theme ? theme.colGlassStroke : Qt.rgba(1, 1, 1, 0.08)
     }
 
-    // An error notice (an error record of the function scope, #1299) shows in the alert badge
-    // of DESIGN.md "Alert badges"; other messages are neutral text.
+    // Function errors use the same inline message as the inspector.
     property bool errorNotice: false
 
     contentItem: Item {

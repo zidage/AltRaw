@@ -1200,6 +1200,7 @@ set(ALCEDO_MAIN_QML_FILES
     "${ALCEDO_UI_SHELL_ROOT}/qml/EditorLutBrowserPanel.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/EditorLutResultCard.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/AlertBadge.qml"
+    "${ALCEDO_UI_SHELL_ROOT}/qml/ErrorDetails.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/EditorLutControlPanel.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/EditorDisplayTransformPanel.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/EditorGeometryPanel.qml"

@@ -189,7 +189,7 @@ TEST(ExportQueueTest, PhotoAddedDuringARunKeepsItsOwnRun) {
 // AI Denoise integration plan, DN8: the status of a task whose render failed with a model error.
 TEST(ExportQueueTest, ItemStatusOfAnAiDenoiseErrorIsAiDenoise) {
   const std::string model_error =
-      AiDenoiseError(AiDenoiseErrorKind::DeviceTooSlow, "projected 9.1 s").what();
+      AiDenoiseError(AiDenoiseErrorKind::RunFailed, "Tile 2 of 5: DirectML 887A0005").what();
   EXPECT_EQ(ExportItemStatusOf(true, false, {}), QStringLiteral("succeeded"));
   EXPECT_EQ(ExportItemStatusOf(false, true, model_error), QStringLiteral("missing"));
   EXPECT_EQ(ExportItemStatusOf(false, false, "ExportService: encode failed"),

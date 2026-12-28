@@ -5,28 +5,16 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <sstream>
+#include <exception>
 #include <stdexcept>
 #include <string>
 #include <vector>
-
-#include "decoders/processor/nn/denoise_errors.hpp"
 
 namespace altraw::nn {
 namespace {
 
 auto MebibyteText(std::uint64_t bytes) -> std::string {
   return std::to_string((bytes + (std::uint64_t{1} << 19)) >> 20) + " MiB";
-}
-
-auto TooSlowText(double projected_seconds, double limit_seconds, int tiles_run, int tile_count)
-    -> std::string {
-  std::ostringstream text;
-  text.precision(3);
-  text << "AI Denoise: the device is too slow: the projected time of the photo is "
-       << projected_seconds << " s, the limit is " << limit_seconds << " s (stopped after "
-       << tiles_run << " of " << tile_count << " tiles)";
-  return text.str();
 }
 
 /// Copies the input of `tile` from `mosaic` into `input` (4, tile.height, tile.width). The rows
@@ -72,14 +60,6 @@ auto AvailableTileMemory(const DeviceMemoryState& memory) -> std::uint64_t {
   }
   return available;
 }
-
-DenoiseDeviceTooSlowError::DenoiseDeviceTooSlowError(double projected_seconds, double limit_seconds,
-                                                     int tiles_run, int tile_count)
-    : std::runtime_error(TooSlowText(projected_seconds, limit_seconds, tiles_run, tile_count)),
-      projected_seconds_(projected_seconds),
-      limit_seconds_(limit_seconds),
-      tiles_run_(tiles_run),
-      tile_count_(tile_count) {}
 
 auto SelectUtNet2TileSize(std::span<const UtNet2TileMemory> tile_memory,
                           std::uint64_t available_bytes, std::uint64_t reserve_bytes) -> int {
@@ -156,25 +136,6 @@ auto DenoiseBayerMosaic(UtNet2TileSession& session, const PackedMosaicView& mosa
       PlanOverlapTiles(mosaic.width, mosaic.height, record.tile_size, options.overlap, kAlignment);
   record.tile_count          = static_cast<int>(tiles.size());
 
-  const double output_pixels = static_cast<double>(output.width) * output.height;
-  const double limit_seconds =
-      options.slow_device_limit_seconds_per_megapixel * output_pixels / 1e6;
-  // The fastest time for each kept output px of the measured tiles. Another process that shares
-  // the GPU or pages its memory slows single tiles of a fast device (issue #1043); a device that
-  // is too slow is slow in each tile.
-  double     fastest_seconds_per_pixel = 0.0;
-  const auto check_slow_device         = [&](bool last) {
-    if (record.measured_tiles == 0 ||
-        (!last && record.measured_tiles < options.slow_device_measured_tiles)) {
-      return;
-    }
-    const double projected = fastest_seconds_per_pixel * output_pixels;
-    if (projected > limit_seconds) {
-      throw DenoiseDeviceTooSlowError(projected, limit_seconds, record.tiles_run,
-                                      record.tile_count);
-    }
-  };
-
   std::vector<float> input;
   for (const auto& tile : tiles) {
     if (cancel_requested && cancel_requested()) {
@@ -182,7 +143,6 @@ auto DenoiseBayerMosaic(UtNet2TileSession& session, const PackedMosaicView& mosa
       record.loop_time = clock() - started;
       return record;
     }
-    check_slow_device(false);
 
     CopyTileInput(mosaic, tile.input, input);
     const TileOutputCrop crop{
@@ -196,18 +156,20 @@ auto DenoiseBayerMosaic(UtNet2TileSession& session, const PackedMosaicView& mosa
     };
     const bool measured  = session.IsReadyFor(tile.input.width, tile.input.height);
     const auto run_start = clock();
-    session.Run(input, tile.input, crop);
+    try {
+      session.Run(input, tile.input, crop);
+    } catch (const std::exception& error) {
+      throw std::runtime_error("Tile " + std::to_string(record.tiles_run + 1) + " of " +
+                               std::to_string(record.tile_count) + " (" +
+                               std::to_string(tile.input.width) + " x " +
+                               std::to_string(tile.input.height) + "): " + error.what());
+    }
     const auto run_time = clock() - run_start;
 
     record.run_time += run_time;
     record.computed_packed_pixels += std::int64_t{tile.input.width} * tile.input.height;
     ++record.tiles_run;
     if (measured) {
-      const double seconds_per_pixel = std::chrono::duration<double>(run_time).count() /
-                                       (static_cast<double>(crop.width) * crop.height);
-      fastest_seconds_per_pixel = record.measured_tiles == 0
-                                      ? seconds_per_pixel
-                                      : std::min(fastest_seconds_per_pixel, seconds_per_pixel);
       ++record.measured_tiles;
     }
     if (on_tile) {
@@ -217,7 +179,6 @@ auto DenoiseBayerMosaic(UtNet2TileSession& session, const PackedMosaicView& mosa
                                .kept       = tile.kept});
     }
   }
-  check_slow_device(true);
   record.loop_time = clock() - started;
   return record;
 }

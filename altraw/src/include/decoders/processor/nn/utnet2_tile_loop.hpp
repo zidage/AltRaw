@@ -13,8 +13,7 @@
 
 // The tile loop of AI Denoise (integration plan, DN3): it denoises one packed Bayer mosaic in
 // overlap tiles with a platform session of the FP16 UtNet2 graph (UtNet2DirectMlSession on
-// Windows, UtNet2CoreMlSession on macOS, DN10), and stops a run on a device that is too slow
-// (plan 2.4).
+// Windows, UtNet2CoreMlSession on macOS).
 
 namespace altraw::nn {
 
@@ -79,7 +78,7 @@ class UtNet2TileSession {
                                  const TileOutputCrop& crop)                 = 0;
 
   /// True when a run of a tile of `width` x `height` packed px creates no session and compiles
-  /// no graph, so that its time is the time of the device (the slow-device check measures it).
+  /// no graph. The timing tools count these tiles separately.
   [[nodiscard]] virtual auto IsReadyFor(int width, int height) const -> bool = 0;
 
   /// The device memory of the session (see DeviceMemoryState).
@@ -123,11 +122,6 @@ struct UtNet2TileLoopOptions {
   /// than that memory holds, so the work after the run keeps the rest (an export on Vulkan that
   /// keeps the session, #1287).
   bool                              keep_held_tile_size = false;
-  /// `slow_device_limit` (plan 2.4, section 9) in seconds for each megapixel of the mosaic.
-  double slow_device_limit_seconds_per_megapixel = UtNet2Spec::kSlowDeviceLimitSecondsPerMegapixel;
-  /// The measured tiles before the first slow-device check
-  /// (`UtNet2Spec::kSlowDeviceMeasuredTiles`).
-  int    slow_device_measured_tiles              = UtNet2Spec::kSlowDeviceMeasuredTiles;
 };
 
 /// The record of one run of the tile loop.
@@ -137,7 +131,7 @@ struct UtNet2TileLoopRecord {
   int                      tile_size              = 0;
   int                      tile_count             = 0;
   int                      tiles_run              = 0;
-  /// The tiles whose time the slow-device check measured.
+  /// Tiles that reused a session already prepared for their input size.
   int                      measured_tiles         = 0;
   /// The sum of the input areas of the tiles that ran, in packed px.
   std::int64_t             computed_packed_pixels = 0;
@@ -174,19 +168,11 @@ using UtNet2SteadyClock  = std::function<std::chrono::steady_clock::time_point()
 /// border filled by reflection), runs it, and lets the session write the kept rectangle into
 /// `output`; then it calls `on_tile` (it can be empty).
 ///
-/// Between tiles, `cancel_requested` runs first: when it returns true the loop returns a record
-/// with `cancelled` set. Then the slow-device check: a tile whose run was measured (the session
-/// was ready for its size before the run, `UtNet2TileSession::IsReadyFor`) gives its time for
-/// each kept output px; the projected time of the photo is the fastest of these times times the
-/// output px of the photo. The check starts when `options.slow_device_measured_tiles` tiles were
-/// measured, and it also runs after the last tile. When the projected time is above the limit
-/// of `options` times the megapixels of the mosaic, the loop throws `DenoiseDeviceTooSlowError`
-/// and runs no more tiles. A run without a measured tile has no check.
+/// The loop checks for cancellation before each tile. Elapsed time is diagnostic only.
 ///
 /// Throws `std::invalid_argument` for a view whose size does not match, a mosaic smaller than
-/// 16 packed px on an axis, or tile options that the planner rejects; the errors of the session
-/// and of `SelectUtNet2TileSize` pass through. The session stays with the caller, which keeps it
-/// between runs and releases it.
+/// 16 packed px on an axis, or tile options that the planner rejects. A session failure
+/// includes the tile number, packed dimensions and original error.
 auto               DenoiseBayerMosaic(UtNet2TileSession& session, const PackedMosaicView& mosaic,
                                       const RgbPlanesView& output, const UtNet2TileCallback& on_tile,
                                       const UtNet2CancelCheck& cancel_requested, const UtNet2SteadyClock& clock,

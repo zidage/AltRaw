@@ -144,33 +144,23 @@ permission. Use plain text, an icon, a standard action, or layout structure by
 default. Do not copy an existing approved pill or badge into a new surface
 without an explicit user request.
 
-The one standing exception is the alert badge below: the user requested it for
-every warning and error message.
-
-The History panel Agent chip is a second requested exception: the automation
+The History panel Agent chip is a requested exception. The automation
 plan (commit attribution) asks for an agent badge on each agent commit. It uses
 the hash chip language of the same row (`badgeRadius`, 1 px `cardBorderColor`,
 caption text) and sits after the hash chip. The note of the commit is muted
 caption text on its own line, not a chip.
 
-The color probe (#1388) is a third requested exception: the approved design asks for a chip per
+The color probe (#1388) is another exception. The approved design asks for a chip per
 sample in its readout row and a chip next to the pointer in the viewport (see Color probe).
 
-### Alert badges: warning and error messages
+### Inline warnings and errors
 
-Every warning or error message (a failed operation, a missing file, a rejected
-request, an invalid entry) is shown with the shared `AlertBadge.qml`: a
-`alertBadgeFillColor` badge (`badgeRadius`, `spaceSm` / `spaceXs` padding) with
-`alertBadgeTextColor` (white) caption text in `fontWeightStrong`. The text wraps
-and the badge hides itself while the text is empty. Do not paint a warning or
-error sentence in `dangerColor` text: red text on the dark surfaces is hard to
-read. Neutral status (loading, empty states, hints, the reason an action is
-unavailable) stays muted body text, not a badge.
-
-This rule applies to every new or changed message. Existing `dangerColor` text
-in files a change does not touch has not been converted yet; convert it when
-the file is next changed. `dangerColor` itself remains the token for
-destructive buttons, failure status lamps, and error borders.
+Use the shared AlertBadge.qml for inline errors. Keep the parent surface visible.
+Place alert-triangle.svg in dangerColor at the start of the first line. Use the compact
+icon size, spaceSm between the icon and the title, and textColor for the wrapped caption.
+Hide the row when the title is empty. When a separate diagnostic is available, place
+Show Details under the title. ErrorDetails.qml also serves the viewport and provides
+selectable plain text, scrolling and Copy.
 
 The viewport render alert (`ViewportRenderAlert.qml`, below) is the one
 exception, chosen by the user for #1056: an error that stops the render of the
@@ -300,8 +290,7 @@ parallel palette to satisfy the policy.
 | Accent secondary | `accentSecondaryColor` | Secondary accent only where explicitly specified; never selected borders or a reason to use Material |
 | Danger | `dangerColor` (`toneWine`) | Destructive emphasis |
 | Danger tint | `dangerTintColor` | Soft danger wells |
-| Alert badge fill | `alertBadgeFillColor` (`dangerColor`) | `AlertBadge.qml` fill for warning and error messages |
-| Alert badge text | `alertBadgeTextColor` (white) | `AlertBadge.qml` message text |
+| Inline warning | dangerColor and textColor | Warning icon and caption on the parent surface |
 | Background task finished | `backgroundTaskFinishedColor` | Green status lamp for completed/canceled work |
 | Background task working | `backgroundTaskWorkingColor` | Yellow status lamp for queued/running/canceling work |
 | Background task failed | `backgroundTaskFailedColor` | Red status lamp for failed work |
@@ -412,7 +401,7 @@ group or the name of a preset; the layout is one setting for the Versions panel
 and the Apply Preset dialog. A tile is the LUT
 tile structure: a 3:2 image area (`cardSurfaceColor` until PS3 adds previews),
 the name centered below it, outline selection, and the hover well. A preset
-that is not available shows `info.svg` in `alertBadgeFillColor`. Names,
+that is not available shows `info.svg` in `dangerColor`. Names,
 group titles, tooltips, and error badges are plain text. During a drag between
 the two parts, the accepting part draws its well border in `textColor`, and a
 `bgBaseColor` label with the dragged name follows the pointer.
@@ -1971,7 +1960,7 @@ The header is one row, `editorAdjustmentHeaderMinHeight` high at least:
 | --- | --- |
 | Empty | Keep the card surface and show its empty layout. Add a short prompt only if the next step is unclear. |
 | Loading | Use a progress indicator or a placeholder in the affected area. Add a short label only if the operation would otherwise be unclear. |
-| Error | Warning and error messages use `AlertBadge.qml` (white text on `alertBadgeFillColor`), never red text; other error emphasis uses `dangerColor` / `dangerTintColor` — no ad-hoc reds |
+| Error | Use AlertBadge.qml for inline messages. Reserve dangerColor for the warning icon. |
 | Disabled | Muted icon/text tint + `enabled: false`; editor shells keep card surface (no parent opacity, no second shell tone) |
 | Selected | Dense rows + segmented controls: `editorListSelectedFillColor` well + `editorListSelectedInkColor` ink. Icon actions outside capsules may use neutral `buttonSelectedFillColor` (fill only). Nodes and established outline-based surfaces use the text-color outline. New or changed Library selection follows the same monochrome policy. No blue frame, tint, slab, glow, or side stripe. |
 | Hover | Quiet `buttonHoveredFillColor` well unless capsule exception applies (Library/Editor and adjustment nav segments: tooltip only) |
@@ -2204,7 +2193,8 @@ README. Credits for project contributions and screenshot photos belong only in t
 | `AppContextMenu.qml` | Shared dark popup menu shell (`Menu` + `AppMenuItem` delegate, fade transition, `openAt`) |
 | `AppMenuItem.qml` | Shared dark menu row (state gutter, wrapping label, sub-menu arrow, hover wash) |
 | `AppMenuSeparator.qml` | Shared 1 px menu group divider |
-| `AlertBadge.qml` | Warning and error message: wrapped white caption text on an `alertBadgeFillColor` badge; hidden while empty |
+| AlertBadge.qml | Inline warning icon, caption and optional details. Hidden while empty. |
+| ErrorDetails.qml | Show Details, selectable plain text, vertical scrolling and Copy. |
 | `ViewportRenderAlert.qml` | Error that stops the render of the open photo (#1056): blurs and dims the editor viewport and shows a centered column; see "Viewport render alert". The caller maps its error to `title`, `message`, `detail`, and one or two actions. `EditorAiDenoiseErrorCard.qml` uses it |
 | `SkeletonBlock.qml` | Content placeholder: `bgBaseColor` block with the moving `hoverColor` band (Motion); `animated: false` draws a static tile |
 | `StaggeredGridLoader.qml` | Library loading: a grid of rounded tiles with a diagonal wave (Motion, "Library loading"); `rows: 0` fills the height as a placeholder grid, a fixed 3 x 3 grid with `scaleDepth` is the compact mark |

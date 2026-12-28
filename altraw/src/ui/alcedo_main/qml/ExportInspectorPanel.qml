@@ -278,6 +278,8 @@ Item {
             return qsTr("Exporting")
         case "succeeded":
             return qsTr("Done")
+        case "ai_denoise":
+            return qsTranslate("Alcedo", "AI Denoise failed")
         case "failed":
             return qsTr("Failed")
         case "missing":
@@ -1326,7 +1328,7 @@ Item {
                                     RowLayout {
                                         Layout.fillWidth: true
                                         spacing: appTheme.spaceXs
-                                        visible: !summaryRow
+                                        visible: !summaryRow && itemStatus !== "ai_denoise"
 
                                         Rectangle {
                                             Layout.preferredWidth: appTheme.spaceXs + 2
@@ -1356,6 +1358,13 @@ Item {
                                             ToolTip.text: errorDetail
                                             ToolTip.delay: 500
                                         }
+                                    }
+
+                                    AlertBadge {
+                                        objectName: "exportDenoiseError"
+                                        text: !summaryRow && itemStatus === "ai_denoise"
+                                              ? root.exportStatusText(itemStatus, modelData.statusKey) : ""
+                                        detail: String(root.errorForRow(modelData.statusKey).detail || "")
                                     }
 
                                     // Turn Off AI Denoise of an item whose model run failed, and

@@ -1336,8 +1336,8 @@
         <translation>未安装 AI 降噪模型</translation>
     </message>
     <message>
-        <source>This GPU is too slow for AI Denoise</source>
-        <translation>此 GPU 运行 AI 降噪太慢</translation>
+        <source>AI Denoise failed on tile %1 of %2</source>
+        <translation>AI 降噪在第 %1 块失败，共 %2 块</translation>
     </message>
     <message>
         <source>AI Denoise failed</source>
@@ -6170,16 +6170,12 @@ Refresh the library afterwards; they are listed under the User category. Import 
         <translation>AI 模型文件夹中没有该模型文件。</translation>
     </message>
     <message>
-        <source>This photo would take too long on this GPU.</source>
-        <translation>此照片在此 GPU 上耗时过长。</translation>
-    </message>
-    <message>
         <source>AI Denoise supports Bayer RAW photos only.</source>
         <translation>AI 降噪仅支持 Bayer RAW 照片。</translation>
     </message>
     <message>
-        <source>The model stopped while processing this photo.</source>
-        <translation>模型处理此照片时出错。</translation>
+        <source>Turn off AI Denoise to render this photo with the previous demosaic method.</source>
+        <translation>关闭 AI 降噪后，将使用之前的去马赛克方法渲染这张照片。</translation>
     </message>
 </context>
 <context>

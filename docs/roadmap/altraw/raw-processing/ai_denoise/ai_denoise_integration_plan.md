@@ -1,5 +1,8 @@
 # AI Denoise Integration Master Plan
 
+> **Decision update ([#1755](https://github.com/zidage/AltRaw/issues/1755)).** Sections 2.3 and 2.4
+> supersede the time limit in the original phase descriptions and measurements. Timing is for
+> diagnostics only. The editor and export keep every successful result.
 - Date: 2026-11-21
 - Status: DN0 complete (2026-11-21, lab PR zidage/alcedo-denoise-lab#2, issue #1032); DN1
   complete (2026-11-21, lab PR zidage/alcedo-denoise-lab#3, issue #1033; U3 closed, U2 with
@@ -86,7 +89,7 @@ the time of the DemosaicNet student, DN1 additions).
 
 | Id | Decision | Measurement that it needs | Owner |
 | --- | --- | --- | --- |
-| U1 | `target_time`: the largest time for one 45 megapixel photo. Closed 2026-11-22: the user set it to the measured FP16 times of the DN1 additions, 0.72 s on the RTX 3080 Laptop GPU (DirectML) and 0.60 s on the MacBook Air M4 (Neural Engine). The exit criteria of DN3 and DN10 compare the time of a full photo in AltRaw with them; a time more than 15% above stops the phase until the record states the cause. A slower device gets the slow-device error (`slow_device_limit`, 2.4); the Intel Iris Xe (5.16 s) is such a device | DN1 additions, DirectML and FP16 | User |
+| U1 | `target_time`: the largest time for one 45 megapixel photo. Closed 2026-11-22: the user set it to the measured FP16 times of the DN1 additions, 0.72 s on the RTX 3080 Laptop GPU (DirectML) and 0.60 s on the MacBook Air M4 (Neural Engine). The exit criteria of DN3 and DN10 compare the time of a full photo in AltRaw with them; a time more than 15% above stops the phase until the record states the cause. The target applies to performance measurements only (#1755). | DN1 additions, DirectML and FP16 | User |
 | U2 | The pixel format and the compression of the stored result file. Closed 2026-11-22: the stored result file is removed (D6) | DN1, stored format table | User |
 | U3 | The tile size and the tile overlap. Closed 2026-11-21: overlap 96 packed px, tile size the largest of 512 to 1536 that fits (DN1 completion record) | DN1, border difference table | Implementer, recorded in DN3 |
 | U4 | The highlight handling of the model output. The user decided on 2026-11-22 that no clip mask is made: high-noise photos have a low dynamic range, and many scenes that need the highlight recovery are not at a high ISO | DN1, clipped area table | Implementer, recorded in DN5 |
@@ -101,7 +104,7 @@ the time of the DemosaicNet student, DN1 additions).
 - A render without noise reduction when the noise reduction is on and the model cannot run, in
   the editor or in the export. Only the user turns the noise reduction off, with the
   `Turn Off AI Denoise` control of the error (2.4).
-- A run that continues on a device above `slow_device_limit`, or a CPU run in its place.
+- A CPU run in place of a slow GPU run.
 - A different model, a lower resolution, FP32, or a different backend after a failure of the
   model run. The render reports the error.
 - The model in the Rust sidecar (`alcedo_mind`).
@@ -155,8 +158,8 @@ the time of the DemosaicNet student, DN1 additions).
   0.46 s for each tile shape, DN1 additions). On Windows, DirectML also compiles at the first
   tile of each new tile width of a session: 0.22 to 0.35 s on the RTX 3080 Laptop GPU, 9.4 s for
   the first tile of a session on the Intel Iris Xe (DN3 completion record).
-- The owner keeps the slow-device result of the device until the process ends. A later run on
-  that device gives the slow-device error at once and runs no tile.
+- A successful tile allows the next tile to run. The owner does not store a speed rating.
+  A later photo can use the same device even after a long run.
 
 ### 2.4 Failure behavior
 
@@ -168,19 +171,14 @@ the time of the DemosaicNet student, DN1 additions).
 | GPU or Neural Engine error, or not enough memory for the smallest tile | The render error with the error text of ONNX Runtime |
 | No Direct3D 12 GPU, or ONNX Runtime or DirectML.dll fails to load | The switch is hidden; a render of a photo with the parameter on reports the ONNX Runtime error. The application does not run the model on the CPU |
 | A value that is not finite in an output tile (FP16 overflow) | The render error that names the tile; the lab calibrates again (section 8) |
-| The device is too slow: the projected time of the photo is above `slow_device_limit` (for example the Intel Iris Xe, 0.114 s for each megapixel) | The run stops after the tile that shows it; the render error states that the device is too slow for AI Denoise. The owner keeps the result (2.3) |
 
 Each render error of the model has the control `Turn Off AI Denoise` (2.1, 2.2). A model that
 is not installed also has the control that opens the AI Models page.
 
-The slow-device check: the tile loop measures the time of the tile runs. The creation of a
-session and the first run of each tile shape on a session (it compiles the graph; DN3: also on
-DirectML) are not measured. From the third measured tile on, the loop projects the time of the
-whole photo from the fastest time for each output pixel of the measured tiles (DN6, issue #1043:
-another process that shares the GPU slows single tiles of a fast device). When the projected
-time is above `slow_device_limit` multiplied by the megapixels of the photo, the run stops. The
-check also runs after the last tile (DN3), with the tiles that were measured. A run with no
-measured tile (a photo of one tile on a new session) has no check; the next run has it.
+The tile loop records elapsed time and reports progress. It keeps the result after the last tile.
+If a provider call fails, the session owner releases the session. The editor and export queue
+show the tile number and count when available. Show Details displays the operation, device,
+packed tile size and original error. Copy preserves the full diagnostic text.
 
 ## 3. Scope
 
@@ -3509,13 +3507,12 @@ are removed (2026-11-22, D6). The fixed points that the detailed sections must k
 | The DirectML memory arena keeps its memory while the session lives (FP32: up to 3.3 GiB; FP16: 2.7 GiB with tiles of 1536, DN3) | Used GPU memory of the process in the DN3 timing tool | `DenoiseModelSession` releases the session with the editor GPU release and at the editor close (2.3); select a smaller tile from the free video memory |
 | A photo outside the calibration overflows FP16 | The output check of each tile (DN2, DN10); the margin of the held-out photos in the calibration record | The render reports the error for that photo. The lab calibrates again with the photo and publishes a new FP16 graph (a new model version, D10) |
 | The FP16 output shows a difference against FP32 by eye | The sheets of the DN2 lab work | The user checks the sheets before DN2 completes; a visible difference stops DN2 |
-| The model time in the render is too long for editing on a slower device (Intel Iris Xe: 5.2 s at 45.4 MP in FP16) | The slow-device check of each run (2.4) | The render reports the slow-device error with `Turn Off AI Denoise`; the user decided on 2026-11-22 that a slow device gets this error (U1) |
-| A fast device crosses `slow_device_limit` under load (thermal limit, another GPU process) and gets the error | DN3 timing tool under load; DN6 render time | `slow_device_limit` is about 3 times `target_time`; record the times under load in the DN3 completion record. A false error on the RTX 3080 Laptop GPU or the M4 stops DN6 until the limit or the measurement changes. DN3: a false error when other processes oversubscribe the video memory, issue #1043. DN6 changed the measurement: the tile size counts the local memory of all processes, and the check uses the fastest of the measured tiles from the third on (DN6 completion record) |
+| A slow device or another GPU workload increases render time | Tile progress and timing logs | Continue after each successful tile. Verify that a later photo runs on the same device (#1755). |
 | The denoised entries of the prepared source cache use much host memory (545 MB for 45.4 MP in FP32; 726 MiB in F32 RGBA, DN6) | DN6 memory record | The cache budget of the prepared source cache applies to the entry; DN6 records the budget use |
 | The process footprint stays high after the release of the Core ML sessions (GPU: up to 4.9 GiB after 5 photos; Neural Engine: 2.0 GiB in the lab tool) | Footprint test of DN10 | Find the owner of the memory before DN10 completes; a release that does not return the memory stops DN10. DN10: the owner is the large cache of libmalloc (`Malloc Large (empty)`, bounded and reused); with `MallocLargeCache=0` the footprint returns to 150 to 180 MiB after each release (DN10 completion record) |
 | A Mac with 8 GB or a GPU with fewer cores takes longer or has too little memory for tiles of 1024 | DN10 run on such a Mac, if the user has one | Record it in the DN10 completion record; the render reports the memory error |
 | A GPU of another vendor gives a different output or time | DN2 tests on that GPU; DN3 timing tool | Record it in the DN3 completion record. A test failure stops DN6 for that vendor |
-| The Intel Iris Xe removes the DirectML device (887A0005 in 2 of 4 lab processes, one in FP32) | DN2 tests and the DN3 timing tool on the Iris Xe | The slow-device check stops the Iris Xe after its first measured tile, so a render runs few tiles there (DN3: after 0.67 to 0.79 s on a ready session, after 10.1 s on a new session; no removal in 2 processes). A device removal gives the render error with `Turn Off AI Denoise`. Record in the DN3 completion record whether the render backend of the editor continues after the removal; if it does not, find the cause before DN6 completes |
+| The DirectML device is removed (887A0005 in the Iris Xe lab runs) | DN2 tests and DN3 timing tool | Preserve the failure code, release the session and offer Turn Off AI Denoise. |
 | Clipped areas of the model output are below the clip threshold | DN1 clipped area table | Stop DN5 until its detailed section states the highlight handling |
 | A JSON change breaks old root ids | `TryDecodeRootState` rejects an old project in the DN5 tests | Keep the keys absent when the noise reduction is off |
 
@@ -3528,7 +3525,6 @@ no longer agrees with the branch.
 | Parameter | Value | Source |
 | --- | --- | --- |
 | `target_time` | The measured FP16 time at 45.4 MP: 0.72 s on the RTX 3080 Laptop GPU (DirectML), 0.60 s on the MacBook Air M4 (Neural Engine). A phase time more than 15% above it stops the phase (DN3, DN10) | User (U1), DN1 additions |
-| `slow_device_limit` | 0.05 s for each megapixel of the mosaic (2.3 s at 45.4 MP), about 3 times `target_time` (RTX 3080 Laptop GPU 0.016 s, M4 0.013 s, Intel Iris Xe 0.114 s for each megapixel). The projection uses the fastest measured tile from the third measured tile on (`UtNet2Spec::kSlowDeviceMeasuredTiles`) | User (slow devices get the error), DN1 additions, DN6 |
 | `tile_size` (Windows) | The largest of 768, 1024, and 1536 packed pixels whose DirectML process memory fits in the free local video memory (the smaller of the budget of the process minus its usage and, on an adapter with local memory, the local memory minus the use of all processes; then plus the memory that the session holds, DN6): FP16 736, 768, and 2704 MiB (`UtNet2Spec::kDirectMlTileMemory`; FP32: 0.9, 1.0, 3.3 GiB). 1536 is the fastest on the RTX 3080 Laptop GPU (0.45 s at 45.4 MP; 1024: 0.58 s; 768: 0.70 s) | DN1 additions, DN3 |
 | `tile_size` (macOS) | The largest of 768, 1024, and 1536 packed pixels whose memory fits in the available memory of the Mac (`kern.memorystatus_level` of the physical memory, plus the memory that the sessions hold): 112, 160, and 416 MiB (`UtNet2Spec::kCoreMlTileMemory`). 1536 is the fastest on the M4 (0.55 s at 45.4 MP; 1024: 0.68 s; 768: 0.79 s) | DN1 addition, FP16 on the Neural Engine; DN10 |
 | `tile_overlap` | 96 packed pixels: the tiled output is the one-pass output | DN1 |

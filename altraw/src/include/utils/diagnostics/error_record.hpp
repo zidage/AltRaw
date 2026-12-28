@@ -40,8 +40,6 @@ enum class ErrorCategory : std::uint8_t {
   StartCheckFailed,
   /// AI Denoise: the model is not in the model folder.
   AiDenoiseModelNotInstalled,
-  /// AI Denoise: the projected time of a photo is above the limit of the device.
-  AiDenoiseDeviceTooSlow,
   /// AI Denoise: the runtime failed.
   AiDenoiseRunFailed,
   /// AI Denoise: the photo is not a Bayer RAW file.

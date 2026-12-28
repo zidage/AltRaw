@@ -183,5 +183,17 @@ TEST(ErrorRecordServiceTest, VariantHasTheTitleOfTheCategoryOrTheDetail) {
   EXPECT_EQ(photo.value(QStringLiteral("detail")).toString(), QStringLiteral("disk read failed"));
 }
 
+TEST(ErrorRecordServiceTest, DenoiseTitleShowsTileAndKeepsTheCompleteProviderError) {
+  const std::string message =
+      "Render failed: AI Denoise error (run_failed): Process tiles [GPU]: "
+      "Tile 2 of 5 (256 x 256): DirectML device removed (887A0005)";
+  const auto record = ErrorRecordVariant(ErrorRecordFromMessage(message));
+  EXPECT_EQ(record.value("title").toString(), QStringLiteral("AI Denoise failed on tile 2 of 5"));
+  EXPECT_EQ(record.value("detail").toString(), QString::fromStdString(message));
+  const auto other = ErrorRecordVariant(
+      ErrorRecordFromMessage("AI Denoise error (run_failed): Create model session: Tile 2 of 5"));
+  EXPECT_EQ(other.value("title").toString(), QStringLiteral("AI Denoise failed"));
+}
+
 }  // namespace
 }  // namespace altraw::ui

@@ -16,7 +16,6 @@
 #include <stdexcept>
 #include <vector>
 
-#include "decoders/processor/nn/denoise_errors.hpp"
 #include "decoders/processor/nn/overlap_tile_jobs.hpp"
 #include "decoders/processor/nn/utnet2_specs.hpp"
 
@@ -425,121 +424,39 @@ TEST(UtNet2TileLoopTest, TileLoopStopsAtCancelRequest) {
   EXPECT_EQ(record.tiles_run, 2);
 }
 
-TEST(UtNet2TileLoopTest, TileLoopStopsWhenTheProjectedTimeIsAboveTheLimit) {
-  TestClock  clock;
-  TestMosaic mosaic(400, 300);
-  LoopOutput output(mosaic);
-  {
-    // Intel Iris Xe: 0.114 s for each megapixel.
-    TestSession session(clock, nullptr);
-    session.seconds_per_megapixel = 0.114;
-    int callbacks                 = 0;
-    try {
-      (void)DenoiseBayerMosaic(
-          session, mosaic.View(), output.View(), [&](const UtNet2TileResult&) { ++callbacks; },
-          NoCancel(), clock.Function(), Options(256));
-      ADD_FAILURE() << "the loop ran all tiles";
-    } catch (const DenoiseDeviceTooSlowError& error) {
-      EXPECT_EQ(error.TilesRun(), UtNet2Spec::kSlowDeviceMeasuredTiles);
-      EXPECT_EQ(error.TileCount(), 8);
-      EXPECT_NEAR(error.ProjectedSeconds(), 0.114 * 0.48, 1e-6);
-      EXPECT_NEAR(error.LimitSeconds(), UtNet2Spec::kSlowDeviceLimitSecondsPerMegapixel * 0.48,
-                  1e-9);
-    }
-    EXPECT_EQ(session.runs, UtNet2Spec::kSlowDeviceMeasuredTiles);
-    EXPECT_EQ(callbacks, UtNet2Spec::kSlowDeviceMeasuredTiles);
-  }
-  {
-    // RTX 3080 Laptop GPU: 0.016 s for each megapixel.
-    TestSession session(clock, nullptr);
-    session.seconds_per_megapixel = 0.016;
-    const auto record = DenoiseBayerMosaic(session, mosaic.View(), output.View(), {}, NoCancel(),
-                                           clock.Function(), Options(256));
-    EXPECT_EQ(record.tiles_run, 8);
-    EXPECT_EQ(record.measured_tiles, 8);
-    EXPECT_NEAR(std::chrono::duration<double>(record.run_time).count(), 0.016 * 0.48, 1e-6);
-  }
-}
-
-TEST(UtNet2TileLoopTest, SlowDeviceCheckExcludesTheFirstRunOfASession) {
+TEST(UtNet2TileLoopTest, SlowTilesCompleteAndKeepTimingAndProgress) {
   TestClock   clock;
-  TestMosaic  mosaic(400, 300);
+  TestMosaic mosaic(400, 300);
   LoopOutput  output(mosaic);
   TestSession session(clock, nullptr);
-  session.seconds_per_megapixel = 0.016;
-  session.first_run_seconds     = 2.0;
-
+  session.seconds_per_megapixel_by_run = {21.0, 15.0};
+  session.seconds_per_megapixel        = 12.0;
+  session.first_run_seconds            = 2.0;
   session.StartNewSession();
-  const auto record = DenoiseBayerMosaic(session, mosaic.View(), output.View(), {}, NoCancel(),
-                                         clock.Function(), Options(256));
+  int        callbacks = 0;
+  const auto record    = DenoiseBayerMosaic(
+      session, mosaic.View(), output.View(),
+      [&](const UtNet2TileResult& tile) { EXPECT_EQ(tile.index, callbacks++); }, NoCancel(),
+      clock.Function(), Options(256));
   EXPECT_EQ(record.tiles_run, 8);
+  EXPECT_EQ(callbacks, record.tile_count);
   EXPECT_EQ(record.measured_tiles, 7);
-
-  // A photo of one tile on a new session: no measured tile, no check.
-  TestMosaic one_tile(200, 100);
-  LoopOutput one_tile_output(one_tile);
-  session.StartNewSession();
-  const auto single = DenoiseBayerMosaic(session, one_tile.View(), one_tile_output.View(), {},
-                                         NoCancel(), clock.Function(), Options(256));
-  EXPECT_EQ(single.tile_count, 1);
-  EXPECT_EQ(single.measured_tiles, 0);
-
-  // A slow device on a new session stops after the first tile and its measured tiles.
-  session.seconds_per_megapixel = 0.114;
-  session.StartNewSession();
-  try {
-    (void)DenoiseBayerMosaic(session, mosaic.View(), output.View(), {}, NoCancel(),
-                             clock.Function(), Options(256));
-    ADD_FAILURE() << "the loop ran all tiles";
-  } catch (const DenoiseDeviceTooSlowError& error) {
-    EXPECT_EQ(error.TilesRun(), 1 + UtNet2Spec::kSlowDeviceMeasuredTiles);
-  }
+  EXPECT_GT(record.run_time, std::chrono::seconds(5));
+  EXPECT_EQ(record.loop_time, record.run_time);
+  EXPECT_FALSE(record.cancelled);
 }
 
-TEST(UtNet2TileLoopTest, SlowDeviceCheckUsesTheFastestMeasuredTile) {
-  TestClock  clock;
-  TestMosaic mosaic(400, 300);
+TEST(UtNet2TileLoopTest, SlowLastTileKeepsTheCompletedPhoto) {
+  TestClock   clock;
+  TestMosaic  mosaic(300, 100);
   LoopOutput output(mosaic);
-  {
-    // A fast device whose first two tiles wait for another process (issue #1043: 0.16 s for a
-    // tile of 0.03 s): the third tile has the time of the device, and the photo completes.
-    TestSession session(clock, nullptr);
-    session.seconds_per_megapixel        = 0.016;
-    session.seconds_per_megapixel_by_run = {0.09, 0.08};
-    const auto record = DenoiseBayerMosaic(session, mosaic.View(), output.View(), {}, NoCancel(),
-                                           clock.Function(), Options(256));
-    EXPECT_EQ(record.tiles_run, 8);
-    EXPECT_EQ(record.measured_tiles, 8);
-  }
-  {
-    // A slow device whose second tile is faster: the projection uses the fastest tile.
-    TestSession session(clock, nullptr);
-    session.seconds_per_megapixel        = 0.114;
-    session.seconds_per_megapixel_by_run = {0.114, 0.07};
-    try {
-      (void)DenoiseBayerMosaic(session, mosaic.View(), output.View(), {}, NoCancel(),
-                               clock.Function(), Options(256));
-      ADD_FAILURE() << "the loop ran all tiles";
-    } catch (const DenoiseDeviceTooSlowError& error) {
-      EXPECT_EQ(error.TilesRun(), UtNet2Spec::kSlowDeviceMeasuredTiles);
-      EXPECT_NEAR(error.ProjectedSeconds(), 0.07 * 0.48, 1e-6);
-    }
-  }
-  {
-    // A photo of two tiles on a slow device: the check after the last tile.
-    TestMosaic  two_tiles(300, 100);
-    LoopOutput  two_tiles_output(two_tiles);
-    TestSession session(clock, nullptr);
-    session.seconds_per_megapixel = 0.114;
-    try {
-      (void)DenoiseBayerMosaic(session, two_tiles.View(), two_tiles_output.View(), {}, NoCancel(),
-                               clock.Function(), Options(256));
-      ADD_FAILURE() << "the loop has no check after the last tile";
-    } catch (const DenoiseDeviceTooSlowError& error) {
-      EXPECT_EQ(error.TilesRun(), 2);
-      EXPECT_EQ(error.TileCount(), 2);
-    }
-  }
+  TestSession session(clock, nullptr);
+  session.seconds_per_megapixel = 0.114;
+  const auto record = DenoiseBayerMosaic(session, mosaic.View(), output.View(), {}, NoCancel(),
+                                         clock.Function(), Options(256));
+  EXPECT_EQ(record.tiles_run, 2);
+  EXPECT_EQ(record.tiles_run, record.tile_count);
+  EXPECT_FALSE(record.cancelled);
 }
 
 }  // namespace

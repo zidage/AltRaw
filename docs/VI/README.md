@@ -837,6 +837,14 @@ searches; a field query (loading frames, three previews, no matches, error); a
 natural-language query (hint, rejected Enter); hover and Up / Down highlight;
 a recommendation row, a recent search, and a photo click.
 
+## Inline warnings and error details (#1755)
+
+- AlertBadge.qml uses the parent surface, a compact warning triangle and a plain text caption.
+- ErrorDetails.qml aligns Show Details under the caption in an inline message. It centers
+  this control in the viewport. A new error closes the details and resets the scroll position.
+- ExportInspectorPanel.qml shows the AI Denoise error in the affected row. The user can
+  expand the original message and copy it without hovering over the status.
+
 ## Viewport render alert (#1056)
 
 ### `ViewportRenderAlert.qml`

@@ -17,7 +17,6 @@
 #include <utility>
 #include <vector>
 
-#include "decoders/processor/nn/denoise_errors.hpp"
 #include "edit/input/ai_denoise_input.hpp"
 #include "edit/input/raw_input_loader.hpp"
 #include "utils/hash/sha256.hpp"
@@ -112,10 +111,8 @@ auto DenoiseModelSession::Denoise(const PreparedRawInput& cfa, std::string_view 
   try {
     device = platform_->DeviceKey();
   } catch (const std::exception& error) {
-    throw AiDenoiseError(AiDenoiseErrorKind::RunFailed, std::string("AI Denoise: ") + error.what());
-  }
-  if (const auto slow = slow_devices_.find(device); slow != slow_devices_.end()) {
-    throw AiDenoiseError(AiDenoiseErrorKind::DeviceTooSlow, slow->second);
+    throw AiDenoiseError(AiDenoiseErrorKind::RunFailed,
+                         std::string("Select device: ") + error.what());
   }
   const auto            graph = GraphPath();
 
@@ -127,7 +124,8 @@ auto DenoiseModelSession::Denoise(const PreparedRawInput& cfa, std::string_view 
     ApplyAiDenoiseInputCurve(mosaic, AiDenoiseInputCurveFor(mosaic.input_means));
     weights = AiDenoiseGainWeights(xyz_to_camera);
   } catch (const std::exception& error) {
-    throw AiDenoiseError(AiDenoiseErrorKind::RunFailed, error.what());
+    throw AiDenoiseError(AiDenoiseErrorKind::RunFailed,
+                         std::string("Prepare Bayer input: ") + error.what());
   }
 
   if (session_ && (session_device_ != device || session_version_ != model_version)) {
@@ -135,6 +133,7 @@ auto DenoiseModelSession::Denoise(const PreparedRawInput& cfa, std::string_view 
   }
   vulkan::RenderMemoryManager::Reservation claim;
   uint64_t                                 requested_bytes = 0;
+  const char*                              operation       = "Reserve memory";
   try {
     auto options                = options_;
     options.reserve_bytes       = memory.reserve_bytes;
@@ -150,16 +149,19 @@ auto DenoiseModelSession::Denoise(const PreparedRawInput& cfa, std::string_view 
     }
     const auto started = std::chrono::steady_clock::now();
     if (!session_) {
+      operation        = "Create model session";
       session_         = platform_->CreateSession(graph, model_version);
       session_device_  = device;
       session_version_ = std::string(model_version);
       ++stats_.sessions_created;
     }
+    operation                      = "Allocate output";
     const auto              loaded = std::chrono::steady_clock::now();
     std::vector<float>      output(std::size_t{3} * mosaic.OutputWidth() * mosaic.OutputHeight());
     const nn::RgbPlanesView view{output, mosaic.OutputWidth(), mosaic.OutputHeight()};
     AiDenoiseOutputSums     sums(mosaic);
-    const auto              record = nn::DenoiseBayerMosaic(
+    operation         = "Process tiles";
+    const auto record = nn::DenoiseBayerMosaic(
         *session_, mosaic.View(), view,
         [&](const nn::UtNet2TileResult& tile) {
           // The first completed tile confirms that the session acquired its arena.
@@ -173,6 +175,7 @@ auto DenoiseModelSession::Denoise(const PreparedRawInput& cfa, std::string_view 
           }
         },
         {}, [] { return std::chrono::steady_clock::now(); }, options);
+    operation = "Assemble output";
     ++stats_.denoise_runs;
     stats_.last_input_gain = mosaic.curve.gain;
     const double gain      = AiDenoiseGainFactor(weights, mosaic.input_means, sums.Means());
@@ -190,16 +193,12 @@ auto DenoiseModelSession::Denoise(const PreparedRawInput& cfa, std::string_view 
                             << " s, input gain " << mosaic.curve.gain << " ("
                             << std::log2(mosaic.curve.gain) << " EV), gain match " << gain;
     return denoised;
-  } catch (const nn::DenoiseDeviceTooSlowError& error) {
-    slow_devices_[device] = error.what();
-    ReleaseLocked();
-    ALCEDO_LOG_WARN(Render) << error.what() << " (" << device << ")";
-    throw AiDenoiseError(AiDenoiseErrorKind::DeviceTooSlow, error.what());
   } catch (const std::exception& error) {
     // A failed run can leave the device removed; the next run creates the session again.
     ReleaseLocked();
-    ALCEDO_LOG_ERROR(Render) << "AI Denoise: " << error.what();
-    throw AiDenoiseError(AiDenoiseErrorKind::RunFailed, error.what());
+    const auto detail = std::string(operation) + " [" + device + "]: " + error.what();
+    ALCEDO_LOG_ERROR(Render) << "AI Denoise: " << detail;
+    throw AiDenoiseError(AiDenoiseErrorKind::RunFailed, detail);
   }
 }
 
