@@ -1847,6 +1847,44 @@ the node directly.
 
 ---
 
+## Text button sizes and placement
+
+Choose the height by the scope of the action. Structural icon buttons follow the
+separate hit target rules below.
+
+| Scope | Height (px) | Placement and examples |
+| --- | --- | --- |
+| Page | 44–46 | Main command in the page footer, such as Import, Export or Confirm |
+| Dialog or overlay | 32–36 | Group related actions with the main action last. The viewport uses `DialogActionButton` at `viewportAlertButtonHeight` (32). |
+| Panel | 28–32 | Commands that affect a section of the inspector |
+| List item | 24 | `InlineActionButton` for one item, such as Retry, Manage or Turn Off AI Denoise |
+| Text action | 24 | A flat `InlineActionButton` for Show Details or another disclosure |
+
+### Inline actions in a list
+
+Use `InlineActionRow` below the item caption. Keep the file name, warning and
+actions on separate lines. Align the leading text action with the warning text,
+leaving `iconOpticalSizeCompact + spaceSm` for the icon and gap. Align the
+recovery actions to the right edge of the content. In a scrollable queue, reserve
+`spaceSm` on that edge for the scrollbar even while hidden. Keep the main action last.
+
+- Use `inlineActionHeight` (24 px), `uiFontFamily`, `fontSizeBody` (12 px) and
+  `fontWeightRegular`. Size each button to its label plus `spaceSm` (8 px) on
+  each side. Use `badgeRadius` (6 px), `controlFillColor` and the corresponding
+  hover and pressed fills. The flat variant has transparent fill, muted text
+  and no horizontal padding. Both variants show keyboard focus.
+- Put the disclosure in `leading` and up to two buttons in `actions`. Put any
+  additional commands in a More menu. Leave at least `spaceSm` between the
+  groups and `spaceXs` (4 px) between adjacent buttons.
+- Measure translated labels at their natural widths. When the groups no longer
+  fit, move the entire trailing group to the next line. If that group alone
+  is too wide, stack its buttons at the right edge with `spaceXs` between rows.
+  Keep each label intact.
+- Reserve the wider of Show Details and Hide Details. Open the selectable
+  diagnostic below the action row so both controls stay in place. Omit the
+  disclosure when the detail is empty or repeats the caption. In the export
+  queue, show Manage only for a missing model.
+
 ## Icon and action geometry
 
 Three independent sizes — never inherit only the SVG viewBox:
@@ -2195,6 +2233,9 @@ README. Credits for project contributions and screenshot photos belong only in t
 | `AppMenuSeparator.qml` | Shared 1 px menu group divider |
 | AlertBadge.qml | Inline warning icon, caption and optional details. Hidden while empty. |
 | ErrorDetails.qml | Show Details, selectable plain text, vertical scrolling and Copy. |
+| InlineActionButton.qml | Compact action or flat disclosure with a stable width. |
+| InlineActionRow.qml | Leading disclosure and right-aligned actions with automatic wrapping. |
+| ExportDenoiseError.qml | Export item warning, recovery actions and optional diagnostic. |
 | `ViewportRenderAlert.qml` | Error that stops the render of the open photo (#1056): blurs and dims the editor viewport and shows a centered column; see "Viewport render alert". The caller maps its error to `title`, `message`, `detail`, and one or two actions. `EditorAiDenoiseErrorCard.qml` uses it |
 | `SkeletonBlock.qml` | Content placeholder: `bgBaseColor` block with the moving `hoverColor` band (Motion); `animated: false` draws a static tile |
 | `StaggeredGridLoader.qml` | Library loading: a grid of rounded tiles with a diagonal wave (Motion, "Library loading"); `rows: 0` fills the height as a placeholder grid, a fixed 3 x 3 grid with `scaleDepth` is the compact mark |

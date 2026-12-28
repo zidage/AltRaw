@@ -12,6 +12,7 @@ ColumnLayout {
 
     required property string detail
     property bool centered: false
+    property bool showToggle: true
     property bool detailsOpen: false
     readonly property color secondaryColor: centered ? appTheme.viewportAlertSecondaryTextColor
                                                      : appTheme.textMutedColor
@@ -34,7 +35,7 @@ ColumnLayout {
         id: detailsToggle
         objectName: "viewportRenderAlertDetailsToggle"
         Layout.alignment: root.centered ? Qt.AlignHCenter : Qt.AlignLeft
-        visible: root.detail.length > 0
+        visible: root.showToggle && root.detail.length > 0
         hoverEnabled: true
         padding: 0
         text: root.detailsOpen ? qsTranslate("ViewportRenderAlert", "Hide Details")

@@ -1270,6 +1270,7 @@ Item {
                             model: root.visibleExportRows
 
                             delegate: RowLayout {
+                                id: queueRow
                                 required property var modelData
                                 width: ListView.view ? ListView.view.width : 0
                                 height: Math.max(appTheme.iconButtonHitSize, implicitHeight)
@@ -1279,10 +1280,12 @@ Item {
                                 readonly property string itemStatus: root.exportStatusForRow(
                                     modelData.statusKey, summaryRow)
 
+                                readonly property bool denoiseError: !summaryRow && itemStatus === "ai_denoise"
+
                                 Rectangle {
                                     Layout.preferredWidth: appTheme.iconButtonHitSizeCompact
                                     Layout.preferredHeight: appTheme.iconButtonHitSizeCompact
-                                    Layout.alignment: Qt.AlignVCenter
+                                    Layout.alignment: queueRow.denoiseError ? Qt.AlignTop : Qt.AlignVCenter
                                     radius: appTheme.controlRadiusSmall
                                     color: appTheme.cardSurfaceColor
                                     border.width: 1
@@ -1307,6 +1310,9 @@ Item {
 
                                 ColumnLayout {
                                     Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    // Keep the same right edge when opening details adds a scrollbar.
+                                    Layout.rightMargin: queueRow.denoiseError ? appTheme.spaceSm : 0
                                     Layout.alignment: Qt.AlignVCenter
                                     spacing: 2
 
@@ -1360,46 +1366,24 @@ Item {
                                         }
                                     }
 
-                                    AlertBadge {
-                                        objectName: "exportDenoiseError"
-                                        text: !summaryRow && itemStatus === "ai_denoise"
-                                              ? root.exportStatusText(itemStatus, modelData.statusKey) : ""
-                                        detail: String(root.errorForRow(modelData.statusKey).detail || "")
-                                    }
+                                    Loader {
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
+                                        active: queueRow.denoiseError
+                                        visible: active
 
-                                    // Turn Off AI Denoise of an item whose model run failed, and
-                                    // Manage for a missing model (AI Denoise plan, DN8).
-                                    RowLayout {
-                                        readonly property string errorCategory: String(
-                                            root.errorForRow(modelData.statusKey).category || "")
-                                        spacing: appTheme.spaceXs
-                                        visible: !summaryRow && itemStatus === "ai_denoise"
-
-                                        DialogActionButton {
-                                            objectName: "exportQueueManageAiModelsButton"
-                                            visible: parent.errorCategory
-                                                     === "ai_denoise_model_not_installed"
-                                            kind: "normal"
-                                            text: qsTr("Manage")
-                                            buttonWidth: contentItem.implicitWidth + 2 * appTheme.spaceSm
-                                            buttonHeight: appTheme.iconButtonHitSizeCompact
-                                            buttonRadius: appTheme.controlRadiusSmall
-                                            font.pixelSize: appTheme.fontSizeCaption
-                                            onClicked: root.aiModelsPageRequested()
-                                        }
-
-                                        DialogActionButton {
-                                            objectName: "exportQueueTurnOffAiDenoiseButton"
-                                            kind: "normal"
-                                            enabled: root.controlsEnabled
-                                                     && appModules.exportAiDenoise.running !== true
-                                            text: qsTr("Turn Off AI Denoise")
-                                            buttonWidth: contentItem.implicitWidth + 2 * appTheme.spaceSm
-                                            buttonHeight: appTheme.iconButtonHitSizeCompact
-                                            buttonRadius: appTheme.controlRadiusSmall
-                                            font.pixelSize: appTheme.fontSizeCaption
-                                            onClicked: {
-                                                const elementId = Number(String(modelData.statusKey).split(":")[0])
+                                        sourceComponent: ExportDenoiseError {
+                                            objectName: "exportDenoiseError"
+                                            readonly property string statusKey: queueRow.modelData.statusKey
+                                            readonly property var record: root.errorForRow(statusKey)
+                                            text: root.exportStatusText(queueRow.itemStatus, statusKey)
+                                            detail: String(record.detail || "")
+                                            modelMissing: record.category === "ai_denoise_model_not_installed"
+                                            turnOffEnabled: root.controlsEnabled
+                                                            && appModules.exportAiDenoise.running !== true
+                                            onManageRequested: root.aiModelsPageRequested()
+                                            onTurnOffRequested: {
+                                                const elementId = Number(statusKey.split(":")[0])
                                                 const result = appModules.exportAiDenoise
                                                                .turnOffForExportItem(elementId)
                                                 if (result && result.started !== true && result.message)

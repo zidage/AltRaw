@@ -192,6 +192,8 @@ class AppTheme final : public QObject {
   Q_PROPERTY(int dateGraphCellMinSize READ dateGraphCellMinSize CONSTANT)
   Q_PROPERTY(int dateGraphCellGap READ dateGraphCellGap CONSTANT)
   Q_PROPERTY(int dateGraphCellRadius READ dateGraphCellRadius CONSTANT)
+  Q_PROPERTY(int inlineActionHeight READ inlineActionHeight CONSTANT)
+
   // Library grouped sections: fixed header row height (scroll geometry) and the compact
   // Inspector field header actions (sort arrows, Group checkbox row).
   Q_PROPERTY(int librarySectionHeaderHeight READ librarySectionHeaderHeight CONSTANT)
@@ -555,6 +557,7 @@ class AppTheme final : public QObject {
   auto        dateGraphCellMinSize() const -> int;
   auto        dateGraphCellGap() const -> int;
   auto        dateGraphCellRadius() const -> int;
+  auto             inlineActionHeight() const -> int;
   auto        librarySectionHeaderHeight() const -> int;
   auto        inspectorHeaderActionSize() const -> int;
   auto        motionFoldOpenMs() const -> int;
