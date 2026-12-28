@@ -469,7 +469,7 @@ auto RegisterAutomationAdjustmentCommands(AutomationCommandRegistry& registry,
         {"versions", versions},
         {"support", QJsonObject{{"serial_items", support.serial},
                                 {"whole_graph", support.graph_error.empty()},
-                                {"whole_graph_paste", false},
+                                {"whole_graph_paste", support.graph_error.empty()},
                                 {"graph_error", QString::fromStdString(support.graph_error)},
                                 {"skipped_ai_masks", Exclusions(support.excluded)}}},
         {"nodes", nodes}});
@@ -486,7 +486,7 @@ auto RegisterAutomationAdjustmentCommands(AutomationCommandRegistry& registry,
       "and one 'item' of it; an entry without 'item' copies every available item of the node. "
       "The package expires on project change or session end. Later edits of the photo do not "
       "change it. For Mixer graphs set whole_graph to true and omit items. This captures every "
-      "connection and ordered input in the open project. Whole-graph Paste is unavailable.");
+      "connection and ordered input in the open project. Use adjustments.paste in this project.");
   copy.params_schema = AutomationClosedParamsSchema(
       QJsonObject{
           {"element_id", id_schema},
@@ -598,7 +598,10 @@ auto RegisterAutomationAdjustmentCommands(AutomationCommandRegistry& registry,
       "The photo open in the editor pastes first through the editor; 'editor' reports it. The "
       "other photos paste in a background task: wait for 'task_id' with tasks.wait; its "
       "'result' lists the pasted photos and each failed photo with the reason. Busy while "
-      "another Paste or an editor save runs.");
+      "another Paste or an editor save runs. A whole graph replaces the Grades and Mixers "
+      "in the new Version only. Read nodes.graph and masks.list for the new IDs. It keeps "
+      "the target camera profile and as-shot values. Brush masks require their project assets. "
+      "A serial package cannot paste onto an active Mixer graph.");
   paste.changes_state = true;
   paste.params_schema = AutomationClosedParamsSchema(
       QJsonObject{
@@ -622,11 +625,6 @@ auto RegisterAutomationAdjustmentCommands(AutomationCommandRegistry& registry,
       SendAutomationParamError(
           reply, QStringLiteral("/package_id"),
           QStringLiteral("unknown package id: %1; adjustments.copy makes one").arg(package_id));
-      return;
-    }
-    if (package->second->scene_) {
-      SendAutomationOwnerError(reply, AutomationErrorCode::Rejected,
-                               QStringLiteral("Whole-graph Paste is unavailable."));
       return;
     }
     const auto version_name = AgentPasteVersionName(params, ui::Tr("Pasted Adjustments"), reply);

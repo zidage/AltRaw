@@ -82,7 +82,7 @@ auto EditorHistoryTransfer::PasteLiveRootRelativeVersion(
 
   altraw::PreparedDocumentPaste prepared;
   try {
-    altraw::RequireSerialTransferPath(state->document->Document());
+    if (!package.scene_) altraw::RequireSerialTransferPath(state->document->Document());
     prepared = altraw::DocumentTransferPlanner::Plan(package, state->root->document, options);
   } catch (const std::exception& ex) {
     return SetError(error, ex.what());

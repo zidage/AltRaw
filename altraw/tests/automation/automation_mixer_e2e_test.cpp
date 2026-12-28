@@ -648,7 +648,7 @@ TEST_F(AutomationMixerE2ETest, MaskedGradeTransfersButAMixerIsNeverFlattened) {
   const auto support   = inspected.value("support").toObject();
   EXPECT_EQ(support.value("serial_items"), false);
   EXPECT_EQ(support.value("whole_graph"), true);
-  EXPECT_EQ(support.value("whole_graph_paste"), false);
+  EXPECT_EQ(support.value("whole_graph_paste"), true);
   EXPECT_EQ(support.value("skipped_ai_masks"), QJsonArray{});
   EXPECT_EQ(support.value("graph_error"), "");
   EXPECT_EQ(Find(inspected, "node_id", target).value("kind"), "color_grade");
@@ -671,14 +671,126 @@ TEST_F(AutomationMixerE2ETest, MaskedGradeTransfersButAMixerIsNeverFlattened) {
   ASSERT_FALSE(graph_copy.value("fingerprint").toString().isEmpty());
   EXPECT_EQ(Result("adjustments.copy", request).value("fingerprint"),
             graph_copy.value("fingerprint"));
-  const auto blocked = Call("adjustments.paste", {{"package_id", graph_copy.value("package_id")},
-                                                  {"element_ids", QJsonArray{other, element_}}});
+  // A serial selection must still refuse a Mixer destination.
+  const auto blocked = Call("adjustments.paste", {{"package_id", copied.value("package_id")},
+                                                  {"element_ids", QJsonArray{other}}});
   ASSERT_EQ(blocked.exit_code, 1);
   EXPECT_TRUE(
-      blocked.json.value("error").toObject().value("message").toString().contains("Whole-graph"));
+      blocked.json.value("error").toObject().value("message").toString().contains("serial"));
   EXPECT_EQ(Result("versions.list"), versions);
   EXPECT_EQ(Graph(), branched);
   EXPECT_EQ(Masks(target).value("masks").toArray(), rows);
+  Stop();
+}
+
+TEST_F(AutomationMixerE2ETest, MixerCopyPreservesBranchesOnAnotherPhoto) {
+  const auto files = test::CollectCiRawFiles();
+  ASSERT_GE(files.size(), 2u);
+  const auto project = StartWithOnePhoto("graph-transfer");
+  ASSERT_FALSE(project.isEmpty());
+  ASSERT_EQ(ImportAndWait({files.at(1)}).value("state"), "succeeded");
+  const auto items = ListItems();
+  ASSERT_EQ(items.size(), 2);
+  QJsonValue other;
+  for (const auto& item : items) {
+    const auto id = item.toObject().value("element_id");
+    if (id != element_) other = id;
+  }
+  ASSERT_TRUE(other.isDouble());
+  OpenPhoto();
+  const auto primary = DisplayInput(Graph()).value("from_node");
+  const auto local =
+      Edit("nodes.insert", {{"action", "layer"}, {"edge", DisplayInput(Graph())}}).value("node_id");
+  const auto mixer  = DisplayInput(Graph()).value("from_node");
+  const auto inputs = Find(Graph(), "node_id", mixer).value("inputs").toArray();
+  ASSERT_EQ(inputs.size(), 2);
+  const QJsonArray order{inputs.at(1), inputs.at(0)};
+  Edit("mixers.reorder", {{"node_id", mixer}, {"order", order}}, local);
+  Edit("mixers.set_mode", {{"node_id", mixer}, {"mode", "screen"}}, local);
+  Edit("nodes.set_mix", {{"node_id", local}, {"mix", 0.5}}, local);
+  const auto a = Edit("masks.add", Radial(local, .32)).value("mask_id");
+  const auto b = Edit("masks.add", Radial(local, .11)).value("mask_id");
+  Edit("masks.set_operation", {{"node_id", local}, {"mask_id", b}, {"operation", "subtract"}});
+  Edit("editor.set", Exposure(local, 1.25), local, 1.25);
+  const auto original = Graph();
+  const auto source   = Preview("source-ring", local);
+  ASSERT_FALSE(source.isNull());
+  const auto copy = Result("adjustments.copy", {{"element_id", element_}, {"whole_graph", true}});
+  ASSERT_EQ(copy.value("whole_graph"), true);
+  Edit("editor.set", Exposure(local, -0.5), local, -0.5);
+  const auto edited = Graph();
+  const auto paste  = Result("adjustments.paste", {{"package_id", copy.value("package_id")},
+                                                   {"element_ids", QJsonArray{element_, other}},
+                                                   {"version_name", "Valley"},
+                                                   {"note", "Ring"}});
+  const auto editor = paste.value("editor").toObject();
+  ASSERT_EQ(editor.value("pasted"), true) << editor.value("message").toString().toStdString();
+  const auto task = Result("tasks.wait", {{"task_id", paste.value("task_id")}});
+  ASSERT_EQ(task.value("state"), "succeeded");
+  ASSERT_EQ(task.value("result").toObject().value("applied_ids"), QJsonArray{other});
+  const auto verify = [&](const QJsonObject& graph, const QString& stem) {
+    ASSERT_EQ(graph.value("nodes").toArray().size(), original.value("nodes").toArray().size());
+    ASSERT_EQ(graph.value("edges").toArray().size(), original.value("edges").toArray().size());
+    const auto join = DisplayInput(graph).value("from_node");
+    EXPECT_NE(join, mixer);
+    const auto layer = Find(graph, "node_id", join);
+    EXPECT_EQ(layer.value("type"), "alcedo.node.layer_mixer");
+    EXPECT_EQ(layer.value("mode"), "screen");
+    EXPECT_EQ(layer.value("inputs"), order);
+    const auto branch  = Input(graph, join, order.at(0)).value("from_node");
+    const auto sibling = Input(graph, join, order.at(1)).value("from_node");
+    EXPECT_NE(branch, local);
+    EXPECT_NE(sibling, primary);
+    EXPECT_NE(sibling, branch);
+    EXPECT_EQ(Input(graph, branch).value("from_node"), Input(graph, sibling).value("from_node"));
+    EXPECT_EQ(Find(graph, "node_id", branch).value("mix"), 0.5);
+    EXPECT_EQ(ReadExposure(branch).value("values").toObject().value("exposure"), 1.25);
+    EXPECT_EQ(Masks(sibling).value("masks"), QJsonArray{});
+    const auto masks    = Masks(branch);
+    const auto operands = masks.value("operand_order").toArray();
+    ASSERT_EQ(operands.size(), 2);
+    EXPECT_NE(operands.at(0), operands.at(1));
+    for (const auto& id : operands) {
+      EXPECT_NE(id, a);
+      EXPECT_NE(id, b);
+    }
+    const auto expression = masks.value("expression").toArray();
+    ASSERT_EQ(expression.size(), 3);
+    EXPECT_EQ(expression.at(2).toObject().value("op"), "subtract");
+    const auto ring = Preview(stem, branch);
+    ASSERT_FALSE(ring.isNull());
+    const auto radius = 0.2 * std::min(source.width(), source.height()) / source.width();
+    EXPECT_EQ(qGray(ring.pixel(ring.width() / 2, ring.height() / 2)), 0);
+    EXPECT_GE(qGray(ring.pixel(static_cast<int>((.5 + radius) * ring.width()), ring.height() / 2)),
+              254);
+    EXPECT_EQ(qGray(ring.pixel(0, 0)), 0);
+    const auto commits = Result("editor.history").value("commits").toArray();
+    ASSERT_EQ(commits.size(), 1);
+    EXPECT_EQ(commits.at(0).toObject().value("commit_hash"), graph.value("head_commit"));
+    EXPECT_EQ(commits.at(0).toObject().value("author"), "agent");
+    EXPECT_EQ(commits.at(0).toObject().value("note"), "Ring");
+  };
+  const auto live = Graph();
+  EXPECT_EQ(live.value("version_id"), editor.value("version_id"));
+  ASSERT_NO_FATAL_FAILURE(verify(live, "live"));
+  Result("editor.undo");
+  EXPECT_EQ(Graph().value("nodes").toArray().size(), 3);
+  Result("editor.redo");
+  EXPECT_EQ(Graph(), live);
+  Result("versions.checkout", {{"version_id", edited.value("version_id")}});
+  EXPECT_EQ(Graph(), edited);
+  EXPECT_EQ(ReadExposure(local).value("values").toObject().value("exposure"), -0.5);
+  Result("editor.open", {{"element_id", other}});
+  const auto saved = Graph();
+  EXPECT_NE(DisplayInput(saved).value("from_node"), DisplayInput(live).value("from_node"));
+  ASSERT_NO_FATAL_FAILURE(verify(saved, "second"));
+  ASSERT_TRUE(Result("editor.close").value("closed").toBool());
+  Result("project.save");
+  Stop();
+  ASSERT_TRUE(StartWithProject(project));
+  Result("editor.open", {{"element_id", other}});
+  ASSERT_EQ(Graph(), saved);
+  ASSERT_NO_FATAL_FAILURE(verify(saved, "reopened"));
   Stop();
 }
 

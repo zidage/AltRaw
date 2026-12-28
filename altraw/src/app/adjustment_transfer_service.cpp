@@ -114,7 +114,7 @@ auto AdjustmentTransferService::PasteAsRootRelativeVersion(
   result.prior_version_id = graph.GetActiveVersionId();
   PreparedDocumentPaste prepared;
   try {
-    CheckActiveVersion(graph);
+    if (!package.scene_) CheckActiveVersion(graph);
     prepared = DocumentTransferPlanner::Plan(package, root_document, options);
   } catch (const std::exception& ex) {
     result.error = ex.what();

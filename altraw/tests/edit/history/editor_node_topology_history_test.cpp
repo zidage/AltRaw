@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "app/adjustment_transfer_service.hpp"
 #include "app/document_transfer.hpp"
 #include "app/editor_mini_git_materializer.hpp"
 #include "app/editor_node_graph_draft.hpp"
@@ -164,6 +165,66 @@ class PersistentEditor final {
   EditorHistoryGuardHandle                   handle_{};
   sl_element_id_t                            element_id_ = 0;
 };
+
+TEST(NodeGraphTopologyHistory, GraphPasteRollsBackFailedAppendAndRecoversOneVersionFromJournal) {
+  TemporaryProject      project;
+  const auto&           paths = project.paths();
+  std::string           error;
+  nlohmann::json        before, pasted;
+  AdjustmentPasteResult result;
+  auto                  source = CreateDefaultPipelineDocument();
+  grade_mask_test::AddRadialMask(source, MaskId{"light"});
+  test::EditGroup(source, test::CreateGroup(MixerKind::Layer));
+  const auto package = AdjustmentTransferService::CaptureGraph(source);
+  {
+    PersistentEditor editor(paths, ProjectOpenMode::kCreateNew, kElementId);
+    editor.ReleaseAndSaveMetadata();
+    ASSERT_TRUE(editor.Open(&error)) << error;
+    before             = editor.Working()->Document().ToJson();
+    const auto version = editor.Graph()->GetActiveVersionId();
+    const auto reason  = editor.history().LastPublishedRenderReason();
+    ASSERT_TRUE(std::filesystem::create_directory(paths.journal));
+    const auto paste = [&] {
+      return editor.history().PasteLiveRootRelativeVersion(editor.handle(), package, "Valley",
+                                                           &result, &error);
+    };
+    EXPECT_FALSE(paste());
+    EXPECT_EQ(error, test::JournalDirectoryError(paths.journal));
+    EXPECT_FALSE(result.pasted);
+    EXPECT_EQ(editor.Working()->Document().ToJson(), before);
+    EXPECT_EQ(editor.history().LastPublishedRenderReason(), reason);
+    EXPECT_EQ(editor.Graph()->GetActiveVersionId(), version);
+    EXPECT_EQ(editor.Graph()->GetAllVersionRefs().size(), 1u);
+    EXPECT_EQ(editor.Graph()->CommitCount(), 0u);
+    EXPECT_FALSE(editor.Head());
+    ASSERT_TRUE(std::filesystem::remove(paths.journal));
+    ASSERT_TRUE(paste()) << error;
+    EXPECT_EQ(result.prior_version_id, version);
+    EXPECT_NE(result.new_version_id, version);
+    pasted = editor.Working()->Document().ToJson();
+    EXPECT_EQ(editor.Working()->Document().Graph().Edges().size(), source.Graph().Edges().size());
+    ASSERT_EQ(editor.Working()->Document().PrimaryGrade()->MaskCount(), 1u);
+    editor.ReleaseAndSaveMetadata();
+  }
+  for (bool materialize : {true, false}) {
+    PersistentEditor editor(paths, ProjectOpenMode::kLoadExisting, kElementId);
+    ASSERT_TRUE(editor.Open(&error)) << error;
+    EXPECT_EQ(editor.Head(), result.new_head);
+    EXPECT_EQ(editor.Graph()->GetActiveVersionId(), result.new_version_id);
+    EXPECT_EQ(editor.Graph()->GetAllVersionRefs().size(), 2u);
+    EXPECT_EQ(editor.Graph()->CommitCount(), 1u);
+    EXPECT_EQ(editor.Working()->Document().ToJson(), pasted);
+    ASSERT_TRUE(editor.history().Undo(editor.handle(), &error)) << error;
+    EXPECT_FALSE(editor.Head());
+    EXPECT_EQ(editor.Working()->Document().ToJson(), before);
+    ASSERT_TRUE(editor.history().Redo(editor.handle(), &error)) << error;
+    EXPECT_EQ(editor.Working()->Document().ToJson(), pasted);
+    if (materialize) {
+      ASSERT_TRUE(editor.MaterializeCheckpoint(&error)) << error;
+    }
+    editor.ReleaseAndSaveMetadata();
+  }
+}
 
 TEST(NodeGraphTopologyHistory, ConnectedInsertionSurvivesAppendFailureUndoAndReopen) {
   TemporaryProject   project;

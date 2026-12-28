@@ -40,7 +40,7 @@ void               ValidatePipelineEditChange(const PipelineEditChange& change);
 /**
  * @brief True when @p change may appear on a batch with @p operation.
  *
- * Paste accepts every change except @ref PipelineEditChangeKind::NodeGraphTopologyChange.
+ * Paste can combine parameter, Grade and topology changes in one reversible edit.
  */
 [[nodiscard]] auto PipelineEditChangeCompatible(PipelineEditOperationKind operation,
                                                 PipelineEditChangeKind    change) -> bool;

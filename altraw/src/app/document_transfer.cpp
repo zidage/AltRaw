@@ -352,9 +352,20 @@ void ValidateDocumentTransfer(const AdjustmentTransferPackage& package) {
     }
   };
 
+  if (package.scene_) {
+    const auto& scene = *package.scene_;
+    claim(std::string{scene.develop.Value()}, "Develop");
+    claim(std::string{scene.drt.Value()}, "DRT");
+    if (!scene.next_grade_number) Fail("Missing next Grade number");
+    for (const auto& mixer : scene.mixers) {
+      if (!mixer) Fail("Missing Mixer in graph package");
+      claim(std::string{mixer->Id().Value()}, "Mixer");
+    }
+  }
   std::size_t default_matches = 0;
   for (const auto& grade : package.color_grades_) {
     claim(std::string{grade.source_node_id.Value()}, "NodeId");
+    if (package.scene_ && (!grade.enabled || !grade.mix)) Fail("Incomplete Grade in graph package");
     if (grade.display_name.empty()) {
       Fail("transfer Color Grade display_name must be non-empty");
     }

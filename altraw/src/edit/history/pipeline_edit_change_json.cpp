@@ -79,9 +79,6 @@ auto PipelineEditChangeKindFromText(std::string_view text) -> PipelineEditChange
 
 auto PipelineEditChangeCompatible(PipelineEditOperationKind operation,
                                   PipelineEditChangeKind    change) -> bool {
-  if (operation == PipelineEditOperationKind::Paste) {
-    return change != PipelineEditChangeKind::NodeGraphTopologyChange;
-  }
   switch (operation) {
     case PipelineEditOperationKind::SetNodeDeletionProtection:
       return change == PipelineEditChangeKind::SetNodeDeletionProtection;
@@ -112,7 +109,7 @@ auto PipelineEditChangeCompatible(PipelineEditOperationKind operation,
     case PipelineEditOperationKind::SetMaskField:
       return change == PipelineEditChangeKind::SetMaskField;
     case PipelineEditOperationKind::Paste:
-      return change != PipelineEditChangeKind::NodeGraphTopologyChange;
+      return true;
     case PipelineEditOperationKind::EditNodeGraph:
       return change == PipelineEditChangeKind::NodeGraphTopologyChange;
   }
