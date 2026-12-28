@@ -45,32 +45,41 @@ const QMap<QString, int>& ExpectedContextMessageCounts() {
       {QStringLiteral("AdjustmentTransferNodePane"), 4},
       {QStringLiteral("AdjustmentTransferVersionPane"), 4},
       {QStringLiteral("CollectionsPanel"), 37},
-      {QStringLiteral("EditorAdjustmentHeader"), 4},
+      {QStringLiteral("EditorAdjustmentHeader"), 5},
       {QStringLiteral("EditorAdjustmentStack"), 12},
       {QStringLiteral("EditorAiMaskPanel"), 40},
+      {QStringLiteral("EditorCompareAction"), 2},
+      {QStringLiteral("EditorMemoryIndicator"), 14},
+      {QStringLiteral("altraw::ui::EditorMemoryIndicator"), 37},
+      {QStringLiteral("altraw::ui::EditorBehaviorPreferences"), 3},
       {QStringLiteral("EditorEndpointNodeDelegate"), 2},
       {QStringLiteral("EditorGeometryPanel"), 16},
-      {QStringLiteral("EditorMaskGroupDelegate"), 20},
-      {QStringLiteral("EditorMaskGroupMaskRow"), 12},
-      {QStringLiteral("EditorMaskGroupsPanel"), 10},
-      {QStringLiteral("EditorMasksContextPanel"), 29},
+      {QStringLiteral("EditorMaskGroupDelegate"), 21},
+      {QStringLiteral("EditorMaskGroupMaskRow"), 19},
+      {QStringLiteral("EditorMaskGroupsPanel"), 11},
+      {QStringLiteral("EditorGraphViewSwitch"), 2},
+      {QStringLiteral("EditorMixerPanel"), 26},
+      {QStringLiteral("EditorMixerChange"), 12},
+      {QStringLiteral("EditorNodeGraphPresentation"), 5},
+      {QStringLiteral("EditorMixerGroupRow"), 8},
+      {QStringLiteral("EditorMasksContextPanel"), 31},
       {QStringLiteral("EditorNodeDelegate"), 3},
       {QStringLiteral("EditorNodeMaskDrawer"), 3},
-      {QStringLiteral("EditorNodeMaskTypeRow"), 3},
-      {QStringLiteral("EditorNodePortDelegate"), 2},
-      {QStringLiteral("EditorNodesPanel"), 14},
+      {QStringLiteral("EditorNodeMaskTypeRow"), 9},
+      {QStringLiteral("EditorNodePortDelegate"), 3},
+      {QStringLiteral("EditorNodesPanel"), 19},
       {QStringLiteral("EditorPostProcessPanel"), 11},
       {QStringLiteral("EditorWhiteBalanceSection"), 6},
-      {QStringLiteral("EditorWorkspaceRail"), 21},
+      {QStringLiteral("EditorWorkspaceRail"), 18},
       {QStringLiteral("InspectorToggleButton"), 4},
       {QStringLiteral("TopToolbar"), 8},
       {QStringLiteral("altraw::ui::EditorAiMaskTool"), 22},
-      {QStringLiteral("altraw::ui::EditorNodeController"), 27},
+      {QStringLiteral("altraw::ui::EditorNodeController"), 40},
   };
   return counts;
 }
 
-constexpr int kExpectedTargetMessageTotal = 336;
+constexpr int kExpectedTargetMessageTotal = 479;
 
 /// Parses a Qt TS catalog into context -> messages. Numerus translations keep
 /// their combined <numerusform> text so placeholder checks stay meaningful.
@@ -136,14 +145,6 @@ auto          ParseTsCatalog(const QString& path, QString* error) -> Catalog {
     return {};
   }
   return catalog;
-}
-
-/// The rail label of the editor workspace is the short noun 图层 (commit e73e0227a): the rail
-/// has no room for the parenthetical. Every other Mask Group text keeps the approved phrase.
-auto IsShortMaskGroupRailLabel(const QString& context, const CatalogMessage& message) -> bool {
-  return context == QLatin1String("EditorWorkspaceRail") &&
-         message.source == QLatin1String("Mask Groups") &&
-         message.translation == QStringLiteral("图层");
 }
 
 auto PlaceholderMultiset(const QString& text) -> QMap<QString, int> {
@@ -218,14 +219,12 @@ TEST(SimplifiedChineseCatalogTest, MaskGroupTermsUseLayerWithMaskGroupParentheti
   const QString                approved           = QStringLiteral("图层（蒙版组）");
   const QMap<QString, QString> required_compounds = {
       {QStringLiteral("Mask Group"), QStringLiteral("图层（蒙版组）")},
-      {QStringLiteral("Mask Groups"), QStringLiteral("图层（蒙版组）")},
-      {QStringLiteral("Add Mask Group"), QStringLiteral("添加图层（蒙版组）")},
-      {QStringLiteral("Loading Mask Groups"), QStringLiteral("正在加载图层（蒙版组）")},
-      {QStringLiteral("No Mask Groups"), QStringLiteral("暂无图层（蒙版组）")},
-      {QStringLiteral("Open an image to edit Mask Groups"),
-       QStringLiteral("打开图像以编辑图层（蒙版组）")},
-      {QStringLiteral("Select an image to edit Mask Groups"),
-       QStringLiteral("选择图像以编辑图层（蒙版组）")},
+      {QStringLiteral("Layers"), QStringLiteral("图层")},
+      {QStringLiteral("Add Grade before DRT/Post"), QStringLiteral("在 DRT/Post 前添加调色")},
+      {QStringLiteral("Loading Layers"), QStringLiteral("正在加载图层")},
+      {QStringLiteral("No Layers"), QStringLiteral("暂无图层")},
+      {QStringLiteral("Open an image to edit Layers"), QStringLiteral("打开图像以编辑图层")},
+      {QStringLiteral("Select an image to edit Layers"), QStringLiteral("选择图像以编辑图层")},
       {QStringLiteral("Finish the node graph before changing Mask Groups"),
        QStringLiteral("请先完成节点图，再更改图层（蒙版组）")},
       {QStringLiteral("Only a Color Grade Mask Group can be removed"),
@@ -245,9 +244,6 @@ TEST(SimplifiedChineseCatalogTest, MaskGroupTermsUseLayerWithMaskGroupParentheti
       for (const auto& message : ctx.value()) {
         if (message.source == it.key()) {
           found = true;
-          if (IsShortMaskGroupRailLabel(ctx.key(), message)) {
-            continue;
-          }
           EXPECT_EQ(message.translation, it.value())
               << ctx.key().toStdString() << " | " << it.key().toStdString();
         }
@@ -261,9 +257,6 @@ TEST(SimplifiedChineseCatalogTest, MaskGroupTermsUseLayerWithMaskGroupParentheti
       continue;
     }
     for (const auto& message : ctx.value()) {
-      if (IsShortMaskGroupRailLabel(ctx.key(), message)) {
-        continue;
-      }
       // Any source that names the Mask Group concept must carry the approved
       // phrase inside the Chinese text.
       if (message.source.contains(QStringLiteral("Mask Group"))) {
@@ -281,8 +274,9 @@ TEST(SimplifiedChineseCatalogTest, MaskGroupTermsUseLayerWithMaskGroupParentheti
           << ctx.key().toStdString() << " | " << message.translation.toStdString();
       EXPECT_FALSE(residue.contains(QStringLiteral("图层/")))
           << ctx.key().toStdString() << " | " << message.translation.toStdString();
-      EXPECT_FALSE(residue.contains(QStringLiteral("图层")))
-          << ctx.key().toStdString() << " | " << message.translation.toStdString();
+      if (!message.source.contains("Layer") && !message.source.endsWith(" group"))
+        EXPECT_FALSE(residue.contains(QStringLiteral("图层")))
+            << ctx.key().toStdString() << " | " << message.translation.toStdString();
     }
   }
 }
@@ -313,10 +307,14 @@ TEST(SimplifiedChineseCatalogTest, CompiledCatalogTranslatesQmlAndCppContexts) {
   ASSERT_FALSE(translator.isEmpty());
   ASSERT_TRUE(QCoreApplication::installTranslator(&translator));
 
+  EXPECT_EQ(QCoreApplication::translate("SettingDialog", "GPU memory swap"),
+            QStringLiteral("GPU 内存交换"));
+  EXPECT_EQ(QCoreApplication::translate("SettingDialog", "System RAM limit"),
+            QStringLiteral("系统内存上限"));
+
   // One QML context (EditorMaskGroupsPanel) and one C++ context
   // (altraw::ui::EditorNodeController) resolve through the installed catalog.
-  EXPECT_EQ(QCoreApplication::translate("EditorMaskGroupsPanel", "Mask Groups"),
-            QStringLiteral("图层（蒙版组）"));
+  EXPECT_EQ(QCoreApplication::translate("EditorMaskGroupsPanel", "Layers"), QStringLiteral("图层"));
   EXPECT_EQ(QCoreApplication::translate("altraw::ui::EditorNodeController",
                                         "Only a Color Grade Mask Group can be removed"),
             QStringLiteral("只能移除色彩分级图层（蒙版组）"));
@@ -324,8 +322,8 @@ TEST(SimplifiedChineseCatalogTest, CompiledCatalogTranslatesQmlAndCppContexts) {
   ASSERT_TRUE(QCoreApplication::removeTranslator(&translator));
 
   // Without the catalog the source English text returns.
-  EXPECT_EQ(QCoreApplication::translate("EditorMaskGroupsPanel", "Mask Groups"),
-            QStringLiteral("Mask Groups"));
+  EXPECT_EQ(QCoreApplication::translate("EditorMaskGroupsPanel", "Layers"),
+            QStringLiteral("Layers"));
 }
 
 TEST(SimplifiedChineseCatalogTest, CompiledCatalogTranslatesTheSkyTrainingDataNotice) {

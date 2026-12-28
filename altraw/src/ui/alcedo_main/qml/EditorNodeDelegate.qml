@@ -30,20 +30,38 @@ Qan.NodeItem {
     readonly property string displayName: node ? node.label : ""
 
     resizable: false
-    minimumSize: Qt.size(appTheme.graphNodeWidth, appTheme.graphNameRowHeight
-                         + appTheme.graphMaskDrawerHeaderHeight)
-    width: appTheme.graphNodeWidth
-    height: nameRow.height + divider.height + maskDrawer.height
+    property real cardWidth: appTheme.graphNodeWidth
+    readonly property bool hasMasks: masks && masks.length > 0
+    minimumSize: Qt.size(appTheme.graphCompactWidth, caption.height + appTheme.graphNameRowHeight)
+    width: cardWidth
+    height: caption.height + nameRow.height + (hasMasks ? divider.height + maskDrawer.height : 0)
     activeFocusOnTab: false
 
     Accessible.role: Accessible.Grouping
     Accessible.name: root.displayName
-    Accessible.description: (root.deletionProtected ? qsTr("Locked against deletion") + ", " : "")
-                            + (root.drawerOpen ? qsTr("Masks expanded") : qsTr("Masks collapsed"))
+    Accessible.description: {
+        const lock = root.deletionProtected ? qsTr("Locked against deletion") : ""
+        if (!root.hasMasks) return lock
+        return (lock.length ? lock + ", " : "")
+                + (root.drawerOpen ? qsTr("Masks expanded") : qsTr("Masks collapsed"))
+    }
 
     onWidthChanged: setDefaultBoundingShape()
     onHeightChanged: setDefaultBoundingShape()
     Component.onCompleted: setDefaultBoundingShape()
+
+    EditorRowLabel {
+        id: caption
+        z: 2
+        width: parent.width
+        caption: true
+        selected: root.selected
+        displayText: root.displayName
+    }
+    HoverHandler { id: nameHover }
+    ToolTip.visible: nameHover.hovered && nameHover.point.position.y < caption.height + appTheme.graphNameRowHeight
+    ToolTip.delay: 400
+    ToolTip.text: root.displayName
 
     Rectangle {
         id: card
@@ -52,6 +70,7 @@ Qan.NodeItem {
         // whole node. Keep the card above it so Mask rows receive pointer input.
         z: 2
         anchors.fill: parent
+        anchors.topMargin: caption.height
         radius: appTheme.controlRadiusSmall
         color: appTheme.cardSurfaceColor
         border.width: appTheme.graphSelectionOutlineWidth
@@ -69,27 +88,15 @@ Qan.NodeItem {
                 id: nameRow
                 objectName: "editorNodeNameRow"
                 width: parent.width
-                height: Math.max(appTheme.graphNameRowHeight,
-                                 nameLabel.implicitHeight + appTheme.spaceXs)
-
-                Label {
-                    id: nameLabel
-                    objectName: "editorNodeName"
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.leftMargin: appTheme.spaceSm
-                    anchors.rightMargin: lockIcon.visible
-                                         ? lockIcon.width + appTheme.spaceMd
-                                         : appTheme.spaceSm
-                    text: root.displayName
+                height: appTheme.graphNameRowHeight
+                ColorImage {
+                    objectName: "editorGradeSymbol"
+                    anchors.centerIn: parent
+                    width: appTheme.iconOpticalSizeCompact
+                    height: width
+                    sourceSize: Qt.size(appTheme.iconSourceSizeCompact, appTheme.iconSourceSizeCompact)
+                    source: "qrc:/panel_icons/adjustments.svg"
                     color: appTheme.textColor
-                    font.pixelSize: appTheme.fontSizeTitle
-                    font.weight: appTheme.fontWeightStrong
-                    elide: Text.ElideRight
-                    wrapMode: Text.NoWrap
-                    verticalAlignment: Text.AlignVCenter
-                    Accessible.ignored: true
                 }
 
                 // Passive lock indicator — lock toggling stays on the Mask
@@ -115,6 +122,7 @@ Qan.NodeItem {
 
             Rectangle {
                 id: divider
+                visible: root.hasMasks
                 objectName: "editorNodeDrawerDivider"
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: parent.width - 2 * appTheme.graphSelectionOutlineWidth
@@ -124,6 +132,7 @@ Qan.NodeItem {
 
             EditorNodeMaskDrawer {
                 id: maskDrawer
+                visible: root.hasMasks
                 width: parent.width
                 nodeId: root.nodeId
                 masks: root.masks

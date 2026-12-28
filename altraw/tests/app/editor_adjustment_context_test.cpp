@@ -90,6 +90,18 @@ auto ScalarOf(const EditorPanelProjection& projection, std::string_view key)
 
 }  // namespace
 
+TEST(EditorAdjustmentContextTest, OnlyMixerSelectionExposesMixerControls) {
+  for (auto kind : {EditorNodeKind::LayerMixer, EditorNodeKind::ParallelMixer}) {
+    EXPECT_EQ(DefaultAdjustmentPanel(kind), "mixer");
+    EXPECT_EQ(SupportedAdjustmentPanels(kind).size(), 1u);
+    EXPECT_TRUE(AdjustmentPanelIsSupported(kind, "mixer"));
+    EXPECT_FALSE(AdjustmentFieldIsSupported(kind, "exposure"));
+    EXPECT_FALSE(AdjustmentPanelIsSupported(kind, "masks"));
+  }
+  for (auto kind : {EditorNodeKind::ColorGrade, EditorNodeKind::Develop, EditorNodeKind::Drt})
+    EXPECT_FALSE(AdjustmentPanelIsSupported(kind, "mixer"));
+}
+
 TEST(EditorAdjustmentContextTest, TwoColorGradesResolveIndependentExposureInstances) {
   auto document = CreateDefaultPipelineDocument();
   ASSERT_TRUE(AddCleanColorGrade(document, NodeId{"drt"}, NodeId{"grade.b"}).empty());

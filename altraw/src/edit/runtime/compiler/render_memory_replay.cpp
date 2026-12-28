@@ -93,6 +93,13 @@ auto Schedule::Replay(std::span<const RenderMemoryAction> actions, bool relaxed)
         peak_before_event = moving;
       }
       for (auto* row : {&result.peak, &stage}) {
+        if (request.collect_stage_ranges) {
+          const auto total = Sum(held.device, held.swap);
+          if (total > row->combined.bytes) {
+            row->combined           = {total, i};
+            row->device_at_combined = held.device;
+          }
+        }
         Peak(row->planned, held.device, i);
         Peak(row->additional, held.additional, i);
         Peak(row->host, held.host, i);

@@ -28,6 +28,7 @@
     <file>fonts/main_Manrope.ttf</file>
     <file>panel_icons/language.svg</file>
     <file>panel_icons/adjustments.svg</file>
+    <file>panel_icons/columns-3.svg</file>
     <file>panel_icons/zero-config.svg</file>
     <file>panel_icons/histogram.svg</file>
     <file>panel_icons/fit-range.svg</file>
@@ -36,6 +37,8 @@
     <file>panel_icons/sparkle.svg</file>
     <file>panel_icons/versions.svg</file>
     <file>panel_icons/compare.svg</file>
+    <file>panel_icons/gpu.svg</file>
+    <file>panel_icons/exclamation-mark.svg</file>
     <file>panel_icons/eyedropper.svg</file>
     <file>panel_icons/nodes.svg</file>
     <file>panel_icons/pipeline.svg</file>
@@ -59,6 +62,7 @@
     <file>mask_icons/ai-level-3.svg</file>
     <file>panel_icons/pencil-ai.svg</file>
     <file>panel_icons/box-multiple.svg</file>
+    <file>panel_icons/sitemap.svg</file>
     <file>panel_icons/minus.svg</file>
     <file>panel_icons/clock-play.svg</file>
     <file>panel_icons/database-cog.svg</file>

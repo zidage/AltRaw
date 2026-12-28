@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -163,6 +164,207 @@ class PersistentEditor final {
   EditorHistoryGuardHandle                   handle_{};
   sl_element_id_t                            element_id_ = 0;
 };
+
+TEST(NodeGraphTopologyHistory, ConnectedInsertionSurvivesAppendFailureUndoAndReopen) {
+  TemporaryProject   project;
+  const auto&        paths = project.paths();
+  std::string        error;
+  nlohmann::json     before, after;
+  head_commit_hash_t head;
+  {
+    PersistentEditor editor(paths, ProjectOpenMode::kCreateNew, kElementId);
+    editor.ReleaseAndSaveMetadata();
+    ASSERT_TRUE(editor.Open(&error)) << error;
+    const auto original   = editor.Working();
+    before                = original->Document().ToJson();
+    const auto prior_head = editor.Head();
+    const auto reason     = editor.history().LastPublishedRenderReason();
+    const auto edit       = MixerEdit::Insert(ConnectedNodeAction::Parallel,
+                                              test::ImageEdge("develop", "grade.primary"));
+    const auto prepared   = MakeMixerChange(original->Document(), edit);
+    ASSERT_EQ(prepared.topology.inserted_nodes.size(), 3u);
+    ASSERT_TRUE(std::filesystem::create_directory(paths.journal));
+    EXPECT_FALSE(editor.history().EditNodeGraph(editor.handle(), prepared.topology, &error));
+    EXPECT_EQ(error, "mini-Git journal file could not be opened for append");
+    EXPECT_EQ(editor.Working()->Document().ToJson(), before);
+    EXPECT_EQ(editor.Head(), prior_head);
+    EXPECT_EQ(editor.Graph()->CommitCount(), 0u);
+    EXPECT_EQ(editor.history().LastPublishedRenderReason(), reason);
+    ASSERT_TRUE(std::filesystem::remove(paths.journal));
+
+    ASSERT_TRUE(editor.history().EditNodeGraph(editor.handle(), prepared.topology, &error))
+        << error;
+    ASSERT_EQ(editor.Graph()->CommitCount(), 1u);
+    head = editor.Head();
+    EXPECT_NE(head, prior_head);
+    after = editor.Working()->Document().ToJson();
+    EXPECT_EQ(original->Document().ToJson(), before);
+    EXPECT_EQ(editor.Working()->Document().NextColorGradeNameNumber(), 4u);
+    EXPECT_EQ(editor.Working()->Document().Graph().Nodes().at(4)->Id(), prepared.inserted_grade);
+    ASSERT_TRUE(editor.history().Undo(editor.handle(), &error)) << error;
+    EXPECT_EQ(editor.Head(), prior_head);
+    EXPECT_EQ(editor.Working()->Document().ToJson(), before);
+    ASSERT_TRUE(editor.history().Redo(editor.handle(), &error)) << error;
+    EXPECT_EQ(editor.Head(), head);
+    EXPECT_EQ(editor.Working()->Document().ToJson(), after);
+    ASSERT_TRUE(editor.MaterializeCheckpoint(&error)) << error;
+    editor.ReleaseAndSaveMetadata();
+  }
+  PersistentEditor reopened(paths, ProjectOpenMode::kLoadExisting, kElementId);
+  ASSERT_TRUE(reopened.Open(&error)) << error;
+  EXPECT_EQ(reopened.Head(), head);
+  EXPECT_EQ(reopened.Working()->Document().ToJson(), after);
+  ASSERT_TRUE(reopened.history().Undo(reopened.handle(), &error)) << error;
+  EXPECT_EQ(reopened.Working()->Document().ToJson(), before);
+  ASSERT_TRUE(reopened.history().Redo(reopened.handle(), &error)) << error;
+  EXPECT_EQ(reopened.Working()->Document().ToJson(), after);
+}
+
+TEST(NodeGraphTopologyHistory, BranchedSessionReopensWithItsOriginalPorts) {
+  TemporaryProject    project;
+  const auto&         paths = project.paths();
+  const NodeId        mix{"mix"};
+  std::string         error;
+  head_commit_hash_t  head;
+  nlohmann::json      layered, parallel;
+  std::vector<PortId> order;
+  {
+    PersistentEditor editor(paths, ProjectOpenMode::kCreateNew, kElementId);
+    editor.ReleaseAndSaveMetadata();
+    const auto metadata = [&] { return nlohmann::json::parse(std::ifstream(paths.metadata)); };
+    const auto serial   = metadata();
+    ASSERT_TRUE(editor.Open(&error)) << error;
+    EXPECT_EQ(metadata(), serial);
+    ASSERT_NE(serial.at("project_file_version"), "0.19.0");
+    const auto insert = test::CreateGroup(MixerKind::Layer);
+    const auto submit = [&](const MixerEdit& edit) {
+      auto change = MakeMixerChange(editor.Working()->Document(), edit);
+      return editor.history().EditNodeGraph(editor.handle(), std::move(change.topology), &error);
+    };
+#ifdef _WIN32
+    // Windows permits reads through this handle but refuses QSaveFile's replacement.
+    {
+      const auto    original = editor.Working()->Document().ToJson();
+      const auto    reason   = editor.history().LastPublishedRenderReason();
+      const auto    prior    = editor.Head();
+      std::ifstream held(paths.metadata);
+      ASSERT_TRUE(held);
+      EXPECT_FALSE(submit(insert));
+      EXPECT_NE(error.find("Failed to write project metadata"), std::string::npos) << error;
+      EXPECT_EQ(metadata(), serial);
+      EXPECT_FALSE(std::filesystem::exists(paths.journal));
+      EXPECT_EQ(editor.Head(), prior);
+      EXPECT_EQ(editor.Graph()->CommitCount(), 0u);
+      EXPECT_EQ(editor.history().LastPublishedRenderReason(), reason);
+      EXPECT_EQ(editor.Working()->Document().ToJson(), original);
+    }
+#endif
+    ASSERT_TRUE(submit(insert)) << error;
+    ASSERT_EQ(editor.Graph()->CommitCount(), 1u);
+    EXPECT_EQ(metadata().at("project_file_version"), "0.19.0");
+    order = test::MixerPorts(editor.Working()->Document());
+    ASSERT_EQ(order.size(), 2u);
+    auto nested = MakeMixerChange(
+        editor.Working()->Document(),
+        MixerEdit::Insert(ConnectedNodeAction::Parallel,
+                          {NodeId{"grade.primary"}, PortId{"image"}, mix, order[0]}));
+    ASSERT_TRUE(editor.history().EditNodeGraph(editor.handle(), std::move(nested.topology), &error))
+        << error;
+    const auto mask = grade_mask_test::MakeRadialMask(MaskId{"sky"});
+    ASSERT_TRUE(editor.history().AddMask(editor.handle(), nested.inserted_grade, mask, 0, &error))
+        << error;
+    std::swap(order[0], order[1]);
+    ASSERT_TRUE(submit({mix, ReorderMixerInputs{order}})) << error;
+    ASSERT_TRUE(submit({mix, SetLayerMode{LayerMode::Difference}})) << error;
+    layered = editor.Working()->Document().ToJson();
+    ASSERT_TRUE(submit({mix, ConvertMixer{MixerKind::Parallel}})) << error;
+    parallel = editor.Working()->Document().ToJson();
+    EXPECT_NE(parallel, layered);
+    EXPECT_EQ(parallel.at("edges"), layered.at("edges"));
+    head = editor.Head();
+    ASSERT_TRUE(editor.history().Undo(editor.handle(), &error)) << error;
+    EXPECT_EQ(editor.Working()->Document().ToJson(), layered);
+    ASSERT_TRUE(editor.history().Redo(editor.handle(), &error)) << error;
+    ASSERT_TRUE(editor.MaterializeCheckpoint(&error)) << error;
+    editor.ReleaseAndSaveMetadata();
+  }
+  PersistentEditor reopened(paths, ProjectOpenMode::kLoadExisting, kElementId);
+  ASSERT_TRUE(reopened.Open(&error)) << error;
+  EXPECT_EQ(reopened.Head(), head);
+  ASSERT_EQ(reopened.Graph()->CommitCount(), 6u);
+  ASSERT_EQ(reopened.Working()->Document().ToJson(), parallel);
+  EXPECT_EQ(test::MixerPorts(reopened.Working()->Document()), order);
+  ASSERT_TRUE(reopened.history().Undo(reopened.handle(), &error)) << error;
+  EXPECT_EQ(reopened.Working()->Document().ToJson(), layered);
+  ASSERT_TRUE(reopened.history().Redo(reopened.handle(), &error)) << error;
+  EXPECT_EQ(reopened.Working()->Document().ToJson(), parallel);
+}
+
+TEST(NodeGraphTopologyHistory, RemovingAGroupKeepsTheDetachedGradeAndItsLockedMask) {
+  TemporaryProject project;
+  std::string      error;
+  PersistentEditor editor(project.paths(), ProjectOpenMode::kCreateNew, kElementId);
+  editor.ReleaseAndSaveMetadata();
+  ASSERT_TRUE(editor.Open(&error)) << error;
+  const auto request =
+      MixerEdit::Insert(ConnectedNodeAction::Layer, test::ImageEdge("grade.primary", "drt"));
+  auto prepared = MakeMixerChange(editor.Working()->Document(), request);
+  ASSERT_TRUE(editor.history().EditNodeGraph(editor.handle(), std::move(prepared.topology), &error))
+      << error;
+  const auto mixer        = editor.Working()->Document().Graph().Nodes().back()->Id();
+  auto       mask         = grade_mask_test::MakeRadialMask(MaskId{"sky"});
+  mask.deletion_protected = true;
+  ASSERT_TRUE(editor.history().AddMask(editor.handle(), prepared.inserted_grade, mask, 0, &error))
+      << error;
+  const auto  original = editor.Working();
+  const auto& graph    = original->Document().Graph();
+  const auto  removal =
+      MixerEdit{mixer, RemoveMixer{}, {}, {test::ImageEdge("grade.primary", "drt")}};
+  auto change = MakeMixerChange(original->Document(), removal);
+  ASSERT_TRUE(editor.history().EditNodeGraph(editor.handle(), std::move(change.topology), &error))
+      << error;
+  const auto  detached = editor.Working();
+  const auto& result   = detached->Document().Graph();
+  EXPECT_TRUE(result.IsDetachedColorGrade(prepared.inserted_grade));
+  EXPECT_EQ(result.FindNode(mixer), nullptr);
+  ASSERT_NE(result.FindNode(prepared.inserted_grade), nullptr);
+  EXPECT_EQ(result.FindNode(prepared.inserted_grade)->ToJson(),
+            graph.FindNode(prepared.inserted_grade)->ToJson());
+  ASSERT_TRUE(editor.history().Undo(editor.handle(), &error)) << error;
+  EXPECT_EQ(editor.Working()->Document().ToJson(), original->Document().ToJson());
+}
+
+TEST(NodeGraphTopologyHistory, OneLayerMoveReplaysEveryNestedBinding) {
+  TemporaryProject project;
+  std::string      error;
+  PersistentEditor editor(project.paths(), ProjectOpenMode::kCreateNew, kElementId);
+  editor.ReleaseAndSaveMetadata();
+  ASSERT_TRUE(editor.Open(&error)) << error;
+  const auto submit = [&](const MixerEdit& edit) {
+    auto change = MakeMixerChange(editor.Working()->Document(), edit);
+    return editor.history().EditNodeGraph(editor.handle(), std::move(change.topology), &error);
+  };
+  ASSERT_TRUE(submit(test::CreateGroup(MixerKind::Layer))) << error;
+  const NodeId id{"mix"};
+  ASSERT_TRUE(submit({id, AddCleanMixerInput{}})) << error;
+  const auto ports = test::MixerPorts(editor.Working()->Document());
+  ASSERT_EQ(ports.size(), 3u);
+  ASSERT_TRUE(submit(MixerEdit::Insert(ConnectedNodeAction::Parallel,
+                                       {NodeId{"grade.primary"}, PortId{"image"}, id, ports[0]})))
+      << error;
+  const auto before = editor.Working()->Document().ToJson();
+  const auto head   = editor.Head();
+  ASSERT_TRUE(submit({id, ReorderMixerInputs{{ports[1], ports[2], ports[0]}}})) << error;
+  const auto after = editor.Working()->Document().ToJson();
+  EXPECT_NE(before, after);
+  EXPECT_EQ(after.at("edges"), before.at("edges"));
+  EXPECT_EQ(editor.Graph()->CommitCount(), 4u);
+  ASSERT_TRUE(editor.history().Undo(editor.handle(), &error)) << error;
+  EXPECT_EQ(editor.Head(), head);
+  EXPECT_EQ(editor.Working()->Document().ToJson(), before);
+  ASSERT_TRUE(editor.history().Redo(editor.handle(), &error)) << error;
+  EXPECT_EQ(editor.Working()->Document().ToJson(), after);
+}
 
 TEST(NodeGraphTopologyHistory, ConversionAndUndoRetainConnectionsAndMode) {
   TemporaryProject   project;

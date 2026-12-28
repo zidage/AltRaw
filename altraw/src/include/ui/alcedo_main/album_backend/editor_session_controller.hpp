@@ -26,6 +26,7 @@
 #include "app/editor_pending_input.hpp"
 #include "app/editor_session_types.hpp"
 #include "app/mask_thumbnail_service.hpp"
+#include "app/mixer_edit.hpp"
 #include "edit/graph/graph_ids.hpp"
 #include "edit/mask/mask_id.hpp"
 #include "edit/mask/mask_model.hpp"
@@ -33,9 +34,9 @@
 #include "ui/alcedo_main/album_backend/editor_adjustment_submitter.hpp"
 #include "ui/alcedo_main/album_backend/editor_color_probe_model.hpp"
 #include "ui/alcedo_main/album_backend/editor_curve_histogram_controller.hpp"
+#include "ui/alcedo_main/album_backend/editor_detail_inspector.hpp"
 #include "ui/alcedo_main/album_backend/editor_eyedropper_controller.hpp"
 #include "ui/alcedo_main/album_backend/editor_history_operation_publisher.hpp"
-#include "ui/alcedo_main/album_backend/editor_detail_inspector.hpp"
 #include "ui/alcedo_main/album_backend/editor_inspect_cards_model.hpp"
 #include "ui/alcedo_main/album_backend/editor_mask_creation_adapter.hpp"
 #include "ui/alcedo_main/album_backend/editor_node_controller.hpp"
@@ -409,6 +410,8 @@ class EditorSessionController final : public QObject, public IEditorAdjustmentSu
   /// identifies the command.
   auto RequestSetColorGradeEnabled(const altraw::NodeId& node_id, bool enabled)
       -> altraw::EditorSessionResult;
+  /// Check user control before submitting one connected graph edit on the GUI thread.
+  auto SubmitMixerEdit(altraw::MixerEdit edit) -> altraw::EditorSessionResult;
   /** Route one net topology delta through the active session backend. */
   auto SubmitNodeGraphTopologyEdit(const altraw::NodeGraphTopologyChange& change)
       -> altraw::EditorSessionResult;
@@ -736,6 +739,7 @@ class EditorSessionController final : public QObject, public IEditorAdjustmentSu
   QString                         persist_error_;
 
   QString                         active_adjustment_panel_       = QStringLiteral("tone");
+  QString                         panel_before_mixer_            = QStringLiteral("tone");
   QString                         panel_before_mask_edit_        = QStringLiteral("tone");
   bool                            mask_edit_was_active_          = false;
   QString                         panel_before_comparison_       = QStringLiteral("tone");

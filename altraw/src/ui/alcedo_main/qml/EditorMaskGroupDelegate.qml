@@ -91,7 +91,7 @@ Item {
     // Name and preview ink: dimmed for a hidden or detached group.
     readonly property bool contentDimmed: !root.groupEnabled || root.detached
     readonly property real bodyContentHeight: maskList.implicitHeight + appTheme.spaceXs
-    readonly property real bodyHeight: Math.max(0, bodyContentHeight) * foldProgress
+    readonly property real bodyHeight: maskCount ? bodyContentHeight * foldProgress : 0
     readonly property color headerInkColor: root.textColor
     // A hidden group keeps full chrome ink (chevron, focus ring) and dims only
     // its own content: name and preview.
@@ -110,7 +110,8 @@ Item {
                                           && cardMouse.mouseY < root.headerHeight
     // Card position in ListView content coordinates while dragging; the panel
     // resolves it to the nearest insertion slot between group rows.
-    readonly property real dragContentY: root.y + root.detachedCaptionHeight + dragBody.y
+    property real listY: y
+    readonly property real dragContentY: root.listY + root.detachedCaptionHeight + dragBody.y
                                          + root.headerHeight / 2
     property bool _dragMoved: false
 
@@ -337,6 +338,7 @@ Item {
             Item {
                 id: header
                 objectName: "editorMaskGroupHeader"
+                readonly property string nodeId: root.nodeId
                 width: parent.width
                 height: root.headerHeight
                 activeFocusOnTab: true
@@ -435,6 +437,8 @@ Item {
 
                     Item {
                         id: chevronZone
+                        enabled: root.maskCount > 0
+                        opacity: enabled ? 1 : 0
                         objectName: "editorMaskGroupChevronZone"
                         Layout.preferredWidth: appTheme.spaceMd + appTheme.spaceXs
                         Layout.preferredHeight: root.headerHeight
@@ -530,20 +534,16 @@ Item {
                         }
                     }
 
-                    Text {
+                    EditorRowLabel {
                         id: groupName
                         objectName: "editorMaskGroupName"
                         Layout.fillWidth: true
                         Layout.alignment: Qt.AlignVCenter
-                        text: root.displayName
+                        displayText: root.displayName
                         color: root.nameInkColor
-                        font.family: appTheme.uiFontFamily
-                        font.pixelSize: appTheme.fontSizeBody
                         font.weight: root.selected || root.ownerActive
                                      ? appTheme.fontWeightStrong
                                      : appTheme.fontWeightRegular
-                        wrapMode: Text.Wrap
-                        Accessible.ignored: true
                         ToolTip.visible: root.headerHovered && truncated
                         ToolTip.text: root.displayName
                     }
@@ -681,7 +681,7 @@ Item {
                                 root.maskEditRequested(maskId, code, -1)
                             }
                             onMoveRequested: function (delta) {
-                                const dest = Math.max(0, Math.min(root.maskCount - 1, index + delta))
+                                const dest = index + delta
                                 if (dest !== index)
                                     root.maskEditRequested(maskId, 0, dest)
                             }
@@ -692,21 +692,6 @@ Item {
                         }
                     }
 
-                    Label {
-                        objectName: "editorMaskGroupEmpty"
-                        width: maskList.width
-                        height: root.maskCount === 0 ? appTheme.graphMaskRowHeight : 0
-                        visible: root.maskCount === 0
-                        leftPadding: appTheme.spaceSm + appTheme.spaceMd + appTheme.spaceXs
-                                     + appTheme.maskGroupPreviewSize + appTheme.spaceSm
-                        verticalAlignment: Text.AlignVCenter
-                        text: qsTr("No masks")
-                        color: root.mutedColor
-                        elide: Text.ElideRight
-                        font.family: appTheme.uiFontFamily
-                        font.pixelSize: appTheme.fontSizeCaption
-                        Accessible.ignored: root.foldProgress < 0.001
-                    }
                 }
             }
             }
@@ -714,7 +699,7 @@ Item {
     }
 
     // Reused delegates must not carry a drag offset into their next row.
-    ListView.onReused: {
+    function resetForReuse() {
         dragBody.y = 0
         root._dragMoved = false
         root.refreshGroupThumb()

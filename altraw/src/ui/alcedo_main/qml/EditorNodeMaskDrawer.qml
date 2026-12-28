@@ -237,6 +237,13 @@ Item {
                     EditorNodeMaskTypeRow {
                         id: maskTypeRow
                         width: maskList.width
+                        ToolTip.text: description
+                        ToolTip.visible: showDescription
+                        ToolTip.delay: 400
+                        operation: modelData.operation ?? 0
+                        operandInverted: modelData.operandInverted ?? false
+                        opening: modelData.opening ?? ""
+                        closing: modelData.closing ?? ""
                         sourceKind: modelData.sourceKind !== undefined ? String(modelData.sourceKind) : ""
                         maskId: modelData.maskId !== undefined ? String(modelData.maskId) : ""
                         selected: root.selectedMaskId.length > 0

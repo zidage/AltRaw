@@ -17,6 +17,8 @@
 
 #include "app/editor_adjustment_context.hpp"
 #include "app/editor_session_service.hpp"
+#include "edit/graph/mixer_node_model.hpp"
+#include "edit/graph/pipeline_graph_commands.hpp"
 #include "ui/alcedo_main/album_backend/alcedo_qan_graph.hpp"
 #include "ui/alcedo_main/album_backend/editor_node_graph_presentation.hpp"
 #include "ui/alcedo_main/album_backend/editor_node_layout_store.hpp"
@@ -43,7 +45,8 @@ auto SameTopology(const EditorNodeGraphSnapshot& lhs, const EditorNodeGraphSnaps
   }
   for (std::size_t i = 0; i < lhs.nodes.size(); ++i) {
     if (lhs.nodes[i].node_id != rhs.nodes[i].node_id ||
-        lhs.nodes[i].node_kind != rhs.nodes[i].node_kind) {
+        lhs.nodes[i].node_kind != rhs.nodes[i].node_kind ||
+        lhs.nodes[i].mixer_inputs != rhs.nodes[i].mixer_inputs) {
       return false;
     }
   }
@@ -60,21 +63,8 @@ auto SameTopology(const EditorNodeGraphSnapshot& lhs, const EditorNodeGraphSnaps
 
 auto SameProjectionContent(const EditorNodeGraphSnapshot& lhs, const EditorNodeGraphSnapshot& rhs)
     -> bool {
-  return lhs.nodes == rhs.nodes && lhs.edges == rhs.edges;
-}
-
-/// True when a node of @p next has more Masks than the same node in @p previous: its card
-/// grows and may cover the card below it.
-auto AnyMaskCountGrew(const EditorNodeGraphSnapshot& previous, const EditorNodeGraphSnapshot& next)
-    -> bool {
-  for (const auto& node : next.nodes) {
-    const auto it = std::find_if(previous.nodes.begin(), previous.nodes.end(),
-                                 [&](const auto& old) { return old.node_id == node.node_id; });
-    if (it != previous.nodes.end() && node.masks.size() > it->masks.size()) {
-      return true;
-    }
-  }
-  return false;
+  return lhs.default_grade_id == rhs.default_grade_id && lhs.nodes == rhs.nodes &&
+         lhs.edges == rhs.edges;
 }
 
 /// QML-facing key for one Mask source category. Shared by the node-card Mask
@@ -120,6 +110,7 @@ void EditorNodeController::DisconnectSession() {
     QObject::disconnect(state_connection_);
     state_connection_ = {};
   }
+  QObject::disconnect(draft_result_connection_);
   if (history_connection_) {
     QObject::disconnect(history_connection_);
     history_connection_ = {};
@@ -156,6 +147,25 @@ void EditorNodeController::set_editor_session(QObject* session) {
                                   &EditorNodeController::OnSessionStateChanged);
     history_connection_ = connect(session_.data(), &EditorSessionController::HistoryChanged, this,
                                   &EditorNodeController::OnSessionHistoryChanged);
+    draft_result_connection_ = connect(
+        session_.data(), &EditorSessionController::SessionResultObserved, this,
+        [this](const EditorSessionResult& result) {
+          if (pending_mixer_operation_ && result.operation_id == pending_mixer_operation_ &&
+              EditorSessionResultIsTerminal(result.kind)) {
+            pending_mixer_operation_ = 0;
+            SetCommandActive(true);
+            FinishConnected(result);
+            SetCommandActive(false);
+            return;
+          }
+          if (!pending_draft_operation_ || result.operation_id != pending_draft_operation_ ||
+              !EditorSessionResultIsFailure(result.kind))
+            return;
+          pending_draft_operation_ = 0;
+          SetLastError(QString::fromStdString(result.message));
+          emit CommandStateChanged();
+          emit ActionAvailabilityChanged();
+        });
     availability_connection_ =
         connect(session_.data(), &EditorSessionController::ActionAvailabilityChanged, this,
                 &EditorNodeController::ActionAvailabilityChanged);
@@ -173,7 +183,10 @@ void EditorNodeController::set_editor_session(QObject* session) {
     if (SessionHidesGraph()) {
       ClearSnapshot();
     } else {
-      refreshFromSession();
+      // An identical graph can keep its selection when a different session takes ownership.
+      if (refreshFromSession() && has_selected_mixer() &&
+          session_->active_adjustment_panel() != "mixer")
+        RestoreAdjustmentPage();
     }
   } else {
     ClearSnapshot();
@@ -188,6 +201,7 @@ void EditorNodeController::SetLayoutIdentity(quint64 element_id, quint64 image_i
   image_id_   = image_id;
   version_id_ = std::move(version_id);
   if (identity_changed) {
+    path_branch_ = {};
     SyncLayoutKey();
     if (has_snapshot_) {
       RestoreSelectionAfterSnapshot(false);
@@ -206,6 +220,10 @@ void EditorNodeController::SetLastError(QString error) {
 }
 
 void EditorNodeController::ClearSnapshot() {
+  bypass_selection_        = {};
+  pending_mixer_operation_ = 0;
+  insertion_point_.reset();
+  path_branch_ = {};
   DiscardDraft();
   snapshot_                     = {};
   has_snapshot_                 = false;
@@ -224,6 +242,7 @@ void EditorNodeController::ClearSnapshot() {
   snapshot_element_id_ = 0;
   snapshot_image_id_   = 0;
   snapshot_version_id_.clear();
+  if (session_ && session_->active_adjustment_panel() == "mixer") RestoreAdjustmentPage();
   emit SnapshotChanged();
   emit snapshotChanged();
   emit SelectionChanged();
@@ -253,14 +272,6 @@ auto EditorNodeController::ActiveEdges() const -> const std::vector<EditorNodeEd
     return draft_->Edges();
   }
   return snapshot_.edges;
-}
-
-auto EditorNodeController::CommittedBackboneNodes() const
-    -> std::span<const EditorNodeProjection> {
-  const auto end = std::find_if(snapshot_.nodes.begin(), snapshot_.nodes.end(),
-                                [](const auto& node) { return node.detached; });
-  return {snapshot_.nodes.data(),
-          static_cast<std::size_t>(std::distance(snapshot_.nodes.begin(), end))};
 }
 
 auto EditorNodeController::ContainsNode(const NodeId& node_id) const -> bool {
@@ -369,6 +380,13 @@ void EditorNodeController::RestoreSelectionAfterSnapshot(bool select_default_col
   // checkout replaces the graph) must not leave the adjustment panels without a
   // write target: select the default Grade and keep the old identity for restore.
   const bool selection_vanished = !selected_node_id_.Empty();
+  if (selection_vanished && ContainsNode(bypass_selection_)) {
+    selection_restore_node_id_ = selected_node_id_;
+    selected_node_id_          = bypass_selection_;
+    selected_node_ids_         = {selected_node_id_};
+    PersistSavedSelection();
+    return;
+  }
   if (selection_vanished) {
     selection_restore_node_id_ = selected_node_id_;
   }
@@ -377,6 +395,13 @@ void EditorNodeController::RestoreSelectionAfterSnapshot(bool select_default_col
   if (!selected_node_id_.Empty()) {
     selected_node_ids_.push_back(selected_node_id_);
   }
+}
+
+void EditorNodeController::RestoreAdjustmentPage() { SyncSessionAdjustmentNode(false); }
+
+auto EditorNodeController::has_selected_mixer() const -> bool {
+  const auto* node = NodeFor(selected_node_id_);
+  return selected_node_count() == 1 && node && !node->mixer_inputs.empty();
 }
 
 void EditorNodeController::SyncSessionAdjustmentNode(bool seal_open_sequence) {
@@ -391,7 +416,7 @@ void EditorNodeController::SyncSessionAdjustmentNode(bool seal_open_sequence) {
     (void)session_->enqueueNodeSwitchBoundary();
   }
   const auto* node = NodeFor(selected_node_id_);
-  if (node == nullptr) {
+  if (!node || (!node->mixer_inputs.empty() && !has_selected_mixer())) {
     session_->ApplySelectedAdjustmentNode({}, EditorNodeKind::ColorGrade);
     return;
   }
@@ -444,6 +469,10 @@ auto EditorNodeController::selected_node_kind() const -> QString {
       return QStringLiteral("colorGrade");
     case EditorNodeKind::Drt:
       return QStringLiteral("drt");
+    case EditorNodeKind::ParallelMixer:
+      return QStringLiteral("parallelMixer");
+    case EditorNodeKind::LayerMixer:
+      return QStringLiteral("layerMixer");
   }
   return {};
 }
@@ -456,9 +485,7 @@ auto EditorNodeController::selected_node_deletion_protected() const -> bool {
 
 auto EditorNodeController::supported_adjustment_panels() const -> QStringList {
   const auto* node = NodeFor(selected_node_id_);
-  if (node == nullptr) {
-    return {};
-  }
+  if (!node || (!node->mixer_inputs.empty() && !has_selected_mixer())) return {};
   QStringList panels;
   for (const auto panel : SupportedAdjustmentPanels(node->node_kind)) {
     panels.push_back(QString::fromUtf8(panel.data(), static_cast<int>(panel.size())));
@@ -485,7 +512,7 @@ auto EditorNodeController::selected_node_masks() const -> QVariantList {
 }
 
 auto EditorNodeController::can_add_color_grade() const -> bool {
-  return has_snapshot_ && session_ != nullptr && session_->can_edit() && !command_active_;
+  return has_snapshot_ && session_ != nullptr && session_->can_edit() && !command_active();
 }
 
 auto EditorNodeController::can_rename_selected_color_grade() const -> bool {
@@ -513,7 +540,7 @@ auto EditorNodeController::incomplete_draft_instruction() const -> QString {
   if (!incomplete_draft()) {
     return {};
   }
-  return tr("Connect Color Grades into one Develop to DRT path.");
+  return tr("Connect every required input and complete each path from Develop to DRT.");
 }
 
 auto EditorNodeController::PublishSnapshot(EditorNodeGraphSnapshot snapshot) -> bool {
@@ -543,9 +570,6 @@ auto EditorNodeController::PublishSnapshot(EditorNodeGraphSnapshot snapshot) -> 
   } else {
     ++projection_revision_;
   }
-  if (!generation_changed && AnyMaskCountGrew(snapshot_, snapshot)) {
-    restack_layout_on_next_apply_ = true;
-  }
   snapshot.session_generation = session_generation_;
   snapshot_                   = std::move(snapshot);
   has_snapshot_               = true;
@@ -568,28 +592,32 @@ auto EditorNodeController::PublishSnapshot(EditorNodeGraphSnapshot snapshot) -> 
 auto EditorNodeController::PublishDocument(const PipelineDocument& document,
                                            std::uint64_t           session_generation) -> bool {
   try {
-    auto built  = EditorNodeGraphProjection::Build(document, session_generation);
-    auto groups = EditorNodeGraphProjection::BuildMaskGroups(document);
-    if (!PublishSnapshot(std::move(built))) {
-      return false;
+    EditorMaskGroupSnapshot groups;
+    auto       built   = EditorNodeGraphProjection::Build(document, session_generation, &groups);
+    const bool changed = InstallGroups(std::move(groups));
+    const bool replace_draft = draft_ && !draft_->MatchesBase(document);
+    if (replace_draft) draft_.reset();
+    if (!PublishSnapshot(std::move(built))) return false;
+    if (replace_draft) {
+      if (std::exchange(pending_draft_operation_, 0)) {
+        emit CommandStateChanged();
+        emit ActionAvailabilityChanged();
+      }
+      emit DraftStateChanged();
     }
-    const auto groups_ok = PublishMaskGroupSnapshot(std::move(groups));
+    if (changed) emit MaskGroupsChanged();
     SyncMaskThumbnails(document);
-    return groups_ok;
+    return true;
   } catch (const std::exception& ex) {
     SetLastError(QString::fromUtf8(ex.what()));
     return false;
   }
 }
 
-auto EditorNodeController::PublishMaskGroupSnapshot(altraw::EditorMaskGroupSnapshot snapshot)
-    -> bool {
-  if (has_mask_group_snapshot_ && snapshot.groups == mask_group_snapshot_.groups) {
-    return true;
-  }
-  mask_group_snapshot_     = std::move(snapshot);
+auto EditorNodeController::InstallGroups(EditorMaskGroupSnapshot groups) -> bool {
+  if (has_mask_group_snapshot_ && groups == mask_group_snapshot_) return false;
+  mask_group_snapshot_     = std::move(groups);
   has_mask_group_snapshot_ = true;
-  emit MaskGroupsChanged();
   return true;
 }
 
@@ -633,21 +661,14 @@ void EditorNodeController::ApplyLayoutToAdapter() {
   }
   applying_layout_  = true;
   const auto finish = qScopeGuard([this] { applying_layout_ = false; });
-  const bool restack = std::exchange(restack_layout_on_next_apply_, false);
   if (draft_ != nullptr) {
-    const auto view = draft_->CurrentSnapshot();
-    layout->EnsureDefaultPositions(view);
-    if (restack) {
-      layout->ResolveVerticalOverlaps(view);
-    }
+    layout->EnsureDefaultPositions(draft_->CurrentSnapshot());
   } else {
     layout->EnsureDefaultPositions(snapshot_);
-    if (restack) {
-      layout->ResolveVerticalOverlaps(snapshot_);
-    }
   }
   for (const auto& node : ActiveNodes()) {
     const auto id = NodeIdToQString(node.node_id);
+    graph_adapter_->SetCardWidth(node.node_id, layout->CardWidth(node.node_id));
     if (layout->hasNodePosition(id)) {
       const auto pos = layout->nodePosition(id);
       graph_adapter_->setNodePosition(id, pos.x(), pos.y());
@@ -766,7 +787,6 @@ void EditorNodeController::set_layout_store(QObject* store) {
   if (layout_store_ != nullptr) {
     layout_store_connection_ =
         connect(layout_store_.data(), &EditorNodeLayoutStore::NodeHeightChanged, this, [this] {
-          restack_layout_on_next_apply_ = true;
           ApplyLayoutToAdapter();
         });
   }
@@ -925,18 +945,7 @@ void EditorNodeController::OnSessionHistoryChanged() {
     return;
   }
   observed_history_revision_ = history_revision;
-  if (SessionIdentityChanged()) {
-    DiscardDraft();
-    refreshFromSession();
-    return;
-  }
-  if (draft_ != nullptr) {
-    const auto document = session_->pipeline_document();
-    if (document && draft_->MatchesBase(*document)) {
-      return;
-    }
-    DiscardDraft();
-  }
+  if (SessionIdentityChanged()) DiscardDraft();
   refreshFromSession();
 }
 
@@ -986,9 +995,7 @@ void EditorNodeController::selectNode(const QString& node_id) {
   SetLastError({});
   PersistSavedSelection();
   ApplyLiveSelectionToAdapter();
-  if (!primary_unchanged) {
-    SyncSessionAdjustmentNode(true);
-  }
+  SyncSessionAdjustmentNode(!primary_unchanged);
   emit SelectionChanged();
   emit selectionChanged();
   emit ActionAvailabilityChanged();
@@ -1039,11 +1046,12 @@ void EditorNodeController::extendNodeSelectionByStep(int direction) {
     }
     return;
   }
-  const int last   = static_cast<int>(nodes.size()) - 1;
-  const int target = direction < 0 ? std::max(0, index - 1) : std::min(last, index + 1);
-  if (target == index) {
-    return;
-  }
+  ExtendTo(PathNeighbor(direction));
+}
+
+void EditorNodeController::ExtendTo(int target) {
+  const auto& nodes = ActiveNodes();
+  if (target < 0 || target == IndexOf(selected_node_id_)) return;
   const auto id = nodes[static_cast<std::size_t>(target)].node_id;
   const auto it =
       std::find(selected_node_ids_.begin(), selected_node_ids_.end(), id);
@@ -1092,7 +1100,7 @@ void EditorNodeController::SetCommandActive(bool active) {
 }
 
 auto EditorNodeController::ValidateCommandState() -> bool {
-  if (command_active_) {
+  if (command_active()) {
     SetLastError(tr("Another node command is active"));
     return false;
   }
@@ -1397,21 +1405,20 @@ bool EditorNodeController::insertMaskGroupAtTop() {
     SetLastError(tr("Finish the node graph before changing Mask Groups"));
     return false;
   }
-  const auto backbone = CommittedBackboneNodes();
-  if (backbone.size() < 2 || backbone.front().node_kind != altraw::EditorNodeKind::Develop ||
-      backbone.back().node_kind != altraw::EditorNodeKind::Drt) {
+  const auto  document = session_->pipeline_document();
+  const auto* drt      = document ? document->Drt() : nullptr;
+  const auto* input    = drt ? FindSceneImagePredecessor(document->Graph(), drt->Id()) : nullptr;
+  if (!input) {
     SetLastError(tr("The node graph has no editable Mask Groups"));
     return false;
   }
-  const auto   predecessor = backbone[backbone.size() - 2].node_id;
+  const auto   predecessor = input->from_node;
   const auto   uuid = QUuid::createUuid().toString(QUuid::WithoutBraces).toLower().toStdString();
   const NodeId new_id{"grade." + uuid};
   SetCommandActive(true);
   const auto reset_active = qScopeGuard([this] { SetCommandActive(false); });
-  restack_layout_on_next_apply_ = true;
   const auto result             = session_->SubmitInsertColorGradeAtTop(new_id, predecessor);
   if (altraw::EditorSessionResultIsFailure(result.kind)) {
-    restack_layout_on_next_apply_ = false;
     SetLastError(QString::fromStdString(result.message));
     return false;
   }
@@ -1440,23 +1447,29 @@ bool EditorNodeController::removeMaskGroup(const QString& node_id) {
     SetLastError(tr("Only a Color Grade Mask Group can be removed"));
     return false;
   }
-  NodeId    successor;
-  const int index = IndexOf(id);
-  if (index >= 0 && index + 1 < static_cast<int>(snapshot_.nodes.size())) {
-    successor = snapshot_.nodes[static_cast<std::size_t>(index + 1)].node_id;
-  } else if (index > 0) {
-    successor = snapshot_.nodes[static_cast<std::size_t>(index - 1)].node_id;
+  const auto document = session_->pipeline_document();
+  if (!document) {
+    SetLastError(tr("No editable node graph is available"));
+    return false;
+  }
+  if (const auto errors = document->ValidateUserDeletion(id); !errors.empty()) {
+    SetLastError(QString::fromStdString(errors.front().message));
+    return false;
+  }
+  NodeId successor;
+  if (!NodeFor(id)->detached) {
+    const auto* next = FindSceneImageSuccessor(document->Graph(), id);
+    if (!next || !FindSceneImagePredecessor(document->Graph(), id)) {
+      SetLastError(tr("Choose a single branch in Layers"));
+      return false;
+    }
+    successor = next->to_node;
   }
   // A detached group has no neighbors to bridge: it leaves through the same
   // topology delta a Nodes-page delete stores.
   const bool detached = NodeFor(id)->detached;
   std::optional<altraw::NodeGraphTopologyChange> detached_removal;
   if (detached) {
-    const auto document = session_->pipeline_document();
-    if (!document) {
-      SetLastError(tr("No editable node graph is available"));
-      return false;
-    }
     auto       remove_draft = altraw::EditorNodeGraphDraft::FromDocument(*document);
     const auto mutation     = remove_draft.RemoveColorGrade(*document, id);
     if (!mutation.succeeded) {
@@ -1470,12 +1483,10 @@ bool EditorNodeController::removeMaskGroup(const QString& node_id) {
   if (mask_thumbnails_ != nullptr) {
     mask_thumbnails_->invalidateNode(node_id);
   }
-  restack_layout_on_next_apply_ = true;
   const auto result = detached_removal.has_value()
                           ? session_->SubmitNodeGraphTopologyEdit(std::move(*detached_removal))
                           : session_->SubmitRemoveColorGradeAndBridge(id);
   if (altraw::EditorSessionResultIsFailure(result.kind)) {
-    restack_layout_on_next_apply_ = false;
     SetLastError(QString::fromStdString(result.message));
     const auto document = session_->pipeline_document();
     if (document) {
@@ -1540,6 +1551,89 @@ bool EditorNodeController::editMaskRow(const QString& node_id, const QString& ma
   return true;
 }
 
+QVariantMap EditorNodeController::selected_mixer() const {
+  if (!has_selected_mixer() || draft_) return {};
+  return PresentMixer(snapshot_, *NodeFor(selected_node_id_));
+}
+
+QVariantMap EditorNodeController::previewMixerChange(const QString& owner, const QString& action,
+                                                     const QString&      port,
+                                                     const QVariantList& sources) const {
+  if (!has_selected_mixer() || owner != selected_node_id_string() ||
+      !can_edit_mask_group_structure())
+    return {{"error", tr("The graph is read-only")}};
+  const auto document = session_->pipeline_document();
+  if (!document) return {{"error", tr("No editable node graph is available")}};
+  try {
+    const auto  edit   = MixerCardEdit(*document, selected_node_id_, action, port, sources);
+    const auto  change = MakeMixerChange(*document, edit);
+    QStringList detached;
+    for (const auto& item : change.topology.disconnected_edges) {
+      const auto* node = NodeFor(item.edge.to_node);
+      // An exclusive Grade loses its incoming edge. Retained consumers receive a bypass.
+      if (node && node->node_kind == EditorNodeKind::ColorGrade &&
+          std::none_of(edit.connect.begin(), edit.connect.end(),
+                       [&](const auto& edge) { return edge.to_node == node->node_id; }))
+        detached.push_back(QString::fromStdString(node->display_name));
+    }
+    return {{"detached", detached}};
+  } catch (const std::exception& ex) {
+    return {{"error", QString::fromUtf8(ex.what())}};
+  }
+}
+
+bool EditorNodeController::changeMixer(const QString& owner, const QString& action,
+                                       const QString& port, const QVariantList& sources) {
+  if (!ValidateCommandState() || draft_ || !has_selected_mixer() ||
+      owner != selected_node_id_string() || session_->active_adjustment_panel() != "mixer")
+    return false;
+  const auto document = session_->pipeline_document();
+  if (!document) return false;
+  try {
+    auto edit = MixerCardEdit(*document, selected_node_id_, action, port, sources);
+    if (action == "remove") bypass_selection_ = edit.connect.front().from_node;
+    return SubmitConnected(std::move(edit), {});
+  } catch (const std::exception& ex) {
+    SetLastError(QString::fromUtf8(ex.what()));
+    return false;
+  }
+}
+
+bool EditorNodeController::moveLayerInput(const QString& mixer, const QString& port,
+                                          const QString& target_mixer, const QString& target_port) {
+  if (!ValidateCommandState()) return false;
+  if (draft_) {
+    SetLastError(tr("Finish the node graph before changing Mask Groups"));
+    return false;
+  }
+  const auto  id       = NodeIdFromQString(mixer);
+  const auto  document = session_->pipeline_document();
+  const auto* owner =
+      document ? dynamic_cast<const MixerNodeModel*>(document->Graph().FindNode(id)) : nullptr;
+  if (mixer != target_mixer || !owner || !owner->Mode()) {
+    SetLastError(tr("Move inputs within the same Layer Mixer"));
+    return false;
+  }
+  // Both handles name ports. Move directly in saved order, even for a foreground drop.
+  ReorderMixerInputs move;
+  for (const auto& input : owner->InputPorts()) move.order.push_back(input.id);
+  auto&      order = move.order;
+  const auto from  = std::find(order.begin(), order.end(), PortId{port.toStdString()});
+  const auto to    = std::find(order.begin(), order.end(), PortId{target_port.toStdString()});
+  if (from == order.end() || to == order.end()) {
+    SetLastError(
+        tr("Mixer %1 no longer has input %2").arg(mixer, from == order.end() ? port : target_port));
+    return false;
+  }
+  SetLastError({});
+  if (from == to) return true;
+  if (from < to)
+    std::rotate(from, from + 1, to + 1);
+  else
+    std::rotate(to, from, from + 1);
+  return SubmitConnected({id, std::move(move)}, {});
+}
+
 bool EditorNodeController::moveMaskGroupToIndex(const QString& node_id, int target_index) {
   if (!ValidateCommandState()) {
     return false;
@@ -1557,64 +1651,44 @@ bool EditorNodeController::moveMaskGroupToIndex(const QString& node_id, int targ
     SetLastError(tr("Connect the Mask Group in Nodes before moving it"));
     return false;
   }
-  const auto backbone = CommittedBackboneNodes();
-  if (backbone.size() < 2 || backbone.front().node_kind != altraw::EditorNodeKind::Develop ||
-      backbone.back().node_kind != altraw::EditorNodeKind::Drt) {
-    SetLastError(tr("The node graph has no editable Mask Groups"));
-    return false;
-  }
-  // Backbone Color Grades in downstream-first order: the same order the Mask
-  // Groups panel displays above its detached groups, so the drop index maps
-  // directly onto this list. Detached groups are outside the order.
-  std::vector<NodeId> groups;
-  groups.reserve(backbone.size());
-  int source = -1;
-  for (auto it = backbone.rbegin(); it != backbone.rend(); ++it) {
-    if (it->node_kind != altraw::EditorNodeKind::ColorGrade) {
-      continue;
-    }
-    if (it->node_id == id) {
-      source = static_cast<int>(groups.size());
-    }
-    groups.push_back(it->node_id);
-  }
-  if (source < 0) {
-    SetLastError(tr("That Mask Group is not in the committed node graph"));
-    return false;
-  }
-  const int count       = static_cast<int>(groups.size());
-  const int destination = std::clamp(target_index, 0, count - 1);
-  if (destination == source) {
-    // Already in place: accepted without a command, history commit, or render.
-    return true;
-  }
-  groups.erase(groups.begin() + source);
-  groups.insert(groups.begin() + destination, id);
-
-  const auto document = session_ != nullptr ? session_->pipeline_document() : nullptr;
+  const auto& groups = mask_group_snapshot_.groups;
+  const auto  count =
+      std::count_if(groups.begin(), groups.end(), [](const auto& g) { return !g.detached; });
+  if (!count) return false;
+  const auto& target = groups[std::clamp(target_index, 0, int(count) - 1)].node_id;
+  if (target == id) return true;
+  const auto document = session_->pipeline_document();
   if (!document) {
     SetLastError(tr("No editable node graph is available"));
     return false;
   }
-
-  // The Mask Groups list is downstream-first while the Nodes graph and its
-  // topology draft are Develop-to-DRT. Rebuild only the desired identity order,
-  // then let the existing draft produce the minimal stored edge delta. This is
-  // the same edit representation and owner path used by connector edits.
-  std::vector<NodeId> reordered_backbone;
-  reordered_backbone.reserve(groups.size() + 2);
-  reordered_backbone.push_back(backbone.front().node_id);
-  reordered_backbone.insert(reordered_backbone.end(), groups.rbegin(), groups.rend());
-  reordered_backbone.push_back(backbone.back().node_id);
-
-  auto move_draft = altraw::EditorNodeGraphDraft::FromDocument(*document);
-  for (std::size_t i = 1; i < reordered_backbone.size(); ++i) {
-    const auto mutation = move_draft.Connect(reordered_backbone[i - 1], reordered_backbone[i]);
-    if (!mutation.succeeded) {
-      SetLastError(PresentNodeGraphDraftMutation(mutation));
-      return false;
+  const auto& graph   = document->Graph();
+  // Follow only exclusive serial edges. A named Mixer input may end the run.
+  auto        reaches = [&](NodeId from, const NodeId& to) {
+    while (IsColorGrade(from)) {
+      const auto* edge = FindSceneImageSuccessor(graph, from);
+      if (!edge) return false;
+      if (from == to) return true;
+      from = edge->to_node;
     }
+    return false;
+  };
+  const bool  after = reaches(id, target);
+  const auto* in    = FindSceneImagePredecessor(graph, id);
+  const auto* out   = FindSceneImageSuccessor(graph, id);
+  const auto* slot =
+      after ? FindSceneImageSuccessor(graph, target) : FindSceneImagePredecessor(graph, target);
+  if (!in || !out || !slot || (!after && !reaches(target, id))) {
+    SetLastError(tr("Choose a single branch in Layers"));
+    return false;
   }
+  auto move_draft = EditorNodeGraphDraft::FromDocument(*document);
+  auto bind       = [&](const NodeId& producer, const GraphEdge& destination) {
+    const auto edit = move_draft.Connect(producer, destination.to_node, destination.to_port);
+    if (!edit.succeeded) SetLastError(PresentNodeGraphDraftMutation(edit));
+    return edit.succeeded;
+  };
+  if (!bind(in->from_node, *out) || !bind(slot->from_node, *in) || !bind(id, *slot)) return false;
   if (!move_draft.SubmissionValid() || move_draft.DeltaEmpty()) {
     SetLastError(tr("The Mask Group move did not produce a valid node graph"));
     return false;
@@ -1623,10 +1697,8 @@ bool EditorNodeController::moveMaskGroupToIndex(const QString& node_id, int targ
   SetCommandActive(true);
   const auto reset_active = qScopeGuard([this] { SetCommandActive(false); });
   // A layer reorder restacks the cards in the new chain order.
-  restack_layout_on_next_apply_ = true;
   const auto result = session_->SubmitNodeGraphTopologyEdit(move_draft.MakeChange());
   if (altraw::EditorSessionResultIsFailure(result.kind)) {
-    restack_layout_on_next_apply_ = false;
     SetLastError(QString::fromStdString(result.message));
     return false;
   }
@@ -1662,6 +1734,10 @@ auto EditorNodeController::unfinished_draft_node_ids() const -> QStringList {
 
 auto EditorNodeController::can_edit_mask_group_structure() const -> bool {
   return can_add_color_grade() && draft_ == nullptr;
+}
+
+QVariantMap EditorNodeController::layerPresentation() const {
+  return PresentLayers(snapshot_, mask_group_snapshot_, mask_groups());
 }
 
 auto EditorNodeController::mask_groups() const -> QVariantList {
@@ -1700,13 +1776,151 @@ auto EditorNodeController::mask_groups() const -> QVariantList {
   return rows;
 }
 
+QString EditorNodeController::insertionRefusal(const QString& node) const {
+  if (command_active()) return tr("Another node command is active");
+  if (!can_add_color_grade()) return tr("The graph is read-only");
+  if (draft_) return tr("Finish or cancel the current connections first");
+  if (session_->active_adjustment_panel() == "compare" ||
+      (session_->mask_creation() && session_->mask_creation()->mask_controls_active()))
+    return tr("Finish the active tool before changing connections");
+  if (node.isEmpty()) return {};
+  const auto* owner = NodeFor(NodeIdFromQString(node));
+  if (!owner) return tr("This node is no longer available");
+  if (owner->detached) return tr("Connect this Grade before adding a branch");
+  return {};
+}
+
+QVariantList EditorNodeController::insertionTargets(const QString& node) const {
+  QVariantList choices;
+  if (node.isEmpty()) return choices;
+  const auto  id    = NodeIdFromQString(node);
+  const auto* owner = NodeFor(id);
+  if (!owner) return choices;
+  for (const auto& edge : ActiveEdges()) {
+    if (owner->node_kind == EditorNodeKind::Drt ? edge.destination_node_id != id
+                                                : edge.source_node_id != id)
+      continue;
+    const auto* dest = NodeFor(edge.destination_node_id);
+    if (!dest) continue;
+    const auto& inputs = dest->mixer_inputs;
+    const auto  port   = std::find(inputs.begin(), inputs.end(), edge.destination_port_id);
+    QString     name   = QString::fromStdString(dest->display_name);
+    if (dest->node_kind == EditorNodeKind::ParallelMixer) name = tr("Parallel Mixer");
+    if (dest->node_kind == EditorNodeKind::LayerMixer) name = tr("Layer Mixer");
+    choices.append(QVariantMap{
+        {"source", NodeIdToQString(edge.source_node_id)},
+        {"output", QString::fromStdString(std::string(edge.source_port_id.Value()))},
+        {"destination", NodeIdToQString(dest->node_id)},
+        {"input", QString::fromStdString(std::string(edge.destination_port_id.Value()))},
+        {"name", name},
+        {"position", int(port - inputs.begin()) + 1}});
+  }
+  return choices;
+}
+
+bool EditorNodeController::insertConnected(const QString& command, const QVariantMap& target,
+                                           const QVariant& position) {
+  const auto source = target.value("source").toString();
+  const auto reason = insertionRefusal(source);
+  if (!reason.isEmpty()) {
+    SetLastError(reason);
+    return false;
+  }
+  const auto id = NodeIdFromQString(source);
+  if (command == "input") {
+    const auto* owner = NodeFor(id);
+    if (owner && !owner->mixer_inputs.empty())
+      return SubmitConnected({id, AddCleanMixerInput{}}, position);
+  } else {
+    ConnectedNodeAction action;
+    if (command == shortcut_id::kNodesAddSerial)
+      action = ConnectedNodeAction::Serial;
+    else if (command == shortcut_id::kNodesAddParallel)
+      action = ConnectedNodeAction::Parallel;
+    else if (command == shortcut_id::kNodesAddLayer)
+      action = ConnectedNodeAction::Layer;
+    else {
+      SetLastError(tr("Unknown node action"));
+      return false;
+    }
+    for (const auto& e : ActiveEdges()) {
+      if (e.source_node_id == id &&
+          e.source_port_id.Value() == target.value("output").toString().toStdString() &&
+          e.destination_node_id == NodeIdFromQString(target.value("destination").toString()) &&
+          e.destination_port_id.Value() == target.value("input").toString().toStdString()) {
+        return SubmitConnected(
+            MixerEdit::Insert(action,
+                              {id, e.source_port_id, e.destination_node_id, e.destination_port_id}),
+            position);
+      }
+    }
+  }
+  SetLastError(tr("The selected connection has changed"));
+  return false;
+}
+
+auto EditorNodeController::SubmitConnected(MixerEdit edit, const QVariant& position) -> bool {
+  SetCommandActive(true);
+  const auto done = qScopeGuard([this] { SetCommandActive(false); });
+  SetLastError({});
+  if (position.canConvert<QPointF>()) insertion_point_ = position.toPointF();
+  const auto result = session_->SubmitMixerEdit(std::move(edit));
+  if (result.kind == EditorSessionResultKind::Accepted && result.operation_id &&
+      result.inserted_grade_id.Empty()) {
+    pending_mixer_operation_ = result.operation_id;
+    return true;
+  }
+  return FinishConnected(result);
+}
+
+auto EditorNodeController::FinishConnected(const EditorSessionResult& result) -> bool {
+  const auto clear_bypass = qScopeGuard([this] { bypass_selection_ = {}; });
+  const auto point = std::exchange(insertion_point_, std::nullopt);
+  if (EditorSessionResultIsFailure(result.kind)) {
+    SetLastError(QString::fromStdString(result.message));
+    return false;
+  }
+  if (!refreshFromSession()) return false;
+  const auto& id = result.inserted_grade_id;
+  if (!id.Empty() && ContainsNode(id)) {
+    if (point && layout_store_) {
+      layout_store_->PlaceNear(id, *point, snapshot_);
+      ApplyLayoutToAdapter();
+    }
+    selectNode(NodeIdToQString(id));
+  }
+  return true;
+}
+
 bool EditorNodeController::requestConnect(const QString& source_node_id,
-                                          const QString& destination_node_id) {
+                                          const QString& destination_node_id,
+                                          const QString& input) {
   if (!ValidateCommandState()) {
     if (graph_adapter_ != nullptr) {
       graph_adapter_->hideConnectorPreview();
     }
     return false;
+  }
+  const auto* owner    = NodeFor(NodeIdFromQString(destination_node_id));
+  const auto* producer = NodeFor(NodeIdFromQString(source_node_id));
+  // A disconnected Grade still needs its input. Keep that incomplete wire in the draft.
+  if (!draft_ && producer && !producer->detached && owner && !owner->mixer_inputs.empty()) {
+    if (graph_adapter_) graph_adapter_->hideConnectorPreview();
+    const PortId port{input.toStdString()};
+    if (input.isEmpty() || std::find(owner->mixer_inputs.begin(), owner->mixer_inputs.end(),
+                                     port) == owner->mixer_inputs.end()) {
+      SetLastError(tr("Mixer %1 no longer has input %2").arg(destination_node_id, input));
+      return false;
+    }
+    const auto source = NodeIdFromQString(source_node_id);
+    for (const auto& edge : ActiveEdges()) {
+      if (edge.destination_node_id == owner->node_id && edge.destination_port_id == port &&
+          edge.source_node_id == source) {
+        SetLastError({});
+        return true;
+      }
+    }
+    return SubmitConnected({owner->node_id, ReconnectMixerInput{port, source}}, {});
   }
   if (!EnsureDraft()) {
     if (graph_adapter_ != nullptr) {
@@ -1716,21 +1930,32 @@ bool EditorNodeController::requestConnect(const QString& source_node_id,
   }
   SetCommandActive(true);
   const auto reset_active = qScopeGuard([this] { SetCommandActive(false); });
-  auto       mutation =
-      draft_->Connect(NodeIdFromQString(source_node_id), NodeIdFromQString(destination_node_id));
+  const auto source       = NodeIdFromQString(source_node_id);
+  const auto destination  = NodeIdFromQString(destination_node_id);
+  auto       mutation     = input.isNull()
+                                ? draft_->Connect(source, destination)
+                                : draft_->Connect(source, destination, PortId{input.toStdString()});
   if (graph_adapter_ != nullptr) {
     graph_adapter_->hideConnectorPreview();
   }
-  if (!mutation.succeeded) {
-    SetLastError(PresentNodeGraphDraftMutation(mutation));
-    return false;
-  }
-  if (mutation.no_op) {
+  if (!mutation.succeeded || mutation.no_op) {
+    if (draft_->DeltaEmpty()) DiscardDraft();
+    if (!mutation.succeeded) {
+      SetLastError(PresentNodeGraphDraftMutation(mutation));
+      return false;
+    }
     SetLastError({});
     return true;
   }
   if (!ApplyDraftMutationToAdapter(mutation)) {
     return false;
+  }
+  // A manual wire preserves its two endpoints, even when it reverses their rank.
+  if (layout_store_) {
+    for (const auto& id : {source, destination}) {
+      if (const auto pos = layout_store_->NodePosition(id))
+        layout_store_->SetNodePosition(id, *pos);
+    }
   }
   emit DraftStateChanged();
   emit ActionAvailabilityChanged();
@@ -1752,7 +1977,12 @@ bool EditorNodeController::requestConnectorMove(const QString& source_node_id,
 
 void EditorNodeController::OnConnectorMoveRequested(const QString& source_node_id,
                                                     const QString& destination_node_id,
-                                                    bool           destination_is_output) {
+                                                    bool           destination_is_output,
+                                                    const QString& input) {
+  if (!input.isEmpty() && !destination_is_output) {
+    requestConnect(source_node_id, destination_node_id, input);
+    return;
+  }
   requestConnectorMove(source_node_id, destination_node_id, destination_is_output);
 }
 
@@ -1787,28 +2017,42 @@ auto EditorNodeController::EnsureDraft() -> bool {
   return true;
 }
 
+bool EditorNodeController::cancelDraft() {
+  if (!draft_ || command_active()) return false;
+  draft_.reset();
+  RestoreSelectionAfterSnapshot(false);
+  SyncSessionAdjustmentNode(false);
+  SetLastError({});
+  ApplyBoundGraph();
+  emit DraftStateChanged();
+  emit SelectionChanged();
+  emit selectionChanged();
+  emit ActionAvailabilityChanged();
+  return true;
+}
+
 void EditorNodeController::DiscardDraft() {
   if (draft_ == nullptr) {
     return;
   }
   draft_.reset();
+  if (std::exchange(pending_draft_operation_, 0)) {
+    emit CommandStateChanged();
+    emit ActionAvailabilityChanged();
+  }
   emit DraftStateChanged();
 }
 
 void EditorNodeController::AdoptCommittedDocument(const PipelineDocument& document) {
-  auto built           = EditorNodeGraphProjection::Build(document, session_generation_);
-  auto groups          = EditorNodeGraphProjection::BuildMaskGroups(document);
-  topology_revision_   = topology_revision_ + 1;
-  projection_revision_ = projection_revision_ + 1;
-  snapshot_            = std::move(built);
-  has_snapshot_        = true;
-  if (!has_mask_group_snapshot_ || groups.groups != mask_group_snapshot_.groups) {
-    mask_group_snapshot_     = std::move(groups);
-    has_mask_group_snapshot_ = true;
-    emit MaskGroupsChanged();
-  } else {
-    mask_group_snapshot_ = std::move(groups);
-  }
+  EditorMaskGroupSnapshot groups;
+  auto built = EditorNodeGraphProjection::Build(document, session_generation_, &groups);
+  if (TopologyChanged(built)) ++topology_revision_;
+  ++projection_revision_;
+  snapshot_          = std::move(built);
+  has_snapshot_      = true;
+  const bool changed = InstallGroups(std::move(groups));
+  DiscardDraft();
+  if (changed) emit MaskGroupsChanged();
   SyncMaskThumbnails(document);
 }
 
@@ -1823,6 +2067,7 @@ auto EditorNodeController::ApplyDraftMutationToAdapter(
   }
   if (draft_ != nullptr) {
     draft_->RestoreLastMutation();
+    if (draft_->DeltaEmpty()) DiscardDraft();
   }
   SetLastError(result.error);
   return false;
@@ -1841,6 +2086,7 @@ auto EditorNodeController::MaybeSubmitDraft() -> bool {
   if (draft_->DeltaEmpty()) {
     DiscardDraft();
     SetLastError({});
+    if (graph_adapter_ && graph_adapter_->graph()) ApplyBoundGraph();
     emit ActionAvailabilityChanged();
     return true;
   }
@@ -1851,16 +2097,26 @@ auto EditorNodeController::MaybeSubmitDraft() -> bool {
     emit DraftStateChanged();
     return false;
   }
-  DiscardDraft();
+  // A synchronous history notification can already have published the committed graph.
+  if (!draft_) return true;
   QString    projection_error;
   const auto committed_document = session_ != nullptr ? session_->pipeline_document() : nullptr;
-  if (committed_document) {
-    try {
-      AdoptCommittedDocument(*committed_document);
-    } catch (const std::exception& ex) {
-      projection_error = QString::fromUtf8(ex.what());
-      SetLastError(projection_error);
-    }
+  if (result.kind == EditorSessionResultKind::Accepted && result.operation_id &&
+      committed_document && draft_->MatchesBase(*committed_document)) {
+    pending_draft_operation_ = result.operation_id;
+    return true;
+  }
+  if (!committed_document) {
+    ClearSnapshot();
+    SetLastError(tr("No editable node graph is available"));
+    return true;
+  }
+  try {
+    AdoptCommittedDocument(*committed_document);
+  } catch (const std::exception& ex) {
+    DiscardDraft();
+    SetLastError(QString::fromUtf8(ex.what()));
+    return true;
   }
   if (graph_adapter_ != nullptr) {
     const auto promoted = graph_adapter_->PromoteCommittedSnapshot(snapshot_);
@@ -1890,26 +2146,61 @@ void EditorNodeController::SelectAt(int index) {
   selectNode(NodeIdToQString(ActiveNodes()[static_cast<std::size_t>(index)].node_id));
 }
 
-void EditorNodeController::selectPreviousBackboneNode() {
-  const int index = IndexOf(selected_node_id_);
-  if (index < 0) {
-    SelectAt(0);
-    return;
+auto EditorNodeController::PathNeighbor(int direction) const -> int {
+  const auto* node = NodeFor(selected_node_id_);
+  if (!node) return direction < 0 ? 0 : int(ActiveNodes().size()) - 1;
+  int next = -1;
+  for (const auto& edge : ActiveEdges()) {
+    if (direction < 0 ? edge.destination_node_id != selected_node_id_
+                      : edge.source_node_id != selected_node_id_)
+      continue;
+    const auto& candidate = direction < 0 ? edge.source_node_id : edge.destination_node_id;
+    if (candidate == path_branch_) return IndexOf(candidate);
+    if (next < 0 || (direction < 0 && !node->mixer_inputs.empty() &&
+                     edge.destination_port_id == node->mixer_inputs.front()))
+      next = IndexOf(candidate);
   }
-  SelectAt(std::max(0, index - 1));
+  return next;
+}
+
+void EditorNodeController::selectPreviousBackboneNode() {
+  const int next = PathNeighbor(-1);
+  if (next >= 0) {
+    path_branch_ = selected_node_id_;
+    SelectAt(next);
+  }
 }
 
 void EditorNodeController::selectNextBackboneNode() {
-  const int index = IndexOf(selected_node_id_);
-  if (!HasActiveGraph()) {
-    return;
+  const int next = PathNeighbor(1);
+  if (next >= 0) {
+    path_branch_ = selected_node_id_;
+    SelectAt(next);
   }
-  const int last = static_cast<int>(ActiveNodes().size()) - 1;
-  if (index < 0) {
-    SelectAt(last);
-    return;
+}
+
+void EditorNodeController::selectSibling(int step, bool extend) {
+  for (const auto& edge : ActiveEdges()) {
+    if (edge.source_node_id != selected_node_id_) continue;
+    const auto* mixer = NodeFor(edge.destination_node_id);
+    if (!mixer || mixer->mixer_inputs.empty()) continue;
+    const auto& inputs = mixer->mixer_inputs;
+    const auto  at     = std::find(inputs.begin(), inputs.end(), edge.destination_port_id);
+    if (at == inputs.end()) continue;
+    const auto next = int(at - inputs.begin()) + (step < 0 ? -1 : 1);
+    if (next < 0 || next >= int(inputs.size())) return;
+    for (const auto& sibling : ActiveEdges()) {
+      if (sibling.destination_node_id == mixer->node_id &&
+          sibling.destination_port_id == inputs[next]) {
+        const int index = IndexOf(sibling.source_node_id);
+        if (extend)
+          ExtendTo(index);
+        else
+          SelectAt(index);
+        return;
+      }
+    }
   }
-  SelectAt(std::min(last, index + 1));
 }
 
 void EditorNodeController::SelectByKind(EditorNodeKind kind) {

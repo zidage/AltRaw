@@ -3,28 +3,29 @@
 
 #include "ui/alcedo_main/album_backend/thumbnail_manager.hpp"
 
-#include "ui/alcedo_main/album_backend/library_module.hpp"
-#include "ui/alcedo_main/album_backend/project_module.hpp"
-#include "ui/alcedo_main/album_backend/path_utils.hpp"
-#include "ui/alcedo_main/album_backend/thumbnail_image_provider.hpp"
-
 #include <QCoreApplication>
 #include <QImage>
 #include <QMetaObject>
 #include <QPointer>
+#include <QThreadPool>
 #include <QTimer>
-
 #include <algorithm>
 #include <atomic>
 #include <exception>
 #include <filesystem>
 #include <system_error>
 #include <thread>
+#include <utility>
 #include <vector>
 
+#include "app/image_pool_service.hpp"
 #include "app/thumbnail_service.hpp"
 #include "image/image.hpp"
 #include "image/image_buffer.hpp"
+#include "ui/alcedo_main/album_backend/library_module.hpp"
+#include "ui/alcedo_main/album_backend/path_utils.hpp"
+#include "ui/alcedo_main/album_backend/project_module.hpp"
+#include "ui/alcedo_main/album_backend/thumbnail_image_provider.hpp"
 
 namespace altraw::ui {
 
@@ -67,42 +68,64 @@ auto MissingSourceTitle() -> QString {
 
 }  // namespace
 
-auto ThumbnailManager::PathExists(const std::filesystem::path& path) -> bool {
-  if (path.empty()) {
-    return false;
-  }
-
-  std::error_code exists_error;
-  return std::filesystem::exists(path, exists_error) && !exists_error;
+auto ThumbnailManager::BeginThumbnailRequest(const ThumbnailCacheKey& key)
+    -> std::shared_ptr<std::atomic<bool>> {
+  DeactivateThumbnailRequest(key);
+  auto active                  = std::make_shared<std::atomic<bool>>(true);
+  thumbnail_active_flags_[key] = active;
+  return active;
 }
 
-auto ThumbnailManager::ResolveThumbnailSourcePath(sl_element_id_t elementId,
-                                                  image_id_t imageId) const
-    -> std::filesystem::path {
-  auto proj = library_.project()->handler().project();
-  if (proj) {
+// A worker can hold the image pool lock while it waits for a database read. Both a failed
+// render and a new pin of a missing photo must check the source off the UI thread.
+void ThumbnailManager::CheckThumbnailSource(const ThumbnailCacheKey& key, image_id_t image_id,
+                                            const std::shared_ptr<std::atomic<bool>>& active,
+                                            std::function<void()> on_source_present) {
+  const auto project = library_.project()->handler().project();
+  if (!project) {
+    FinishThumbnailRequest(key, active);
+    return;
+  }
+  const auto* item = library_.FindAlbumItem(key.element_id);
+  const auto  row_path =
+      item && item->file_path_.is_absolute() ? item->file_path_ : std::filesystem::path{};
+  std::weak_ptr<ImagePoolService> pool = project->GetImagePoolService();
+  QPointer<LibraryModule>         owner(&library_);
+  QThreadPool::globalInstance()->start([owner, pool, key, image_id, active, row_path,
+                                        next = std::move(on_source_present)]() mutable {
+    if (!active->load()) return;
+    const auto images = pool.lock();
+    if (!images) return;
+    bool    missing = false;
+    QString error;
     try {
-      auto image_path = proj->GetImagePoolService()->Read<std::filesystem::path>(
-          imageId, [](const std::shared_ptr<Image>& image) -> std::filesystem::path {
-            if (!image) {
-              return {};
-            }
-            return image->image_path_;
-          });
-      if (!image_path.empty()) {
-        return image_path;
-      }
-    } catch (...) {
-      return {};
+      const auto path = images->Read<std::filesystem::path>(
+          image_id, [](const std::shared_ptr<Image>& image) { return image->image_path_; });
+      const auto&     source = path.empty() ? row_path : path;
+      std::error_code ec;
+      missing = !source.empty() && !std::filesystem::exists(source, ec) && !ec;
+      if (ec) error = QString::fromStdString(ec.message());
+    } catch (const std::exception& e) {
+      error = QString::fromUtf8(e.what());
     }
-  }
-
-  if (const auto* item = library_.FindAlbumItem(elementId);
-      item != nullptr && item->file_path_.is_absolute() && !item->file_path_.empty()) {
-    return item->file_path_;
-  }
-
-  return {};
+    if (auto* app = QCoreApplication::instance()) {
+      QMetaObject::invokeMethod(
+          app,
+          [owner, key, active, missing, error, next = std::move(next)] {
+            if (!owner || !active->load()) return;
+            auto& thumbs = owner->thumbs();
+            thumbs.FinishThumbnailRequest(key, active);
+            if (missing || thumbs.IsStoredMissingSource(key.element_id)) {
+              thumbs.UpdateThumbnailState(key.element_id, {}, false, true, MissingSourceTitle());
+            } else if (!error.isEmpty()) {
+              thumbs.UpdateThumbnailState(key.element_id, {}, false, false, error);
+            } else {
+              next();
+            }
+          },
+          Qt::QueuedConnection);
+    }
+  });
 }
 
 ThumbnailManager::ThumbnailManager(LibraryModule& library) : library_(library) {}
@@ -177,7 +200,8 @@ void ThumbnailManager::SetThumbnailVisible(sl_element_id_t elementId, image_id_t
           }
           return;
         }
-        if (item->thumb_url.isEmpty() && !item->thumb_loading && item->thumb_error_text.isEmpty()) {
+        if (item->thumb_url.isEmpty() && !item->thumb_loading && item->thumb_error_text.isEmpty() &&
+            !(item->thumb_missing_source && thumbnail_active_flags_.contains(key))) {
           RequestThumbnail(elementId, imageId, maxEdge, 0, priority);
         }
         return;
@@ -219,16 +243,13 @@ void ThumbnailManager::SetThumbnailVisible(sl_element_id_t elementId, image_id_t
       thumbnail_pins_[key] = first_pin();
     }
 
-    // A row with a known missing source checks the file again before it asks for a render. The
-    // path read goes through the image pool, which reads the database on a pool miss, so a row
-    // without that mark does not resolve it: a scroll pins a whole row of cards on this thread.
     const auto* item = library_.FindAlbumItem(elementId);
-    if (item != nullptr && item->thumb_missing_source) {
-      const auto source_path = ResolveThumbnailSourcePath(elementId, imageId);
-      if (!source_path.empty() && !PathExists(source_path)) {
-        UpdateThumbnailState(elementId, QString(), false, true, MissingSourceTitle());
-        return;
-      }
+    if (item && item->thumb_missing_source && !stored_missing_sources_.contains(elementId)) {
+      CheckThumbnailSource(key, imageId, BeginThumbnailRequest(key),
+                           [this, elementId, imageId, maxEdge, priority] {
+                             RequestThumbnail(elementId, imageId, maxEdge, 0, priority);
+                           });
+      return;
     }
     RequestThumbnail(elementId, imageId, maxEdge, 0, priority);
     return;
@@ -339,24 +360,12 @@ void ThumbnailManager::RequestThumbnail(sl_element_id_t elementId, image_id_t im
   const QString existing_thumb_url = item != nullptr ? item->thumb_url : QString{};
   UpdateThumbnailState(elementId, existing_thumb_url, true, false);
 
-  // Strategy B: create active flag for this request key.
-  // When this key is unpinned, the flag is set to false,
-  // and the callback skips QImage conversion.
-  auto is_active = std::make_shared<std::atomic<bool>>(true);
-  {
-    // Invalidate any previous flag for this exact key.
-    auto old_it = thumbnail_active_flags_.find(key);
-    if (old_it != thumbnail_active_flags_.end() && old_it->second) {
-      old_it->second->store(false);
-    }
-    thumbnail_active_flags_[key] = is_active;
-  }
-
   // The service stores this callback in its pending requests until the render answers, and the
   // dispatcher queues it on the application. A strong reference would keep the service, its
   // pipeline, and the project database alive after the project closes, so capture a weak one.
   std::weak_ptr<ThumbnailService> weak_service = thumb_svc;
   QPointer<LibraryModule>         self(&library_);
+  auto                            is_active  = BeginThumbnailRequest(key);
 
   CallbackDispatcher dispatcher = [](std::function<void()> fn) {
     auto* app = QCoreApplication::instance();
@@ -390,27 +399,18 @@ void ThumbnailManager::RequestThumbnail(sl_element_id_t elementId, image_id_t im
               return;
             }
 
-            const auto source_path = self->thumbs().ResolveThumbnailSourcePath(elementId, imageId);
-            const bool missing_source = !source_path.empty() && !PathExists(source_path);
-            // The record of the failure (#1299); the tile shows its title, and the detail is in
-            // the log line of the record (#1304).
-            const ErrorRecord record  = ErrorRecordFromMessage(
-                result.message.empty() ? "Thumbnail render returned no image." : result.message,
-                ErrorScope::Photo);
-            const QString error_text =
-                missing_source
-                    ? MissingSourceTitle()
-                    : ErrorRecordVariant(record).value(QStringLiteral("title")).toString();
-            self->thumbs().FinishThumbnailRequest(key, is_active);
-            self->thumbs().UpdateThumbnailState(elementId, QString(), false, missing_source,
-                                              error_text);
-            // The tile shows the error on the photo; the service logs the record and shows a
-            // record of the function or the backend scope at its position (#1299).
-            if (!missing_source) {
-              if (auto* records = self->error_records()) {
-                records->Report(record);
-              }
-            }
+            self->thumbs().CheckThumbnailSource(
+                key, imageId, is_active, [self, elementId, message = std::move(result.message)] {
+                  const ErrorRecord record = ErrorRecordFromMessage(
+                      message.empty() ? "Thumbnail render returned no image." : message,
+                      ErrorScope::Photo);
+                  self->thumbs().UpdateThumbnailState(
+                      elementId, {}, false, false,
+                      ErrorRecordVariant(record).value(QStringLiteral("title")).toString());
+                  if (auto* records = self->error_records()) {
+                    records->Report(record);
+                  }
+                });
           }
           if (self && !self->thumbs().IsThumbnailPinned(key)) {
             try {

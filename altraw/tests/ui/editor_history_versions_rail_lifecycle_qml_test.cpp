@@ -6,11 +6,12 @@
 ///        restores across panel switches; fold layout interpolates like the
 ///        filmstrip so the viewport moves with the panel.
 
-#include "editor_history_versions_rail_qml_harness.hpp"
-
 #include <QMetaObject>
 #include <QRectF>
 #include <QtGlobal>
+
+#include "app/editor_adjustment_context.hpp"
+#include "editor_history_versions_rail_qml_harness.hpp"
 
 namespace altraw::ui::test {
 namespace {
@@ -20,6 +21,48 @@ using rail_harness::ProcessEvents;
 using rail_harness::RailQmlFixture;
 
 class EditorHistoryVersionsRailLifecycleQmlTest : public RailQmlFixture {};
+
+TEST_F(EditorHistoryVersionsRailLifecycleQmlTest,
+       PhotoStripKeepsExtensionAndCameraAlignedOnResize) {
+  controller_.inspect_cards()->setAreaVisible(true);
+  ProcessEvents();
+  auto* rail      = Find("editorWorkspaceRail");
+  auto* strip     = Find("editorInspectPhotoStrip");
+  auto* line      = Find("editorInspectPhotoStripNameLine");
+  auto* stem      = Find("editorInspectPhotoStripFileName");
+  auto* extension = Find("editorInspectPhotoStripExtension");
+  auto* camera    = Find("editorInspectPhotoStripCamera");
+  ASSERT_TRUE(rail && strip && line && stem && extension && camera);
+  ASSERT_TRUE(rail->setProperty("maximumPanelWidth", 460));
+  const QString long_name = QString(80, 'W') + "00830.ARW";
+  for (const auto& name : {QStringLiteral("DSC00830.ARW"), long_name}) {
+    SCOPED_TRACE(name.toStdString());
+    controller_.SetImageExifReader([name](uint) {
+      return EditorImageExifDisplay{
+          .camera_make = "SONY", .camera_model = "ILCE-7M3", .file_name = name.toStdWString()};
+    });
+    for (int width : {260, 320, 460, 260}) {
+      SCOPED_TRACE(width);
+      ASSERT_TRUE(QMetaObject::invokeMethod(rail, "setPanelWidth", Q_ARG(QVariant, width)));
+      ProcessEvents();
+      ASSERT_EQ(strip->width(), width);
+      EXPECT_EQ(stem->property("text").toString(), name.chopped(4));
+      EXPECT_EQ(stem->property("truncated").toBool(), name == long_name);
+      EXPECT_EQ(extension->property("text").toString(), ".ARW");
+      EXPECT_NEAR(extension->x(), stem->property("contentWidth").toReal(), 0.5);
+      EXPECT_EQ(camera->property("text").toString(), "SONY ILCE-7M3");
+      EXPECT_GE(camera->width(), 64);
+      EXPECT_GE(camera->x(),
+                extension->x() + extension->width() + AppTheme::Instance().spaceMd() - 0.5);
+      EXPECT_NEAR(camera->x() + camera->width(), line->width(), 0.5);
+      const auto baseline = stem->y() + stem->baselineOffset();
+      EXPECT_NEAR(extension->y() + extension->baselineOffset(), baseline, 0.5);
+      EXPECT_NEAR(camera->y() + camera->baselineOffset(), baseline, 0.5);
+    }
+  }
+  EXPECT_TRUE(warnings_.filter("EditorInspectPhotoStrip.qml").isEmpty())
+      << warnings_.join('\n').toStdString();
+}
 
 TEST_F(EditorHistoryVersionsRailLifecycleQmlTest,
        ClosedRailOwnsNoTransactionOrVersionDelegates) {
@@ -44,7 +87,7 @@ TEST_F(EditorHistoryVersionsRailLifecycleQmlTest,
   auto* rail = Find(QStringLiteral("editorWorkspaceRail"));
   ASSERT_NE(rail, nullptr);
 
-  // Seed enough Versions that contentY is meaningful.
+  // Create enough Versions for the list to scroll.
   constexpr int kFillCount = 18;
   for (int i = 0; i < kFillCount; ++i) {
     controller_.CreateRootVersion(QStringLiteral("LifeFill%1").arg(i));
@@ -123,8 +166,7 @@ TEST_F(EditorHistoryVersionsRailLifecycleQmlTest,
   ASSERT_GT(rail_width, 0);
   ASSERT_GT(panel_width, 0);
 
-  // Harness Loader stretches the rail Item to the window; assert the layout
-  // contract (totalWidth / layoutExpanded), not scene width.
+  // The Loader stretches the rail to the window. Check totalWidth and layoutExpanded.
   ASSERT_TRUE(QMetaObject::invokeMethod(rail, "driveFoldProgress", Q_ARG(QVariant, QVariant(0.0))));
   ProcessEvents();
   EXPECT_NEAR(rail->property("totalWidth").toReal(), rail_width, 1.0);
@@ -166,14 +208,44 @@ TEST_F(EditorHistoryVersionsRailLifecycleQmlTest,
   QTRY_VERIFY_WITH_TIMEOUT(Find(QStringLiteral("editorHistoryList")) == nullptr, 2000);
 }
 
+TEST_F(EditorHistoryVersionsRailLifecycleQmlTest, OneRailEntryRestoresTheLastGraphView) {
+  ASSERT_NE(window_, nullptr) << warnings_.join('\n').toStdString();
+  EXPECT_EQ(Find("editorMaskGroupsRailButton"), nullptr);
+  auto* rail = Find("editorNodesRailButton");
+  ASSERT_NE(rail, nullptr);
+  EXPECT_TRUE(rail->property("iconSrc").toUrl().path().endsWith("/sitemap.svg"));
+  OpenNodesPage();
+  auto* layers = Find("editorShowLayers");
+  ASSERT_NE(layers, nullptr);
+  EXPECT_EQ(layers->width(), 40);
+  EXPECT_EQ(layers->property("opticalSize").toInt(), 18);
+  EXPECT_TRUE(layers->activeFocusOnTab());
+  layers->forceActiveFocus();
+  QTest::keyClick(window_, Qt::Key_Return);
+  ProcessEvents();
+  EXPECT_EQ(controller_.editor_tool_panel_page(), "maskgroups");
+  EXPECT_TRUE(rail->property("selected").toBool());
+  EXPECT_EQ(Find("editorShowLayers"), nullptr);
+  ASSERT_NE(Find("editorShowNodes"), nullptr);
+  EXPECT_TRUE(Find("editorShowNodes")->property("iconSrc").toUrl().path().endsWith("/sitemap.svg"));
+  EXPECT_EQ(Find("editorNodesPageBody"), nullptr);
+  Click(window_, rail);
+  EXPECT_TRUE(controller_.editor_tool_panel_page().isEmpty());
+  Click(window_, rail);
+  EXPECT_EQ(controller_.editor_tool_panel_page(), "maskgroups");
+  ASSERT_NE(Find("editorShowNodes"), nullptr);
+  Click(window_, Find("editorShowNodes"));
+  EXPECT_EQ(controller_.editor_tool_panel_page(), "nodes");
+  EXPECT_EQ(Find("editorMaskGroupsPageBody"), nullptr);
+}
+
 TEST_F(EditorHistoryVersionsRailLifecycleQmlTest, RailButtonsShowFunctionLabelBelowIcon) {
   ASSERT_NE(window_, nullptr) << warnings_.join('\n').toStdString();
   auto* tool_rail = Find(QStringLiteral("editorToolRail"));
   ASSERT_NE(tool_rail, nullptr);
 
-  for (const char* name :
-       {"editorHistoryRailButton", "editorVersionsRailButton", "editorNodesRailButton",
-        "editorMaskGroupsRailButton", "editorBackgroundTasksRailButton"}) {
+  for (const char* name : {"editorHistoryRailButton", "editorVersionsRailButton",
+                           "editorNodesRailButton", "editorBackgroundTasksRailButton"}) {
     auto* button = Find(QString::fromUtf8(name));
     ASSERT_NE(button, nullptr) << name;
     EXPECT_FALSE(button->property("label").toString().isEmpty()) << name;

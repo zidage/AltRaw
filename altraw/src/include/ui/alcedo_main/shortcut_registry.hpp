@@ -74,6 +74,12 @@ inline constexpr const char* kMaskConfirmEdit               = "mask.confirmEdit"
 
 inline constexpr const char* kComparisonClose               = "comparison.close";
 
+inline constexpr const char* kNodesAddSerial                = "nodes.addSerial";
+inline constexpr const char* kNodesAddParallel              = "nodes.addParallel";
+inline constexpr const char* kNodesAddLayer                 = "nodes.addLayer";
+inline constexpr const char* kNodesPreviousInput            = "nodes.previousInput";
+inline constexpr const char* kNodesNextInput                = "nodes.nextInput";
+inline constexpr const char* kNodesContextMenu              = "nodes.contextMenu";
 inline constexpr const char* kNodesAddColorGrade            = "nodes.addColorGrade";
 inline constexpr const char* kNodesFitGraph                 = "nodes.fitGraph";
 inline constexpr const char* kNodesRenameColorGrade         = "nodes.renameColorGrade";

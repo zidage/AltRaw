@@ -20,11 +20,12 @@
 #include "automation/automation_session_file.hpp"
 #include "edit/pipeline/pipeline_accelerator.hpp"
 #include "ui/alcedo_main/album_backend/application_module_host.hpp"
+#include "ui/alcedo_main/album_backend/editor_behavior_preferences.hpp"
 #include "ui/alcedo_main/automation/automation_host_session.hpp"
 #include "ui/alcedo_main/automation/headless_frame_sink.hpp"
-#include "ui/editor_rhi/gpu_driver_identity.hpp"
 #include "ui/editor_rhi/editor_backend.hpp"
 #include "ui/editor_rhi/editor_startup.hpp"
+#include "ui/editor_rhi/gpu_driver_identity.hpp"
 #include "ui/editor_rhi/vulkan_start_check.hpp"
 #include "utils/clock/time_provider.hpp"
 #include "utils/diagnostics/app_logging.hpp"
@@ -276,6 +277,11 @@ auto RunHeadlessHost(int argc, char** argv) -> int {
     diag::ShutdownApplicationLogging();
     return code;
   };
+
+  if (const auto failure = ui::EditorBehaviorPreferences::LoadSwapLimit(); !failure.isEmpty()) {
+    ReportFailure(failure);
+    return finish(Exit(HeadlessHostExitCode::BackendError));
+  }
 
   // The start rule of the GUI start (#1408, #1409): Vulkan. A failure returns its error record to
   // the caller with the exit code BackendError.

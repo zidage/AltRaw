@@ -1,8 +1,6 @@
 //  Copyright 2026 Yurun Zi
 //  SPDX-License-Identifier: Apache-2.0
 
-#include "ui/alcedo_main/album_backend/alcedo_qan_graph.hpp"
-
 #include <gtest/gtest.h>
 
 #include <QByteArray>
@@ -21,6 +19,7 @@
 #include <QStringList>
 #include <QUrl>
 #include <QuickQanava>
+#include <algorithm>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -38,9 +37,9 @@
 #include "qanGraph.h"
 #include "qanNode.h"
 #include "qanNodeItem.h"
+#include "ui/alcedo_main/album_backend/alcedo_qan_graph.hpp"
 #include "ui/alcedo_main/app_theme.hpp"
-
-#include <algorithm>
+#include "ui/alcedo_main/shortcut_registry.hpp"
 
 namespace {
 
@@ -116,6 +115,7 @@ class QanHarness final {
                        }
                      });
 
+    altraw::ui::RegisterShortcutRegistryQmlType();
     SetBasicStyle();
     altraw::ui::AppTheme::Instance().setReduceMotion(true);
     engine_.addImportPath(QStringLiteral("qrc:/"));

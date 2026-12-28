@@ -9,6 +9,7 @@
 #include <string>
 #include <utility>
 
+#include "../support/landscape_layers.hpp"
 #include "../support/mixer_edit_support.hpp"
 #include "../support/scene_join.hpp"
 #include "app/editor_adjustment_context.hpp"
@@ -83,6 +84,65 @@ TEST(EditorNodeGraphProjection, MaskGroupsIncludeBothReadersAndShowTheirProducer
   EXPECT_EQ(snapshot.groups[3].node_id, NodeId{"local"});
   EXPECT_TRUE(snapshot.groups[3].detached);
   EXPECT_THROW((void)EditorNodeGraphProjection::Build(document, 1), std::invalid_argument);
+}
+
+TEST(EditorNodeGraphProjection, ThreeInputsKeepOneEditableSplit) {
+  auto doc = CreateDefaultPipelineDocument();
+  test::AddLandscapeLayers(doc);
+  const auto layers = EditorNodeGraphProjection::BuildMaskGroups(doc);
+  ASSERT_EQ(layers.groups.size(), 6u);
+  ASSERT_EQ(layers.rows.size(), 11u);
+  EXPECT_EQ(layers.groups.back().display_name, "Balance");
+  EXPECT_EQ(layers.rows[2].branch_port, PortId{"sky"});
+  EXPECT_EQ(layers.rows[3].node_id, NodeId{"Sky"});
+  EXPECT_EQ(layers.rows[4].branch_port, PortId{"land"});
+  EXPECT_EQ(layers.rows[5].parent, 4u);
+  EXPECT_EQ(layers.rows[6].branch_port, PortId{"lake"});
+  EXPECT_EQ(layers.rows[8].kind, EditorLayerRowKind::Reference);
+  EXPECT_EQ(layers.rows[8].branch_port, PortId{"direct"});
+  EXPECT_EQ(layers.rows[8].node_id, layers.groups.back().node_id);
+  EXPECT_EQ(layers.rows[9].kind, EditorLayerRowKind::Grade);
+}
+
+TEST(EditorNodeGraphProjection, NestedGroupsStopAtTheirSplit) {
+  auto         doc = CreateDefaultPipelineDocument();
+  const NodeId primary{"grade.primary"}, tip{"tip"}, outer{"outer"}, inner{"mix"}, local{"local"},
+      drt{"drt"}, develop{"develop"};
+  doc.PrimaryGrade()->SetEnabled(false);
+  doc.PrimaryGrade()->AddMask(MakeMask(MaskId{"sky"}, RadialMaskSource{}), 0);
+  ASSERT_TRUE(AddCleanColorGrade(doc, drt, tip).empty());
+  test::EditGroup(doc, {inner,
+                        CreateMixer{MixerKind::Parallel, {tip, primary}},
+                        {test::ImageEdge("tip", "drt")},
+                        {test::ImageEdge("mix", "drt")}});
+  test::EditGroup(doc, {outer,
+                        CreateMixer{MixerKind::Layer, {inner, develop}},
+                        {test::ImageEdge("mix", "drt")},
+                        {test::ImageEdge("outer", "drt")}});
+  doc.Graph().AddNode(CreateCleanColorGradeNode(local));
+  const auto              a = test::MixerPorts(doc);
+  const auto              b = doc.Graph().FindNode(outer)->InputPorts();
+  EditorMaskGroupSnapshot layers;
+  const auto              nodes = EditorNodeGraphProjection::Build(doc, 11, &layers);
+  using K                       = EditorLayerRowKind;
+  EXPECT_EQ(layers.rows, (std::vector<EditorLayerRow>{{K::Drt, drt},
+                                                      {K::Mixer, outer},
+                                                      {K::Reference, develop, 1, b[1].id},
+                                                      {K::Mixer, inner, 1, b[0].id},
+                                                      {K::Grade, tip, 3, a[0]},
+                                                      {K::Reference, primary, 3, a[1]},
+                                                      {K::Grade, primary, 1, b[0].id},
+                                                      {K::Develop, develop},
+                                                      {K::Grade, local}}));
+  ASSERT_EQ(layers.groups.size(), 3u);
+  EXPECT_EQ(layers.groups[0].node_id, tip);
+  EXPECT_EQ(layers.groups[1].node_id, primary);
+  EXPECT_FALSE(layers.groups[1].enabled);
+  ASSERT_EQ(layers.groups[1].masks.size(), 1u);
+  EXPECT_EQ(layers.groups[1].masks.front().mask_id, MaskId{"sky"});
+  EXPECT_TRUE(layers.groups[2].detached);
+  EXPECT_EQ(nodes.nodes.size() + 2, layers.rows.size());
+  EXPECT_EQ(layers, EditorNodeGraphProjection::BuildMaskGroups(doc));
 }
 
 TEST(EditorNodeGraphProjection, DefaultSnapshotContainsBackboneValuesAndEdges) {
@@ -160,8 +220,8 @@ TEST(EditorNodeGraphProjection, MaskProjectionPreservesDocumentDisplayOrderAndSo
   const auto& masks = snapshot.nodes[1].masks;
   ASSERT_EQ(masks.size(), 2u);
   EXPECT_EQ(masks[0], (EditorNodeMaskProjection{MaskId{"mask.radial"}, MaskSourceKind::Radial}));
-  EXPECT_EQ(masks[1],
-            (EditorNodeMaskProjection{MaskId{"mask.linear"}, MaskSourceKind::LinearGradient}));
+  EXPECT_EQ(masks[1], (EditorNodeMaskProjection{MaskId{"mask.linear"},
+                                                MaskSourceKind::LinearGradient, MaskOp::Add}));
 }
 
 TEST(EditorNodeGraphProjection, ParameterChangeDoesNotChangeSnapshotValues) {

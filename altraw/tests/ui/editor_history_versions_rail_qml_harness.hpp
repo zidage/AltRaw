@@ -34,6 +34,7 @@
 
 #include "app/editor_render_intent.hpp"
 #include "app/editor_session_service.hpp"
+#include "app/mixer_edit.hpp"
 #include "app/pipeline_document_history.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/graph/pipeline_graph_commands.hpp"
@@ -364,6 +365,17 @@ class RecordingEditorSessionBackend final : public IEditorSessionBackend {
     return Accepted("Color Grade renamed");
   }
 
+  auto EditMixer(altraw::MixerEdit edit) -> EditorSessionResult override {
+    try {
+      auto change = altraw::MakeMixerChange(*document_, edit);
+      auto result = EditNodeGraph(std::move(change.topology));
+      if (result.kind == altraw::EditorSessionResultKind::RenderRouted)
+        result.inserted_grade_id = change.inserted_grade;
+      return result;
+    } catch (const std::exception& ex) {
+      return Rejected(ex.what());
+    }
+  }
   auto EditNodeGraph(NodeGraphTopologyChange change) -> EditorSessionResult override {
     if (fail_node_commands_) return Rejected("mini-Git journal append failed");
     const auto errors =
@@ -1039,6 +1051,8 @@ class RailQmlFixture : public ::testing::Test {
     IsolatedRailSettings() {
       QSettings::setDefaultFormat(QSettings::IniFormat);
       QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path());
+      QCoreApplication::setOrganizationName(QStringLiteral("AlcedoTests"));
+      QCoreApplication::setApplicationName(QStringLiteral("RailQmlHarness"));
       QSettings{}.setValue(QLatin1String(EditorInspectCardsModel::kSettingKey),
                            EditorInspectCardsModel::LayoutJson(
                                EditorInspectCardsModel::DefaultCards(), false));

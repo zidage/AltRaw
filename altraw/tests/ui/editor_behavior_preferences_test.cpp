@@ -6,9 +6,15 @@
 #include <gtest/gtest.h>
 
 #include <QCoreApplication>
+#include <QFile>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QStringList>
 #include <QTemporaryDir>
+#include <cstdint>
+#include <optional>
+
+#include "app/render_memory_service.hpp"
 
 namespace altraw::ui::test {
 namespace {
@@ -24,10 +30,60 @@ class EditorBehaviorPreferencesTest : public ::testing::Test {
     QSettings settings;
     settings.clear();
     settings.sync();
+    ASSERT_TRUE(EditorBehaviorPreferences::LoadSwapLimit().isEmpty());
   }
+
+  void          TearDown() override { SetRenderSwapLimit(std::nullopt); }
 
   QTemporaryDir settings_dir_;
 };
+
+TEST_F(EditorBehaviorPreferencesTest, AutomaticZeroAndCustomLimitsSurviveRestart) {
+  EditorBehaviorPreferences preferences;
+  QSignalSpy                changed(&preferences, &EditorBehaviorPreferences::swapLimitChanged);
+  EXPECT_FALSE(RenderSwapLimit());
+  EXPECT_TRUE(preferences.swapLimitMiB().isEmpty());
+  for (const auto& value : QStringList{"0", "2048", "17592186044415", ""}) {
+    SCOPED_TRACE(value.toStdString());
+    changed.clear();
+    const bool automatic = value.isEmpty();
+    ASSERT_TRUE(preferences.applySwapLimit(automatic, value).isEmpty());
+    EXPECT_EQ(changed.count(), 1);
+    EXPECT_TRUE(preferences.applySwapLimit(automatic, value).isEmpty());
+    EXPECT_EQ(changed.count(), 1);
+    EXPECT_EQ(QSettings{}.contains("editor/gpuSwapLimitMiB"), !automatic);
+    SetRenderSwapLimit(1);
+    ASSERT_TRUE(EditorBehaviorPreferences::LoadSwapLimit().isEmpty());
+    EXPECT_EQ(EditorBehaviorPreferences{}.swapLimitMiB(), value);
+    if (automatic)
+      EXPECT_FALSE(RenderSwapLimit());
+    else
+      EXPECT_EQ(RenderSwapLimit(), static_cast<std::uint64_t>(value.toULongLong()) << 20);
+  }
+}
+
+TEST_F(EditorBehaviorPreferencesTest, InvalidOrUnwritableLimitKeepsTheSavedPolicy) {
+  EditorBehaviorPreferences preferences;
+  ASSERT_TRUE(preferences.applySwapLimit(false, "512").isEmpty());
+  QSignalSpy changed(&preferences, &EditorBehaviorPreferences::swapLimitChanged);
+  for (const auto& value :
+       {"", " ", "-1", "-0", "1.5", "1e2", "17592186044416", "18446744073709551616"}) {
+    EXPECT_FALSE(preferences.applySwapLimit(false, value).isEmpty()) << value;
+  }
+  const auto path = QSettings{}.fileName();
+  QFile      obstacle(settings_dir_.filePath("file"));
+  ASSERT_TRUE(obstacle.open(QIODevice::WriteOnly));
+  QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, obstacle.fileName());
+  EXPECT_FALSE(preferences.applySwapLimit(false, "64").isEmpty());
+  EXPECT_FALSE(preferences.applySwapLimit(true, "").isEmpty());
+  QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settings_dir_.path());
+  EXPECT_EQ(changed.count(), 0);
+  EXPECT_EQ(RenderSwapLimit(), 512ULL << 20);
+  EXPECT_EQ(QSettings{}.fileName(), path);
+  EXPECT_EQ(QSettings{}.value("editor/gpuSwapLimitMiB").toString(), "512");
+  EXPECT_TRUE(preferences.applySwapLimit(false, "64").isEmpty());
+  EXPECT_EQ(RenderSwapLimit(), 64ULL << 20);
+}
 
 TEST_F(EditorBehaviorPreferencesTest, LockedNodeMaskActionDefaultsToAsk) {
   EditorBehaviorPreferences preferences;

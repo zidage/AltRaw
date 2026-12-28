@@ -17,6 +17,13 @@
 
 namespace altraw {
 
+/// Process-wide swap limit in bytes. No value selects the host's automatic policy.
+[[nodiscard]] auto RenderSwapLimit() -> std::optional<std::uint64_t>;
+/// May run before device creation. Existing work retains its allocations and reservations.
+void               SetRenderSwapLimit(std::optional<std::uint64_t> bytes);
+/// True when the active adapter cannot relieve memory pressure by moving data to RAM.
+[[nodiscard]] auto RenderUsesUnifiedMemory() -> bool;
+
 /// Contributions within one peak. Each physical backing appears once, even for aliases.
 struct MemoryContributor {
   std::string   owner;
@@ -40,6 +47,8 @@ struct InteractiveMemoryUsage {
 struct PlannedMemoryPeaks {
   RenderMemoryPeak device, additional, host, swap, staging;
   std::uint64_t    bytes_out, bytes_in;
+  RenderMemoryPeak combined;
+  std::uint64_t    device_at_combined;
 };
 
 struct MemoryStageReport {

@@ -44,7 +44,7 @@ Item {
     // Scroll offsets stored outside Loader-owned panel bodies.
     property real historyListContentY: 0
     property real versionsListContentY: 0
-    property real maskGroupsListContentY: 0
+    property string lastGraphView: "nodes"
     property real lutsListContentY: 0
     // LUT browser view state, kept here because the page body unloads on close.
     property string lutViewMode: "grid"
@@ -241,7 +241,7 @@ Item {
         else if (_lastBodyPage === "versions")
             versionsListContentY = y
         else if (_lastBodyPage === "maskgroups")
-            maskGroupsListContentY = y
+            nodesLayoutStore.setLayerScroll(y)
         else if (_lastBodyPage === "luts")
             lutsListContentY = y
     }
@@ -256,7 +256,7 @@ Item {
         else if (bodyPage === "versions")
             y = versionsListContentY
         else if (bodyPage === "maskgroups")
-            y = maskGroupsListContentY
+            y = nodesLayoutStore.layerScroll()
         else if (bodyPage === "luts")
             y = lutsListContentY
         body.restoreListContentY(y)
@@ -271,6 +271,7 @@ Item {
         var page = isPanelPage(activePage) ? activePage : ""
         if (page === "" && !inspectShown)
             return
+        if (page === "nodes" || page === "maskgroups") lastGraphView = page
         _lastBodyPage = page
         _shownInspect = inspectShown
     }
@@ -286,7 +287,7 @@ Item {
 
     Component.onCompleted: {
         panelOpenProgress = panelExpanded ? 1 : 0
-        _lastBodyPage = isPanelPage(activePage) ? activePage : ""
+        syncShownContent()
         _shownInspect = inspectShown
         _motionArmed = true
     }
@@ -369,21 +370,11 @@ Item {
             RailButton {
                 id: nodesRailButton
                 objectName: "editorNodesRailButton"
-                selected: root.activePage === "nodes"
-                iconSrc: "qrc:/panel_icons/pipeline.svg"
+                selected: root.activePage === "nodes" || root.activePage === "maskgroups"
+                iconSrc: "qrc:/panel_icons/sitemap.svg"
                 label: qsTr("Nodes")
                 actionName: selected ? qsTr("Hide Nodes") : qsTr("Show Nodes")
-                onClicked: root.selectPage("nodes")
-            }
-
-            RailButton {
-                id: maskGroupsRailButton
-                objectName: "editorMaskGroupsRailButton"
-                selected: root.activePage === "maskgroups"
-                iconSrc: "qrc:/panel_icons/box-multiple.svg"
-                label: qsTr("Mask Groups")
-                actionName: selected ? qsTr("Hide Mask Groups") : qsTr("Show Mask Groups")
-                onClicked: root.selectPage("maskgroups")
+                onClicked: root.selectPage(selected ? root.activePage : root.lastGraphView)
             }
 
             RailButton {
@@ -680,8 +671,6 @@ Item {
             nodeController: nodesController
             nodeLayoutStore: nodesLayoutStore
             Component.onDestruction: {
-                if (root._lastBodyPage === "maskgroups" && listContentY !== undefined)
-                    root.maskGroupsListContentY = Number(listContentY || 0)
                 root._panelBodyDestroyCount += 1
             }
         }

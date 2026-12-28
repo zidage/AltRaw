@@ -22,6 +22,7 @@
 namespace altraw {
 namespace {
 
+constexpr std::array                      kMixerPanels{kAdjustmentPanelMixer};
 constexpr std::array<std::string_view, 3> kDevelopPanels{
     kAdjustmentPanelRaw, kAdjustmentPanelGeometry, kAdjustmentPanelDetail};
 constexpr std::array<std::string_view, 6> kColorGradePanels{
@@ -205,7 +206,7 @@ auto SupportedAdjustmentPanels(EditorNodeKind kind) -> std::span<const std::stri
   switch (kind) {
     case EditorNodeKind::ParallelMixer:
     case EditorNodeKind::LayerMixer:
-      return {};
+      return kMixerPanels;
     case EditorNodeKind::Develop:
       return kDevelopPanels;
     case EditorNodeKind::ColorGrade:
@@ -220,7 +221,7 @@ auto DefaultAdjustmentPanel(EditorNodeKind kind) -> std::string_view {
   switch (kind) {
     case EditorNodeKind::ParallelMixer:
     case EditorNodeKind::LayerMixer:
-      return {};
+      return kAdjustmentPanelMixer;
     case EditorNodeKind::Develop:
       return kAdjustmentPanelRaw;
     case EditorNodeKind::ColorGrade:

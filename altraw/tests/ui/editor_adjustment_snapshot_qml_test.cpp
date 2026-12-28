@@ -39,12 +39,15 @@
 #include <variant>
 #include <vector>
 
+#include "../support/landscape_layers.hpp"
 #include "app/editor_panel_projection.hpp"
+#include "edit/graph/pipeline_document.hpp"
 #include "edit/operators/models/curve_model.hpp"
 #include "edit/operators/models/tone_curve_presets.hpp"
 #include "ui/alcedo_main/album_backend/editor_adjustment_models.hpp"
 #include "ui/alcedo_main/album_backend/editor_adjustment_submitter.hpp"
 #include "ui/alcedo_main/album_backend/editor_inspect_cards_model.hpp"
+#include "ui/alcedo_main/album_backend/editor_node_controller.hpp"
 #include "ui/alcedo_main/album_backend/editor_panel_presentation.hpp"
 #include "ui/alcedo_main/app_theme.hpp"
 #include "ui/alcedo_main/plot_pane/plot_pane.hpp"
@@ -58,12 +61,14 @@ class SnapshotSession final : public QObject, public IEditorAdjustmentSubmitter 
       QVariantMap adjustmentSnapshot READ adjustmentSnapshot NOTIFY AdjustmentSnapshotChanged)
   Q_PROPERTY(quint64 snapshotRevision READ snapshotRevision NOTIFY AdjustmentSnapshotChanged)
   /// The Inspect cards model of the editor session; null unless a test sets one.
+  Q_PROPERTY(QString activeAdjustmentPanel MEMBER panel NOTIFY AdjustmentSnapshotChanged)
   Q_PROPERTY(QObject* inspectCards READ inspectCards CONSTANT)
 
  public:
   explicit SnapshotSession(QVariantMap snapshot, quint64 revision, QObject* inspect_cards = nullptr)
       : snapshot_(std::move(snapshot)), revision_(revision), inspect_cards_(inspect_cards) {}
 
+  QString panel = "tone";
   auto inspectCards() const -> QObject* { return inspect_cards_; }
 
   auto adjustmentSnapshot() const -> QVariantMap { return snapshot_; }
@@ -151,8 +156,8 @@ void RegisterQmlTypesOnce() {
 
 class AdjustmentSnapshotQmlHarness {
  public:
-  explicit AdjustmentSnapshotQmlHarness(SnapshotSession*    session,
-                                        FakeNodeController* node_controller = nullptr) {
+  explicit AdjustmentSnapshotQmlHarness(SnapshotSession* session,
+                                        QObject*         node_controller = nullptr) {
     RegisterQmlTypesOnce();
     AppTheme::RegisterFonts();
     AppTheme::Instance().setReduceMotion(true);
@@ -243,6 +248,44 @@ TEST(EditorAdjustmentSnapshotQmlTest, DockedCardAreaLoadsOnlyThePlotsOfItsOwnCar
   QCoreApplication::processEvents(QEventLoop::AllEvents, 100);
   EXPECT_EQ(CountItemsNamed(docked, QStringLiteral("editorScopePlot")), 1);
   EXPECT_EQ(CountItemsNamed(docked, QStringLiteral("editorInspectNavigatorBody")), 0);
+}
+
+TEST(EditorAdjustmentSnapshotQmlTest, OnlyMixerSelectionExposesMixerControls) {
+  auto doc = CreateDefaultPipelineDocument();
+  altraw::test::AddLandscapeLayers(doc);
+  EditorNodeController nodes;
+  ASSERT_TRUE(nodes.PublishDocument(doc, 1));
+  nodes.selectNode("outer");
+  SnapshotSession session({}, 1);
+  session.panel = "mixer";
+  AdjustmentSnapshotQmlHarness harness(&session, &nodes);
+  auto*                        root = harness.root();
+  ASSERT_NE(root, nullptr) << harness.errors().toStdString();
+  auto* loader = root->findChild<QObject*>("mixerLoader");
+  ASSERT_NE(loader, nullptr);
+  const auto panel = [&] { return loader->property("item").value<QObject*>(); };
+  ASSERT_NE(panel(), nullptr);
+  EXPECT_TRUE(panel()->property("layerMixer").toBool());
+  EXPECT_EQ(panel()->property("inputs").toList().size(), 3);
+  EXPECT_FALSE(root->findChild<QObject*>("editorAdjustmentNav")->property("visible").toBool());
+  EXPECT_EQ(root->findChild<QObject*>("editorAdjustmentPanelStack")->property("currentIndex"), 10);
+  nodes.toggleNodeSelection("inner");
+  QCoreApplication::processEvents();
+  EXPECT_EQ(panel(), nullptr);
+  nodes.selectNode("inner");
+  QCoreApplication::processEvents();
+  ASSERT_NE(panel(), nullptr);
+  EXPECT_FALSE(panel()->property("layerMixer").toBool());
+  EXPECT_EQ(panel()->property("inputs").toList().size(), 2);
+  session.setProperty("activeAdjustmentPanel", "compare");
+  EXPECT_EQ(panel(), nullptr);
+  EXPECT_EQ(root->findChild<QObject*>("editorAdjustmentPanelStack")->property("currentIndex"), 8);
+  session.setProperty("activeAdjustmentPanel", "mixer");
+  QCoreApplication::processEvents();
+  ASSERT_NE(panel(), nullptr);
+  nodes.selectNode("Lake");
+  EXPECT_EQ(panel(), nullptr);
+  EXPECT_EQ(session.submitCount(), 0);
 }
 
 TEST(EditorAdjustmentSnapshotQmlTest, ExistingSnapshotIsAppliedOnFirstEditorBinding) {

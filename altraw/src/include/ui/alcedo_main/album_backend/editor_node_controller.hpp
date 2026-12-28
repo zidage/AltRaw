@@ -9,21 +9,24 @@
 #include <QString>
 #include <QStringList>
 #include <QVariantList>
+#include <QVariantMap>
 #include <cstdint>
 #include <memory>
-#include <span>
+#include <optional>
 #include <vector>
 
 #include "app/editor_node_graph_draft.hpp"
 #include "app/editor_node_graph_projection.hpp"
+#include "app/editor_session_types.hpp"
+#include "app/mixer_edit.hpp"
 #include "edit/graph/graph_ids.hpp"
 #include "edit/graph/pipeline_document.hpp"
+#include "ui/alcedo_main/album_backend/alcedo_qan_graph.hpp"
 #include "ui/alcedo_main/album_backend/editor_node_layout_store.hpp"
 #include "ui/alcedo_main/album_backend/mask_thumbnail_coordinator.hpp"
 
 namespace altraw::ui {
 
-class AlcedoQanGraph;
 class EditorSessionController;
 
 /**
@@ -85,6 +88,7 @@ class EditorNodeController : public QObject {
   Q_PROPERTY(QString lastInsertedMaskGroupId READ last_inserted_mask_group_id NOTIFY
                  ActionAvailabilityChanged)
   Q_PROPERTY(QString selectedNodeName READ selected_node_name NOTIFY SelectionChanged)
+  Q_PROPERTY(QVariantMap selectedMixer READ selected_mixer NOTIFY SelectionChanged)
   Q_PROPERTY(QString selectedNodeKind READ selected_node_kind NOTIFY SelectionChanged)
   /// True when the primary selected node is a deletion-protected (locked)
   /// Color Grade, such as the default grade that carries application defaults.
@@ -183,6 +187,15 @@ class EditorNodeController : public QObject {
   /// does not support it: the last live Color Grade, else the first active node that supports
   /// @p panel. Empty when no node supports it.
   [[nodiscard]] auto AdjustmentPanelOwnerCandidate(const QString& panel) const -> NodeId;
+  /// Exact connections from this node, or into DRT. No visual object survives the popup.
+  Q_INVOKABLE QVariantList insertionTargets(const QString& node) const;
+  /// Empty when connected edits can be submitted on this Grade, endpoint or Mixer.
+  Q_INVOKABLE QString      insertionRefusal(const QString& node) const;
+  /// Validate the captured binding again before dispatch. A blank-canvas point is in graph units.
+  Q_INVOKABLE bool         insertConnected(const QString& command, const QVariantMap& target,
+                                           const QVariant& position);
+  /// Follow a sibling in the saved Mixer input order. Shift retains earlier selections.
+  Q_INVOKABLE void         selectSibling(int step, bool extend);
   Q_INVOKABLE void selectPreviousBackboneNode();
   Q_INVOKABLE void selectNextBackboneNode();
   Q_INVOKABLE void selectDevelop();
@@ -214,19 +227,38 @@ class EditorNodeController : public QObject {
    * endpoints, non-Color-Grade ids, and any live draft.
    */
   Q_INVOKABLE bool removeMaskGroup(const QString& node_id);
+  /// Read committed Layers in display order, or the first ambiguous group without editable rows.
+  Q_INVOKABLE QVariantMap  layerPresentation() const;
+  /// Only a single committed Mixer owns the adjustment card. Read on the GUI thread.
+  [[nodiscard]] auto       selected_mixer() const -> QVariantMap;
+  [[nodiscard]] auto       has_selected_mixer() const -> bool;
+  /// Re-evaluate the current primary selection when Compare releases the adjustment stack.
+  void                     RestoreAdjustmentPage();
+  /// Validate a proposed port change without publishing or modifying the graph.
+  Q_INVOKABLE QVariantMap  previewMixerChange(const QString& owner, const QString& action,
+                                              const QString&      port,
+                                              const QVariantList& sources) const;
+  /// Submit one explicit user choice. Refuse inactive owners, unchanged values and invalid ports.
+  Q_INVOKABLE bool changeMixer(const QString& owner, const QString& action, const QString& port,
+                               const QVariantList& sources);
+
+  /// Move a Layer input to the current position of a sibling. Refuse stale targets and drafts.
+  Q_INVOKABLE bool         moveLayerInput(const QString& mixer, const QString& port,
+                                          const QString& target_mixer, const QString& target_port);
+  /// Change a mask operation or its position within its Grade.
+  Q_INVOKABLE bool   editMaskRow(const QString& node_id, const QString& mask_id, int operation,
+                                 int destination);
+  Q_INVOKABLE void   previewMaskGroup(const QString& node_id);
   /**
    * @brief Mask Groups: move one Color Grade to @p target_index in the
-   * downstream-first group order the panel displays (0 = nearest DRT/Post).
+   * downstream-first Grade projection (0 = nearest DRT/Post).
    *
-   * Converts the reordered backbone into the same NodeGraphTopologyChange used
+   * Converts the reordered serial segment into the same NodeGraphTopologyChange used
    * by the Nodes page, then submits one history commit and one topology render
    * request. Out-of-range indices clamp to the list ends; targeting the current
    * index is an accepted no-op that submits nothing. Rejects endpoints,
    * non-Color-Grade ids, and any live draft.
    */
-  Q_INVOKABLE bool   editMaskRow(const QString& node_id, const QString& mask_id, int operation,
-                                 int destination);
-  Q_INVOKABLE void   previewMaskGroup(const QString& node_id);
   Q_INVOKABLE bool moveMaskGroupToIndex(const QString& node_id, int target_index);
   /**
    * @brief Switch the tool panel to the Nodes page and select @p node_id.
@@ -266,11 +298,11 @@ class EditorNodeController : public QObject {
    * Selection falls to the surviving node at the first removed position.
    */
   Q_INVOKABLE bool deleteSelectedNodes();
-  /**
-   * @brief Exclusive-port connect from @p source output to @p destination input.
-   */
-  Q_INVOKABLE bool requestConnect(const QString& source_node_id,
-                                  const QString& destination_node_id);
+  /// Move a serial wire, or replace only the specified input when a port is supplied.
+  Q_INVOKABLE bool requestConnect(const QString& source_node_id, const QString& destination_node_id,
+                                  const QString& input = QString());
+  /// Leave an unsubmitted draft and restore the committed view without a history edit.
+  Q_INVOKABLE bool cancelDraft();
   /**
    * @brief Resolve a visual-connector drop as exclusive-port Connect.
    *
@@ -296,7 +328,9 @@ class EditorNodeController : public QObject {
   [[nodiscard]] auto version_id() const -> QString { return version_id_; }
   [[nodiscard]] auto last_error() const -> QString { return last_error_; }
   [[nodiscard]] auto has_snapshot() const -> bool { return has_snapshot_; }
-  [[nodiscard]] auto command_active() const -> bool { return command_active_; }
+  [[nodiscard]] auto command_active() const -> bool {
+    return command_active_ || pending_draft_operation_ != 0 || pending_mixer_operation_ != 0;
+  }
   [[nodiscard]] auto can_add_color_grade() const -> bool;
   [[nodiscard]] auto can_rename_selected_color_grade() const -> bool;
   /// True when the selection is non-empty and every member is an unlocked
@@ -337,13 +371,6 @@ class EditorNodeController : public QObject {
    * snapshot. Does not copy the draft into snapshot_.
    */
   [[nodiscard]] auto ActiveNodes() const -> const std::vector<EditorNodeProjection>&;
-  /**
-   * @brief Committed Develop-to-DRT backbone nodes of the published snapshot.
-   *
-   * The snapshot lists the backbone first and the detached Color Grades after
-   * it, so this is the prefix before the first detached node.
-   */
-  [[nodiscard]] auto CommittedBackboneNodes() const -> std::span<const EditorNodeProjection>;
   [[nodiscard]] auto ActiveEdges() const -> const std::vector<EditorNodeEdgeProjection>&;
   /// Queued ApplyBoundGraph requests, including coalesced repeats.
   [[nodiscard]] auto queued_projection_apply_count() const -> int {
@@ -416,18 +443,21 @@ class EditorNodeController : public QObject {
   [[nodiscard]] auto IsColorGrade(const NodeId& node_id) const -> bool;
   void               SetCommandActive(bool active);
   void OnConnectorMoveRequested(const QString& source_node_id, const QString& destination_node_id,
-                                bool destination_is_output);
+                                bool destination_is_output, const QString& input);
   void OnConnectorRequestRejected(const QString& error);
   [[nodiscard]] auto EnsureDraft() -> bool;
   void               DiscardDraft();
   [[nodiscard]] auto ApplyDraftMutationToAdapter(
       const altraw::EditorNodeGraphDraftMutation& mutation) -> bool;
   [[nodiscard]] auto MaybeSubmitDraft() -> bool;
-  /// Publish the committed Mask Groups projection beside the node snapshot.
-  /// Equal content republishes nothing.
-  [[nodiscard]] auto PublishMaskGroupSnapshot(altraw::EditorMaskGroupSnapshot snapshot) -> bool;
+  /// Replace the Layers rows silently. Notify only after both projections are installed.
+  [[nodiscard]] auto InstallGroups(altraw::EditorMaskGroupSnapshot groups) -> bool;
   [[nodiscard]] auto TopologyChanged(const EditorNodeGraphSnapshot& snapshot) const -> bool;
   void               SelectByKind(EditorNodeKind kind);
+  auto               SubmitConnected(MixerEdit edit, const QVariant& position) -> bool;
+  auto               FinishConnected(const EditorSessionResult& result) -> bool;
+  auto               PathNeighbor(int direction) const -> int;
+  void               ExtendTo(int index);
   void               SelectAt(int index);
   /**
    * @brief Apply the committed or draft projection, then layout and live selection.
@@ -441,18 +471,7 @@ class EditorNodeController : public QObject {
   /// not nested inside a GraphView key or menu handler.
   void               QueueProjectionApply();
   void               ApplyBoundGraphIfCurrent();
-  /// Fill missing backbone positions, push nodes below grown predecessors, then
-  /// push stored positions and drawer state to the adapter. Runs after a
-  /// projection apply and on every layout-store change (drawer folds, drags) so
-  /// a taller node never leaves its drawer rows under the next card.
-  /**
-   * @brief Fill missing node positions and push the stored positions to the adapter.
-   *
-   * The vertical overlap pass (EditorNodeLayoutStore::ResolveVerticalOverlaps)
-   * runs only when restack_layout_on_next_apply_ is set: after a Mask Groups
-   * structure command, a drawer fold, or a Mask count increase. A manual
-   * Nodes-page connect, add, or delete keeps every position the user gave.
-   */
+  /// Apply the automatic layout and saved manual positions without editing the document.
   void               ApplyLayoutToAdapter();
   void               SyncLayoutKey();
   void               PersistSavedSelection();
@@ -486,6 +505,7 @@ class EditorNodeController : public QObject {
   QPointer<EditorNodeLayoutStore>               layout_store_;
   QMetaObject::Connection                       state_connection_;
   QMetaObject::Connection                       history_connection_;
+  QMetaObject::Connection                       draft_result_connection_;
   QMetaObject::Connection                       availability_connection_;
   QMetaObject::Connection                       graph_adapter_connection_;
   QMetaObject::Connection                       layout_store_connection_;
@@ -510,12 +530,15 @@ class EditorNodeController : public QObject {
   /// value then stays inert until one of those clears.
   NodeId                                        pending_inserted_selection_id_;
   NodeId                                        last_inserted_mask_group_id_;
+  /// The session queue can accept the edit before its owner publishes history or a refusal.
+  std::uint64_t                                 pending_draft_operation_      = 0;
+  NodeId                                        path_branch_;
+  NodeId bypass_selection_;  ///< First explicit replacement during a pending removal.
+  std::uint64_t                                 pending_mixer_operation_ = 0;
+  std::optional<QPointF>                        insertion_point_;
   bool                                          command_active_            = false;
   bool                                          projection_apply_queued_   = false;
   bool                                          applying_layout_           = false;
-  /// Set by layer (Mask Groups) structure commands and card height growth; consumed by
-  /// the next ApplyLayoutToAdapter.
-  bool                                          restack_layout_on_next_apply_ = false;
   quint64                                       session_generation_        = 0;
   quint64                                       observed_history_revision_ = 0;
   quint64                                       projection_revision_       = 0;

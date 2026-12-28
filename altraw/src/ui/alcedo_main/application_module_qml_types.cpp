@@ -14,6 +14,7 @@
 #include "ui/alcedo_main/album_backend/editor_eyedropper_controller.hpp"
 #include "ui/alcedo_main/album_backend/editor_inspect_cards_model.hpp"
 #include "ui/alcedo_main/album_backend/editor_mask_creation_adapter.hpp"
+#include "ui/alcedo_main/album_backend/editor_memory_indicator.hpp"
 #include "ui/alcedo_main/album_backend/library_display_model.hpp"
 #include "ui/alcedo_main/album_backend/photo_stack_controller.hpp"
 #include "ui/alcedo_main/album_backend/project_maintenance_controller.hpp"
@@ -75,6 +76,8 @@ void RegisterApplicationModuleTypes() {
       "Alcedo.Main", 1, 0, "PresetPreviewController", "Owned by ApplicationModuleHost");
   qmlRegisterUncreatableType<EditorSessionController>(
       "Alcedo.Main", 1, 0, "EditorSessionController", "Owned by ApplicationModuleHost");
+  qmlRegisterUncreatableType<EditorMemoryIndicator>(
+      "Alcedo.Main", 1, 0, "EditorMemoryReadout", "Owned by ApplicationModuleHost");
   qmlRegisterUncreatableType<EditorComparisonController>(
       "Alcedo.Main", 1, 0, "EditorComparisonController", "Owned by ApplicationModuleHost");
   qmlRegisterUncreatableType<EditorAiMaskTool>("Alcedo.Main", 1, 0, "EditorAiMaskTool",

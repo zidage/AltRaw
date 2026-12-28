@@ -135,6 +135,19 @@ TEST(HeadlessHostTest, UnknownOptionExitsWithUsageCode) {
   EXPECT_TRUE(run.stderr_text.contains(QStringLiteral("--bogus")));
 }
 
+TEST(HeadlessHostTest, InvalidSwapLimitInSelectedSettingsStopsBeforeProjectLoad) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  QSettings settings(dir.filePath("Alcedo/Alcedo.ini"), QSettings::IniFormat);
+  settings.setValue("editor/gpuSwapLimitMiB", "-2");
+  settings.sync();
+  ASSERT_EQ(settings.status(), QSettings::NoError);
+  const auto run = RunHost({"--headless", "--project", dir.filePath("missing.alcd"),
+                            "--settings-dir", dir.path(), "--log-file", dir.filePath("host.log")});
+  EXPECT_EQ(run.exit_code, static_cast<int>(HeadlessHostExitCode::BackendError));
+  EXPECT_TRUE(run.stderr_text.contains("gpuSwapLimitMiB")) << run.stderr_text.toStdString();
+}
+
 TEST(HeadlessHostTest, ProjectLoadFailureExitsWithLoadCode) {
   QTemporaryDir dir;
   ASSERT_TRUE(dir.isValid());

@@ -5,12 +5,13 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <set>
 #include <stdexcept>
 #include <type_traits>
-#include <unordered_set>
 #include <utility>
 
 #include "edit/graph/color_grade_node_model.hpp"
+#include "edit/graph/scene_topology.hpp"
 
 namespace altraw {
 namespace {
@@ -41,15 +42,13 @@ auto MaxInsertedNameNumber(const std::map<NodeId, nlohmann::json>& inserted,
 
 auto EditorNodeGraphDraft::ImagePort() -> PortId { return PortId{"image"}; }
 
-auto EditorNodeGraphDraft::EdgeKey(const EditorNodeEdgeProjection& edge) -> std::string {
-  return std::string{edge.source_node_id.Value()} + "/" + std::string{edge.source_port_id.Value()} +
-         "->" + std::string{edge.destination_node_id.Value()} + "/" +
-         std::string{edge.destination_port_id.Value()};
+auto EditorNodeGraphDraft::EdgeKey(const EditorNodeEdgeProjection& edge) -> Binding {
+  return {{edge.source_node_id, edge.source_port_id},
+          {edge.destination_node_id, edge.destination_port_id}};
 }
 
-auto EditorNodeGraphDraft::EdgeKey(const PipelineSceneEdge& edge) -> std::string {
-  return std::string{edge.from_node.Value()} + "/" + std::string{edge.from_port.Value()} + "->" +
-         std::string{edge.to_node.Value()} + "/" + std::string{edge.to_port.Value()};
+auto EditorNodeGraphDraft::EdgeKey(const PipelineSceneEdge& edge) -> Binding {
+  return {{edge.from_node, edge.from_port}, {edge.to_node, edge.to_port}};
 }
 
 auto EditorNodeGraphDraft::ToSceneEdge(const EditorNodeEdgeProjection& edge) -> PipelineSceneEdge {
@@ -105,9 +104,7 @@ auto EditorNodeGraphDraft::FromDocument(const PipelineDocument& document)
       throw std::invalid_argument("Pipeline graph contains a null node");
     }
     auto projected = EditorNodeGraphProjection::ProjectNode(*node);
-    auto json      = node->ToJson();
-    draft.node_json_[projected.node_id]      = json;
-    draft.base_node_json_[projected.node_id] = std::move(json);
+    draft.node_json_[projected.node_id]       = node->ToJson();
     draft.base_node_index_[projected.node_id] = index;
     draft.nodes_.push_back(std::move(projected));
   }
@@ -121,7 +118,8 @@ auto EditorNodeGraphDraft::FromDocument(const PipelineDocument& document)
     draft.edges_.push_back(ToProjection(scene));
   }
   draft.RebuildIndexes();
-  draft.submission_valid_ = draft.ComputeSubmissionValid();
+  ++draft.work_stats_.validity_traversals;
+  draft.submission_valid_ = draft.CheckConnections(nullptr, nullptr);
   return draft;
 }
 
@@ -133,14 +131,22 @@ void EditorNodeGraphDraft::RebuildIndexes() {
   for (std::size_t index = 0; index < nodes_.size(); ++index) {
     const auto& id         = nodes_[index].node_id;
     node_index_[id]        = index;
-    outgoing_[id]          = std::nullopt;
-    incoming_[id]          = std::nullopt;
+    outgoing_.try_emplace(id);
+    incoming_.try_emplace(id);
     work_stats_.index_entry_updates += 3;
   }
   for (const auto& edge : edges_) {
-    const auto key                 = EdgeKey(edge);
-    outgoing_[edge.source_node_id] = key;
-    incoming_[edge.destination_node_id] = key;
+    if (edge.source_port_id != ImagePort() || !node_index_.contains(edge.source_node_id) ||
+        !node_index_.contains(edge.destination_node_id)) {
+      throw std::invalid_argument("Draft requires known scene endpoints and an image output");
+    }
+    const auto key = EdgeKey(edge);
+    outgoing_.at(edge.source_node_id).insert(key.second);
+    if (!incoming_.at(edge.destination_node_id)
+             .emplace(edge.destination_port_id, key.first)
+             .second) {
+      throw std::invalid_argument("Draft input has more than one producer");
+    }
     work_stats_.index_entry_updates += 2;
   }
 }
@@ -162,55 +168,17 @@ auto EditorNodeGraphDraft::NodeJson(const NodeId& node_id) const -> const nlohma
 }
 
 auto EditorNodeGraphDraft::UnfinishedNodeIds() const -> std::vector<NodeId> {
-  const EditorNodeProjection* develop = nullptr;
-  const EditorNodeProjection* drt     = nullptr;
-  for (const auto& node : nodes_) {
-    if (node.node_kind == EditorNodeKind::Develop) {
-      develop = &node;
-    } else if (node.node_kind == EditorNodeKind::Drt) {
-      drt = &node;
-    }
-  }
-  std::unordered_set<std::string> on_path;
-  if (develop != nullptr && drt != nullptr) {
-    NodeId current = develop->node_id;
-    while (on_path.insert(std::string{current.Value()}).second) {
-      if (current == drt->node_id) {
-        break;
-      }
-      const auto out = outgoing_.find(current);
-      if (out == outgoing_.end() || !out->second.has_value()) {
-        break;
-      }
-      const auto* edge = FindEdgeByKey(*out->second);
-      if (edge == nullptr) {
-        break;
-      }
-      current = edge->destination_node_id;
-    }
-  }
   std::vector<NodeId> unfinished;
-  for (const auto& node : nodes_) {
-    if (on_path.contains(std::string{node.node_id.Value()}) || IsDetachedColorGrade(node)) {
-      continue;
-    }
-    unfinished.push_back(node.node_id);
-  }
+  if (!submission_valid_) (void)CheckConnections(&unfinished, nullptr);
   return unfinished;
 }
 
 auto EditorNodeGraphDraft::IsDetachedColorGrade(const EditorNodeProjection& node) const -> bool {
-  if (node.node_kind != EditorNodeKind::ColorGrade) {
-    return false;
-  }
-  const auto out = outgoing_.find(node.node_id);
-  const auto in  = incoming_.find(node.node_id);
-  return (out == outgoing_.end() || !out->second.has_value()) &&
-         (in == incoming_.end() || !in->second.has_value());
+  return node.node_kind == EditorNodeKind::ColorGrade && outgoing_.at(node.node_id).empty() &&
+         incoming_.at(node.node_id).empty();
 }
 
-auto EditorNodeGraphDraft::FindEdgeIndex(const std::string& key) const
-    -> std::optional<std::size_t> {
+auto EditorNodeGraphDraft::FindEdgeIndex(const Binding& key) const -> std::optional<std::size_t> {
   for (std::size_t index = 0; index < edges_.size(); ++index) {
     if (EdgeKey(edges_[index]) == key) {
       return index;
@@ -219,19 +187,11 @@ auto EditorNodeGraphDraft::FindEdgeIndex(const std::string& key) const
   return std::nullopt;
 }
 
-auto EditorNodeGraphDraft::FindEdgeByKey(const std::string& key) const
-    -> const EditorNodeEdgeProjection* {
-  const auto index = FindEdgeIndex(key);
-  if (!index.has_value()) {
-    return nullptr;
-  }
-  return &edges_[*index];
-}
-
 auto EditorNodeGraphDraft::MatchesBase(const PipelineDocument& document) const -> bool {
   const auto& graph = document.Graph();
   if (graph.Nodes().size() != base_node_index_.size() ||
       graph.Edges().size() != base_edges_.size() ||
+      document.DefaultGradeId() != base_default_grade_id_ ||
       document.NextColorGradeNameNumber() != base_next_name_number_) {
     return false;
   }
@@ -244,6 +204,18 @@ auto EditorNodeGraphDraft::MatchesBase(const PipelineDocument& document) const -
     if (found == base_node_index_.end() || found->second != index) {
       return false;
     }
+    // Only Grades can leave a draft. Mixer order is independent of edge storage.
+    const auto* projected = FindNode(node->Id());
+    if (!projected) {
+      if (EditorNodeGraphProjection::KindOf(*node) != EditorNodeKind::ColorGrade) return false;
+      continue;
+    }
+    if (projected->node_kind != EditorNodeGraphProjection::KindOf(*node)) return false;
+    if (!projected->mixer_inputs.empty() &&
+        !std::equal(projected->mixer_inputs.begin(), projected->mixer_inputs.end(),
+                    node->InputPorts().begin(), node->InputPorts().end(),
+                    [](const PortId& id, const auto& port) { return id == port.id; }))
+      return false;
   }
   for (std::size_t index = 0; index < graph.Edges().size(); ++index) {
     const auto& edge = graph.Edges()[index];
@@ -273,8 +245,8 @@ void EditorNodeGraphDraft::InsertNodeAt(std::size_t index, EditorNodeProjection 
     }
   }
   node_index_[id] = index;
-  outgoing_[id]   = std::nullopt;
-  incoming_[id]   = std::nullopt;
+  outgoing_.try_emplace(id);
+  incoming_.try_emplace(id);
   work_stats_.index_entry_updates += 3;
 }
 
@@ -298,31 +270,31 @@ void EditorNodeGraphDraft::InsertEdge(EditorNodeEdgeProjection edge) {
 
 void EditorNodeGraphDraft::InsertEdgeAt(std::size_t index, EditorNodeEdgeProjection edge) {
   const auto key = EdgeKey(edge);
-  outgoing_[edge.source_node_id]        = key;
-  incoming_[edge.destination_node_id]   = key;
+  outgoing_.at(edge.source_node_id).insert(key.second);
+  incoming_.at(edge.destination_node_id).emplace(edge.destination_port_id, key.first);
   work_stats_.index_entry_updates += 2;
   ++work_stats_.edge_entry_copies;
   edges_.insert(edges_.begin() + static_cast<std::ptrdiff_t>(index), std::move(edge));
 }
 
-auto EditorNodeGraphDraft::RemoveEdgeByKey(const std::string& key) -> EditorNodeEdgeProjection {
+auto EditorNodeGraphDraft::RemoveEdgeByKey(const Binding& key) -> EditorNodeEdgeProjection {
   const auto index = FindEdgeIndex(key);
   if (!index.has_value()) {
-    throw std::logic_error("Draft edge key is missing: " + key);
+    throw std::logic_error("Draft edge key is missing");
   }
   auto edge = edges_[*index];
-  outgoing_[edge.source_node_id]      = std::nullopt;
-  incoming_[edge.destination_node_id] = std::nullopt;
+  outgoing_.at(edge.source_node_id).erase(key.second);
+  incoming_.at(edge.destination_node_id).erase(edge.destination_port_id);
   work_stats_.index_entry_updates += 2;
   ++work_stats_.edge_entry_copies;
   edges_.erase(edges_.begin() + static_cast<std::ptrdiff_t>(*index));
   return edge;
 }
 
-void EditorNodeGraphDraft::DisconnectDraftKeys(const std::vector<std::string>& keys,
-                                               EditorNodeGraphDraftMutation*   mutation) {
+void EditorNodeGraphDraft::DisconnectDraftKeys(const std::vector<Binding>&   keys,
+                                               EditorNodeGraphDraftMutation* mutation) {
   struct Pending {
-    std::string key;
+    Binding     key;
     std::size_t index = 0;
   };
   std::vector<Pending> pending;
@@ -392,90 +364,33 @@ auto EditorNodeGraphDraft::DeltaEmpty() const -> bool {
          connected_edge_.empty() && draft_next_name_number_ == base_next_name_number_;
 }
 
-auto EditorNodeGraphDraft::WouldCreateCycle(const NodeId& source_id, const NodeId& destination_id,
-                                            const std::optional<std::string>& skip_outgoing,
-                                            const std::optional<std::string>& skip_incoming) const
-    -> bool {
-  std::unordered_set<std::string> visited;
-  std::vector<NodeId>             stack{destination_id};
+auto EditorNodeGraphDraft::WouldCreateCycle(const NodeId& source_id,
+                                            const NodeId& destination_id) const -> bool {
+  // A path from destination to source cannot depend on the replaced incoming
+  // edge or on a reader of the source.
+  std::set<NodeId>    visited;
+  std::vector<NodeId> stack{destination_id};
   while (!stack.empty()) {
-    const auto current = stack.back();
+    auto current = std::move(stack.back());
     stack.pop_back();
-    const auto key = std::string{current.Value()};
-    if (!visited.insert(key).second) {
-      continue;
-    }
-    if (current == source_id) {
-      return true;
-    }
-    const auto out = outgoing_.find(current);
-    if (out == outgoing_.end() || !out->second.has_value()) {
-      continue;
-    }
-    const auto& edge_key = *out->second;
-    if (skip_outgoing.has_value() && edge_key == *skip_outgoing) {
-      continue;
-    }
-    if (skip_incoming.has_value() && edge_key == *skip_incoming) {
-      continue;
-    }
-    const auto* edge = FindEdgeByKey(edge_key);
-    if (edge == nullptr) {
-      continue;
-    }
-    stack.push_back(edge->destination_node_id);
+    if (current == source_id) return true;
+    if (!visited.insert(current).second) continue;
+    for (const auto& reader : outgoing_.at(current)) stack.push_back(reader.first);
   }
   return false;
-}
-
-auto EditorNodeGraphDraft::AdmitConnect(const NodeId& source_id, const NodeId& destination_id,
-                                        std::string* error, NodeGraphDraftIssue* issue) const
-    -> bool {
-  auto fail = [&](NodeGraphDraftIssue code, std::string message) {
-    if (error != nullptr) {
-      *error = std::move(message);
-    }
-    if (issue != nullptr) {
-      *issue = code;
-    }
-    return false;
-  };
-  const auto* source      = FindNode(source_id);
-  const auto* destination = FindNode(destination_id);
-  if (source == nullptr || destination == nullptr) {
-    return fail(NodeGraphDraftIssue::NodeNotInGraph, "That node is not in the current graph");
-  }
-  if (source_id == destination_id) {
-    return fail(NodeGraphDraftIssue::SelfConnection, "A node cannot connect to itself");
-  }
-  if (destination->node_kind == EditorNodeKind::Develop) {
-    return fail(NodeGraphDraftIssue::DevelopHasNoIncomingPort,
-                "Develop has no incoming image port");
-  }
-  if (source->node_kind == EditorNodeKind::Drt) {
-    return fail(NodeGraphDraftIssue::DrtHasNoOutgoingPort, "DRT/Post has no outgoing image port");
-  }
-  if (source->node_kind != EditorNodeKind::Develop &&
-      source->node_kind != EditorNodeKind::ColorGrade) {
-    return fail(NodeGraphDraftIssue::UnsupportedSourceType, std::string{source->node_id.Value()});
-  }
-  if (destination->node_kind != EditorNodeKind::Drt &&
-      destination->node_kind != EditorNodeKind::ColorGrade) {
-    return fail(NodeGraphDraftIssue::UnsupportedDestinationType,
-                std::string{destination->node_id.Value()});
-  }
-  const auto skip_out = outgoing_.at(source_id);
-  const auto skip_in  = incoming_.at(destination_id);
-  if (WouldCreateCycle(source_id, destination_id, skip_out, skip_in)) {
-    return fail(NodeGraphDraftIssue::Cycle, "That connection would create a cycle");
-  }
-  return true;
 }
 
 auto EditorNodeGraphDraft::FinishMutation(EditorNodeGraphDraftMutation mutation)
     -> EditorNodeGraphDraftMutation {
   mutation.delta_empty      = DeltaEmpty();
-  mutation.submission_valid = ComputeSubmissionValid();
+  ++work_stats_.validity_traversals;
+  mutation.submission_valid = CheckConnections(nullptr, &mutation.error);
+  if (!mutation.error.empty()) {
+    RestoreLastMutation();
+    EditorNodeGraphDraftMutation rejected;
+    rejected.error = std::move(mutation.error);
+    return rejected;
+  }
   submission_valid_         = mutation.submission_valid;
   mutation.succeeded        = true;
   return mutation;
@@ -483,7 +398,7 @@ auto EditorNodeGraphDraft::FinishMutation(EditorNodeGraphDraftMutation mutation)
 
 auto EditorNodeGraphDraft::AddColorGrade(NodeId node_id) -> EditorNodeGraphDraftMutation {
   EditorNodeGraphDraftMutation result;
-  if (node_id.Empty() || FindNode(node_id) != nullptr) {
+  if (node_id.Empty() || FindNode(node_id) != nullptr || removed_.contains(node_id)) {
     result.issue = NodeGraphDraftIssue::DuplicateColorGradeIdentity;
     result.error = "A Color Grade with that identity already exists";
     return result;
@@ -548,14 +463,12 @@ auto EditorNodeGraphDraft::RemoveColorGrades(const PipelineDocument&    document
   BeginReversal();
   for (const auto& node_id : ids) {
     const auto* node = FindNode(node_id);
-    const auto  out  = outgoing_.at(node_id);
-    const auto  in   = incoming_.at(node_id);
-    std::vector<std::string> remove_keys;
-    if (out.has_value()) {
-      remove_keys.push_back(*out);
+    std::vector<Binding> remove_keys;
+    for (const auto& reader : outgoing_.at(node_id)) {
+      remove_keys.push_back({{node_id, ImagePort()}, reader});
     }
-    if (in.has_value() && (!out.has_value() || *in != *out)) {
-      remove_keys.push_back(*in);
+    for (const auto& [port, source] : incoming_.at(node_id)) {
+      remove_keys.push_back({source, {node_id, port}});
     }
     DisconnectDraftKeys(remove_keys, &result);
 
@@ -583,45 +496,82 @@ auto EditorNodeGraphDraft::RemoveColorGrades(const PipelineDocument&    document
   return FinishMutation(std::move(result));
 }
 
-auto EditorNodeGraphDraft::Connect(const NodeId& source_id, const NodeId& destination_id)
+auto EditorNodeGraphDraft::Connect(const NodeId& source, const NodeId& destination)
     -> EditorNodeGraphDraftMutation {
-  EditorNodeGraphDraftMutation result;
-  std::string                  error;
-  NodeGraphDraftIssue          issue = NodeGraphDraftIssue::None;
-  if (!AdmitConnect(source_id, destination_id, &error, &issue)) {
+  return ConnectInput(source, destination, ImagePort(), true);
+}
+
+auto EditorNodeGraphDraft::Connect(const NodeId& source, const NodeId& destination,
+                                   const PortId& input) -> EditorNodeGraphDraftMutation {
+  return ConnectInput(source, destination, input, false);
+}
+
+auto EditorNodeGraphDraft::ConnectInput(const NodeId& source_id, const NodeId& destination_id,
+                                        const PortId& input, bool move_serial)
+    -> EditorNodeGraphDraftMutation {
+  using Issue = NodeGraphDraftIssue;
+  auto reject = [](Issue issue, std::string message) {
+    EditorNodeGraphDraftMutation result;
     result.issue = issue;
-    result.error = std::move(error);
+    result.error = std::move(message);
+    return result;
+  };
+  const auto* source      = FindNode(source_id);
+  const auto* destination = FindNode(destination_id);
+  if (!source || !destination)
+    return reject(Issue::NodeNotInGraph, "That node is not in the current graph");
+  if (source_id == destination_id)
+    return reject(Issue::SelfConnection, "A node cannot connect to itself");
+  if (source->node_kind == EditorNodeKind::Drt)
+    return reject(Issue::DrtHasNoOutgoingPort, "DRT/Post has no outgoing image port");
+  if (destination->node_kind == EditorNodeKind::Develop)
+    return reject(Issue::DevelopHasNoIncomingPort, "Develop has no incoming image port");
+  const auto& ports  = destination->mixer_inputs;
+  const auto  target = std::string{destination_id.Value()} + "/" + std::string{input.Value()};
+  if (ports.empty() ? input != ImagePort()
+                    : std::find(ports.begin(), ports.end(), input) == ports.end()) {
+    return reject(Issue::None, "Unknown input port: " + target);
+  }
+  const auto&                  bindings = incoming_.at(destination_id);
+  EditorNodeGraphDraftMutation result;
+  for (const auto& [port, producer] : bindings) {
+    if (producer.producer != source_id) continue;
+    if (port != input) return reject(Issue::None, "Mixer " + target + ": repeated branch tip");
+    result.no_op = result.succeeded = true;
+    result.delta_empty              = DeltaEmpty();
+    result.submission_valid         = submission_valid_;
     return result;
   }
-  const auto skip_out = outgoing_.at(source_id);
-  const auto skip_in  = incoming_.at(destination_id);
-  EditorNodeEdgeProjection proposed{source_id, ImagePort(), destination_id, ImagePort()};
-  if (skip_out.has_value()) {
-    const auto* current = FindEdgeByKey(*skip_out);
-    if (current != nullptr && current->destination_node_id == destination_id &&
-        current->source_node_id == source_id) {
-      result.no_op            = true;
-      result.succeeded        = true;
-      result.delta_empty      = DeltaEmpty();
-      result.submission_valid = submission_valid_;
-      return result;
-    }
-  }
+  if (WouldCreateCycle(source_id, destination_id))
+    return reject(Issue::Cycle, "That connection would create a cycle");
 
+  EditorNodeEdgeProjection proposed{source_id, ImagePort(), destination_id, input};
+  std::vector<Binding>     remove_keys;
+  const auto&              readers = outgoing_.at(source_id);
+  if (move_serial && readers.size() == 1 && readers.begin()->second == ImagePort()) {
+    remove_keys.push_back({{source_id, ImagePort()}, *readers.begin()});
+  }
+  if (const auto it = bindings.find(input); it != bindings.end()) {
+    remove_keys.push_back({it->second, {destination_id, input}});
+  }
+  auto prior = std::move(reversal_);
   BeginReversal();
-  std::vector<std::string> remove_keys;
-  if (skip_out.has_value()) {
-    remove_keys.push_back(*skip_out);
-  }
-  if (skip_in.has_value() && (!skip_out.has_value() || *skip_in != *skip_out)) {
-    remove_keys.push_back(*skip_in);
-  }
   DisconnectDraftKeys(remove_keys, &result);
 
   const auto key = EdgeKey(proposed);
   Remember(&reversal_.prior_connected, connected_edge_, key);
   Remember(&reversal_.prior_disconnected, disconnected_, key);
-  InsertEdge(proposed);
+  // A restored base edge is absent from the net delta. Keep the surviving base
+  // edges in their original relative order, ahead of new edges.
+  if (auto base = base_edge_index_.find(key); base != base_edge_index_.end()) {
+    const auto pos = std::find_if(edges_.begin(), edges_.end(), [&](const auto& edge) {
+      auto it = base_edge_index_.find(EdgeKey(edge));
+      return it == base_edge_index_.end() || it->second > base->second;
+    });
+    InsertEdgeAt(pos - edges_.begin(), proposed);
+  } else {
+    InsertEdge(proposed);
+  }
   reversal_.added_edge_keys.push_back(key);
   result.inserted_edges.push_back(proposed);
   const auto disconnected = disconnected_.find(key);
@@ -630,86 +580,76 @@ auto EditorNodeGraphDraft::Connect(const NodeId& source_id, const NodeId& destin
   } else {
     connected_edge_[key] = ToSceneEdge(proposed);
   }
-  return FinishMutation(std::move(result));
+  auto finished = FinishMutation(std::move(result));
+  if (!finished.succeeded) reversal_ = std::move(prior);
+  return finished;
 }
 
-auto EditorNodeGraphDraft::ComputeSubmissionValid() -> bool {
-  ++work_stats_.validity_traversals;
-  int                             develop_count = 0;
-  int                             drt_count     = 0;
-  const EditorNodeProjection*     develop       = nullptr;
-  const EditorNodeProjection*     drt           = nullptr;
+auto EditorNodeGraphDraft::CheckConnections(std::vector<NodeId>* unfinished,
+                                            std::string*         error) const -> bool {
+  // A reader is ready only after all declared inputs have reached it from Develop.
+  std::map<NodeId, std::size_t>  remaining, ranks;
+  std::vector<NodeId>            ready;
+  SceneInputs                    inputs;
+  std::map<NodeId, GraphValueId> previous;
+  const auto                     image = ImagePort();
+  std::size_t                    drts  = 0;
   for (const auto& node : nodes_) {
+    const auto& id = node.node_id;
+    if (IsDetachedColorGrade(node)) continue;
     if (node.node_kind == EditorNodeKind::Develop) {
-      ++develop_count;
-      develop = &node;
-    } else if (node.node_kind == EditorNodeKind::Drt) {
-      ++drt_count;
-      drt = &node;
-    } else if (node.node_kind != EditorNodeKind::ColorGrade) {
-      return false;
-    }
-  }
-  if (develop_count != 1 || drt_count != 1 || develop == nullptr || drt == nullptr) {
-    return false;
-  }
-
-  std::map<NodeId, int> outgoing_count;
-  std::map<NodeId, int> incoming_count;
-  for (const auto& edge : edges_) {
-    if (edge.source_port_id != ImagePort() || edge.destination_port_id != ImagePort()) {
-      return false;
-    }
-    ++outgoing_count[edge.source_node_id];
-    ++incoming_count[edge.destination_node_id];
-    if (outgoing_count[edge.source_node_id] > 1 || incoming_count[edge.destination_node_id] > 1) {
-      return false;
-    }
-  }
-  if (incoming_count[develop->node_id] != 0 || outgoing_count[drt->node_id] != 0) {
-    return false;
-  }
-
-  std::unordered_set<std::string> on_path;
-  NodeId                          current = develop->node_id;
-  while (true) {
-    const auto key = std::string{current.Value()};
-    if (!on_path.insert(key).second) {
-      return false;
-    }
-    if (current == drt->node_id) {
-      break;
-    }
-    const auto out = outgoing_.find(current);
-    if (out == outgoing_.end() || !out->second.has_value()) {
-      return false;
-    }
-    const auto* edge = FindEdgeByKey(*out->second);
-    if (edge == nullptr) {
-      return false;
-    }
-    current = edge->destination_node_id;
-  }
-  if (!on_path.contains(std::string{drt->node_id.Value()})) {
-    return false;
-  }
-  for (const auto& node : nodes_) {
-    const bool on_backbone = on_path.contains(std::string{node.node_id.Value()});
-    if (node.node_kind == EditorNodeKind::ColorGrade && !on_backbone) {
-      // A detached Color Grade (no edge at either end) is valid; a half-connected one is not.
-      if (incoming_count[node.node_id] != 0 || outgoing_count[node.node_id] != 0) {
-        return false;
-      }
+      if (!incoming_.at(id).empty()) return false;
+      ready.push_back(id);
       continue;
     }
-    if (node.node_kind != EditorNodeKind::Develop && incoming_count[node.node_id] != 1) {
-      return false;
+    if (node.node_kind == EditorNodeKind::Drt) {
+      ++drts;
+      if (!outgoing_.at(id).empty()) return false;
     }
-    if (node.node_kind != EditorNodeKind::Drt && outgoing_count[node.node_id] != 1) {
-      return false;
+    const auto& bound = incoming_.at(id);
+    auto        add   = [&](const PortId& port) {
+      if (auto it = bound.find(port); it != bound.end()) {
+        inputs[id].push_back({it->second.producer, it->second.output_port, it->first});
+      }
+    };
+    if (node.mixer_inputs.empty())
+      add(image);
+    else
+      for (const auto& port : node.mixer_inputs) add(port);
+    if (inputs[id].size() != bound.size()) return false;
+    remaining[id] = node.mixer_inputs.empty() ? 1 : node.mixer_inputs.size();
+  }
+  if (ready.size() != 1 || drts != 1) return false;
+  for (std::size_t i = 0; i < ready.size(); ++i) {
+    const auto id = ready[i];
+    ranks.emplace(id, i);
+    if (i != 0) {
+      const auto& incoming = inputs.at(id);
+      if (incoming.size() == 1) {
+        previous.emplace(id, GraphValueId{incoming.front().from_node, incoming.front().from_port});
+      } else if (auto issue = ResolveSceneGroup(id, inputs, ranks, previous)) {
+        if (error) *error = issue->message;
+        if (unfinished) unfinished->push_back(id);
+        return false;
+      }
+    }
+    for (const auto& reader : outgoing_.at(id)) {
+      if (--remaining.at(reader.first) == 0) ready.push_back(reader.first);
     }
   }
-  return true;
+  // In a finite DAG with all inputs bound, every path ends at DRT iff no
+  // other connected node has an unused output.
+  const bool blocked  = ready.size() != remaining.size() + 1;
+  bool       complete = true;
+  for (const auto& node : nodes_) {
+    if (IsDetachedColorGrade(node)) continue;
+    if (blocked ? !ranks.contains(node.node_id)
+                : node.node_kind != EditorNodeKind::Drt && outgoing_.at(node.node_id).empty()) {
+      if (unfinished) unfinished->push_back(node.node_id);
+      complete = false;
+    }
+  }
+  return complete;
 }
 
 auto EditorNodeGraphDraft::MakeChange() const -> NodeGraphTopologyChange {
@@ -723,7 +663,7 @@ auto EditorNodeGraphDraft::MakeChange() const -> NodeGraphTopologyChange {
   for (std::size_t index = 0; index < nodes_.size(); ++index) {
     node_order[nodes_[index].node_id] = static_cast<std::uint32_t>(index);
   }
-  std::map<std::string, std::uint32_t> edge_order;
+  std::map<Binding, std::uint32_t> edge_order;
   for (std::size_t index = 0; index < edges_.size(); ++index) {
     edge_order[EdgeKey(edges_[index])] = static_cast<std::uint32_t>(index);
   }
@@ -756,7 +696,10 @@ auto EditorNodeGraphDraft::MakeChange() const -> NodeGraphTopologyChange {
 
 auto EditorNodeGraphDraft::CurrentSnapshot() const -> EditorNodeGraphSnapshot {
   EditorNodeGraphSnapshot snapshot;
+  snapshot.default_grade_id =
+      removed_.contains(base_default_grade_id_) ? NodeId{} : base_default_grade_id_;
   snapshot.nodes = nodes_;
+  for (auto& node : snapshot.nodes) node.detached = IsDetachedColorGrade(node);
   snapshot.edges = edges_;
   return snapshot;
 }

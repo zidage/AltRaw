@@ -6,12 +6,15 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "app/pipeline_document_history.hpp"
 #include "app/pipeline_history_applier.hpp"
+#include "edit/graph/color_grade_node_model.hpp"
 #include "edit/graph/pipeline_graph_commands.hpp"
 #include "support/mixer_edit_support.hpp"
 
@@ -22,6 +25,298 @@ const NodeId kMix{"mix"};
 using test::ImageEdge;
 using test::MixerPorts;
 using Direction = PipelineEditApplyDirection;
+using Action    = ConnectedNodeAction;
+
+const NodeId kPrimary{"grade.primary"};
+const NodeId kDevelop{"develop"};
+const NodeId kDrt{"drt"};
+const PortId kImage{"image"};
+
+/// Look up a named input without relying on edge storage order.
+auto         Input(const PipelineDocument& doc, const NodeId& consumer, const PortId& port = kImage)
+    -> PipelineSceneEdge {
+  for (const auto& edge : doc.Graph().Edges())
+    if (edge.to_node == consumer && edge.to_port == port) return ToPipelineSceneEdge(edge);
+  throw std::runtime_error("missing input at " + std::string{consumer.Value()});
+}
+
+auto Mixer(const PipelineDocument& doc, const NodeId& id) -> const MixerNodeModel& {
+  const auto* mixer = dynamic_cast<const MixerNodeModel*>(doc.Graph().FindNode(id));
+  if (!mixer) throw std::runtime_error("missing Mixer");
+  return *mixer;
+}
+
+/// Exercise both directions of the stored edit. Leave the document at the redone state.
+auto Replay(PipelineDocument& doc, const MixerEdit& request) -> NodeId {
+  const auto before   = doc.ToJson();
+  auto       prepared = MakeMixerChange(doc, request);
+  EXPECT_EQ(doc.ToJson(), before);
+  const auto batch = PipelineEditBatch::FromJSON(
+      MakeEditNodeGraphBatch(std::move(prepared.topology)).CanonicalJSON());
+  EXPECT_EQ(batch.changes.size(), 1u);
+  EXPECT_EQ(batch.operation_kind, PipelineEditOperationKind::EditNodeGraph);
+  const auto apply = [&](Direction direction) {
+    std::string error;
+    if (!ApplyPipelineEditBatch(doc, batch, direction, &error)) throw std::runtime_error(error);
+  };
+  apply(Direction::Forward);
+  const auto after = doc.ToJson();
+  EXPECT_NE(before, after);
+  apply(Direction::Inverse);
+  EXPECT_EQ(doc.ToJson(), before);
+  apply(Direction::Forward);
+  EXPECT_EQ(doc.ToJson(), after);
+  return prepared.inserted_grade;
+}
+
+TEST(SceneMixer, OneAddCreatesTwoInputsAndUndoesInOneStep) {
+  for (const auto action : {Action::Parallel, Action::Layer}) {
+    auto doc = CreateDefaultPipelineDocument();
+    doc.PrimaryGrade()->SetDisplayName("Sky");
+    doc.PrimaryGrade()->SetMix(0.25f);
+    doc.PrimaryGrade()->SetEnabled(false);
+    const auto  original = doc.Freeze();
+    const auto  sibling  = Replay(doc, MixerEdit::Insert(action, Input(doc, kDrt)));
+    const auto& nodes    = doc.Graph().Nodes();
+    ASSERT_EQ(nodes.size(), 5u);
+    for (std::size_t i = 0; i < 3; ++i) EXPECT_EQ(nodes[i], original->Graph().Nodes()[i]);
+    EXPECT_EQ(doc.DefaultGradeId(), kPrimary);
+    EXPECT_EQ(doc.NextColorGradeNameNumber(), 3u);
+    EXPECT_EQ(nodes[3]->Id(), sibling);
+    auto clean = CreateCleanColorGradeNode(sibling);
+    clean->SetDisplayName(DefaultColorGradeDisplayName(2));
+    EXPECT_EQ(nodes[3]->ToJson(), clean->ToJson());
+    const auto id = Input(doc, kDrt).from_node;
+    EXPECT_EQ(nodes[4]->Id(), id);
+    const auto& mixer = Mixer(doc, id);
+    if (action == Action::Layer) {
+      EXPECT_EQ(mixer.Mode(), LayerMode::Normal);
+    } else {
+      EXPECT_FALSE(mixer.Mode());
+    }
+    const auto ports = mixer.InputPorts();
+    ASSERT_EQ(ports.size(), 2u);
+    EXPECT_NE(ports[0].id, ports[1].id);
+    EXPECT_EQ(Input(doc, id, ports[0].id).from_node, kPrimary);
+    EXPECT_EQ(Input(doc, id, ports[1].id).from_node, sibling);
+    EXPECT_EQ(Input(doc, kPrimary).from_node, kDevelop);
+    EXPECT_EQ(Input(doc, sibling).from_node, kDevelop);
+    EXPECT_EQ(doc.Graph().Edges().size(), 5u);
+  }
+}
+
+TEST(SceneMixer, AddingAgainExtendsOnlyTheChosenGroup) {
+  auto       doc    = CreateDefaultPipelineDocument();
+  const auto second = Replay(doc, MixerEdit::Insert(Action::Layer, Input(doc, kDrt)));
+  const auto outer  = Input(doc, kDrt).from_node;
+  Replay(doc, {outer, SetLayerMode{LayerMode::Multiply}});
+  const auto first_port  = Mixer(doc, outer).InputPorts()[0].id;
+  const auto second_port = Mixer(doc, outer).InputPorts()[1].id;
+  const auto other       = Input(doc, outer, second_port);
+  EXPECT_EQ(other.from_node, second);
+  const auto serial = Replay(doc, MixerEdit::Insert(Action::Serial, Input(doc, outer, first_port)));
+  EXPECT_EQ(Input(doc, serial).from_node, kPrimary);
+  EXPECT_EQ(Input(doc, outer, first_port).from_node, serial);
+  const auto third = Replay(doc, MixerEdit::Insert(Action::Layer, Input(doc, outer, first_port)));
+  EXPECT_EQ(Input(doc, third).from_node, kDevelop);
+  EXPECT_EQ(Mixer(doc, outer).Mode(), LayerMode::Multiply);
+  ASSERT_EQ(Mixer(doc, outer).InputPorts().size(), 3u);
+  const auto third_port = Mixer(doc, outer).InputPorts()[2].id;
+  EXPECT_EQ(Input(doc, outer, third_port).from_node, third);
+  EXPECT_EQ(Input(doc, outer, second_port), other);
+  const auto fourth =
+      Replay(doc, MixerEdit::Insert(Action::Parallel, Input(doc, outer, first_port)));
+  const auto inner = Input(doc, outer, first_port).from_node;
+  ASSERT_NE(inner, outer);
+  const auto& nested = Mixer(doc, inner);
+  EXPECT_FALSE(nested.Mode());
+  ASSERT_EQ(nested.InputPorts().size(), 2u);
+  EXPECT_EQ(Input(doc, inner, nested.InputPorts()[0].id).from_node, serial);
+  EXPECT_EQ(Input(doc, inner, nested.InputPorts()[1].id).from_node, fourth);
+  EXPECT_EQ(Input(doc, fourth).from_node, kPrimary);
+  EXPECT_EQ(Input(doc, serial).from_node, kPrimary);
+  EXPECT_EQ(Input(doc, outer, second_port), other);
+  EXPECT_EQ(Input(doc, outer, third_port).from_node, third);
+  EXPECT_EQ(Mixer(doc, outer).Mode(), LayerMode::Multiply);
+  EXPECT_EQ(Input(doc, kDrt).from_node, outer);
+
+  const auto extra = Replay(doc, {inner, AddCleanMixerInput{}});
+  EXPECT_EQ(Input(doc, extra).from_node, kPrimary);
+  const auto ports = Mixer(doc, inner).InputPorts();
+  ASSERT_EQ(ports.size(), 3u);
+  EXPECT_EQ(Input(doc, inner, ports.back().id).from_node, extra);
+  EXPECT_EQ(Mixer(doc, outer).InputPorts().size(), 3u);
+  EXPECT_THROW((void)MakeMixerEdit(doc, {outer, AddMixerInput{serial}}), std::invalid_argument);
+  EXPECT_THROW((void)MakeMixerEdit(doc, {inner, AddMixerInput{extra}}), std::invalid_argument);
+}
+
+TEST(SceneMixer, ExtendingADirectReferencePreservesItsOtherConsumer) {
+  auto         doc = CreateDefaultPipelineDocument();
+  const NodeId tip{"tip"};
+  ASSERT_TRUE(AddCleanColorGrade(doc, kDrt, tip).empty());
+  test::EditGroup(doc, {kMix,
+                        CreateMixer{MixerKind::Parallel, {kPrimary, tip}},
+                        {ImageEdge("tip", "drt")},
+                        {ImageEdge("mix", "drt")}});
+  const auto ports     = MixerPorts(doc);
+  const auto reference = Input(doc, kMix, ports.front());
+  const auto other     = Input(doc, tip);
+  const auto added     = Replay(doc, MixerEdit::Insert(Action::Parallel, reference));
+  EXPECT_EQ(Input(doc, kMix, ports.front()), reference);
+  EXPECT_EQ(Input(doc, tip), other);
+  EXPECT_EQ(Input(doc, added).from_node, kPrimary);
+  EXPECT_EQ(Input(doc, kMix, ports.back()).from_node, tip);
+  ASSERT_EQ(MixerPorts(doc).size(), 3u);
+  EXPECT_EQ(Input(doc, kMix, MixerPorts(doc).back()).from_node, added);
+  Replay(doc, {kMix, RemoveMixerInput{ports.front()}});
+  EXPECT_EQ(Input(doc, tip), other);
+  EXPECT_EQ(Input(doc, added).from_node, kPrimary);
+  EXPECT_EQ(Input(doc, kPrimary).from_node, kDevelop);
+}
+
+TEST(SceneMixer, DisconnectedGradesStayIndependentAndPartialIslandsRejectInsertion) {
+  auto         doc = CreateDefaultPipelineDocument();
+  const NodeId detached{"detached"};
+  doc.Graph().AddNode(CreateCleanColorGradeNode(detached));
+  const auto original = doc.Freeze();
+  Replay(doc, MixerEdit::Insert(Action::Serial, Input(doc, kDrt)));
+  EXPECT_TRUE(doc.Graph().IsDetachedColorGrade(detached));
+  EXPECT_EQ(std::as_const(doc).Graph().FindNode(detached), original->Graph().FindNode(detached));
+  doc.Graph().Connect(kDevelop, kImage, detached, kImage);
+  const auto before = doc.ToJson();
+  EXPECT_THROW((void)MakeMixerEdit(doc, MixerEdit::Insert(Action::Serial, Input(doc, kDrt))),
+               std::invalid_argument);
+  EXPECT_EQ(doc.ToJson(), before);
+}
+
+TEST(SceneMixer, DevelopAndMixerOutputsSplitIntoTwoFreshGradesOnOneEdge) {
+  auto doc = CreateDefaultPipelineDocument();
+  test::EditGroup(doc, test::CreateGroup());
+  const auto direct = Input(doc, kMix, MixerPorts(doc)[1]);
+  for (const auto& edge : {Input(doc, kPrimary), Input(doc, kDrt)}) {
+    const auto number   = doc.NextColorGradeNameNumber();
+    const auto count    = doc.Graph().NodeCount();
+    const auto selected = Replay(doc, MixerEdit::Insert(Action::Layer, edge));
+    ASSERT_EQ(doc.Graph().NodeCount(), count + 3);
+    const auto id    = Input(doc, edge.to_node, edge.to_port).from_node;
+    const auto ports = Mixer(doc, id).InputPorts();
+    ASSERT_EQ(ports.size(), 2u);
+    for (std::size_t i = 0; i < 2; ++i) {
+      const auto& grade = doc.Graph().Nodes()[count + i];
+      EXPECT_EQ(Input(doc, grade->Id()).from_node, edge.from_node);
+      EXPECT_EQ(grade->DisplayName(), DefaultColorGradeDisplayName(number + i));
+      EXPECT_EQ(Input(doc, id, ports[i].id).from_node, grade->Id());
+    }
+    EXPECT_EQ(selected, doc.Graph().Nodes()[count + 1]->Id());
+    EXPECT_EQ(doc.NextColorGradeNameNumber(), number + 2);
+    EXPECT_EQ(Input(doc, kMix, direct.to_port), direct);
+  }
+}
+
+TEST(SceneMixer, RemovedInputDetachesOnlyExclusiveGradesAndKeepsSharedReaders) {
+  auto doc = CreateDefaultPipelineDocument();
+  test::EditGroup(doc, test::CreateGroup());
+  const auto shared    = Replay(doc, {kMix, AddCleanMixerInput{}});
+  const auto branch    = MixerPorts(doc).back();
+  const auto exclusive = Replay(doc, MixerEdit::Insert(Action::Serial, Input(doc, kMix, branch)));
+  const auto tip       = Replay(doc, MixerEdit::Insert(Action::Serial, Input(doc, kMix, branch)));
+  // A nested Mixer would be stranded if the outer input were dropped first.
+  const auto nested    = Replay(doc, MixerEdit::Insert(Action::Layer, Input(doc, exclusive)));
+  const auto join      = Input(doc, exclusive).from_node;
+  const auto first     = Mixer(doc, join).InputPorts()[0].id;
+  EXPECT_EQ(Input(doc, join, first).from_node, shared);
+  EXPECT_THROW((void)MakeMixerEdit(doc, {kMix, RemoveMixerInput{branch}}), std::invalid_argument);
+  Replay(doc, {join, RemoveMixer{}, {}, {{shared, kImage, exclusive, kImage}}});
+  EXPECT_TRUE(doc.Graph().IsDetachedColorGrade(nested));
+  const auto original = doc.Freeze();
+  Replay(doc, {kMix, ReconnectMixerInput{branch, shared}});
+  EXPECT_EQ(Input(doc, kMix, branch).from_node, shared);
+  EXPECT_EQ(Input(doc, shared).from_node, kDevelop);
+  EXPECT_TRUE(doc.Graph().IsDetachedColorGrade(exclusive));
+  EXPECT_TRUE(doc.Graph().IsDetachedColorGrade(tip));
+  Replay(doc, {kMix, RemoveMixerInput{branch}});
+  EXPECT_TRUE(doc.Graph().IsDetachedColorGrade(shared));
+  for (const auto& id : {exclusive, tip, shared, nested})
+    EXPECT_EQ(std::as_const(doc).Graph().FindNode(id), original->Graph().FindNode(id));
+  EXPECT_EQ(Input(doc, kPrimary).from_node, kDevelop);
+}
+
+TEST(SceneMixer, BypassRequiresEveryConsumerAndPreservesTheProtectedSurvivor) {
+  auto       doc     = CreateDefaultPipelineDocument();
+  const auto sibling = Replay(doc, MixerEdit::Insert(Action::Parallel, Input(doc, kDrt)));
+  const auto inner   = Input(doc, kDrt).from_node;
+  Replay(doc, MixerEdit::Insert(Action::Layer, Input(doc, kDrt)));
+  const auto outer = Input(doc, kDrt).from_node;
+  const auto ports = Mixer(doc, outer).InputPorts();
+  const auto a     = Input(doc, outer, ports[0].id).from_node;
+  const auto b     = Input(doc, outer, ports[1].id).from_node;
+  MixerEdit  bypass{inner, RemoveMixer{}, {}, {{kPrimary, kImage, a, kImage}}};
+  const auto before = doc.ToJson();
+  EXPECT_THROW((void)MakeMixerEdit(doc, bypass), std::invalid_argument);
+  EXPECT_EQ(doc.ToJson(), before);
+  bypass.connect.push_back({kPrimary, kImage, b, kImage});
+  Replay(doc, bypass);
+  EXPECT_EQ(doc.Graph().FindNode(inner), nullptr);
+  EXPECT_EQ(Input(doc, a).from_node, kPrimary);
+  EXPECT_EQ(Input(doc, b).from_node, kPrimary);
+  EXPECT_TRUE(doc.PrimaryGrade()->DeletionProtected());
+  EXPECT_TRUE(doc.Graph().IsDetachedColorGrade(sibling));
+  EXPECT_EQ(Input(doc, kDrt).from_node, outer);
+}
+
+TEST(SceneMixer, ExplicitNestedRemovalRestoresBothMixerIndicesAndTheEdgeBetweenThem) {
+  auto       doc        = CreateDefaultPipelineDocument();
+  const auto sibling    = Replay(doc, MixerEdit::Insert(Action::Parallel, Input(doc, kDrt)));
+  const auto outer      = Input(doc, kDrt).from_node;
+  const auto port       = Mixer(doc, outer).InputPorts()[0].id;
+  const auto foreground = Replay(doc, MixerEdit::Insert(Action::Layer, Input(doc, outer, port)));
+  const auto inner      = Input(doc, outer, port).from_node;
+  MixerEdit  removal{outer, RemoveMixer{{inner}}, {}, {ImageEdge("grade.primary", "drt")}};
+  const auto prepared = MakeMixerChange(doc, removal);
+  ASSERT_EQ(prepared.topology.removed_nodes.size(), 2u);
+  EXPECT_EQ(prepared.topology.removed_nodes[0].original_node_index, 4u);
+  EXPECT_EQ(prepared.topology.removed_nodes[1].original_node_index, 6u);
+  EXPECT_EQ(prepared.topology.disconnected_edges.size(), 7u);
+  Replay(doc, removal);
+  EXPECT_TRUE(doc.Graph().IsDetachedColorGrade(sibling));
+  EXPECT_TRUE(doc.Graph().IsDetachedColorGrade(foreground));
+  EXPECT_EQ(doc.Graph().NodeCount(), 5u);
+  EXPECT_EQ(doc.Graph().Edges().size(), 2u);
+  EXPECT_EQ(Input(doc, kDrt).from_node, kPrimary);
+  EXPECT_EQ(Input(doc, kPrimary).from_node, kDevelop);
+}
+
+TEST(SceneMixer, ProtectedExclusiveBranchRejectsAutomaticAndExplicitDisconnection) {
+  auto doc = CreateDefaultPipelineDocument();
+  test::EditGroup(doc, test::CreateGroup());
+  const auto before = doc.ToJson();
+  MixerEdit  removal{kMix, RemoveMixer{}, {}, {ImageEdge("develop", "drt")}};
+  EXPECT_THROW((void)MakeMixerEdit(doc, removal), std::invalid_argument);
+  removal.disconnect.push_back(ImageEdge("develop", "grade.primary"));
+  EXPECT_THROW((void)MakeMixerEdit(doc, removal), std::invalid_argument);
+  std::get<RemoveMixer>(removal.operation).additional_mixers.push_back(kPrimary);
+  EXPECT_THROW((void)MakeMixerEdit(doc, removal), std::invalid_argument);
+  EXPECT_EQ(doc.ToJson(), before);
+}
+
+TEST(SceneMixer, ChangedPortsAndExhaustedSecondNameRejectTheWholeInsertion) {
+  auto doc = CreateDefaultPipelineDocument();
+  doc.SetNextColorGradeNameNumber(std::numeric_limits<std::uint64_t>::max() - 1);
+  const auto before = doc.ToJson();
+  const auto edge   = Input(doc, kPrimary);
+  EXPECT_THROW((void)MakeMixerEdit(doc, MixerEdit::Insert(Action::Parallel, edge)),
+               std::invalid_argument);
+  for (const auto& changed :
+       std::vector<PipelineSceneEdge>{{kDevelop, PortId{"wrong"}, kPrimary, kImage},
+                                      {kDevelop, kImage, kPrimary, PortId{"wrong"}},
+                                      {kDevelop, kImage, kDrt, kImage},
+                                      {NodeId{"missing"}, kImage, kPrimary, kImage}}) {
+    EXPECT_THROW((void)MakeMixerEdit(doc, MixerEdit::Insert(Action::Serial, changed)),
+                 std::invalid_argument);
+  }
+  EXPECT_EQ(doc.ToJson(), before);
+  EXPECT_EQ(doc.Graph().NodeCount(), 3u);
+}
 
 /// Each step must work after serialization, restore the before state and redo exactly.
 void RoundTrip(PipelineDocument& document, const MixerEdit& edit) {

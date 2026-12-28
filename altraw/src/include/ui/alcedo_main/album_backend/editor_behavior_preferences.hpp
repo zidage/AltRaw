@@ -13,7 +13,7 @@ namespace altraw::ui {
 /**
  * @brief User-level editor defaults.
  *
- * Owns two persisted values. The first is shown on the Settings "Default Behavior" page: the
+ * The Settings "Default Behavior" page shows the
  * choice for adding a Mask while a deletion-protected
  * (locked) Color Grade is selected. The default Color Grade carries the
  * application's default adjustments and is locked, so a Mask drawn there also
@@ -23,15 +23,16 @@ namespace altraw::ui {
  * Values: "ask" (default), "newLayer", "currentNode". Stored in QSettings under
  * `editor/lockedNodeMaskAction`; unknown stored values read as "ask".
  *
- * The second is the remembered film print settings (issue 672): the `film_print` object of the
+ * The remembered film print settings (issue 672) are the `film_print` object of the
  * last settled user write of the Display Transform panel with method `film_print`. The panel
  * applies them when the user selects method Film Print on a document of another method. Stored in
  * QSettings under `editor/filmPrint/lastSettings` as the JSON text of the object in the form of
  * DrtParamsModel::ToJson. A stored value that DrtParamsModel does not load reads as no value.
  * Automation writes do not pass through the panel, so they do not change it.
  *
- * Threading: GUI thread only. Side effects: QSettings write and
- * lockedNodeMaskActionChanged or filmPrintUiValueChanged on an accepted change.
+ * Settings > Acceleration stores the optional swap limit in whole MiB. The shared render
+ * host owns the active policy. Only a successful settings write changes that policy.
+ * Threading: application startup and the GUI thread.
  */
 class EditorBehaviorPreferences final : public QObject {
   Q_OBJECT
@@ -49,6 +50,15 @@ class EditorBehaviorPreferences final : public QObject {
   static constexpr auto kFilmPrintSettingsKey           = "editor/filmPrint/lastSettings";
 
   explicit EditorBehaviorPreferences(QObject* parent = nullptr);
+
+  /// Load before the first reservation. Return an error if the stored limit cannot be read.
+  [[nodiscard]] static auto LoadSwapLimit() -> QString;
+  /// Empty for Automatic. Keep large values as text through QML.
+  Q_INVOKABLE QString       swapLimitMiB() const;
+  Q_INVOKABLE bool          usesUnifiedMemory() const;
+  /// Return an empty string on success or a localized error for the pending setting.
+  Q_INVOKABLE QString       validateSwapLimit(bool automatic, const QString& mib) const;
+  Q_INVOKABLE QString       applySwapLimit(bool automatic, const QString& mib);
 
   [[nodiscard]] auto locked_node_mask_action() const -> QString { return locked_node_mask_action_; }
   /**
@@ -71,6 +81,7 @@ class EditorBehaviorPreferences final : public QObject {
   Q_INVOKABLE bool   rememberFilmPrint(const QString& odtModelJson);
 
  signals:
+  void swapLimitChanged();
   void lockedNodeMaskActionChanged();
   void filmPrintUiValueChanged();
 

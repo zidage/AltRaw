@@ -260,6 +260,21 @@ auto InputsOverlap(const ShortcutInput& first, const ShortcutInput& second) -> b
   return first.key == second.key && first.modifiers == second.modifiers;
 }
 
+// Only this chord is resolved by focus before Qt dispatches the window shortcut.
+auto SharedProbeChord(const QString& a, const QString& b, const ShortcutInput& input) -> bool {
+  using namespace shortcut_id;
+  return input.kind == ShortcutInputKind::KeyChord && input.key == Qt::Key_P &&
+         input.modifiers == Qt::AltModifier &&
+         ((a == kNodesAddParallel && b == kEditorToggleColorProbe) ||
+          (b == kNodesAddParallel && a == kEditorToggleColorProbe));
+}
+
+auto NewGraphDefault(const QString& id) -> bool {
+  using namespace shortcut_id;
+  return id == kNodesAddSerial || id == kNodesAddParallel || id == kNodesAddLayer ||
+         id == kNodesPreviousInput || id == kNodesNextInput || id == kNodesContextMenu;
+}
+
 /// True when the default set lists both Return and keypad Enter as plain key
 /// chords. Those commands normalize the two keys during matching.
 auto HasReturnEnterAlias(const QList<ShortcutInput>& defaults) -> bool {
@@ -491,7 +506,7 @@ auto ShortcutRegistry::FinalizeRegistration() -> QStringList {
       }
       for (const auto& a : first.spec.default_bindings) {
         for (const auto& b : second.spec.default_bindings) {
-          if (InputsOverlap(a, b)) {
+          if (InputsOverlap(a, b) && !SharedProbeChord(first.spec.id, second.spec.id, a)) {
             errors += QStringLiteral(
                           "Shortcut defaults for %1 and %2 overlap "
                           "in scopes that can be active together.")
@@ -680,7 +695,8 @@ QVariantMap ShortcutRegistry::ValidateUserCandidate(const Entry&         entry,
       continue;
     }
     for (const auto& binding : other.bindings) {
-      if (!InputsOverlap(candidate, binding)) {
+      if (!InputsOverlap(candidate, binding) ||
+          SharedProbeChord(entry.spec.id, other.spec.id, candidate)) {
         continue;
       }
       if (!MayShareScopes(entry.spec.scope, other.spec.scope)) {
@@ -730,6 +746,10 @@ QVariantMap ShortcutRegistry::restoreDefault(const QString& command_id) {
   auto* entry = FindEntry(command_id);
   if (entry == nullptr) {
     return Result(false, kErrUnknownCommand, Translate("Unknown shortcut command."));
+  }
+  for (const auto& input : entry->spec.default_bindings) {
+    const auto verdict = ValidateUserCandidate(*entry, input);
+    if (!verdict.value("succeeded").toBool()) return verdict;
   }
   if (!RemoveSavedState(command_id)) {
     return Result(false, kErrPersistence, Translate("The shortcut could not be saved."));
@@ -890,7 +910,7 @@ void ShortcutRegistry::MigrateLegacyNodesDeleteId() {
 void ShortcutRegistry::ResolveSavedConflicts() {
   // Evaluate every pair against the bindings parsed at load time so the
   // outcome does not depend on entry order. A saved custom binding loses to a
-  // default; two conflicting saved customs both stay inactive.
+  // pre-existing default. Two conflicting saved assignments both stay inactive.
   QList<int> invalidated;
   for (size_t i = 0; i < entries_.size(); ++i) {
     for (size_t j = i + 1; j < entries_.size(); ++j) {
@@ -902,7 +922,7 @@ void ShortcutRegistry::ResolveSavedConflicts() {
       bool overlaps = false;
       for (const auto& a : first.bindings) {
         for (const auto& b : second.bindings) {
-          overlaps |= InputsOverlap(a, b);
+          overlaps |= InputsOverlap(a, b) && !SharedProbeChord(first.spec.id, second.spec.id, a);
         }
       }
       if (!overlaps) {
@@ -910,6 +930,16 @@ void ShortcutRegistry::ResolveSavedConflicts() {
       }
       const bool first_custom  = first.source == BindingSource::Custom;
       const bool second_custom = second.source == BindingSource::Custom;
+      // An upgrade must not displace an existing assignment with a new graph default.
+      if (first_custom != second_custom) {
+        auto&       added = first_custom ? second : first;
+        const auto& saved = first_custom ? first : second;
+        if (added.source == BindingSource::Default && NewGraphDefault(added.spec.id)) {
+          invalidated.push_back(static_cast<int>(first_custom ? j : i));
+          added.row_error = Translate("Default already used by %1.").arg(saved.spec.description);
+          continue;
+        }
+      }
       if (first_custom) {
         invalidated.push_back(static_cast<int>(i));
         first.row_error =

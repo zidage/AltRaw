@@ -8,17 +8,33 @@
 #include <QJsonObject>
 #include <QLatin1String>
 #include <QSettings>
+#include <cstdint>
 #include <exception>
 #include <json.hpp>
+#include <limits>
 #include <optional>
 
 #include "app/editor_parameter_catalog.hpp"
+#include "app/render_memory_service.hpp"
 #include "edit/graph/drt_node_model.hpp"
 
 namespace altraw::ui {
 namespace {
 
 constexpr auto kFilmPrintMethod = "film_print";
+
+constexpr auto          kSwapKey         = "editor/gpuSwapLimitMiB";
+constexpr std::uint64_t kMiB             = 1ULL << 20;
+
+auto                    SwapBytes(const QString& text) -> std::optional<std::uint64_t> {
+  if (text.isEmpty()) return {};
+  for (const auto c : text)
+    if (c < u'0' || c > u'9') return {};
+  bool       ok    = false;
+  const auto value = text.toULongLong(&ok);
+  if (!ok || value > (std::numeric_limits<std::uint64_t>::max)() / kMiB) return {};
+  return value * kMiB;
+}
 
 /// The `film_print` object @p film_print in the form of DrtParamsModel::ToJson, read through the
 /// load of the Model. Nullopt when the Model does not load it.
@@ -53,6 +69,61 @@ auto FilmPrintUiValue(const nlohmann::json& film_print) -> QVariantMap {
 }
 
 }  // namespace
+
+auto EditorBehaviorPreferences::LoadSwapLimit() -> QString {
+  QSettings  settings;
+  const auto stored = settings.value(QLatin1String(kSwapKey));
+  const auto bytes  = SwapBytes(stored.toString());
+  if (settings.status() != QSettings::NoError || (stored.isValid() && !bytes))
+    return tr("Cannot read the GPU swap limit. Check %1 in %2.")
+        .arg(QLatin1String(kSwapKey), settings.fileName());
+  SetRenderSwapLimit(bytes);
+  return {};
+}
+
+QString EditorBehaviorPreferences::swapLimitMiB() const {
+  const auto bytes = RenderSwapLimit();
+  return bytes ? QString::number(*bytes / kMiB) : QString{};
+}
+
+bool    EditorBehaviorPreferences::usesUnifiedMemory() const { return RenderUsesUnifiedMemory(); }
+
+QString EditorBehaviorPreferences::validateSwapLimit(bool automatic, const QString& mib) const {
+  if (!automatic && !SwapBytes(mib.trimmed()))
+    return tr("Enter a whole number from 0 to %1 MiB.")
+        .arg((std::numeric_limits<std::uint64_t>::max)() / kMiB);
+  return {};
+}
+
+QString EditorBehaviorPreferences::applySwapLimit(bool automatic, const QString& mib) {
+  if (const auto error = validateSwapLimit(automatic, mib); !error.isEmpty()) return error;
+  const auto bytes = automatic ? std::nullopt : SwapBytes(mib.trimmed());
+  if (bytes == RenderSwapLimit()) return {};
+
+  QSettings  settings;
+  const auto key      = QLatin1String(kSwapKey);
+  const auto previous = settings.value(key);
+  const auto error = tr("Cannot save the GPU swap limit. Check write access to %1 and try again.")
+                         .arg(settings.fileName());
+  if (settings.status() != QSettings::NoError || !settings.isWritable()) return error;
+  if (bytes)
+    settings.setValue(key, QString::number(*bytes / kMiB));
+  else
+    settings.remove(key);
+  settings.sync();
+  if (settings.status() != QSettings::NoError) {
+    // QSettings shares unsaved writes between instances. Undo the failed change there too.
+    if (previous.isValid())
+      settings.setValue(key, previous);
+    else
+      settings.remove(key);
+    settings.sync();
+    return error;
+  }
+  SetRenderSwapLimit(bytes);
+  emit swapLimitChanged();
+  return {};
+}
 
 EditorBehaviorPreferences::EditorBehaviorPreferences(QObject* parent) : QObject(parent) {
   const QSettings settings;

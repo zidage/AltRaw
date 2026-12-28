@@ -66,8 +66,12 @@ auto VulkanPlacementFor(std::uint32_t bits, bool staging) -> VulkanMemoryPlaceme
   return {type, memory->memoryTypes[type].heapIndex};
 }
 
-VulkanSwapRange::VulkanSwapRange(const VulkanSwapLayout& layout)
-    : allocator_(vulkan::VulkanContext::Instance().PipelineAllocator()), pitch_(layout.pitch) {
+VulkanSwapRange::VulkanSwapRange(const VulkanSwapLayout&           layout,
+                                 std::shared_ptr<FrameMemoryUsage> usage)
+    : usage_(std::move(usage)),
+      capacity_(layout.capacity),
+      allocator_(vulkan::VulkanContext::Instance().PipelineAllocator()),
+      pitch_(layout.pitch) {
   vulkan::VulkanBlockRequest block("Vulkan swap", true);
   if (layout.type >= VK_MAX_MEMORY_TYPES) throw std::invalid_argument("Invalid swap memory type");
   const auto              buffer = SwapBufferInfo(layout.size);
@@ -83,7 +87,11 @@ VulkanSwapRange::VulkanSwapRange(const VulkanSwapLayout& layout)
     vmaDestroyBuffer(allocator_, buffer_, allocation_);
     throw std::runtime_error("Vulkan swap allocation differs from the planned layout");
   }
+  if (usage_) usage_->swap.fetch_add(capacity_, std::memory_order_relaxed);
 }
 
-VulkanSwapRange::~VulkanSwapRange() { vmaDestroyBuffer(allocator_, buffer_, allocation_); }
+VulkanSwapRange::~VulkanSwapRange() {
+  vmaDestroyBuffer(allocator_, buffer_, allocation_);
+  if (usage_) usage_->swap.fetch_sub(capacity_, std::memory_order_relaxed);
+}
 }  // namespace altraw

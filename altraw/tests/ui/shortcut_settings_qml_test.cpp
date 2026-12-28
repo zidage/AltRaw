@@ -371,13 +371,13 @@ TEST(ShortcutSettingsQmlTest, KeyboardCategoryIsReachableAndAboutStillOpens) {
   EXPECT_FALSE(about_scroll->property("visible").toBool());
   EXPECT_NE(FieldForCommand(settings, QStringLiteral("library.selectAll")), nullptr);
 
-  // About moved to index 11 (after LUTs, Camera Profiles, and AI Models) and still opens.
-  auto* nav_about = FindItem(settings, QStringLiteral("settingsNavItem:11"));
+  const int about     = settings->property("aboutCategory").toInt();
+  auto*     nav_about = FindItem(settings, QStringLiteral("settingsNavItem:%1").arg(about));
   ASSERT_NE(nav_about, nullptr);
   // The category nav scrolls; About can sit below the fold.
   ScrollItemIntoView(harness.window_, QStringLiteral("settingsNavScroll"), nav_about);
   ClickItem(harness.window_, nav_about);
-  EXPECT_EQ(settings->property("currentCategory").toInt(), 11);
+  EXPECT_EQ(settings->property("currentCategory").toInt(), about);
   EXPECT_EQ(page_title->property("text").toString(), DialogText("About"));
   EXPECT_TRUE(about_scroll->property("visible").toBool());
   EXPECT_FALSE(keyboard_scroll->property("visible").toBool());
@@ -413,10 +413,9 @@ TEST(ShortcutSettingsQmlTest, RegistryRowsAppearInStableGroups) {
   ASSERT_FALSE(expected_commands.empty());
   // The registered catalog starts with the known group sequence.
   EXPECT_EQ(expected_groups,
-            (QStringList{RegistryText("Library"), RegistryText("Editor"),
-                         RegistryText("Filmstrip"), RegistryText("Versions"),
-                         RegistryText("LUT"), RegistryText("Masks"),
-                         RegistryText("Nodes")}));
+            (QStringList{RegistryText("Library"), RegistryText("Editor"), RegistryText("Filmstrip"),
+                         RegistryText("Versions"), RegistryText("LUT"), RegistryText("Masks"),
+                         RegistryText("Comparison"), RegistryText("Nodes")}));
 
   const auto headers =
       harness.window_->findChildren<QQuickItem*>(QStringLiteral("shortcutGroupHeader"));

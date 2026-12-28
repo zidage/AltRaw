@@ -57,6 +57,7 @@ Dialog {
     property bool revealColorLabelsOnOpen: false
     // Category indices used by callers outside this dialog.
     readonly property int colorLabelsCategory: 0
+    readonly property int accelerationCategory: 5
     readonly property int updatesCategory: 6
     // LUTs and Color Management: the LUT library and the DCP camera profile folder.
     readonly property int lutCategory: 8
@@ -130,6 +131,7 @@ Dialog {
 
     function resetPendingValues() {
         updatesPage.resetPending()
+        swapSection.resetPending()
         pendingThemeIndex = appTheme.currentThemeIndex
         pendingLanguageCode = languageManager.currentLanguageCode
         pendingSemanticImportPreference = appModules.semanticGeneration.importPreference
@@ -217,7 +219,7 @@ Dialog {
         if (currentCategory === 4) {
             return qsTr("Saved AI Keys")
         }
-        if (currentCategory === 5) {
+        if (currentCategory === accelerationCategory) {
             return qsTr("Acceleration")
         }
         if (currentCategory === 6) {
@@ -246,6 +248,8 @@ Dialog {
     }
 
     function applySettings() {
+        if (!swapSection.validatePending())
+            return
         if (!updatesPage.applyPending()) {
             currentCategory = updatesCategory
             return
@@ -281,6 +285,8 @@ Dialog {
         if (appModules.semanticGeneration.importPreference !== pendingSemanticImportPreference) {
             appModules.semanticGeneration.SetImportPreference(pendingSemanticImportPreference)
         }
+        if (!swapSection.applyPending())
+            return
         messageRequested(qsTr("Settings applied"))
         close()
     }
@@ -1075,6 +1081,127 @@ Dialog {
                                             font.weight: appTheme.fontWeightRegular
                                             lineHeight: 1.25
                                         }
+                                    }
+                                }
+
+                                SettingsSection {
+                                    id: swapSection
+                                    objectName: "settingsGpuSwap"
+                                    Layout.fillWidth: true
+                                    Layout.leftMargin: 34
+                                    Layout.rightMargin: 34
+                                    Layout.bottomMargin: 26
+                                    title: qsTr("GPU memory swap")
+                                    textColor: dialog.textColor
+                                    dividerColor: dialog.dividerColor
+                                    property bool unified: false
+                                    property string error: ""
+
+                                    function resetPending() {
+                                        swapAmount.text = appModules.editorBehavior.swapLimitMiB()
+                                        swapMode.currentIndex = swapAmount.text.length ? 1 : 0
+                                        unified = appModules.editorBehavior.usesUnifiedMemory()
+                                        error = ""
+                                    }
+                                    function validatePending() {
+                                        return check(appModules.editorBehavior.validateSwapLimit(
+                                                         swapMode.currentIndex === 0, swapAmount.text))
+                                    }
+                                    function applyPending() {
+                                        return check(appModules.editorBehavior.applySwapLimit(
+                                                         swapMode.currentIndex === 0, swapAmount.text))
+                                    }
+                                    function check(message) {
+                                        error = message
+                                        if (!message.length)
+                                            return true
+                                        dialog.currentCategory = dialog.accelerationCategory
+                                        Qt.callLater(swapSection.showError)
+                                        return false
+                                    }
+                                    function showError() {
+                                        accelerationScroll.contentItem.contentY = Math.max(0,
+                                            accelerationScroll.contentHeight - accelerationScroll.availableHeight)
+                                        if (swapAmount.visible)
+                                            swapAmount.forceActiveFocus()
+                                    }
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 16
+                                        Label {
+                                            Layout.preferredWidth: 160
+                                            text: qsTr("System RAM limit")
+                                            color: dialog.textColor
+                                            font.pixelSize: appTheme.fontSizeTitle
+                                            font.weight: appTheme.fontWeightStrong
+                                            wrapMode: Text.Wrap
+                                        }
+                                        AdjustmentCombo {
+                                            Layout.fillWidth: true
+                                            controlObjectName: "settingsSwapMode"
+                                            accessibleName: swapSection.title
+                                            controlHeight: 36
+                                            showResetButton: false
+                                            model: QtObject {
+                                                id: swapMode
+                                                property string label: ""
+                                                property bool enabled: true
+                                                property int currentIndex: 0
+                                                readonly property var entries: [
+                                                    {label: qsTr("Automatic")}, {label: qsTr("Custom")}
+                                                ]
+                                                function selectIndex(index) {
+                                                    currentIndex = index
+                                                    swapSection.error = ""
+                                                    if (index === 1)
+                                                        swapAmount.forceActiveFocus()
+                                                }
+                                            }
+                                        }
+                                        TextField {
+                                            id: swapAmount
+                                            objectName: "settingsSwapMiB"
+                                            visible: swapMode.currentIndex === 1
+                                            Layout.preferredWidth: 168
+                                            Layout.preferredHeight: 36
+                                            Accessible.name: qsTr("System RAM for GPU swap in MiB")
+                                            inputMethodHints: Qt.ImhDigitsOnly
+                                            horizontalAlignment: TextInput.AlignRight
+                                            color: dialog.textColor
+                                            font.pixelSize: appTheme.fontSizeBody
+                                            leftPadding: appTheme.spaceMd
+                                            rightPadding: unit.width + 2 * appTheme.spaceMd
+                                            onTextEdited: swapSection.error = ""
+                                            background: Rectangle {
+                                                radius: appTheme.controlRadiusSmall
+                                                color: appTheme.controlFillColor
+                                                border.color: swapSection.error ? dialog.dangerColor
+                                                    : swapAmount.activeFocus ? dialog.mutedTextColor
+                                                                             : appTheme.controlBorderColor
+                                            }
+                                            Label {
+                                                id: unit
+                                                anchors.right: parent.right
+                                                anchors.rightMargin: appTheme.spaceMd
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "MiB"
+                                                color: dialog.mutedTextColor
+                                                font.pixelSize: appTheme.fontSizeBody
+                                            }
+                                        }
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        Layout.leftMargin: 176
+                                        wrapMode: Text.Wrap
+                                        font.pixelSize: appTheme.fontSizeBody
+                                        color: swapSection.error ? dialog.dangerColor : dialog.mutedTextColor
+                                        text: swapSection.error || (swapSection.unified
+                                            ? qsTr("This device uses unified memory. Available swap is 0 MiB.")
+                                            : swapMode.currentIndex === 0
+                                              ? qsTr("When GPU memory runs low, AltRaw limits swap based on system RAM.")
+                                              : qsTr("The GPU can temporarily use system RAM when GPU memory runs low. Enter 0 to disable swap."))
                                     }
                                 }
                             }

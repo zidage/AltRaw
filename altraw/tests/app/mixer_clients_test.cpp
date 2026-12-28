@@ -32,6 +32,7 @@
 #include "edit/graph/pipeline_graph_snapshot.hpp"
 #include "edit/history/edit_commit.hpp"
 #include "edit/operators/models/cat02_white_balance_model.hpp"
+#include "edit/operators/models/curve_model.hpp"
 #include "edit/operators/models/tone_curve_presets.hpp"
 #include "edit/runtime/compiled_mask_stack.hpp"
 #include "edit/runtime/vulkan/vulkan_renderer.hpp"
@@ -261,7 +262,7 @@ TEST_F(MixerClients, InspectionMatchesItsFullFrameRegion) {
 
 // The two branches have different exposure changes. In the failure case, each branch
 // is finite in ACEScc but their product in linear light overflows FP32.
-auto LayerBatch(bool overflow) -> PipelineEditBatch {
+auto LayerBatch(bool overflow, bool mask_background = false) -> PipelineEditBatch {
   NodeGraphTopologyChange change;
   change.disconnected_edges.push_back({ImageEdge("grade.primary", "drt"), 1});
   auto connect = [&](PipelineSceneEdge edge) {
@@ -280,6 +281,8 @@ auto LayerBatch(bool overflow) -> PipelineEditBatch {
       auto&      exposure =
           dynamic_cast<ExposureModel&>(*grade->FindAdjustmentByType(type_ids::Exposure()));
       exposure.SetValue(overflow ? 16.f : (port[0] == 'z' ? -1.f : 1.f));
+      if (mask_background && id == "z0")
+        grade_mask_test::AddMask(*grade, grade_mask_test::MakeRadialMask(MaskId{"sky"}));
       insert(*grade);
       connect(ImageEdge(previous.c_str(), id.c_str()));
       previous = id;
@@ -366,6 +369,61 @@ class CommittedMixer : public MixerClients {
     return future.get();
   }
 };
+
+TEST_F(CommittedMixer, ReopenedRawKeepsMaskedParallelInputsAndExportsInLayerOrder) {
+  if (!std::filesystem::exists(raw_import_test::LinearDngPath())) GTEST_SKIP() << "Missing RAW";
+  std::tie(element_, image_) = raw_import_test::ImportLinearDng(*project_, pipelines_);
+  ASSERT_NE(element_, 0u);
+  const auto layer = Commit(*pipelines_, element_, LayerBatch(false, true));
+  ASSERT_TRUE(layer);
+  const auto insert  = MixerEdit::Insert(ConnectedNodeAction::Parallel,
+                                         {NodeId{"z0"}, PortId{"image"}, kMix, PortId{"z"}});
+  const auto written = Commit(*pipelines_, element_, MakeMixerEdit(layer->Document(), insert));
+  ASSERT_TRUE(written);
+  Open();
+  const auto stored = pipelines_->AcquireCommittedSnapshot(element_);
+  ASSERT_TRUE(stored);
+  ASSERT_EQ(stored->Head(), written->Head());
+  ASSERT_EQ(stored->Document().ToJson(), written->Document().ToJson());
+  const auto& doc = stored->Document();
+  const auto* curve =
+      dynamic_cast<const CurveModel*>(doc.PrimaryGrade()->FindAdjustmentByType(type_ids::Curve()));
+  ASSERT_NE(curve, nullptr);
+  EXPECT_EQ(curve->Points(), ResolveToneCurvePreset(kDefaultPipelineToneCurvePresetId).PointList());
+  const auto* background = dynamic_cast<const ColorGradeNodeModel*>(doc.Graph().FindNode("z0"));
+  ASSERT_TRUE(background && background->FindMask(MaskId{"sky"}));
+  ASSERT_EQ(test::MixerPorts(doc), (std::vector<PortId>{PortId{"z"}, PortId{"a"}}));
+  ExportService exports(project_->GetSleeveService(), project_->GetImagePoolService(), pipelines_);
+  cv::Scalar    bright;
+  for (bool reverse : {false, true}) {
+    if (reverse) {
+      ASSERT_TRUE(
+          Commit(*pipelines_, element_,
+                 MakeMixerEdit(doc, {kMix, ReorderMixerInputs{{PortId{"a"}, PortId{"z"}}}})));
+    }
+    const auto start   = std::chrono::steady_clock::now();
+    const auto result  = Export(exports);
+    const auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start);
+    ASSERT_TRUE(result.success_) << result.message_;
+    auto file = OIIO::ImageInput::open((dir_ / "result.tif").string());
+    ASSERT_TRUE(file) << OIIO::geterror();
+    const auto& spec = file->spec();
+    ASSERT_EQ(spec.width, 6000);
+    ASSERT_EQ(spec.height, 4000);
+    ASSERT_GE(spec.nchannels, 3);
+    ASSERT_EQ(spec.format, OIIO::TypeDesc::UINT16);
+    cv::Mat rgb(spec.height, spec.width, CV_32FC3);
+    ASSERT_TRUE(file->read_image(0, 0, 0, 3, OIIO::TypeDesc::FLOAT, rgb.data)) << file->geterror();
+    ASSERT_TRUE(file->close());
+    ASSERT_TRUE(cv::checkRange(rgb, true, nullptr, 0., 1.000001));
+    const auto mean = cv::mean(rgb);
+    std::cout << "RAW export " << elapsed.count() << " s, RGB mean " << mean << '\n';
+    if (!reverse)
+      bright = mean;
+    else
+      for (int c = 0; c < 3; ++c) EXPECT_LT(mean[c], bright[c]);
+  }
+}
 
 TEST_F(CommittedMixer, ReopenedMixerReachesThumbnailAndExport) {
   const auto written = Commit(*pipelines_, element_, LayerBatch(false));

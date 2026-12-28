@@ -1268,6 +1268,24 @@ auto EditorSessionController::RequestSetColorGradeEnabled(const altraw::NodeId& 
   return session_backend_->SetColorGradeEnabled(node_id, enabled);
 }
 
+auto EditorSessionController::SubmitMixerEdit(altraw::MixerEdit edit)
+    -> altraw::EditorSessionResult {
+  if (const auto refusal = UserStateChangeRefusalText(); !refusal.isEmpty())
+    return RejectedResult(refusal);
+  if (!session_backend_ || !can_edit()) return RejectedResult(tr("The graph is read-only"));
+  if (active_adjustment_panel() == "compare" ||
+      (mask_creation() && mask_creation()->mask_controls_active()))
+    return RejectedResult(tr("Finish the active tool before changing connections"));
+  for (const auto& sequence : PeekPendingInput().sequences) {
+    if (!sequence.fields.empty()) {
+      if (!enqueueNodeSwitchBoundary())
+        return RejectedResult(tr("Could not finish pending adjustments"));
+      break;
+    }
+  }
+  return session_backend_->EditMixer(std::move(edit));
+}
+
 auto EditorSessionController::SubmitNodeGraphTopologyEdit(
     const altraw::NodeGraphTopologyChange& change) -> altraw::EditorSessionResult {
   if (const QString refusal = UserStateChangeRefusalText(); !refusal.isEmpty()) {
@@ -2386,6 +2404,8 @@ void EditorSessionController::BindNodeSelectionSource(EditorNodeController* node
     disconnect(node_controller_, &EditorNodeController::SelectionChanged, this,
                &EditorSessionController::NodeSelectionChanged);
   }
+  if (!nodes && active_adjustment_panel_ == "mixer")
+    SetActiveAdjustmentPanel(panel_before_mixer_, false);
   node_controller_ = nodes;
   if (node_controller_ != nullptr) {
     connect(node_controller_, &EditorNodeController::SelectionChanged, this,
@@ -2452,14 +2472,24 @@ void EditorSessionController::ApplySelectedAdjustmentNode(const altraw::NodeId& 
     mask_panel_transition_ = true;
     mask_creation_->finishBody();
     mask_panel_transition_ = false;
+    if (mask_creation_->mask_controls_active()) return;
     SetActiveAdjustmentPanel(panel_before_mask_edit_, true);
   }
   if (session_backend_ != nullptr) {
     (void)session_backend_->SetAdjustmentProjectionNode(node_id);
   }
-  if (node_id.Empty()) {
+  if (comparison_was_active_) return;
+  const bool mixer = kind == EditorNodeKind::ParallelMixer || kind == EditorNodeKind::LayerMixer;
+  if (mixer && !node_id.Empty()) {
+    if (active_adjustment_panel_ != "mixer" && active_adjustment_panel_ != "compare" &&
+        active_adjustment_panel_ != "masks")
+      panel_before_mixer_ = active_adjustment_panel_;
+    SetActiveAdjustmentPanel("mixer", false);
     return;
   }
+  if (active_adjustment_panel_ == "mixer" || active_adjustment_panel_ == "compare")
+    SetActiveAdjustmentPanel(panel_before_mixer_, false);
+  if (node_id.Empty()) return;
   const auto current = active_adjustment_panel_.toStdString();
   if (!altraw::AdjustmentPanelIsSupported(kind, current)) {
     const auto fallback = altraw::DefaultAdjustmentPanel(kind);
@@ -2524,6 +2554,7 @@ void EditorSessionController::SaveFilmstripUiPrefs() const {
 
 auto EditorSessionController::NormalizeAdjustmentPanel(const QString& panel) -> QString {
   const QString key = panel.trimmed().toLower();
+  if (key == QLatin1String("mixer")) return key;
   if (key == QLatin1String("look") || key == QLatin1String("color")) {
     return QStringLiteral("look");
   }
@@ -2598,6 +2629,7 @@ auto EditorSessionController::pipeline_document() const
 
 void EditorSessionController::set_active_adjustment_panel(const QString& panel) {
   const QString normalized = NormalizeAdjustmentPanel(panel);
+  if (normalized == "mixer" || (node_controller_ && node_controller_->has_selected_mixer())) return;
   if (normalized == QLatin1String("masks") &&
       (!mask_creation_ || !mask_creation_->mask_controls_active())) {
     return;
@@ -2632,6 +2664,11 @@ void EditorSessionController::SyncMaskAdjustmentPanel() {
     return;
   }
   if (!mask_panel_transition_ && active_adjustment_panel_ == QLatin1String("masks")) {
+    if (node_controller_ && node_controller_->has_selected_mixer()) {
+      panel_before_mixer_ = panel_before_mask_edit_;
+      node_controller_->RestoreAdjustmentPage();
+      return;
+    }
     SetActiveAdjustmentPanel(panel_before_mask_edit_, true);
     if (node_controller_) {
       node_controller_->SelectNodeForAdjustmentPanel(active_adjustment_panel_);
@@ -2655,6 +2692,12 @@ void EditorSessionController::SyncComparisonAdjustmentPanel() {
     return;
   }
   if (active_adjustment_panel_ != compare) {
+    return;
+  }
+  if (node_controller_ &&
+      (panel_before_comparison_ == "mixer" || node_controller_->has_selected_mixer())) {
+    if (panel_before_comparison_ != "mixer") panel_before_mixer_ = panel_before_comparison_;
+    node_controller_->RestoreAdjustmentPage();
     return;
   }
   QString restored = panel_before_comparison_;
@@ -2714,7 +2757,7 @@ void EditorSessionController::LoadDesktopUiPrefs() {
   QSettings settings;
   active_adjustment_panel_ = NormalizeAdjustmentPanel(
       settings.value(QLatin1String(kActiveAdjustmentPanelKey), QStringLiteral("tone")).toString());
-  if (active_adjustment_panel_ == QLatin1String("masks") ||
+  if (active_adjustment_panel_ == "mixer" || active_adjustment_panel_ == QLatin1String("masks") ||
       active_adjustment_panel_ == QLatin1String("compare")) {
     active_adjustment_panel_ = QStringLiteral("tone");
   }
@@ -2724,7 +2767,7 @@ void EditorSessionController::LoadDesktopUiPrefs() {
 
 void EditorSessionController::SaveDesktopUiPrefs() const {
   // Mask and Compare pages exist only while their mode is active; never restore them at startup.
-  if (active_adjustment_panel_ == QLatin1String("masks") ||
+  if (active_adjustment_panel_ == "mixer" || active_adjustment_panel_ == QLatin1String("masks") ||
       active_adjustment_panel_ == QLatin1String("compare")) {
     return;
   }

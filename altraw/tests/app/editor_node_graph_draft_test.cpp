@@ -5,8 +5,11 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <string>
+#include <vector>
 
+#include "../support/mixer_edit_support.hpp"
 #include "app/pipeline_document_history.hpp"
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/graph/graph_validation.hpp"
@@ -28,6 +31,7 @@ using altraw::NodeGraphDraftIssue;
 using altraw::NodeId;
 using altraw::PipelineDocument;
 using altraw::PipelineEditApplyDirection;
+using altraw::PortId;
 using altraw::RadialMaskSource;
 
 auto MakeMask(const std::string& id, float center) -> MaskModel {
@@ -64,6 +68,135 @@ auto DocumentWithGrades(int grade_count, int masks_per_grade) -> PipelineDocumen
 void ExpectNoWholeDraftCopy(const EditorNodeGraphDraft& draft) {
   EXPECT_EQ(draft.work_stats().complete_state_copies, 0);
   EXPECT_EQ(draft.work_stats().complete_index_rebuilds, 0);
+}
+
+TEST(EditorNodeGraphDraft, ReconnectKeepsTheOtherReaders) {
+  auto doc = CreateDefaultPipelineDocument();
+  altraw::test::EditGroup(doc, altraw::test::CreateGroup());
+  const NodeId develop{"develop"}, primary{"grade.primary"}, mix{"mix"}, tip{"tip"};
+  const auto   ports  = altraw::test::MixerPorts(doc);
+  const auto   before = doc.ToJson();
+  auto         draft  = EditorNodeGraphDraft::FromDocument(doc);
+  ASSERT_TRUE(draft.SubmissionValid());
+  EXPECT_TRUE(draft.UnfinishedNodeIds().empty());
+  draft.ResetWorkStats();
+  ASSERT_TRUE(draft.AddColorGrade(tip).succeeded);
+  const auto start = draft.Connect(develop, tip);
+  ASSERT_TRUE(start.succeeded);
+  EXPECT_TRUE(start.removed_edges.empty());
+  EXPECT_FALSE(start.submission_valid);
+  EXPECT_EQ(draft.UnfinishedNodeIds(), std::vector<NodeId>{tip});
+  const auto prior   = draft.Edges();
+  const auto connect = draft.Connect(tip, mix, ports[1]);
+  ASSERT_TRUE(connect.succeeded) << connect.error;
+  ASSERT_TRUE(connect.submission_valid);
+  ASSERT_EQ(connect.removed_edges.size(), 1u);
+  EXPECT_EQ(connect.removed_edges[0].source_node_id, develop);
+  EXPECT_EQ(connect.removed_edges[0].destination_port_id, ports[1]);
+  EXPECT_TRUE(draft.Connect(tip, mix, ports[1]).no_op);
+  const auto edges = draft.Edges();
+  EXPECT_FALSE(draft.Connect(primary, mix, ports[1]).succeeded);
+  EXPECT_FALSE(draft.Connect(primary, mix, PortId{"obsolete"}).succeeded);
+  EXPECT_FALSE(draft.Connect(primary, mix).succeeded);
+  EXPECT_EQ(draft.Connect(mix, primary).issue, NodeGraphDraftIssue::Cycle);
+  EXPECT_EQ(draft.Edges(), edges);
+  EXPECT_TRUE(draft.SubmissionValid());
+  const auto change = draft.MakeChange();
+  ASSERT_EQ(change.disconnected_edges.size(), 1u);
+  EXPECT_EQ(change.disconnected_edges.front().edge.to_port, ports[1]);
+  ASSERT_TRUE(
+      ApplyNodeGraphTopologyChange(doc, change, PipelineEditApplyDirection::Forward).empty());
+  EXPECT_EQ(altraw::EditorNodeGraphProjection::Build(doc, 1).edges, edges);
+  ASSERT_TRUE(
+      ApplyNodeGraphTopologyChange(doc, change, PipelineEditApplyDirection::Inverse).empty());
+  EXPECT_EQ(doc.ToJson(), before);
+  draft.RestoreLastMutation();
+  EXPECT_EQ(draft.Edges(), prior);
+  EXPECT_FALSE(draft.SubmissionValid());
+  EXPECT_TRUE(draft.MakeChange().disconnected_edges.empty());
+  ASSERT_TRUE(draft.RemoveColorGrade(doc, tip).delta_empty);
+  EXPECT_TRUE(draft.SubmissionValid());
+  ExpectNoWholeDraftCopy(draft);
+}
+
+TEST(EditorNodeGraphDraft, RebindingOnePortPreservesTheProducersSerialReaderAndOriginalIndices) {
+  auto         doc = CreateDefaultPipelineDocument();
+  const NodeId develop{"develop"}, primary{"grade.primary"}, tip{"tip"}, mix{"mix"}, drt{"drt"};
+  ASSERT_TRUE(AddCleanColorGrade(doc, drt, tip).empty());
+  altraw::test::EditGroup(doc, {mix,
+                                altraw::CreateMixer{altraw::MixerKind::Parallel, {tip, develop}},
+                                {altraw::test::ImageEdge("tip", "drt")},
+                                {altraw::test::ImageEdge("mix", "drt")}});
+  const auto ports    = altraw::test::MixerPorts(doc);
+  auto       draft    = EditorNodeGraphDraft::FromDocument(doc);
+  const auto original = draft.Edges();
+  const auto change   = draft.Connect(primary, mix, ports[1]);
+  ASSERT_TRUE(change.submission_valid);
+  ASSERT_EQ(change.removed_edges.size(), 1u);
+  EXPECT_EQ(change.removed_edges[0].source_node_id, develop);
+  EXPECT_EQ(change.removed_edges[0].destination_port_id, ports[1]);
+  EXPECT_EQ(draft.Edges().size(), original.size());
+  ASSERT_TRUE(draft.Connect(develop, mix, ports[1]).delta_empty);
+  EXPECT_EQ(draft.Edges(), original);
+  ASSERT_TRUE(draft.Connect(primary, mix, ports[1]).submission_valid);
+  const auto serial = draft.Connect(develop, tip, PortId{"image"});
+  ASSERT_TRUE(serial.submission_valid);
+  EXPECT_EQ(serial.removed_edges.size(), 1u);
+  ASSERT_TRUE(draft.Connect(primary, tip, PortId{"image"}).submission_valid);
+  const auto delta = draft.MakeChange();
+  ASSERT_EQ(delta.connected_edges.size(), 1u);
+  ASSERT_TRUE(
+      ApplyNodeGraphTopologyChange(doc, delta, PipelineEditApplyDirection::Forward).empty());
+  EXPECT_EQ(draft.Edges(), altraw::EditorNodeGraphProjection::Build(doc, 1).edges);
+}
+
+TEST(EditorNodeGraphDraft, RemovingASplitRestoresEveryReaderAndBlockedInput) {
+  auto         doc = CreateDefaultPipelineDocument();
+  const NodeId primary{"grade.primary"}, tip{"tip"}, mix{"mix"}, drt{"drt"};
+  doc.PrimaryGrade()->SetDeletionProtected(false);
+  ASSERT_TRUE(AddCleanColorGrade(doc, drt, tip).empty());
+  altraw::test::EditGroup(doc, {mix,
+                                altraw::CreateMixer{altraw::MixerKind::Layer, {tip, primary}},
+                                {altraw::test::ImageEdge("tip", "drt")},
+                                {altraw::test::ImageEdge("mix", "drt")}});
+  auto       draft    = EditorNodeGraphDraft::FromDocument(doc);
+  const auto original = draft.CurrentSnapshot();
+  const auto removal  = draft.RemoveColorGrade(doc, primary);
+  ASSERT_TRUE(removal.succeeded);
+  EXPECT_EQ(removal.removed_edges.size(), 3u);
+  EXPECT_FALSE(removal.submission_valid);
+  EXPECT_EQ(draft.UnfinishedNodeIds(), (std::vector<NodeId>{drt, tip, mix}));
+  draft.RestoreLastMutation();
+  EXPECT_EQ(draft.CurrentSnapshot(), original);
+  EXPECT_TRUE(draft.DeltaEmpty());
+  EXPECT_TRUE(draft.SubmissionValid());
+  EXPECT_TRUE(draft.UnfinishedNodeIds().empty());
+  const auto ports = altraw::test::MixerPorts(doc);
+  altraw::test::EditGroup(doc, {mix, altraw::SetLayerMode{altraw::LayerMode::Screen}});
+  EXPECT_TRUE(draft.MatchesBase(doc));
+  altraw::test::EditGroup(doc, {mix, altraw::ReorderMixerInputs{{ports[1], ports[0]}}});
+  EXPECT_FALSE(draft.MatchesBase(doc));
+}
+
+TEST(EditorNodeGraphDraft, OverlappingBranchesRejectOnlyTheLastChange) {
+  auto doc = CreateDefaultPipelineDocument();
+  altraw::test::EditGroup(doc, altraw::test::CreateGroup());
+  const NodeId primary{"grade.primary"}, mix{"mix"}, outer{"outer"}, develop{"develop"};
+  altraw::test::EditGroup(doc, {outer,
+                                altraw::CreateMixer{altraw::MixerKind::Parallel, {mix, develop}},
+                                {altraw::test::ImageEdge("mix", "drt")},
+                                {altraw::test::ImageEdge("outer", "drt")}});
+  auto draft = EditorNodeGraphDraft::FromDocument(doc);
+  ASSERT_TRUE(draft.AddColorGrade(NodeId{"local"}).succeeded);
+  const auto prior = draft.CurrentSnapshot();
+  const auto bad   = draft.Connect(primary, outer, doc.Graph().FindNode(outer)->InputPorts()[1].id);
+  EXPECT_FALSE(bad.succeeded);
+  EXPECT_NE(bad.error.find("shares grade.primary"), std::string::npos);
+  EXPECT_EQ(draft.CurrentSnapshot(), prior);
+  EXPECT_TRUE(draft.SubmissionValid());
+  draft.RestoreLastMutation();
+  EXPECT_TRUE(draft.DeltaEmpty());
+  EXPECT_EQ(draft.Nodes().size(), doc.Graph().NodeCount());
 }
 
 TEST(EditorNodeGraphDraft, FirstConstructionCopiesTheCompleteProjectionOnce) {

@@ -86,6 +86,40 @@ TEST_F(ShortcutRegistryTest, PhotoFlagShortcutsHaveScopedDefaults) {
   }
 }
 
+TEST_F(ShortcutRegistryTest, NewDefaultsPreserveExistingCustomBindings) {
+  const QString file = "upgrade.ini";
+  WriteSavedOverride(file, QLatin1String(shortcut_id::kEditorUndo), "custom", {"chord:Alt+S"});
+  auto registry = MakeRegistry(file);
+  ASSERT_TRUE(registry->FinalizeRegistration().isEmpty());
+  EXPECT_TRUE(
+      registry->matches(QLatin1String(shortcut_id::kEditorUndo), Qt::Key_S, Qt::AltModifier));
+  EXPECT_TRUE(registry->shortcutKeyCaps("nodes.addSerial").isEmpty());
+  EXPECT_FALSE(registry->restoreDefault("nodes.addSerial").value("succeeded").toBool());
+  ASSERT_TRUE(registry->restoreDefault(QLatin1String(shortcut_id::kEditorUndo))
+                  .value("succeeded")
+                  .toBool());
+  ASSERT_TRUE(registry->restoreDefault("nodes.addSerial").value("succeeded").toBool());
+  registry = MakeRegistry(file);
+  ASSERT_TRUE(registry->FinalizeRegistration().isEmpty());
+  EXPECT_TRUE(registry->matches("nodes.addSerial", Qt::Key_S, Qt::AltModifier));
+}
+
+TEST_F(ShortcutRegistryTest, OnlyTheParallelAndProbePairCanShareAltP) {
+  auto r = MakeRegistry();
+  ASSERT_TRUE(r->FinalizeRegistration().isEmpty());
+  EXPECT_TRUE(r->matches("nodes.addParallel", Qt::Key_P, Qt::AltModifier));
+  EXPECT_TRUE(r->matches("editor.toggleColorProbe", Qt::Key_P, Qt::AltModifier));
+  EXPECT_FALSE(r->saveCandidate("nodes.addLayer", Qt::Key_P, Qt::AltModifier, kKeyChord)
+                   .value("succeeded")
+                   .toBool());
+  ASSERT_TRUE(
+      r->saveCandidate("nodes.addParallel", Qt::Key_F6, 0, kKeyChord).value("succeeded").toBool());
+  EXPECT_FALSE(r->saveCandidate("editor.toggleColorProbe", Qt::Key_F6, 0, kKeyChord)
+                   .value("succeeded")
+                   .toBool());
+  EXPECT_TRUE(r->restoreDefault("nodes.addParallel").value("succeeded").toBool());
+}
+
 TEST_F(ShortcutRegistryTest, NodesCommandsMatchTheDocumentedGraphKeys) {
   auto registry = MakeRegistry();
   ASSERT_TRUE(registry->FinalizeRegistration().isEmpty());

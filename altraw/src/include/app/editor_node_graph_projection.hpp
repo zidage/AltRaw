@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -29,12 +30,17 @@ enum class EditorNodeKind : std::uint8_t {
 /**
  * @brief Immutable Mask identity shown inside a Color Grade node card.
  *
- * The editor graph view receives only identity and source category. Mask values
+ * The editor graph view receives identity, source category and expression order. Mask values
  * remain owned by the document and are read by the owning adjustment drawer.
  */
 struct EditorNodeMaskProjection {
   MaskId         mask_id;
   MaskSourceKind source_kind                                               = MaskSourceKind::Radial;
+
+  MaskOp         operation                                                 = MaskOp::Leaf;
+  bool           operand_inverted                                          = false;
+  std::string    opening;
+  std::string    closing;
 
   auto           operator==(const EditorNodeMaskProjection&) const -> bool = default;
 };
@@ -136,17 +142,23 @@ struct EditorMaskGroupRow {
   auto                                operator==(const EditorMaskGroupRow&) const -> bool = default;
 };
 
-/**
- * @brief Complete Mask Groups value snapshot published across the editor boundary.
- *
- * Backbone group order is the reverse of scene-image execution: the downstream
- * Color Grade nearest DRT/Post is first and the upstream Color Grade nearest
- * Develop is last. Detached groups follow in node storage order. Order is never
- * derived from creation time, display name, or canvas position. Develop and
- * DRT/Post are endpoints and never produce group rows.
- */
+enum class EditorLayerRowKind { Drt, Mixer, Grade, Reference, Develop };
+
+/// One downstream-first occurrence. The parent index and branch port identify its place
+/// inside a group. References resolve to the same node without another Grade or mask payload.
+struct EditorLayerRow {
+  EditorLayerRowKind         kind;
+  NodeId                     node_id;
+  std::optional<std::size_t> parent;
+  PortId                     branch_port;
+
+  auto                       operator==(const EditorLayerRow&) const -> bool = default;
+};
+
+/// Each Grade has one editable row. Detached Grades follow the connected rows in storage order.
 struct EditorMaskGroupSnapshot {
   std::vector<EditorMaskGroupRow> groups;
+  std::vector<EditorLayerRow>     rows;
 
   auto operator==(const EditorMaskGroupSnapshot&) const -> bool = default;
 };
@@ -183,13 +195,16 @@ class EditorNodeGraphProjection {
   /**
    * @param document Valid PipelineDocument whose image backbone is projected.
    * @param session_generation Session value copied into the snapshot.
+   * @param groups Optional Layers output. Built from the same validated traversal on success.
    * @return A snapshot containing copied node, Mask, and edge values: backbone
    *         nodes first, detached Color Grades last with @c detached set.
    * @throws std::invalid_argument when the document has no valid image backbone
    *         or contains an unsupported node.
    */
-  [[nodiscard]] static auto Build(const PipelineDocument& document,
-                                  std::uint64_t session_generation) -> EditorNodeGraphSnapshot;
+  [[nodiscard]] static auto Build(const PipelineDocument&  document,
+                                  std::uint64_t            session_generation,
+                                  EditorMaskGroupSnapshot* groups = nullptr)
+      -> EditorNodeGraphSnapshot;
 
   /**
    * @brief Build the immutable Mask Groups projection for one document state.

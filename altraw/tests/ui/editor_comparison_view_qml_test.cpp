@@ -23,6 +23,7 @@
 #include <memory>
 
 #include "ui/alcedo_main/app_theme.hpp"
+#include "ui/alcedo_main/shortcut_registry.hpp"
 
 namespace altraw::ui::test {
 namespace {
@@ -177,6 +178,7 @@ EditorComparisonPanel {
     bSourceValue: "current"
 }
 )";
+  RegisterShortcutRegistryQmlType();
   ComparisonQmlHarness harness(kPanelHost, "EditorComparisonPanelHost.qml");
   ASSERT_NE(harness.root(), nullptr) << harness.errors().toStdString();
   auto*      panel = harness.root();

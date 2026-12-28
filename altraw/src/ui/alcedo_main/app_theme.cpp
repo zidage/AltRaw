@@ -1030,17 +1030,17 @@ auto AppTheme::graphMaskDrawerSurfaceColor() const -> QColor { return bgBaseColo
 
 auto AppTheme::graphSelectionOutlineColor() const -> QColor { return textColor(); }
 
-auto AppTheme::graphNodeWidth() const -> int { return 220; }
+auto AppTheme::graphNodeWidth() const -> int { return 122; }
 
-auto AppTheme::graphNodeVerticalGap() const -> int { return 48; }
+auto AppTheme::graphNodeVerticalGap() const -> int { return 56; }
 
 auto AppTheme::graphNodeOriginX() const -> int { return 48; }
 
-auto AppTheme::graphNodeOriginY() const -> int { return 48; }
+auto AppTheme::graphNodeOriginY() const -> int { return 24; }
 
-auto AppTheme::graphEndpointHeight() const -> int { return 40; }
+auto AppTheme::graphEndpointHeight() const -> int { return 32; }
 
-auto AppTheme::graphNameRowHeight() const -> int { return 32; }
+auto AppTheme::graphNameRowHeight() const -> int { return 36; }
 
 auto AppTheme::graphNameRowDividerHeight() const -> int { return 1; }
 
@@ -1277,6 +1277,7 @@ auto AppTheme::dangerTintColor() const -> QColor {
 auto AppTheme::alertBadgeFillColor() const -> QColor { return dangerColor(); }
 auto AppTheme::alertBadgeTextColor() const -> QColor { return QColor(0xFF, 0xFF, 0xFF); }
 auto AppTheme::backgroundTaskFinishedColor() const -> QColor { return QColor(0x3F, 0xB9, 0x50); }
+auto AppTheme::memoryLimitColor() const -> QColor { return QColor(0xF1, 0x7A, 0x70); }
 auto AppTheme::backgroundTaskWorkingColor() const -> QColor { return QColor(0xD2, 0xA8, 0x3A); }
 auto AppTheme::importRawRingColor() const -> QColor { return accentColor(); }
 // Green apart from the blue and the gold accents of the themes.

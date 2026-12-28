@@ -79,6 +79,8 @@ class AppTheme final : public QObject {
   Q_PROPERTY(int iconSourceSize READ iconSourceSize CONSTANT)
   Q_PROPERTY(int iconSourceSizeCompact READ iconSourceSizeCompact CONSTANT)
   Q_PROPERTY(int iconButtonHitSize READ iconButtonHitSize CONSTANT)
+  Q_PROPERTY(int memoryReportWidth READ memoryReportWidth CONSTANT)
+  Q_PROPERTY(QColor memoryLimitColor READ memoryLimitColor CONSTANT)
   Q_PROPERTY(int iconButtonHitSizeCompact READ iconButtonHitSizeCompact CONSTANT)
   // Editor side-panel + scope geometry (Phase 4C comfort sizing). The default
   // width unifies the adjustment stack and the History/Versions/Nodes expanded panel;
@@ -317,6 +319,8 @@ class AppTheme final : public QObject {
   Q_PROPERTY(
       QColor graphMaskDrawerSurfaceColor READ graphMaskDrawerSurfaceColor NOTIFY ThemeChanged)
   Q_PROPERTY(QColor graphSelectionOutlineColor READ graphSelectionOutlineColor NOTIFY ThemeChanged)
+  Q_PROPERTY(int graphCompactWidth READ graphCompactWidth CONSTANT)
+  Q_PROPERTY(int graphEndpointWidth READ graphEndpointWidth CONSTANT)
   Q_PROPERTY(int graphNodeWidth READ graphNodeWidth CONSTANT)
   Q_PROPERTY(int graphNodeVerticalGap READ graphNodeVerticalGap CONSTANT)
   Q_PROPERTY(int graphNodeOriginX READ graphNodeOriginX CONSTANT)
@@ -467,6 +471,8 @@ class AppTheme final : public QObject {
   auto        iconSourceSize() const -> int;
   auto        iconSourceSizeCompact() const -> int;
   auto        iconButtonHitSize() const -> int;
+  auto             memoryReportWidth() const -> int { return 352; }
+  auto             memoryLimitColor() const -> QColor;
   auto        iconButtonHitSizeCompact() const -> int;
   auto        editorSidePanelWidth() const -> int;
   auto        editorSidePanelWidthMin() const -> int;
@@ -641,6 +647,8 @@ class AppTheme final : public QObject {
   auto graphNodeBorderColor() const -> QColor;
   auto graphMaskDrawerSurfaceColor() const -> QColor;
   auto graphSelectionOutlineColor() const -> QColor;
+  auto        graphCompactWidth() const -> int { return 66; }
+  auto        graphEndpointWidth() const -> int { return 96; }
   auto graphNodeWidth() const -> int;
   auto graphNodeVerticalGap() const -> int;
   auto graphNodeOriginX() const -> int;

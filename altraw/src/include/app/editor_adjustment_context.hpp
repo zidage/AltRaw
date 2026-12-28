@@ -23,6 +23,7 @@ namespace altraw {
 class Image;
 class PipelineDocument;
 
+inline constexpr std::string_view kAdjustmentPanelMixer    = "mixer";
 inline constexpr std::string_view kAdjustmentPanelTone     = "tone";
 inline constexpr std::string_view kAdjustmentPanelLook     = "look";
 inline constexpr std::string_view kAdjustmentPanelLut      = "lut";

@@ -2298,7 +2298,8 @@ void EditorSessionService::FinishSerialFrameIfNeeded(const EditorRenderResult& r
   }
 }
 
-auto EditorSessionService::PublishTypedNodeHistorySuccess(std::string message)
+auto EditorSessionService::PublishTypedNodeHistorySuccess(std::string message,
+                                                          NodeId      inserted_grade)
     -> EditorSessionResult {
   const auto          reason = dependencies_.history->LastPublishedRenderReason();
   EditorSessionResult result;
@@ -2307,6 +2308,7 @@ auto EditorSessionService::PublishTypedNodeHistorySuccess(std::string message)
   result.state    = lifecycle_.state();
   result.identity = lifecycle_.identity();
   result.message  = std::move(message);
+  result.inserted_grade_id = std::move(inserted_grade);
   if (reason.has_value()) {
     EditorRenderCommand render_command;
     render_command.reason       = *reason;
@@ -2406,24 +2408,29 @@ auto EditorSessionService::SetColorGradeEnabled(const NodeId& node_id, bool enab
 }
 
 auto EditorSessionService::EditMixer(MixerEdit edit) -> EditorSessionResult {
+  const auto           session = lifecycle_.identity();
   EditorSessionCommand command;
-  command.kind = EditorSessionCommandKind::EditNodeGraph;
-  return SubmitCommand(std::move(command), [this,
-                                            edit = std::move(edit)](const EditorSessionCommand&) {
-    if (lifecycle_.state() != EditorSessionState::Interactive || !dependencies_.pipeline) {
-      return Reject("Mixer editing requires an interactive session");
-    }
-    const auto current = dependencies_.pipeline->CurrentPreview(lifecycle_.identity().element_id);
-    if (!current) return Reject("The working document is unavailable");
-    NodeGraphTopologyChange change;
-    try {
-      auto batch = MakeMixerEdit(current->Document(), edit);
-      change     = std::get<NodeGraphTopologyChange>(std::move(batch.changes.front()));
-    } catch (const std::exception& ex) {
-      return Reject(ex.what());
-    }
-    return EditNodeGraph(std::move(change));
-  });
+  command.kind       = EditorSessionCommandKind::EditNodeGraph;
+  command.element_id = session.element_id;
+  command.image_id   = session.image_id;
+  return SubmitCommand(
+      std::move(command), [this, edit = std::move(edit)](const EditorSessionCommand& queued) {
+        if (lifecycle_.state() != EditorSessionState::Interactive || !dependencies_.pipeline) {
+          return Reject("Mixer editing requires an interactive session");
+        }
+        const auto identity = lifecycle_.identity();
+        if (identity.element_id != queued.element_id || identity.image_id != queued.image_id)
+          return Reject("The node request is from another editor session");
+        const auto current = dependencies_.pipeline->CurrentPreview(identity.element_id);
+        if (!current) return Reject("The working document is unavailable");
+        MixerChange change;
+        try {
+          change = MakeMixerChange(current->Document(), edit);
+        } catch (const std::exception& ex) {
+          return Reject(ex.what());
+        }
+        return CommitNodeGraph(std::move(change.topology), std::move(change.inserted_grade));
+      });
 }
 
 auto EditorSessionService::EditNodeGraph(NodeGraphTopologyChange change) -> EditorSessionResult {
@@ -2435,6 +2442,11 @@ auto EditorSessionService::EditNodeGraph(NodeGraphTopologyChange change) -> Edit
       return EditNodeGraph(queued.topology_change);
     });
   }
+  return CommitNodeGraph(std::move(change), {});
+}
+
+auto EditorSessionService::CommitNodeGraph(NodeGraphTopologyChange change, NodeId inserted_grade)
+    -> EditorSessionResult {
   if (lifecycle_.state() != EditorSessionState::Interactive || !dependencies_.history ||
       !lifecycle_.has_history_guard()) {
     return Reject("Node graph topology edit requires an interactive history session");
@@ -2444,7 +2456,7 @@ auto EditorSessionService::EditNodeGraph(NodeGraphTopologyChange change) -> Edit
                                             &error)) {
     return Reject(error.empty() ? "Node graph topology edit failed" : std::move(error));
   }
-  return PublishTypedNodeHistorySuccess("Node graph topology updated");
+  return PublishTypedNodeHistorySuccess("Node graph topology updated", std::move(inserted_grade));
 }
 
 auto EditorSessionService::InsertColorGradeAtTop(const NodeId& new_id,

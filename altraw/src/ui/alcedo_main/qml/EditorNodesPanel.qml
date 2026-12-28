@@ -5,7 +5,7 @@ import QtQuick.Layouts
 import QuickQanava 2.0 as Qan
 import Alcedo.Main 1.0
 
-// Nodes page: header plus a navigable QuickQanava canvas. Product selection
+// Nodes page: a navigable QuickQanava canvas. Product selection
 // lives on EditorNodeController. Positions, zoom, view, and Mask drawers live
 // on EditorNodeLayoutStore. Product changes route through EditorNodeController.
 Item {
@@ -16,6 +16,7 @@ Item {
     property var editorSession: null
     property var nodeController: null
     property var nodeLayoutStore: null
+    onNodeLayoutStoreChanged: if (graphView) graphView.syncBoard()
 
     readonly property var maskCreation: root.editorSession ? root.editorSession.maskCreation : null
     readonly property var aiMaskTool: typeof appModules !== "undefined" && appModules
@@ -134,6 +135,26 @@ Item {
         }
     }
 
+    // Preserve the existing pan while the selected card is visible.
+    function revealSelection() {
+        if (!graphView || !graphReady || !graphView.containerItem) return
+        graphView.forceActiveFocus(Qt.TabFocusReason)
+        const id = nodeController.selectedNodeId
+        if (!id || !nodeLayoutStore.hasNodePosition(id)) return
+        if (maskCreation?.selectedMaskId && maskCreation.selectedMaskNodeId === id)
+            nodeLayoutStore.setDrawerOpen(id, true)
+        const container = graphView.containerItem
+        const pos = qanAdapter.nodePosition(id)
+        const start = container.mapToItem(graphView, pos.x, pos.y)
+        const end = graphView.mapFromItem(null, qanAdapter.menuAnchor(id))
+        function shift(a, b, extent) {
+            if (a < 0 || b - a > extent) return -a
+            return Math.min(0, extent - b)
+        }
+        container.x += shift(start.x, end.x, graphView.width)
+        container.y += shift(start.y, end.y, graphView.height)
+    }
+
     function attachAdapter() {
         if (!root.nodeController || !qanAdapter) {
             return
@@ -216,16 +237,8 @@ Item {
         if (node.item && position !== undefined && position !== null) {
             const maskId = String(qanAdapter.maskIdAtItemPosition(
                                       node.item, position.x, position.y) || "")
-            const onDelete = qanAdapter.maskDeleteContainsItemPosition(
-                    node.item, position.x, position.y)
-            qanAdapter.logMaskRow(onDelete ? "graph-press-delete" : "graph-press",
-                                  id, maskId, rightButton)
             if (maskId.length > 0) {
-                if (onDelete) {
-                    root.removeMaskFromDrawer(id, maskId)
-                } else {
-                    root.selectMaskFromDrawer(id, maskId)
-                }
+                root.selectMaskFromDrawer(id, maskId)
                 return true
             }
         } else {
@@ -271,6 +284,15 @@ Item {
         }
         const source = qanAdapter.keyboardConnectSourceId
         const destination = root.nodeController.selectedNodeId
+        const inputs = qanAdapter.inputIds(destination)
+        if (inputs.length > 0) {
+            inputMenu.revision = root.nodeController.topologyRevision
+            inputMenu.sourceId = source
+            inputMenu.destinationId = destination
+            inputMenu.inputs = inputs
+            inputMenu.open()
+            return
+        }
         qanAdapter.cancelKeyboardConnect()
         if (source.length > 0 && destination.length > 0) {
             root.nodeController.requestConnect(source, destination)
@@ -292,10 +314,20 @@ Item {
     }
 
     // Graph-scoped product keys. Command ids live on ShortcutRegistry.
-    // Masks header Enter/Space stay on EditorNodeMaskDrawer. Add Enter/Space
-    // stay on IconActionButton. Tab order is KeyNavigation on Add and GraphView.
+    // Masks header Enter/Space stay on EditorNodeMaskDrawer. Switch Enter/Space
+    // stay on IconActionButton. Tab order is KeyNavigation on the switch and GraphView.
     // dispatchGraphKey takes plain ints so tests can invoke it directly;
     // handleGraphKey only adapts the key event and marks it accepted.
+    readonly property bool editingTool: renameVisible || maskCreation?.maskControlsActive === true
+        || editorSession?.activeAdjustmentPanel === "compare"
+    readonly property bool menuOpen: nodeMenu.visible || nodeMenu.destinationsMenu.visible || inputMenu.visible
+
+    function reservesProbe(key, modifiers) {
+        return graphView.activeFocus && !editingTool && !menuOpen
+            && ShortcutRegistry.matches("editor.toggleColorProbe", key, modifiers)
+            && ShortcutRegistry.commandIdForKey("editor.nodes", key, modifiers) === "nodes.addParallel"
+    }
+
     function dispatchGraphKey(key, modifiers) {
         if (!root.nodeController || !root.graphReady) {
             return false
@@ -307,8 +339,33 @@ Item {
         if (id.length === 0 && extending) {
             const commandModifiers = modifiers
                     & ~ShortcutRegistry.modifierBitsForCommand("nodes.extendSelection")
-            id = ShortcutRegistry.commandIdForKey("editor.nodes", key,
-                                                  commandModifiers)
+            const candidate = ShortcutRegistry.commandIdForKey("editor.nodes", key, commandModifiers)
+            if (["nodes.selectPrevious", "nodes.selectNext", "nodes.previousInput",
+                 "nodes.nextInput"].includes(candidate)) id = candidate
+        }
+        if (root.menuOpen) return false
+        if (root.editingTool && id !== "nodes.cancel" && id !== "nodes.fitGraph") return false
+        if (nodeMenu.actions.some(action => action.command === id)) {
+            nodeMenu.runKey(id)
+            return true
+        }
+        if (id === "nodes.contextMenu") {
+            const node = root.nodeController.selectedNodeId
+            nodeMenu.showAt(node ? "node" : "canvas", {node: node}, node
+                ? qanAdapter.menuAnchor(node) : graphView.mapToItem(null, 0, 0))
+            return true
+        }
+        if (id === "nodes.previousInput" || id === "nodes.nextInput") {
+            root.nodeController.selectSibling(id === "nodes.previousInput" ? -1 : 1, extending)
+            return true
+        }
+        if (nodeMenu.picking && id === "nodes.completeConnect") {
+            nodeMenu.pick({node: root.nodeController.selectedNodeId})
+            return true
+        }
+        if (nodeMenu.picking && id === "nodes.cancel") {
+            nodeMenu.cancel()
+            return true
         }
         if (id === "nodes.addColorGrade") {
             root.addColorGrade()
@@ -358,12 +415,23 @@ Item {
     }
 
     function handleGraphKey(event) {
+        if (event.isAutoRepeat) {
+            const id = ShortcutRegistry.commandIdForKey("editor.nodes", event.key, event.modifiers)
+            if (id && !ShortcutRegistry.commandAutoRepeat(id)) {
+                event.accepted = true
+                return
+            }
+        }
         if (root.dispatchGraphKey(event.key, event.modifiers)) {
             event.accepted = true
         }
     }
 
-    onLayoutIdentityKeyChanged: restoreGraphView()
+    onLayoutIdentityKeyChanged: {
+        if (inputMenu) inputMenu.close()
+        restoreGraphView()
+    }
+    onGraphReadyChanged: if (!graphReady && nodeMenu) nodeMenu.cancel()
 
     Connections {
         target: root.nodeController
@@ -374,6 +442,8 @@ Item {
             }
         }
         function onSnapshotChanged() {
+            if (inputMenu.visible && inputMenu.revision !== root.nodeController.topologyRevision)
+                inputMenu.close()
             root.restoreGraphView()
         }
     }
@@ -409,6 +479,7 @@ Item {
     Component.onCompleted: {
         attachAdapter()
         restoreGraphView()
+        Qt.callLater(revealSelection)
         if (graphView.originCross) {
             graphView.originCross.visible = false
         }
@@ -423,48 +494,8 @@ Item {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: appTheme.spaceLg
+        anchors.margins: appTheme.spaceSm
         spacing: appTheme.spaceMd
-
-        RowLayout {
-            objectName: "editorNodesPanelHeader"
-            Layout.fillWidth: true
-            spacing: appTheme.spaceSm
-
-            Label {
-                objectName: "editorNodesPanelTitle"
-                Layout.fillWidth: true
-                text: qsTr("Nodes")
-                color: root.colText
-                font.family: appTheme.uiFontFamily
-                font.pixelSize: appTheme.fontSizeSection
-                font.weight: appTheme.fontWeightHeading
-                wrapMode: Text.WordWrap
-                Accessible.role: Accessible.StaticText
-                Accessible.name: qsTr("Nodes")
-            }
-
-            IconActionButton {
-                id: addButton
-                objectName: "editorNodesAddButton"
-                compact: true
-                enabled: root.graphReady && root.nodeController
-                         && root.nodeController.canAddColorGrade
-                iconSrc: "qrc:/panel_icons/plus.svg"
-                iconColorDefault: root.colMuted
-                iconColorMuted: root.colMuted
-                fillIdle: root.colCardSurface
-                fillHover: appTheme.buttonHoveredFillColor
-                fillPressed: appTheme.buttonPressedFillColor
-                fillSelected: appTheme.buttonSelectedFillColor
-                focusRingColor: root.colText
-                actionName: qsTr("Add Color Grade")
-                toolTipText: ShortcutRegistry.decorateTooltip(qsTr("Add Color Grade"),
-                                                             "nodes.addColorGrade")
-                KeyNavigation.tab: graphView
-                onClicked: root.addColorGrade()
-            }
-        }
 
         RowLayout {
             objectName: "editorNodeRenameRow"
@@ -537,8 +568,9 @@ Item {
             objectName: "editorNodesEditingGuidance"
             Layout.fillWidth: true
             visible: (root.nodeController && root.nodeController.incompleteDraft)
-                     || root.keyboardConnectActive
+                     || root.keyboardConnectActive || nodeMenu.picking.length > 0
             text: {
+                if (nodeMenu.picking) return qsTr("Select a node or connection. Esc cancels.")
                 if (root.keyboardConnectActive) {
                     return qsTr("Select a destination node and press Enter")
                 }
@@ -552,17 +584,9 @@ Item {
             Accessible.name: text
         }
 
-        Label {
+        AlertBadge {
             objectName: "editorNodesCommandError"
-            Layout.fillWidth: true
-            visible: root.nodeController && root.nodeController.lastError.length > 0
             text: root.nodeController ? root.nodeController.lastError : ""
-            color: appTheme.dangerColor
-            wrapMode: Text.WordWrap
-            font.family: appTheme.uiFontFamily
-            font.pixelSize: appTheme.fontSizeCaption
-            Accessible.role: Accessible.StaticText
-            Accessible.name: text
         }
 
         Rectangle {
@@ -610,6 +634,17 @@ Item {
 
             Qan.GraphView {
                 id: graphView
+                function syncBoard() {
+                    if (root.nodeLayoutStore && width > 0)
+                        root.nodeLayoutStore.setBoardWidth(width)
+                }
+                onWidthChanged: syncBoard()
+                Component.onCompleted: syncBoard()
+                HoverHandler {
+                    enabled: !root.menuOpen
+                    onPointChanged: if (hovered) qanAdapter.highlightEdge(qanAdapter.edgeAtScene(point.scenePosition))
+                    onHoveredChanged: if (!hovered) qanAdapter.highlightEdge({})
+                }
                 objectName: "editorNodesGraphView"
                 anchors.fill: parent
                 anchors.margins: 1
@@ -631,7 +666,7 @@ Item {
                                         ? qsTr("Updating node graph")
                                         : ""
                 Accessible.ignored: !root.graphReady
-                KeyNavigation.backtab: addButton
+                KeyNavigation.backtab: viewSwitch
                 Keys.priority: Keys.BeforeItem
 
                 graph: Qan.Graph {
@@ -648,6 +683,9 @@ Item {
                     connectorColor: appTheme.graphPortBorderColor
                 }
 
+                Keys.onShortcutOverride: function(event) {
+                    if (root.reservesProbe(event.key, event.modifiers)) event.accepted = true
+                }
                 Keys.onPressed: function (event) {
                     root.handleGraphKey(event)
                 }
@@ -661,27 +699,29 @@ Item {
                     }
                     root.handleGraphNodePress(node, pos, false)
                 }
-                onNodeRightClicked: function (node, pos) {
-                    if (qanAdapter) {
-                        qanAdapter.logMaskRow("graphView-nodeRightClicked",
-                                              node ? qanAdapter.liveNodeId(node) : "",
-                                              "", true)
-                    }
-                    // Right presses never route to a Mask row; they only
-                    // maintain the selection the menu will act on.
-                    root.handleGraphNodePress(node, pos, true)
-                    if (!root.nodeController || !qanAdapter || !node || !node.item) {
+            }
+
+            // One press owner for the surface, ports and curves. Pass mask rows to their own menu.
+            MouseArea {
+                anchors.fill: graphView
+                enabled: root.graphReady
+                acceptedButtons: nodeMenu.picking ? Qt.RightButton | Qt.LeftButton : Qt.RightButton
+                onPressed: function(mouse) {
+                    const point = mapToItem(null, mouse.x, mouse.y)
+                    const hit = qanAdapter.contextAtScene(point)
+                    if (hit.mask) {
+                        mouse.accepted = false
                         return
                     }
-                    const id = qanAdapter.liveNodeId(node)
-                    if (id.length === 0) {
+                    graphView.forceActiveFocus()
+                    if (nodeMenu.picking) {
+                        if (mouse.button === Qt.RightButton) nodeMenu.cancel()
+                        else nodeMenu.pick(hit)
                         return
                     }
-                    const menuPosition = node.item.mapToItem(canvasHost, pos.x, pos.y)
-                    nodeMenu.openAt(menuPosition.x, menuPosition.y)
-                }
-                onRightClicked: function () {
-                    canvasMenu.popup()
+                    if (hit.node && !root.nodeController.isNodeSelected(hit.node))
+                        root.nodeController.selectNode(hit.node)
+                    nodeMenu.showAt(hit.node ? "node" : hit.source ? "edge" : "canvas", hit, point)
                 }
             }
 
@@ -711,41 +751,61 @@ Item {
             }
 
             AppContextMenu {
-                id: canvasMenu
-                objectName: "editorNodesCanvasMenu"
-
-                AppMenuItem {
-                    objectName: "editorNodesFitMenuItem"
-                    text: qsTr("Fit")
-                    Accessible.name: qsTr("Fit")
-                    onTriggered: root.fitGraph()
+                id: inputMenu
+                property var revision
+                property string sourceId
+                property string destinationId
+                property var inputs: []
+                x: Math.max(0, (parent.width - width) / 2)
+                y: Math.max(0, (parent.height - height) / 2)
+                onClosed: {
+                    qanAdapter.highlightEdge({})
+                    qanAdapter.cancelKeyboardConnect()
+                    graphView.forceActiveFocus()
+                }
+                Instantiator {
+                    model: inputMenu.inputs
+                    delegate: AppMenuItem {
+                        required property string modelData
+                        required property int index
+                        text: qsTr("Input %1").arg(index + 1)
+                        Accessible.description: qanAdapter.portDescription(
+                            inputMenu.destinationId, modelData, true)
+                        onHighlightedChanged: if (highlighted)
+                            qanAdapter.highlightEdge({destination: inputMenu.destinationId, input: modelData})
+                        onTriggered: if (inputMenu.revision === root.nodeController.topologyRevision)
+                            root.nodeController.requestConnect(inputMenu.sourceId,
+                                                               inputMenu.destinationId, modelData)
+                    }
+                    onObjectAdded: function(index, item) { inputMenu.insertItem(index, item) }
+                    onObjectRemoved: function(index, item) { inputMenu.removeItem(item) }
                 }
             }
 
-            AppContextMenu {
+            EditorGraphViewSwitch {
+                id: viewSwitch
+                session: root.editorSession
+                layers: false
+                toolTipText: nodeMenu.visible ? "" : actionName
+                x: appTheme.spaceXs
+                y: appTheme.spaceXs
+                KeyNavigation.tab: graphView
+                onMenuRequested: if (root.graphReady)
+                    nodeMenu.showAt("header", {}, mapToItem(null, 0, height))
+            }
+
+            EditorNodeAddMenu {
+                layoutStore: root.nodeLayoutStore
                 id: nodeMenu
-                objectName: "editorNodesNodeMenu"
-
-                AppMenuItem {
-                    objectName: "editorNodesRenameMenuItem"
-                    text: qsTr("Rename Color Grade")
-                    Accessible.name: qsTr("Rename Color Grade")
-                    // Rename stays single-node: a multi-selection disables it
-                    // through canRenameSelectedColorGrade.
-                    enabled: root.nodeController
-                             ? root.nodeController.canRenameSelectedColorGrade : false
-                    onTriggered: root.beginRename()
-                }
-
-                AppMenuItem {
-                    objectName: "editorNodesDeleteMenuItem"
-                    text: root.nodeController && root.nodeController.selectedNodeCount > 1
-                          ? qsTr("Delete Selected Nodes") : qsTr("Delete Color Grade")
-                    Accessible.name: text
-                    enabled: root.nodeController
-                             ? root.nodeController.canDeleteSelectedNodes : false
-                    onTriggered: root.deleteSelectedNodes()
-                }
+                editingTool: root.editingTool
+                controller: root.nodeController
+                adapter: qanAdapter
+                view: graphView
+                identity: root.layoutIdentityKey
+                onDetachedRequested: root.addColorGrade()
+                onFitRequested: root.fitGraph()
+                onRenameRequested: root.beginRename()
+                onDeleteRequested: root.deleteSelectedNodes()
             }
         }
     }

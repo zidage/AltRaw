@@ -9,6 +9,8 @@ Qan.NodeItem {
     id: root
     objectName: "qan::NodeItem"
 
+    property var graphAdapter: null
+    property string nodeId: ""
     property string nodeKind: "develop"
     property var masks: []
 
@@ -16,8 +18,8 @@ Qan.NodeItem {
     readonly property bool isDevelop: root.nodeKind === "develop"
 
     resizable: false
-    minimumSize: Qt.size(appTheme.graphNodeWidth, appTheme.graphEndpointHeight)
-    width: appTheme.graphNodeWidth
+    minimumSize: Qt.size(appTheme.graphEndpointWidth, appTheme.graphEndpointHeight)
+    width: appTheme.graphEndpointWidth
     height: Math.max(appTheme.graphEndpointHeight, nameLabel.implicitHeight + appTheme.spaceXs)
     activeFocusOnTab: false
 

@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <filesystem>
@@ -14,11 +15,13 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <variant>
 #include <vector>
 
+#include "../../support/landscape_layers.hpp"
 #include "../../support/storage_test_access.hpp"
 #include "app/adjustment_transfer_service.hpp"
 #include "app/document_transfer_planner.hpp"
@@ -307,6 +310,63 @@ TEST_F(EditorSessionHistoryPortTest, SaveCaptureAndHistoryReadDescribeTheSameWor
   EXPECT_EQ(capture->transaction_chain_hash, Chain());
   ASSERT_EQ(capture->journal_records.size(), 1u);
   EXPECT_EQ(capture->journal_records.front().target_head, snapshot.active_head);
+}
+
+TEST_F(EditorSessionHistoryPortTest, MovingAMaskKeepsItsBranchAndNeighbors) {
+  auto doc = CreateDefaultPipelineDocument();
+  altraw::test::AddLandscapeLayers(doc);
+  const NodeId sky{"Sky"};
+  auto&        grade = dynamic_cast<ColorGradeNodeModel&>(*doc.Graph().FindNode(sky));
+  grade.SetDeletionProtected(true);
+  for (const auto* name : {"a", "b", "c"}) {
+    MaskModel mask;
+    mask.id           = MaskId{name};
+    mask.display_name = name;
+    mask.source       = RadialMaskSource{};
+    grade.AddMask(std::move(mask), grade.MaskCount());
+  }
+  const auto edit = MakeMaskRowEdit(doc, sky, MaskId{"b"}, MaskOp::Leaf, 0);
+  EXPECT_THROW(MakeMaskRowEdit(doc, NodeId{"Lake"}, MaskId{"b"}, MaskOp::Leaf, 0),
+               std::invalid_argument);
+  lease_ = altraw::test::MakeInMemoryEditorLease(42, std::move(doc));
+  std::string error;
+  const auto  handle = history_.Acquire(42, &error);
+  ASSERT_TRUE(handle.valid) << error;
+  const auto before = Working()->Document().ToJson();
+  EXPECT_FALSE(history_.RemoveColorGradeAndBridge(handle, sky, &error));
+  EXPECT_NE(error.find("Unlock"), std::string::npos) << error;
+  EXPECT_EQ(Graph()->CommitCount(), 0u);
+  EXPECT_EQ(Working()->Document().ToJson(), before);
+  EditorMaskCreationController owner;
+  ASSERT_TRUE(history_.WithWorkingDocument(
+      handle,
+      [&](PipelineDocument& working, MiniGitWorkingHistory& history,
+          const IEditorHistoryPort::MaskSettle& settle, bool* open, std::string* why) {
+        *open = false;
+        owner.Bind(working, history);
+        owner.SetSettlePublisher(settle);
+        const auto result = owner.SetMaskExpression(sky, edit);
+        *why              = result.error;
+        return result.committed;
+      },
+      &error))
+      << error;
+  EXPECT_EQ(Graph()->CommitCount(), 1u);
+  const auto after = Working()->Document().ToJson();
+  EXPECT_EQ(after.at("edges"), before.at("edges"));
+  const auto groups = EditorNodeGraphProjection::BuildMaskGroups(Working()->Document());
+  const auto row    = std::find_if(groups.groups.begin(), groups.groups.end(),
+                                   [&](const auto& g) { return g.node_id == sky; });
+  ASSERT_NE(row, groups.groups.end());
+  ASSERT_EQ(row->masks.size(), 3u);
+  EXPECT_EQ(row->masks[0].mask_id, MaskId{"b"});
+  EXPECT_EQ(row->masks[1].mask_id, MaskId{"a"});
+  EXPECT_EQ(row->masks[2].mask_id, MaskId{"c"});
+  for (const auto& mask : row->masks) EXPECT_EQ(mask.node_id, sky);
+  ASSERT_TRUE(history_.Undo(handle, &error)) << error;
+  EXPECT_EQ(Working()->Document().ToJson(), before);
+  ASSERT_TRUE(history_.Redo(handle, &error)) << error;
+  EXPECT_EQ(Working()->Document().ToJson(), after);
 }
 
 TEST_F(EditorSessionHistoryPortTest, GroupEditCommitsOnceAndRestoresSelection) {

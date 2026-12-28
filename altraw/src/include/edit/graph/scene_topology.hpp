@@ -5,6 +5,7 @@
 
 #include <functional>
 #include <map>
+#include <optional>
 #include <variant>
 #include <vector>
 
@@ -22,6 +23,21 @@ void               VisitSceneInputs(const PipelineGraph& graph, const INodeModel
 /// Check both directions of scene reachability. Use PipelineGraph::Validate for ports and cycles.
 [[nodiscard]] auto ValidateSceneTopology(const PipelineGraph& graph)
     -> std::vector<GraphValidationError>;
+
+/// Borrowed scene binding. Keep the graph or draft unchanged while resolving groups.
+struct SceneInput {
+  const NodeId& from_node;
+  const PortId& from_port;
+  const PortId& to_port;
+};
+using SceneInputs = std::map<NodeId, std::vector<SceneInput>>;
+
+/// Resolve one Mixer from complete inputs in declaration order. All producers must already
+/// have ranks and predecessors (except Develop). Add the split only on success.
+[[nodiscard]] auto ResolveSceneGroup(const NodeId& id, const SceneInputs& inputs,
+                                     const std::map<NodeId, std::size_t>& ranks,
+                                     std::map<NodeId, GraphValueId>&      previous)
+    -> std::optional<GraphValidationError>;
 
 /// Find the nearest common scene output before visibility changes. Returns the first graph
 /// diagnostic for invalid edges, unreachable nodes, ambiguous joins or overlapping branches.

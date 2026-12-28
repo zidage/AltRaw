@@ -4,9 +4,13 @@
 #pragma once
 
 #include <QString>
+#include <QVariantList>
+#include <QVariantMap>
 #include <string_view>
 
 #include "app/editor_node_graph_draft.hpp"
+#include "app/editor_node_graph_projection.hpp"
+#include "app/mixer_edit.hpp"
 
 namespace altraw::ui {
 
@@ -36,5 +40,18 @@ namespace altraw::ui {
     const EditorNodeGraphDraftMutation& mutation) -> QString {
   return PresentNodeGraphDraftIssue(mutation.issue, mutation.error);
 }
+
+/// Order the existing Grade maps and structural rows for Layers. Each input keeps its
+/// declared priority while the rows within it run from the split to the join.
+auto PresentLayers(const EditorNodeGraphSnapshot& graph, const EditorMaskGroupSnapshot& layers,
+                   const QVariantList& grades) -> QVariantMap;
+
+/// Present declared ports in display order, retaining IDs for every action.
+auto PresentMixer(const EditorNodeGraphSnapshot& graph, const EditorNodeProjection& mixer)
+    -> QVariantMap;
+
+/// Translate the card's explicit choices to a single edit. Throws for incomplete replacements.
+auto MixerCardEdit(const PipelineDocument& document, const NodeId& owner, const QString& action,
+                   const QString& port, const QVariantList& sources) -> MixerEdit;
 
 }  // namespace altraw::ui

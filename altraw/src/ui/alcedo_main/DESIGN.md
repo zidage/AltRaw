@@ -930,6 +930,24 @@ beside it so workspace routing remains available while the sidebar is folded.
 
 ---
 
+### Editor GPU memory and Compare
+
+After the task lamp, show only the 16 px GPU icon in a 28 × 28 px area.
+Use muted ink for normal operation, gold for swap and the limit color for RAM
+or swap limits. A device budget estimate alone cannot turn the icon red.
+Open the report on hover or keyboard focus. Keep it open while the pointer
+moves into the report. Only the report shows the two tracks on a common byte scale.
+Use measured device bytes for the edit and the planned device peak for the export.
+Keep the two swap peaks and the current swap amount separate from the device tracks.
+An empty track indicates a missing reading. Mark the current headroom
+and hatch the part of the estimate above it. A device budget can change before export.
+Keep the estimate without swap visible and identify it when the planner reports a limit.
+Close on pointer exit, focus loss, Escape, photo change or workspace exit.
+Keep detailed diagnostics in the disclosure and use Manrope tabular figures.
+
+The upper left Compare entry uses the existing columns-2 icon and a compact IconActionButton
+at a spaceSm inset. Retain its keyboard action, tooltip and disabled reason.
+
 ## Welcome surface
 
 The welcome surface (`WelcomeDialog.qml`) is the modal start screen. It shows
@@ -1375,28 +1393,30 @@ The Nodes page is the third expandable page in `EditorWorkspaceRail`. It shares
 the rail shell, width limits, fold motion, and Loader lifetime with History and
 Versions. Only one tool page can be open.
 
-### Nodes and Mask Groups rail icons
+### Nodes and Layers
 
-Use `panel_icons/pipeline.svg` for the Nodes toggle. It uses the user-provided
-Tabler `pipeline` paths:
+Use one Nodes rail button for both views. Use the approved Tabler
+[sitemap](https://tabler.io/icons/icon/sitemap) icon (MIT, 1.5 px white stroke)
+on the rail. Omit both panel titles. Use one 40 px icon action in the upper left.
+Show the destination glyph at 18 px, box-multiple for Layers or sitemap for Nodes.
+Keep the switch available when Layers cannot show the graph. Right-click the
+switch for Add actions. Right-click the canvas for Add and bulk Mask folding.
+Show both fold directions and disable each when it would change nothing.
 
-```svg
-<path d="M3 4h8" />
-<path d="M4 4v5a6 6 0 0 0 6 6h3a1 1 0 0 1 1 1v4" />
-<path d="M10 4v4a1 1 0 0 0 1 1h3a6 6 0 0 1 6 6v5" />
-<path d="M13 20h8" />
-<path d="M12 9v6" />
-```
+Show Develop above DRT/Post. A shared source and its Mixer have the same width.
+Inset both edges of each branch by `collectionsTreeIndentStep` per level.
+Compress the insets together when the deepest row needs room for its controls.
+Use `collectionsTreeGuideActiveColor` for the branch guides. Show a link to the
+owner for a direct input. Give the Mixer name and disclosure arrow separate actions.
+Use the same neutral selection outline as a Grade. Use a gray
+`buttonIdleFillColor` surface when the input order is ambiguous.
 
-Use `panel_icons/box-multiple.svg` (user-provided Tabler `box-multiple`) for the
-Mask Groups rail toggle, so it does not repeat a Nodes-like layer icon. The
-Mask Group creation action keeps the Tabler `stack-2` layer icon
-`panel_icons/nodes.svg`. Do not use `panel_icons/masks.svg` as the Mask Groups
-rail icon; that asset represents an individual Mask or Mask preview.
-
-Both rail assets use the shared 24×24 viewBox, white source stroke, and their
-user-approved 2 px stroke width. Tint them with `ColorImage`. Do not add a
-count, badge, or status dot to either icon.
+Each Layer input has one `grip-vertical.svg` at the start of the branch.
+Use `layerIconHitSize` for the guide column and `layerIconGlyphSize` for the grip.
+Compress both with the insets. Parallel inputs keep plain guides.
+Drag the grip to a sibling or open its Move Up and Move Down menu.
+The focused grip accepts Up and Down. The accent line marks the whole input boundary.
+A Grade header moves only inside a continuous run with one reader per Grade.
 
 ### Graph canvas
 
@@ -1415,18 +1435,32 @@ confirm stays on `IconActionButton`.
 
 | Input | Focus | Result |
 | --- | --- | --- |
-| `Tab` / `Shift+Tab` | Add, graph, Masks headers | Move between those targets |
-| `Up` / `Down` | Graph | Previous / next backbone node |
+| `Tab` / `Shift+Tab` | View switch, graph, Masks headers | Move between those targets |
+| `Up` / `Down` | Graph | Previous / next node on the active connection |
+| `Left` / `Right` | Graph | Previous / next sibling in Mixer input order |
+| `Menu` or `Shift+F10` | Graph | Open the context menu at the focused card |
+| `Alt+S` / `Alt+P` / `Alt+L` | Graph | Insert a serial, parallel or layer node |
 | `Home` / `End` | Graph | Select Develop / DRT/Post |
 | `Enter` / `Space` | Masks header | Open or close that drawer |
-| `Enter` / `Space` | Add | Add a Color Grade |
+| `Enter` / `Space` | View switch | Switch between Nodes and Layers |
 | `F2` | Graph | Rename the selected Color Grade |
 | `Delete` | Graph | Delete the selected Color Grade |
-| `Ctrl++` | Graph | Add a Color Grade |
+| `Ctrl++` | Graph | Add a disconnected Color Grade |
 | `Ctrl+0` | Graph | Fit the graph |
 | `C` | Graph | Pin Connect from the selected Develop or Color Grade |
 | `Enter` | Graph, Connect active | Request the exclusive-port connection |
 | `Escape` | Graph | Cancel rename or Connect; otherwise keep graph focus |
+
+The switch and canvas context menus show Serial, Parallel and Layer in that order.
+Use the adjustment sliders, three columns and stack icons from the node cards.
+Align the current key caps on the right. A canvas menu also offers a detached Grade
+and Fit. A Grade keeps Rename and Delete. A Mixer offers Add Input.
+A connection identifies one consumer. If a card has multiple consumers, list their
+names and input positions. With no selected target, show the instruction to pick
+a node or connection. Escape dismisses the current menu or cancels the pick.
+
+Only the focused graph reserves the shared Alt+P chord for Parallel. Elsewhere
+the editor keeps the color probe shortcut. On macOS use the native Option label.
 
 The canvas is a uniform
 deep AppTheme surface with no grid: the panel assigns `grid: null` on the
@@ -1448,13 +1482,15 @@ Do not put raw graph colors in QML.
 | `graphNodeBorderColor` | blend of `cardSurfaceColor` toward `textMutedColor` (0.5) | Visible node card outline |
 | `graphMaskDrawerSurfaceColor` | `bgBaseColor` | Sunken Mask drawer well inside the card |
 | `graphSelectionOutlineColor` | `textColor` | Selected node outline |
-| `graphNodeWidth` | 220 | Color Grade and endpoint width |
-| `graphNodeVerticalGap` | 48 | Vertical space between backbone nodes |
-| `graphNodeOriginX` | 48 | First-layout left origin |
-| `graphNodeOriginY` | 48 | First-layout top origin |
-| `graphEndpointHeight` | 40 | Develop / DRT/Post height |
-| `graphNameRowHeight` | 32 | Color Grade name row |
-| `graphNameRowDividerHeight` | 1 | Hairline between name row and Masks drawer |
+| `graphNodeWidth` | 122 | Maximum normal Grade and Mixer width |
+| `graphCompactWidth` | 66 | Minimum branch width before panning |
+| `graphEndpointWidth` | 96 | Develop and DRT/Post width |
+| `graphNodeVerticalGap` | 56 | Gap after the tallest node of a rank |
+| `graphNodeOriginX` | 48 | Detached staging column |
+| `graphNodeOriginY` | 24 | Top of the first rank |
+| `graphEndpointHeight` | 32 | Develop and DRT/Post height |
+| `graphNameRowHeight` | 36 | Grade and Mixer icon row |
+| `graphNameRowDividerHeight` | 1 | Hairline between icon row and Masks drawer |
 | `graphMaskDrawerHeaderHeight` | 28 | `Masks` disclosure header |
 | `graphMaskRowHeight` | 28 | One Mask type row |
 | `graphPortSize` | 8 | Visible square port |
@@ -1462,14 +1498,9 @@ Do not put raw graph colors in QML.
 | `graphEdgeWidth` | 2 | Backbone stroke |
 | `graphSelectionOutlineWidth` | 1 | Selected outline (inside the card; does not change node size) |
 
-Ports are hollow green-outlined squares. The AltRaw horizontal dock delegate
-(`EditorNodePortDock.qml`) uses zero outer margin, so port squares sit directly
-against the node card edge; do not reintroduce the QuickQanava default dock
-margin. The dock forwards its own position changes to
-`hostNodeItem.updatePortsEdges()` (the upstream VerticalDock #145 pattern):
-edge endpoints only recompute on port-local geometry changes, so without that
-forwarding a dock move — anchor placement after creation or a drawer fold
-changing the host height — leaves edges visually detached from their ports.
+Ports have a hollow green square. Inset the 16 px pointer target by 8 px to put the 8 px square
+against the card. Refresh attached edges when the dock moves or changes size. Use the same cubic
+segments for a connection, the live connector and picking. Keep a 6 px hit distance in view space.
 Node selection paints only the card outline: the adapter installs an
 invisible QuickQanava selection delegate, so the default blue animated
 selection item never renders. This enforces the global blue-frame ban; do not
@@ -1662,8 +1693,12 @@ shows a native message box with "AltRaw cannot start a GPU backend.", the title
 of the record, the log file, a Previous Release link to the same page, and the
 error text under Show Details, then exits with a nonzero code.
 
-Settings > Acceleration of a build with Vulkan shows the backend in use and no
-backend list.
+Settings > Acceleration shows the active Vulkan device and its start check. Below them,
+GPU memory swap uses the same label column and 36 px fields. Automatic hides the MiB
+field. Custom accepts whole MiB including zero to disable swap. Done saves the limit.
+Escape discards the draft. Keep errors in the section. On unified memory, explain why
+the available allowance is zero. The GPU readout distinguishes the setting, existing
+claims and remaining capacity. Keep the toolbar free of permanent numbers.
 
 An error record of the function scope that no task entry shows reaches the user
 as the error notice: `NotificationSnackbar.showError` puts the message in an
@@ -1783,80 +1818,33 @@ Line, rim, and inactive colors reuse `maskOverlayControlColor`,
 
 ### Color Grade node content
 
-A Color Grade node shows only:
-
-1. Its display name.
-2. A `Masks` drawer header.
-3. Its Mask source types when the drawer is open.
-
-Do not show a topology number. The default name can contain a creation number,
-such as `Color Grade 3`. Topology changes do not change this name.
-
-Do not show node-kind text, a status dot, On/Off content, an adjustment summary,
-a Mask count, or a persistent action row. Do not add a pill or badge. Do not use
-an `xx · xx` compound label or an equivalent separator pattern.
-
-The node uses `cardSurfaceColor` with a 1 px `graphNodeBorderColor` outline that
-stays visible against the canvas. The Mask drawer sits in a sunken
-`graphMaskDrawerSurfaceColor` well inset inside that outline, with rounded
-bottom corners that follow the card radius, so the drawer reads as a contained
-section of the card rather than a floating overlay. Selection keeps the same
-surface and swaps the outline to the high-contrast
-`graphSelectionOutlineColor`. Selection does not change the node size. It does
-not add a label, status dot, glow, blue border, or blue fill.
-
-Develop and DRT/Post use compact endpoint delegates. They show their fixed names
-and real ports. They do not show a Mask drawer. Do not add a `Locked` badge.
+Center the sliders (`adjustments.svg`) in the card. Keep the passive lock on the right.
+Reserve `lineHeightSection` (20 px) between the input ports and the card for the name.
+Center the complete plain text in `fontSizeCaption` (11 px). Hide a name that does not
+fit on one line. Keep its tooltip and accessible name. Keep input ports fixed and draw
+a short stem to the card in the empty space. Count the space in layout and hit testing.
+Use the same baseline reference for Latin, Chinese and mixed labels across each row.
+Use the same geometry for both Mixers. Show [Tabler columns-3](https://tabler.io/icons/icon/columns-3)
+for Parallel and `nodes.svg` for Layer. Use the approved compact optical size. The three equal
+columns indicate equal priority, independent of input count. Only the ports show the actual count.
+Keep the card fill on selection and change the single internal outline. Omit topology numbers,
+coverage previews, adjustment summaries, status text and permanent action rows.
+Develop and DRT/Post show only the endpoint name and valid port.
 
 ### Mask drawer
 
-Each Color Grade Mask drawer starts open. The user can open or close it from the
-full `Masks` header row. A disclosure chevron shows the fold direction. It is
-not a status indicator.
+Hide the entire drawer when the Grade has no Masks. Start nonempty drawers open.
+The full header toggles the list. Keep the inset well and its folding motion.
+Use the shared layout store for individual and bulk folds. Reflow automatic positions only.
+A fold changes no edit, history or frame request.
 
-The header stays visible when the drawer is closed. It does not show a Mask
-count. The body clips during the fold and uses `motionFoldOpenMs`,
-`motionFoldCloseMs`, and `motionEasing`. `reduceMotion` sets the duration to
-zero.
-
-Header hover and keyboard focus paint the `hoverColor` wash inside the well
-only: the wash is inset by `graphSelectionOutlineWidth` on every side so the
-card outline stays visible, and when the drawer is fully closed (the header
-then spans the whole drawer) its bottom corners follow the well radius instead
-of painting square corners over the card.
-
-The open state is UI layout state. A drawer change does not modify the pipeline,
-create history, or start photo rendering. An empty open drawer has no Mask rows.
-
-Each Mask row is flat. It shows the approved source-type icon, localized type
-name, and a compact per-row delete `IconActionButton`. Do not show the Mask
-name, opacity, enabled value, invert value, ranges, or identity. Selection
-uses stable NodeId/MaskId and loads the existing Mask into the temporary Masks
-body and viewer without creating a mask or history. Bind highlight to session
-selection with existing monochrome selection tokens and preserve scroll. Do
-not rebuild the list on click. Delete must not propagate into row selection or
-graph Grade deletion. Parameter editors stay in the Masks body.
-
-| Model kind | UI label | Icon |
-| --- | --- | --- |
-| `MaskSourceKind::LinearGradient` | `Gradient` | `mask_icons/gradient.svg` |
-| `MaskSourceKind::Radial` | `Radial` | `mask_icons/radial.svg` |
-| `MaskSourceKind::AiSegmentation` | `AI` | none until the AI Mask tool (SM9) adds its icon |
-
-Use these approved paths:
-
-```svg
-<!-- Gradient: Tabler wash-dry -->
-<path d="M3 6a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v12a3 3 0 0 1 -3 3h-12a3 3 0 0 1 -3 -3v-12" />
-
-<!-- Radial: Tabler wash-dryclean -->
-<path d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0" />
-```
-
-Normalize both files to the shared 24×24 viewBox and white source stroke.
-Keep the user-approved 2 px stroke width. Use one optical size and one source
-size for the group. The Radial circle is an approved type icon. Do not reuse it
-as a status dot.
+Show the source type on the left and the Layers operation diagram on the right.
+Use `mask-add.svg` for the first operand and Add. Use `mask-intersect.svg`, `mask-subtract.svg`
+and `mask-xor.svg` for the other binary operations. Keep the grouping marks.
+Show `mask-invert.svg` separately when the operand is inverted.
+Use the selected list fill and ink for the entire selected row, including its diagram.
+Expose the operation name in the tooltip and accessible name. Select the Mask by ID.
+Right-click a row to delete that Mask from its menu. Keep the operation controls in Layers.
 
 ### Ports and variable height
 
@@ -2012,7 +2000,7 @@ Visible strings are product language only. Ban developer placeholders such as
 | Comparison, rendering | “Rendering comparison images” |
 | Comparison, image load failure | “The comparison images could not be loaded.” |
 | Comparison, HDR output | “Comparison is unavailable for HDR output.” |
-| Comparison, entry action (viewport and Versions header) | “Compare” |
+| Comparison, entry action (Versions header) | “Compare” |
 | Comparison, Root source | “Before (imported)” |
 | Comparison, current source | “Current working state” |
 | Comparison, active Version source | “<Version name> (working state)” |

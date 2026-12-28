@@ -28,6 +28,7 @@
 #include "edit/runtime/ai_mask_coverage_work.hpp"
 #include "edit/runtime/byte_range.hpp"
 #include "edit/runtime/content_key.hpp"
+#include "edit/runtime/frame_memory_usage.hpp"
 #include "edit/runtime/texture_format.hpp"
 #include "edit/runtime/vulkan/vulkan_command_context.hpp"
 #include "gpu/gpu_device_memory.hpp"
@@ -580,7 +581,9 @@ class VulkanBackend {
   /// Bytes of the kept memory.
   [[nodiscard]] auto KeptMemoryBytes() const -> std::size_t { return kept_bytes_; }
   /// Start an independent frame measurement without resetting the session diagnostics.
-  void               BeginFrameMeasurement() noexcept {
+  void BeginFrameMeasurement(const std::shared_ptr<FrameMemoryUsage>& usage = {}) noexcept {
+    frame_usage_ = usage;
+    if (usage) usage->device.store(live_bytes_, std::memory_order_relaxed);
     frame_peak_ = live_bytes_;
     frame_swap_ = 0;
   }
@@ -757,6 +760,7 @@ class VulkanBackend {
   // Not cleared by ResetCounters: they describe the device memory, not a measurement window.
   std::size_t                       live_bytes_              = 0;
   std::uint64_t                     live_allocations_        = 0;
+  std::shared_ptr<FrameMemoryUsage>        frame_usage_;
   std::size_t                              frame_peak_              = 0;
   std::uint64_t                            frame_swap_              = 0;
   std::size_t                       peak_live_bytes_         = 0;

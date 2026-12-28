@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "utils/logging/log.hpp"
+#include "vulkan/render_swap_limit.hpp"
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -224,6 +225,16 @@ struct RenderMemoryManager::Host {
                      swap.held);
   }
 };
+
+auto SwapLimit(RenderMemoryManager::Host& host) -> std::optional<std::uint64_t> {
+  std::lock_guard lock(host.mutex);
+  return host.swap_cap;
+}
+
+void SetSwapLimit(RenderMemoryManager::Host& host, std::optional<std::uint64_t> bytes) {
+  std::lock_guard lock(host.mutex);
+  host.swap_cap = bytes;
+}
 
 struct RenderMemoryManager::Adapter {
   std::shared_ptr<Host>                        host;
@@ -521,10 +532,13 @@ auto RenderMemoryManager::TryReserve(std::string owner, std::span<const RenderMe
     if (!ram) return {.owner = result.owner};
     if (draws) ram->headroom = Remaining(ram->free, host.ram.pending - allowance->ram.bytes);
     check(block->ram.bytes, *ram, MemoryStatus::HostLimit);
-    const auto free = host.SwapCapacity(limits);
+    // A lower limit restricts growth only. A physical allocation can still consume the
+    // outstanding part of its own reservation, even if the new limit is zero.
+    const auto credit = draws ? allowance->swap.bytes : 0;
+    const auto free   = host.SwapCapacity(limits);
     check(block->swap.bytes,
-          {.free     = free,
-           .headroom = Remaining(free, host.swap.pending - (draws ? allowance->swap.bytes : 0))},
+          {.free     = (std::max)(credit, free),
+           .headroom = (std::max)(credit, Remaining(free, host.swap.pending - credit))},
           MemoryStatus::SwapLimit);
   }
   if (result.status != MemoryStatus::Fits) {

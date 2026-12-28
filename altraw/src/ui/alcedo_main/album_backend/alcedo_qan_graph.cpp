@@ -6,7 +6,9 @@
 #include <QCoreApplication>
 #include <QDebug>
 #include <QEvent>
+#include <QLineF>
 #include <QMetaMethod>
+#include <QPainterPath>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -372,6 +374,17 @@ void AlcedoQanGraph::AttachLiveVisuals() {
       attach(edge->getItem());
     }
   }
+  for (const auto& [id, ports] : ports_by_node_) {
+    const auto describe = [&](const auto& items, bool input) {
+      for (const auto& [port, item] : items) {
+        if (item)
+          item->setProperty("connectionDescription",
+                            portDescription(ToQString(id.Value()), ToQString(port.Value()), input));
+      }
+    };
+    describe(ports.inputs, true);
+    describe(ports.outputs, false);
+  }
 }
 
 auto AlcedoQanGraph::ValidateSnapshot(const EditorNodeGraphSnapshot& snapshot) const -> QString {
@@ -407,7 +420,8 @@ auto AlcedoQanGraph::CanUpdateRoles(const EditorNodeGraphSnapshot& snapshot) con
   }
   for (std::size_t i = 0; i < snapshot.nodes.size(); ++i) {
     if (snapshot.nodes[i].node_id != applied_.nodes[i].node_id ||
-        snapshot.nodes[i].node_kind != applied_.nodes[i].node_kind) {
+        snapshot.nodes[i].node_kind != applied_.nodes[i].node_kind ||
+        snapshot.nodes[i].mixer_inputs != applied_.nodes[i].mixer_inputs) {
       return false;
     }
     if (NodeFor(snapshot.nodes[i].node_id) == nullptr) {
@@ -502,6 +516,7 @@ auto AlcedoQanGraph::InsertTopology(const EditorNodeGraphSnapshot& snapshot) -> 
   if (!delegate_error.isEmpty()) {
     return delegate_error;
   }
+  ConfigureConnector();
   for (const auto& node : snapshot.nodes) {
     const auto error = InsertNodeVisual(node);
     if (!error.isEmpty()) {
@@ -572,7 +587,16 @@ auto AlcedoQanGraph::InsertNodeVisual(const EditorNodeProjection& node,
 auto AlcedoQanGraph::InsertNodePorts(qan::Node& qan_node, const EditorNodeProjection& node)
     -> QString {
   const PortId image{"image"};
-  if (node.node_kind != EditorNodeKind::Develop) {
+  if (node.node_kind == EditorNodeKind::ParallelMixer ||
+      node.node_kind == EditorNodeKind::LayerMixer) {
+    if (node.mixer_inputs.size() < 2) return QStringLiteral("A Mixer requires at least two inputs");
+    for (const auto& input : node.mixer_inputs) {
+      if (input.Value().empty() || InputPortFor(node.node_id, input) ||
+          !InsertPort(qan_node, node.node_id, input, true)) {
+        return QStringLiteral("Cannot create Mixer input %1").arg(ToQString(input.Value()));
+      }
+    }
+  } else if (node.node_kind != EditorNodeKind::Develop) {
     if (InsertPort(qan_node, node.node_id, image, true) == nullptr) {
       return QStringLiteral("Qan port insertion failed");
     }
@@ -594,7 +618,10 @@ auto AlcedoQanGraph::InsertPort(qan::Node& qan_node, const NodeId& node_id, cons
   if (port == nullptr) {
     return nullptr;
   }
-  port->setMultiplicity(qan::PortItem::Multiplicity::Single);
+  port->setMultiplicity(is_input ? qan::PortItem::Multiplicity::Single
+                                 : qan::PortItem::Multiplicity::Multiple);
+  port->setProperty("portKey", ToQString(port_id.Value()));
+  port->setProperty("inputPort", is_input);
   if (is_input) {
     ports_by_node_[node_id].inputs[port_id] = port;
   } else {
@@ -850,6 +877,17 @@ auto AlcedoQanGraph::RestoreNodePorts(const NodeId& node_id, qan::Node& node,
         error += QStringLiteral("; ");
       }
       error += QStringLiteral("Qan port restoration failed");
+    }
+  }
+  // Reinserted children are appended to the dock. Restore the visual order
+  // even if a failed removal left some input items alive.
+  if (const auto* projection = NodeProjection(node_id)) {
+    qan::PortItem* previous = nullptr;
+    for (const auto& id : projection->mixer_inputs) {
+      if (auto* current = InputPortFor(node_id, id)) {
+        if (previous) current->stackAfter(previous);
+        previous = current;
+      }
     }
   }
   return error;
@@ -1215,6 +1253,14 @@ auto AlcedoQanGraph::PromoteCommittedSnapshot(const EditorNodeGraphSnapshot& sna
     return result;
   }
   for (const auto& node : snapshot.nodes) {
+    if (!node.mixer_inputs.empty()) {
+      const auto* current = NodeProjection(node.node_id);
+      if (!current || current->node_kind != node.node_kind ||
+          current->mixer_inputs != node.mixer_inputs) {
+        result.error = QStringLiteral("The Mixer input layout changed");
+        return result;
+      }
+    }
     if (NodeFor(node.node_id) == nullptr) {
       result.error = QStringLiteral("committed snapshot does not match live Qan identities");
       return result;
@@ -1273,6 +1319,11 @@ void AlcedoQanGraph::ApplyNodePresentation(qan::Node& qan_node, const EditorNode
   }
   item->setResizable(false);
   item->setProperty("nodeKind", NodeKindKey(node.node_kind));
+  if (!node.mixer_inputs.empty()) {
+    QStringList inputs;
+    for (const auto& input : node.mixer_inputs) inputs.append(ToQString(input.Value()));
+    item->setProperty("inputIds", inputs);
+  }
   item->setProperty("nodeId", ToQString(node.node_id.Value()));
   item->setProperty("deletionProtected", node.deletion_protected);
   item->setProperty("selectedMaskId", selected_mask_id_);
@@ -1290,6 +1341,10 @@ auto AlcedoQanGraph::NodeKindKey(EditorNodeKind kind) -> QString {
       return QStringLiteral("develop");
     case EditorNodeKind::Drt:
       return QStringLiteral("drt");
+    case EditorNodeKind::ParallelMixer:
+      return QStringLiteral("parallelMixer");
+    case EditorNodeKind::LayerMixer:
+      return QStringLiteral("layerMixer");
     case EditorNodeKind::ColorGrade:
       return QStringLiteral("colorGrade");
   }
@@ -1320,6 +1375,10 @@ auto AlcedoQanGraph::MasksToVariant(const std::vector<EditorNodeMaskProjection>&
     QVariantMap row;
     row.insert(QStringLiteral("maskId"), ToQString(mask.mask_id.Value()));
     row.insert(QStringLiteral("sourceKind"), SourceKindKey(mask.source_kind));
+    row.insert(QStringLiteral("operation"), static_cast<int>(mask.operation));
+    row.insert(QStringLiteral("operandInverted"), mask.operand_inverted);
+    row.insert(QStringLiteral("opening"), ToQString(mask.opening));
+    row.insert(QStringLiteral("closing"), ToQString(mask.closing));
     list.push_back(row);
   }
   return list;
@@ -1363,6 +1422,10 @@ void AlcedoQanGraph::ConfigureConnector() {
   graph_->setConnectorColor(theme.graphPortBorderColor());
   if (auto* connector = graph_->getConnector()) {
     connector->setProperty("createDefaultEdge", false);
+    if (auto* component = delegate_library_.EdgeComponent()) {
+      connector->setEdgeComponent(component);
+      if (auto* preview = connector->getEdgeItem()) preview->setProperty("candidate", true);
+    }
     if (connector->getSourceNode() == nullptr && connector->getSourcePort() == nullptr) {
       connector->setVisible(false);
     }
@@ -1385,7 +1448,9 @@ void AlcedoQanGraph::ApplyConnectablePolicy() {
     auto connectable = qan::NodeItem::Connectable::UnConnectable;
     if (projection->node_kind == EditorNodeKind::Drt) {
       connectable = qan::NodeItem::Connectable::InConnectable;
-    } else if (projection->node_kind == EditorNodeKind::ColorGrade) {
+    } else if (projection->node_kind == EditorNodeKind::ColorGrade ||
+               projection->node_kind == EditorNodeKind::ParallelMixer ||
+               projection->node_kind == EditorNodeKind::LayerMixer) {
       connectable = qan::NodeItem::Connectable::Connectable;
     } else if (projection->node_kind == EditorNodeKind::Develop) {
       connectable = qan::NodeItem::Connectable::OutConnectable;
@@ -1475,7 +1540,7 @@ void AlcedoQanGraph::cancelKeyboardConnect() {
 }
 
 void AlcedoQanGraph::OnConnectorRequestEdgeCreation(qan::Node* src, QObject* dst,
-                                                    qan::PortItem* /*src_port*/,
+                                                    qan::PortItem* src_port,
                                                     qan::PortItem* dst_port) {
   hideConnectorPreview();
   const auto source_id = LiveNodeId(src);
@@ -1501,8 +1566,23 @@ void AlcedoQanGraph::OnConnectorRequestEdgeCreation(qan::Node* src, QObject* dst
   }
   const bool destination_is_output =
       dst_port != nullptr && dst_port->getType() == qan::PortItem::Type::Out;
+  if (src_port && src_port != OutputPortFor(*source_id, PortId{"image"})) {
+    emit ConnectorRequestRejected(tr("The source port is no longer available"));
+    return;
+  }
+  QString     input;
+  const auto* target = NodeProjection(*destination_id);
+  if (target && !target->mixer_inputs.empty() && !destination_is_output) {
+    for (const auto& id : target->mixer_inputs) {
+      if (dst_port && InputPortFor(*destination_id, id) == dst_port) input = ToQString(id.Value());
+    }
+    if (input.isEmpty()) {
+      emit ConnectorRequestRejected(tr("Select a Mixer input port"));
+      return;
+    }
+  }
   emit ConnectorMoveRequested(ToQString(source_id->Value()), ToQString(destination_id->Value()),
-                              destination_is_output);
+                              destination_is_output, input);
 }
 
 void AlcedoQanGraph::ClearDrawerConnections() {
@@ -1556,33 +1636,10 @@ auto AlcedoQanGraph::MaskRowAt(QQuickItem* node_item, QPointF local_pos) const -
   return nullptr;
 }
 
-auto AlcedoQanGraph::MaskDeleteButtonContains(QQuickItem* row, const QPointF& scene_pos) const
-    -> bool {
-  if (row == nullptr) {
-    return false;
-  }
-  auto* button = row->findChild<QQuickItem*>(QStringLiteral("editorNodeMaskTypeRowDelete"));
-  if (button == nullptr || !button->isVisible()) {
-    return false;
-  }
-  const QPointF in_button = button->mapFromScene(scene_pos);
-  return QRectF(QPointF(0.0, 0.0), button->size()).contains(in_button);
-}
-
 auto AlcedoQanGraph::maskIdAtItemPosition(QObject* node_item, qreal x, qreal y) const -> QString {
   auto* item = qobject_cast<QQuickItem*>(node_item);
   auto* row  = MaskRowAt(item, QPointF(x, y));
   return row == nullptr ? QString() : row->property("maskId").toString();
-}
-
-auto AlcedoQanGraph::maskDeleteContainsItemPosition(QObject* node_item, qreal x, qreal y) const
-    -> bool {
-  auto* item = qobject_cast<QQuickItem*>(node_item);
-  if (item == nullptr) {
-    return false;
-  }
-  auto* row = MaskRowAt(item, QPointF(x, y));
-  return MaskDeleteButtonContains(row, item->mapToScene(QPointF(x, y)));
 }
 
 void AlcedoQanGraph::logMaskRow(const QString& where, const QString& node_id, const QString& mask_id,
@@ -1593,8 +1650,6 @@ void AlcedoQanGraph::logMaskRow(const QString& where, const QString& node_id, co
 
 void AlcedoQanGraph::HandleNodeItemPress(qan::Node* node, QPointF local_pos, bool right_button) {
   if (right_button) {
-    // A right press is the node context-menu request; Mask rows do not own a
-    // right-button action, so the owning node keeps the event.
     return;
   }
   if (node == nullptr || node->getItem() == nullptr) {
@@ -1611,14 +1666,6 @@ void AlcedoQanGraph::HandleNodeItemPress(qan::Node* node, QPointF local_pos, boo
   const auto node_id = NodeIdStringForItem(item);
   if (mask_id.isEmpty()) {
     qCDebug(altraw::diag::maskLog) << "[MaskRow] HandleNodeItemPress empty maskId node=" << node_id;
-    return;
-  }
-  const bool on_delete = !right_button && MaskDeleteButtonContains(row, item->mapToScene(local_pos));
-  qCDebug(altraw::diag::maskLog) << "[MaskRow] HandleNodeItemPress hit node=" << node_id
-                                 << "mask=" << mask_id << "delete=" << on_delete
-                                 << "right=" << right_button << "pos=" << local_pos;
-  if (on_delete) {
-    OnMaskDeleteRequested(node_id, mask_id);
     return;
   }
   OnMaskSelected(node_id, mask_id);
@@ -1772,6 +1819,133 @@ auto AlcedoQanGraph::DrawerOpen(const NodeId& node_id) const -> bool {
     return true;
   }
   return value.toBool();
+}
+
+void AlcedoQanGraph::SetCardWidth(const NodeId& id, qreal width) {
+  auto* node = NodeFor(id);
+  if (node && node->getItem() && node->getItem()->property("cardWidth").isValid())
+    node->getItem()->setProperty("cardWidth", width);
+}
+
+auto AlcedoQanGraph::inputIds(const QString& nodeId) const -> QStringList {
+  QStringList ids;
+  if (const auto* node = NodeProjection(NodeId{nodeId.toStdString()})) {
+    for (const auto& id : node->mixer_inputs) ids.append(ToQString(id.Value()));
+  }
+  return ids;
+}
+
+auto AlcedoQanGraph::contextAtScene(QPointF point) const -> QVariantMap {
+  const auto inside = [point](QQuickItem* item) {
+    return item && item->isVisible() && item->boundingRect().contains(item->mapFromScene(point));
+  };
+  for (const auto& [id, ports] : ports_by_node_) {
+    for (const auto& [port, item] : ports.inputs)
+      if (inside(item)) return {{"node", ToQString(id.Value())}};
+    for (const auto& [port, item] : ports.outputs)
+      if (inside(item)) return {{"node", ToQString(id.Value())}};
+  }
+  for (const auto& [id, node] : node_by_id_) {
+    if (!node || !inside(node->getItem())) continue;
+    auto* item = node->getItem();
+    if (MaskRowAt(item, item->mapFromScene(point))) return {{"mask", true}};
+    return {{"node", ToQString(id.Value())}};
+  }
+  return edgeAtScene(point);
+}
+
+auto AlcedoQanGraph::menuAnchor(const QString& id) const -> QPointF {
+  auto*       node = NodeFor(NodeId{id.toStdString()});
+  const auto* item = node ? node->getItem() : nullptr;
+  return item ? item->mapToScene(item->boundingRect().bottomRight()) : QPointF{};
+}
+
+auto AlcedoQanGraph::portDescription(const QString& id, const QString& port, bool input) const
+    -> QString {
+  QStringList lines;
+  for (const auto& [key, edge] : edge_by_key_) {
+    const auto source      = ToQString(key.source_node_id.Value());
+    const auto destination = ToQString(key.destination_node_id.Value());
+    const auto target      = ToQString(key.destination_port_id.Value());
+    if (input ? (destination != id || target != port)
+              : (source != id || ToQString(key.source_port_id.Value()) != port))
+      continue;
+    auto* producer = NodeFor(key.source_node_id);
+    auto* consumer = NodeFor(key.destination_node_id);
+    if (!producer || !consumer || !consumer->getItem()) continue;
+    const auto* dest  = consumer->getItem();
+    const auto  ids   = dest->property("inputIds").toStringList();
+    const int   index = std::max(1, int(ids.indexOf(target)) + 1);
+    const auto  name  = [this](const NodeId& node) {
+      const auto* item  = NodeFor(node)->getItem();
+      const auto  label = item ? item->property("displayName").toString() : QString{};
+      return label.isEmpty() ? ToQString(node.Value()) : label;
+    };
+    auto text = tr("%1 to %2, input %3")
+                    .arg(name(key.source_node_id), name(key.destination_node_id))
+                    .arg(index);
+    if (dest->property("nodeKind") == "layerMixer")
+      text += tr(", layer priority %1 of %2").arg(index).arg(ids.size());
+    lines << text;
+  }
+  return lines.join("\n");
+}
+
+auto AlcedoQanGraph::edgeAtScene(QPointF point) const -> QVariantMap {
+  const auto inside = [point](QQuickItem* item) {
+    return item && item->isVisible() && item->boundingRect().contains(item->mapFromScene(point));
+  };
+  for (const auto& [_, node] : node_by_id_)
+    if (node && inside(node->getItem())) return {};
+  for (const auto& [_, ports] : ports_by_node_) {
+    for (const auto& [id, p] : ports.inputs)
+      if (inside(p)) return {};
+    for (const auto& [id, p] : ports.outputs)
+      if (inside(p)) return {};
+  }
+  qreal          nearest = 6;
+  const EdgeKey* winner  = nullptr;
+  for (const auto& [key, edge] : edge_by_key_) {
+    const auto* item = edge ? edge->getItem() : nullptr;
+    if (!item || !item->isVisible() || item->getHidden()) continue;
+    const auto points = item->property("curve").value<QList<QPointF>>();
+    if (points.size() < 4) continue;
+    QPainterPath path(item->mapToScene(points.first()));
+    for (qsizetype i = 1; i + 2 < points.size(); i += 3)
+      path.cubicTo(item->mapToScene(points[i]), item->mapToScene(points[i + 1]),
+                   item->mapToScene(points[i + 2]));
+    if (!path.controlPointRect().adjusted(-6, -6, 6, 6).contains(point)) continue;
+    for (const auto& polygon : path.toSubpathPolygons()) {
+      for (qsizetype i = 1; i < polygon.size(); ++i) {
+        const auto  delta   = polygon[i] - polygon[i - 1];
+        const qreal length2 = QPointF::dotProduct(delta, delta);
+        if (length2 == 0) continue;
+        const auto t =
+            std::clamp(QPointF::dotProduct(point - polygon[i - 1], delta) / length2, 0., 1.);
+        const auto distance = QLineF(point, polygon[i - 1] + t * delta).length();
+        if (distance < nearest || (!winner && distance <= nearest)) {
+          nearest = distance;
+          winner  = &key;
+        }
+      }
+    }
+  }
+  if (!winner) return {};
+  return {{"source", ToQString(winner->source_node_id.Value())},
+          {"output", ToQString(winner->source_port_id.Value())},
+          {"destination", ToQString(winner->destination_node_id.Value())},
+          {"input", ToQString(winner->destination_port_id.Value())}};
+}
+
+void AlcedoQanGraph::highlightEdge(const QVariantMap& target) {
+  for (const auto& [key, edge] : edge_by_key_) {
+    if (!edge || !edge->getItem()) continue;
+    const bool active =
+        target.value("destination").toString() == ToQString(key.destination_node_id.Value()) &&
+        target.value("input").toString() == ToQString(key.destination_port_id.Value());
+    if (edge->getItem()->property("emphasized").toBool() != active)
+      edge->getItem()->setProperty("emphasized", active);
+  }
 }
 
 auto AlcedoQanGraph::liveNodeId(QObject* node) const -> QString {

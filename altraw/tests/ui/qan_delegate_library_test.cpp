@@ -19,6 +19,7 @@
 #include <mutex>
 
 #include "qanGraph.h"
+#include "ui/alcedo_main/shortcut_registry.hpp"
 
 Q_IMPORT_QML_PLUGIN(QuickQanavaPlugin)
 
@@ -62,6 +63,7 @@ void SetBasicStyle() {
 class QanHarness final {
  public:
   QanHarness() {
+    altraw::ui::RegisterShortcutRegistryQmlType();
     SetBasicStyle();
     engine_.addImportPath(QStringLiteral("qrc:/"));
     engine_.addImportPath(QmlDirectory());

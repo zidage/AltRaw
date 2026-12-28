@@ -2822,11 +2822,11 @@ TEST_F(WorkspaceShellTests, NodesPageEmptyChromeExposesAccessibleNamesAndTabStop
   ProcessEvents(60);
 
   auto* empty = loaded->window->findChild<QQuickItem*>(QStringLiteral("editorNodesEmptyState"));
-  auto* add   = loaded->window->findChild<QQuickItem*>(QStringLiteral("editorNodesAddButton"));
+  auto* toggle = loaded->window->findChild<QQuickItem*>(QStringLiteral("editorShowLayers"));
   auto* view  = loaded->window->findChild<QQuickItem*>(QStringLiteral("editorNodesGraphView"));
   auto* rail  = loaded->window->findChild<QQuickItem*>(QStringLiteral("editorNodesRailButton"));
   ASSERT_NE(empty, nullptr);
-  ASSERT_NE(add, nullptr);
+  ASSERT_NE(toggle, nullptr);
   ASSERT_NE(view, nullptr);
   ASSERT_NE(rail, nullptr);
   EXPECT_TRUE(empty->isVisible());
@@ -2837,9 +2837,9 @@ TEST_F(WorkspaceShellTests, NodesPageEmptyChromeExposesAccessibleNamesAndTabStop
   if (!empty_name.isEmpty()) {
     EXPECT_EQ(empty_name, QStringLiteral("Select an image to edit nodes"));
   }
-  EXPECT_FALSE(add->isEnabled());
-  EXPECT_TRUE(add->activeFocusOnTab());
-  EXPECT_EQ(add->property("actionName").toString(), QStringLiteral("Add Color Grade"));
+  EXPECT_TRUE(toggle->isEnabled());
+  EXPECT_TRUE(toggle->activeFocusOnTab());
+  EXPECT_EQ(toggle->property("actionName").toString(), QStringLiteral("Layers"));
   EXPECT_FALSE(view->isVisible());
   EXPECT_FALSE(view->activeFocusOnTab());
   EXPECT_FALSE(rail->property("actionName").toString().isEmpty());

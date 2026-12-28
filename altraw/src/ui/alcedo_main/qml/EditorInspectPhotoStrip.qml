@@ -83,10 +83,15 @@ Item {
         anchors.topMargin: 6
         height: appTheme.lineHeightTitle
 
-        // The file name takes the width it needs; the camera gets the rest, at least
-        // gearMinWidth while it has text.
+        // Measure the full camera text independently of the width left by the file name.
+        TextMetrics {
+            id: cameraMetrics
+            font: cameraLabel.font
+            text: root.cameraText
+        }
+
         readonly property real gearReserve: root.cameraText.length > 0
-                                            ? Math.min(cameraLabel.implicitWidth, root.gearMinWidth)
+                                            ? Math.min(cameraMetrics.advanceWidth, root.gearMinWidth)
                                               + root.lineGap
                                             : 0
 

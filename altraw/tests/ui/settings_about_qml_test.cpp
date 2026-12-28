@@ -36,6 +36,7 @@
 #include <memory>
 #include <vector>
 
+#include "app/render_memory_service.hpp"
 #include "ui/alcedo_main/album_backend/application_module_host.hpp"
 #include "ui/alcedo_main/app_theme.hpp"
 #include "ui/alcedo_main/language_manager.hpp"
@@ -261,6 +262,52 @@ auto PageUrls(QObject* about_page) -> QStringList {
     }
   }
   return urls;
+}
+
+TEST(SettingsAboutQmlTest, AccelerationDiscardsDraftOnCloseAndAppliesOnlyValidSwapLimits) {
+  SettingsDialogHarness harness;
+  auto*                 dialog = harness.dialog();
+  ASSERT_NE(dialog, nullptr) << harness.warnings_.join('\n').toStdString();
+  const int category = dialog->property("accelerationCategory").toInt();
+  EXPECT_EQ(category, 5);
+  harness.OpenCategory(category);
+  auto* mode    = harness.item("settingsSwapMode");
+  auto* amount  = harness.item("settingsSwapMiB");
+  auto* section = harness.item("settingsGpuSwap");
+  ASSERT_TRUE(mode && amount && section);
+  EXPECT_TRUE(mode->isVisible());
+  EXPECT_FALSE(amount->isVisible());
+  ASSERT_TRUE(QMetaObject::invokeMethod(mode, "activated", Q_ARG(int, 1)));
+  ASSERT_TRUE(amount->isVisible());
+  amount->setProperty("text", "512");
+  ASSERT_TRUE(QMetaObject::invokeMethod(dialog, "close"));
+  ProcessEvents(200);
+  EXPECT_FALSE(RenderSwapLimit());
+  EXPECT_FALSE(QSettings{}.contains("editor/gpuSwapLimitMiB"));
+  harness.OpenCategory(category);
+  EXPECT_FALSE(amount->isVisible());
+  EXPECT_TRUE(amount->property("text").toString().isEmpty());
+  ASSERT_TRUE(QMetaObject::invokeMethod(mode, "activated", Q_ARG(int, 1)));
+  amount->setProperty("text", "-1");
+  dialog->setProperty("currentCategory", 0);
+  ASSERT_TRUE(QMetaObject::invokeMethod(dialog, "applySettings"));
+  ProcessEvents();
+  EXPECT_EQ(dialog->property("currentCategory").toInt(), category);
+  EXPECT_FALSE(section->property("error").toString().isEmpty());
+  EXPECT_TRUE(amount->isVisible());
+  EXPECT_FALSE(RenderSwapLimit());
+  amount->setProperty("text", "0");
+  ASSERT_TRUE(QMetaObject::invokeMethod(dialog, "applySettings"));
+  ProcessEvents(200);
+  EXPECT_EQ(RenderSwapLimit(), 0U);
+  EXPECT_FALSE(dialog->property("visible").toBool());
+  harness.OpenCategory(category);
+  EXPECT_TRUE(amount->isVisible());
+  EXPECT_EQ(amount->property("text").toString(), "0");
+  ASSERT_TRUE(QMetaObject::invokeMethod(mode, "activated", Q_ARG(int, 0)));
+  ASSERT_TRUE(QMetaObject::invokeMethod(dialog, "applySettings"));
+  EXPECT_FALSE(RenderSwapLimit());
+  EXPECT_FALSE(QSettings{}.contains("editor/gpuSwapLimitMiB"));
 }
 
 TEST(SettingsAboutQmlTest, OpenLogFolderButtonOpensTheLogDirectory) {

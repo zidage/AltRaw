@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <string>
 
+#include "edit/graph/graph_ids.hpp"
 #include "type/type.hpp"
 
 namespace altraw {
@@ -73,6 +74,8 @@ struct EditorSessionResult {
   /// Background task id for SaveStarted / SaveFinished pairing.
   std::uint64_t           task_id           = 0;
   std::string             message;
+  /// Selection target for a committed connected insertion. Empty on refusal.
+  NodeId                  inserted_grade_id;
   /// The mask owner rejected a range input. End its preview and reload the committed fields.
   bool                    mask_range_rejected = false;
 #ifdef ALCEDO_ENABLE_BRUSH_MASK

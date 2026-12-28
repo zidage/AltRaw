@@ -13,9 +13,24 @@
 #include "edit/runtime/input_memory.hpp"
 #include "edit/runtime/vulkan/vulkan_memory_transfer.hpp"
 #include "edit/runtime/vulkan/vulkan_renderer.hpp"
+#include "vulkan/render_swap_limit.hpp"
 #include "vulkan/vulkan_context.hpp"
 
 namespace altraw {
+
+auto RenderSwapLimit() -> std::optional<std::uint64_t> {
+  return vulkan::SwapLimit(*vulkan::ProcessRenderHost());
+}
+
+void SetRenderSwapLimit(std::optional<std::uint64_t> bytes) {
+  vulkan::SetSwapLimit(*vulkan::ProcessRenderHost(), bytes);
+}
+
+auto RenderUsesUnifiedMemory() -> bool {
+  return vulkan::VulkanContext::IsCreated() &&
+         vulkan::VulkanContext::Instance().RenderMemory().InspectDeviceLocal().unified;
+}
+
 namespace {
 
 /// Overlapping counters (for example, the texture pool and its leases) must never be added.
@@ -76,8 +91,9 @@ auto Row(const InputMemoryPlan& trace, const RenderStageMemory& row, bool fits)
                            NodeFor(trace, fits ? row.planned.event : row.without_swap.event),
                            row.without_swap, row.mandatory};
   if (fits)
-    result.planned = PlannedMemoryPeaks{row.planned, row.additional, row.host,    row.swap,
-                                        row.staging, row.bytes_out,  row.bytes_in};
+    result.planned = PlannedMemoryPeaks{row.planned,  row.additional, row.host,
+                                        row.swap,     row.staging,    row.bytes_out,
+                                        row.bytes_in, row.combined,   row.device_at_combined};
   for (const auto index : row.peak_ranges) {
     const auto& range = trace.ranges.at(index);
     result.contributors.push_back({std::string(range.owner), range.capacity});

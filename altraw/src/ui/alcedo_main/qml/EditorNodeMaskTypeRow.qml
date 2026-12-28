@@ -3,8 +3,7 @@ import QtQuick.Controls.impl
 import QtQuick.Layouts
 
 // One Mask source-type row inside a Color Grade drawer. Selection is
-// NodeId/MaskId owned; click does not rebuild the list. Delete is a compact
-// IconActionButton and does not propagate into row selection.
+// NodeId/MaskId owned. A right click deletes only through the row menu.
 Item {
     id: root
     objectName: "editorNodeMaskTypeRow"
@@ -32,18 +31,15 @@ Item {
         return ""
     }
 
-    readonly property url iconSrc: {
-        if (root.sourceKind === "linearGradient") {
-            return "qrc:/mask_icons/gradient.svg"
-        }
-        if (root.sourceKind === "radial") {
-            return "qrc:/mask_icons/radial.svg"
-        }
-        if (root.sourceKind === "brush") {
-            return "qrc:/mask_icons/brush-paint.svg"
-        }
-        return ""
-    }
+    property int operation: 0
+    property bool operandInverted: false
+    property string opening: ""
+    property string closing: ""
+    readonly property var operations: ["add", "add", "intersect", "subtract", "xor"]
+    readonly property var labels: [qsTr("Add"), qsTr("Add"), qsTr("Intersect"), qsTr("Subtract"), qsTr("XOR")]
+    readonly property string description: typeLabel + " " + labels[operation]
+                                          + (operandInverted ? " " + qsTr("Invert") : "")
+    readonly property color ink: selected ? appTheme.editorListSelectedInkColor : appTheme.textColor
 
     implicitWidth: appTheme.graphNodeWidth
     implicitHeight: Math.max(appTheme.graphMaskRowHeight,
@@ -52,7 +48,8 @@ Item {
     activeFocusOnTab: true
 
     Accessible.role: Accessible.Button
-    Accessible.name: root.typeLabel
+    Accessible.name: root.description
+    readonly property bool showDescription: rowMouse.containsMouse && !deleteMenu.visible
     Accessible.ignored: !root.visible || root.typeLabel.length === 0
     Accessible.onPressAction: root.clicked()
 
@@ -72,7 +69,7 @@ Item {
         anchors.fill: parent
         anchors.leftMargin: appTheme.graphSelectionOutlineWidth
         anchors.rightMargin: appTheme.graphSelectionOutlineWidth
-        color: root.selected ? appTheme.selectedTintColor
+        color: root.selected ? appTheme.editorListSelectedFillColor
                             : (rowMouse.containsMouse || root.activeFocus
                                ? appTheme.hoverColor : "transparent")
     }
@@ -80,72 +77,68 @@ Item {
     RowLayout {
         anchors.fill: parent
         anchors.leftMargin: appTheme.spaceSm
-        anchors.rightMargin: appTheme.spaceXs
-        spacing: appTheme.spaceSm
+        anchors.rightMargin: appTheme.spaceSm
+        spacing: appTheme.spaceXs
 
+        EditorRowLabel {
+            id: typeName
+            Layout.fillWidth: true
+            displayText: root.typeLabel
+            color: root.ink
+        }
+        Text {
+            visible: text.length > 0
+            text: root.opening
+            color: root.ink
+            font.pixelSize: appTheme.fontSizeBody
+        }
         ColorImage {
-            id: typeIcon
-            objectName: "editorNodeMaskTypeIcon"
+            objectName: "editorNodeMaskOperationIcon"
             Layout.preferredWidth: appTheme.iconOpticalSizeCompact
             Layout.preferredHeight: appTheme.iconOpticalSizeCompact
-            Layout.alignment: Qt.AlignVCenter
-            width: appTheme.iconOpticalSizeCompact
-            height: appTheme.iconOpticalSizeCompact
-            source: root.iconSrc
-            sourceSize.width: appTheme.iconSourceSizeCompact
-            sourceSize.height: appTheme.iconSourceSizeCompact
-            fillMode: Image.PreserveAspectFit
-            smooth: true
-            color: appTheme.iconColor
-            visible: root.iconSrc.toString().length > 0
+            sourceSize: Qt.size(appTheme.iconSourceSizeCompact, appTheme.iconSourceSizeCompact)
+            source: "qrc:/panel_icons/mask-" + root.operations[root.operation] + ".svg"
+            color: root.ink
         }
-
+        ColorImage {
+            visible: root.operandInverted
+            Layout.preferredWidth: appTheme.layerIconGlyphSize
+            Layout.preferredHeight: appTheme.layerIconGlyphSize
+            source: "qrc:/panel_icons/mask-invert.svg"
+            color: root.ink
+        }
         Text {
-            id: typeName
-            objectName: "editorNodeMaskTypeLabel"
-            Layout.fillWidth: true
-            Layout.alignment: Qt.AlignVCenter
-            text: root.typeLabel
-            color: appTheme.textColor
+            visible: text.length > 0
+            text: root.closing
+            color: root.ink
             font.pixelSize: appTheme.fontSizeBody
-            font.weight: appTheme.fontWeightRegular
-            wrapMode: Text.Wrap
-            Accessible.ignored: true
         }
+    }
 
-        Item {
-            Layout.preferredWidth: appTheme.graphMaskRowHeight
-            Layout.preferredHeight: appTheme.graphMaskRowHeight
-            Layout.alignment: Qt.AlignVCenter
-
-            IconActionButton {
-                id: deleteButton
-                objectName: "editorNodeMaskTypeRowDelete"
-                anchors.fill: parent
-                compact: true
-                stretchInLayout: true
-                iconSrc: "qrc:/panel_icons/trash.svg"
-                actionName: qsTr("Delete %1").arg(root.typeLabel)
-                focusOnPointerPress: false
-                onClicked: root.deleteClicked()
-            }
+    AppContextMenu {
+        id: deleteMenu
+        objectName: "editorNodeMaskMenu"
+        AppMenuItem {
+            objectName: "editorNodeMaskRemove"
+            text: qsTr("Delete %1").arg(root.typeLabel)
+            onTriggered: root.deleteClicked()
         }
     }
 
     MouseArea {
         id: rowMouse
         anchors.fill: parent
-        anchors.rightMargin: appTheme.graphMaskRowHeight + appTheme.spaceXs
         hoverEnabled: true
         preventStealing: true
-        // Left button only: a right press falls through to the owning
-        // NodeItem so the Color Grade context menu opens over a Mask row.
-        acceptedButtons: Qt.LeftButton
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
         cursorShape: Qt.PointingHandCursor
         // Select on press; the graph also hit-tests rows.
         onPressed: function (mouse) {
             mouse.accepted = true
-            root.clicked()
+            if (mouse.button === Qt.RightButton)
+                deleteMenu.popup()
+            else
+                root.clicked()
         }
     }
 }

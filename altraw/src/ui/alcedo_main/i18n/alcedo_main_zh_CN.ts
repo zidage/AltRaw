@@ -5515,11 +5515,6 @@ Refresh the library afterwards; they are listed under the User category. Import 
         <translation>删除%1</translation>
     </message>
     <message>
-        <location line="+70"/>
-        <source>No masks</source>
-        <translation>暂无蒙版</translation>
-    </message>
-    <message>
         <source>Hide %1</source>
         <translation>隐藏%1</translation>
     </message>
@@ -5537,11 +5532,11 @@ Refresh the library afterwards; they are listed under the User category. Import 
     </message>
     <message>
         <source>Collapse group</source>
-        <translation>折叠蒙版组</translation>
+        <translation>折叠图层</translation>
     </message>
     <message>
         <source>Expand group</source>
-        <translation>展开蒙版组</translation>
+        <translation>展开图层</translation>
     </message>
 </context>
 <context>
@@ -5634,10 +5629,11 @@ Refresh the library afterwards; they are listed under the User category. Import 
 </context>
 <context>
     <name>EditorMaskGroupsPanel</name>
+    <message><source>Layers cannot show all connections at %1 in order. Use Nodes to edit this graph.</source><translation>图层无法按顺序显示 %1 处的全部连接。请切换到节点视图编辑。</translation></message>
     <message>
         <location filename="../qml/EditorMaskGroupsPanel.qml" line="+55"/>
-        <source>Open an image to edit Mask Groups</source>
-        <translation>打开图像以编辑图层（蒙版组）</translation>
+        <source>Open an image to edit Layers</source>
+        <translation>打开图像以编辑图层</translation>
     </message>
     <message>
         <location line="+5"/>
@@ -5657,13 +5653,13 @@ Refresh the library afterwards; they are listed under the User category. Import 
     <message>
         <location line="+314"/>
         <location line="+7"/>
-        <source>Mask Groups</source>
-        <translation>图层（蒙版组）</translation>
+        <source>Layers</source>
+        <translation>图层</translation>
     </message>
     <message>
         <location line="+16"/>
-        <source>Add Mask Group</source>
-        <translation>添加图层（蒙版组）</translation>
+        <source>Add Grade before DRT/Post</source>
+        <translation>在 DRT/Post 前添加调色</translation>
     </message>
     <message>
         <location line="+38"/>
@@ -5673,20 +5669,20 @@ Refresh the library afterwards; they are listed under the User category. Import 
     <message>
         <location line="+259"/>
         <location line="+8"/>
-        <source>Select an image to edit Mask Groups</source>
-        <translation>选择图像以编辑图层（蒙版组）</translation>
+        <source>Select an image to edit Layers</source>
+        <translation>选择图像以编辑图层</translation>
     </message>
     <message>
         <location line="+8"/>
         <location line="+8"/>
-        <source>Loading Mask Groups</source>
-        <translation>正在加载图层（蒙版组）</translation>
+        <source>Loading Layers</source>
+        <translation>正在加载图层</translation>
     </message>
     <message>
         <location line="+8"/>
         <location line="+8"/>
-        <source>No Mask Groups</source>
-        <translation>暂无图层（蒙版组）</translation>
+        <source>No Layers</source>
+        <translation>暂无图层</translation>
     </message>
 </context>
 <context>
@@ -5965,7 +5961,17 @@ Refresh the library afterwards; they are listed under the User category. Import 
     </message>
 </context>
 <context>
+    <name>EditorMixerNode</name>
+    <message><source>Parallel Mixer</source><translation>并行混合</translation></message>
+    <message><source>Layer Mixer</source><translation>图层混合</translation></message>
+</context>
+<context>
     <name>EditorNodeMaskTypeRow</name>
+    <message><source>Add</source><translation>添加</translation></message>
+    <message><source>Intersect</source><translation>相交</translation></message>
+    <message><source>Subtract</source><translation>减去</translation></message>
+    <message><source>XOR</source><translation>异或</translation></message>
+    <message><source>Invert</source><translation>反相</translation></message>
     <message>
         <location filename="../qml/EditorNodeMaskTypeRow.qml" line="+21"/>
         <source>Gradient</source>
@@ -5985,6 +5991,7 @@ Refresh the library afterwards; they are listed under the User category. Import 
 </context>
 <context>
     <name>EditorNodePortDelegate</name>
+    <message><source>Input %1</source><translation>输入 %1</translation></message>
     <message>
         <location filename="../qml/EditorNodePortDelegate.qml" line="+19"/>
         <source>Output</source>
@@ -5998,6 +6005,9 @@ Refresh the library afterwards; they are listed under the User category. Import 
 </context>
 <context>
     <name>EditorNodesPanel</name>
+    <message><source>Collapse All</source><translation>全部收起</translation></message>
+    <message><source>Expand All</source><translation>全部展开</translation></message>
+    <message><source>Input %1</source><translation>输入 %1</translation></message>
     <message>
         <location filename="../qml/EditorNodesPanel.qml" line="+434"/>
         <location line="+7"/>
@@ -6076,6 +6086,14 @@ Refresh the library afterwards; they are listed under the User category. Import 
         <location line="+0"/>
         <source>Delete Color Grade</source>
         <translation>删除色彩分级</translation>
+    </message>
+    <message>
+        <source>Select a node or connection. Esc cancels.</source>
+        <translation>选择节点或连线。按 Esc 取消。</translation>
+    </message>
+    <message>
+        <source>Add Node</source>
+        <translation>添加节点</translation>
     </message>
 </context>
 <context>
@@ -7036,16 +7054,6 @@ Refresh the library afterwards; they are listed under the User category. Import 
         <translation>显示节点</translation>
     </message>
     <message>
-        <location line="+20"/>
-        <source>Hide Mask Groups</source>
-        <translation>隐藏图层（蒙版组）</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Show Mask Groups</source>
-        <translation>显示图层（蒙版组）</translation>
-    </message>
-    <message>
         <location line="+16"/>
         <source>Background Tasks</source>
         <translation>后台任务</translation>
@@ -7064,11 +7072,6 @@ Refresh the library afterwards; they are listed under the User category. Import 
         <location filename="../qml/EditorWorkspaceRail.qml" line="+0"/>
         <source>Nodes</source>
         <translation>节点</translation>
-    </message>
-    <message>
-        <location filename="../qml/EditorWorkspaceRail.qml" line="+0"/>
-        <source>Mask Groups</source>
-        <translation>图层</translation>
     </message>
     <message>
         <location filename="../qml/EditorWorkspaceRail.qml" line="+0"/>
@@ -9424,6 +9427,14 @@ Create a new layer above it and draw the Mask there?</source>
 </context>
 <context>
     <name>SettingDialog</name>
+    <message><source>GPU memory swap</source><translation>GPU 内存交换</translation></message>
+    <message><source>System RAM limit</source><translation>系统内存上限</translation></message>
+    <message><source>Automatic</source><translation>自动</translation></message>
+    <message><source>Custom</source><translation>自定义</translation></message>
+    <message><source>System RAM for GPU swap in MiB</source><translation>GPU 交换可用的系统内存上限，单位为 MiB</translation></message>
+    <message><source>This device uses unified memory. Available swap is 0 MiB.</source><translation>此设备使用统一内存，可用交换额度为 0 MiB。</translation></message>
+    <message><source>When GPU memory runs low, AltRaw limits swap based on system RAM.</source><translation>显存不足时，AltRaw 会根据本机内存自动限制交换用量。</translation></message>
+    <message><source>The GPU can temporarily use system RAM when GPU memory runs low. Enter 0 to disable swap.</source><translation>显存不足时，GPU 可临时使用系统内存。输入 0 可停用交换。</translation></message>
     <message>
         <source>Color Labels</source>
         <translation>颜色标签</translation>
@@ -10502,14 +10513,16 @@ CLIP / SigLIP 这类视觉语言模型会把图像和文字映射到同一语义
 </context>
 <context>
     <name>altraw::ui::EditorNodeController</name>
+    <message><source>Choose a single branch in Layers</source><translation>请在图层中选择同一分支内的调整</translation></message>
+    <message><source>Move inputs within the same Layer Mixer</source><translation>只能在同一个图层混合器内移动输入</translation></message>
     <message>
         <source>Cannot edit this mask operation</source>
         <translation>无法编辑此蒙版运算</translation>
     </message>
     <message>
         <location filename="../album_backend/editor_node_controller.cpp" line="+461"/>
-        <source>Connect Color Grades into one Develop to DRT path.</source>
-        <translation>将色彩分级连接成一条 Develop 到 DRT 的路径。</translation>
+        <source>Connect every required input and complete each path from Develop to DRT.</source>
+        <translation>请连接所有必需的输入，确保每条路径都从 Develop 通往 DRT。</translation>
     </message>
     <message>
         <location line="+5"/>
@@ -10650,6 +10663,46 @@ CLIP / SigLIP 这类视觉语言模型会把图像和文字映射到同一语义
         <location line="+115"/>
         <source>Connections must go from an output port to an input port</source>
         <translation>连接必须从输出端口指向输入端口</translation>
+    </message>
+    <message>
+        <source>Mixer %1 no longer has input %2</source>
+        <translation>混合器 %1 已没有输入 %2</translation>
+    </message>
+    <message>
+        <source>The selected connection has changed</source>
+        <translation>所选连接已改变</translation>
+    </message>
+    <message>
+        <source>Unknown node action</source>
+        <translation>未知节点操作</translation>
+    </message>
+    <message>
+        <source>Layer Mixer</source>
+        <translation>图层混合器</translation>
+    </message>
+    <message>
+        <source>Parallel Mixer</source>
+        <translation>并行混合器</translation>
+    </message>
+    <message>
+        <source>Connect this Grade before adding a branch</source>
+        <translation>请先连接此调色节点，再添加分支</translation>
+    </message>
+    <message>
+        <source>This node is no longer available</source>
+        <translation>此节点已不可用</translation>
+    </message>
+    <message>
+        <source>Finish or cancel the current connections first</source>
+        <translation>请先完成或取消当前连接</translation>
+    </message>
+    <message>
+        <source>Finish the active tool before changing connections</source>
+        <translation>请先结束当前工具操作，再修改连接</translation>
+    </message>
+    <message>
+        <source>The graph is read-only</source>
+        <translation>节点图只读</translation>
     </message>
 </context>
 <context>
@@ -12108,6 +12161,34 @@ The verified backup was restored and reopened.</source>
     <message><source>Decrease brush hardness</source><translation>降低画笔硬度</translation></message>
     <message><source>Increase brush hardness</source><translation>提高画笔硬度</translation></message>
     <message><source>Show brush shortcuts</source><translation>显示画笔快捷键</translation></message>
+    <message>
+        <source>Default already used by %1.</source>
+        <translation>默认快捷键已被“%1”使用。</translation>
+    </message>
+    <message>
+        <source>Open node menu</source>
+        <translation>打开节点菜单</translation>
+    </message>
+    <message>
+        <source>Next sibling input</source>
+        <translation>下一个同级输入</translation>
+    </message>
+    <message>
+        <source>Previous sibling input</source>
+        <translation>上一个同级输入</translation>
+    </message>
+    <message>
+        <source>Add Layer Node</source>
+        <translation>添加图层节点</translation>
+    </message>
+    <message>
+        <source>Add Parallel Node (Alt+P in the graph, color probe elsewhere)</source>
+        <translation>添加并行节点（Alt+P 在节点图外切换颜色探针）</translation>
+    </message>
+    <message>
+        <source>Add Serial Node</source>
+        <translation>添加串行节点</translation>
+    </message>
 </context>
 <context>
     <name>SourceChangedThumbnailIcon</name>
@@ -12260,5 +12341,240 @@ The verified backup was restored and reopened.</source>
 <context>
     <name>altraw::ui::EditorBrushControls</name>
     <message><source>Cannot edit this Brush mask.</source><translation>无法编辑此画笔蒙版。</translation></message>
+</context>
+<context>
+    <name>altraw::ui::AlcedoQanGraph</name>
+    <message><source>The source port is no longer available</source><translation>源端口已不可用</translation></message>
+    <message><source>Select a Mixer input port</source><translation>请选择混合器的输入端口</translation></message>
+    <message>
+        <source>, layer priority %1 of %2</source>
+        <translation>，图层优先级 %1，共 %2 层</translation>
+    </message>
+    <message>
+        <source>%1 to %2, input %3</source>
+        <translation>%1 到 %2，输入 %3</translation>
+    </message>
+</context>
+<context>
+    <name>EditorNodeAddMenu</name>
+    <message><source>Expand All Masks</source><translation>全部展开蒙版</translation></message>
+    <message><source>Collapse All Masks</source><translation>全部收起蒙版</translation></message>
+    <message>
+        <source>Finish the active tool before changing connections</source>
+        <translation>请先结束当前工具操作，再修改连接</translation>
+    </message>
+    <message>
+        <source>%1    Input %2</source>
+        <translation>%1    输入 %2</translation>
+    </message>
+    <message>
+        <source>Cancel Connections</source>
+        <translation>取消连接</translation>
+    </message>
+    <message>
+        <source>Connect</source>
+        <translation>连接</translation>
+    </message>
+    <message>
+        <source>Delete Color Grade</source>
+        <translation>删除调色节点</translation>
+    </message>
+    <message>
+        <source>Delete Selected Nodes</source>
+        <translation>删除选中节点</translation>
+    </message>
+    <message>
+        <source>Rename Color Grade</source>
+        <translation>重命名调色节点</translation>
+    </message>
+    <message>
+        <source>Fit</source>
+        <translation>适应视图</translation>
+    </message>
+    <message>
+        <source>Add Detached Grade</source>
+        <translation>添加独立调色节点</translation>
+    </message>
+    <message>
+        <source>Add Input</source>
+        <translation>添加输入</translation>
+    </message>
+    <message>
+        <source>Add a foreground layer. It can cover earlier adjustments.</source>
+        <translation>添加前景图层。它可能遮住之前的调整。</translation>
+    </message>
+    <message>
+        <source>Add an equal branch to a new or existing Parallel Mixer.</source>
+        <translation>在新建或已有的并行混合器中添加同等权重的分支。</translation>
+    </message>
+    <message>
+        <source>Insert a clean Grade on this connection.</source>
+        <translation>在这条连线上插入一个空白调色节点。</translation>
+    </message>
+    <message>
+        <source>Add Layer Node</source>
+        <translation>添加图层节点</translation>
+    </message>
+    <message>
+        <source>Add Parallel Node</source>
+        <translation>添加并行节点</translation>
+    </message>
+    <message>
+        <source>Add Serial Node</source>
+        <translation>添加串行节点</translation>
+    </message>
+</context>
+<context>
+    <name>altraw::ui::EditorSessionController</name>
+    <message>
+        <source>Could not finish pending adjustments</source>
+        <translation>无法完成待处理的调整</translation>
+    </message>
+    <message>
+        <source>Finish the active tool before changing connections</source>
+        <translation>请先结束当前工具操作，再修改连接</translation>
+    </message>
+    <message>
+        <source>The graph is read-only</source>
+        <translation>节点图只读</translation>
+    </message>
+</context>
+<context>
+    <name>EditorMixerGroupRow</name>
+    <message><source>Move input %1</source><translation>移动输入 %1</translation></message>
+    <message><source>Move Up</source><translation>上移</translation></message>
+    <message><source>Move Down</source><translation>下移</translation></message>
+    <message><source>Layer Mixer</source><translation>图层混合</translation></message>
+    <message><source>Parallel Mixer</source><translation>并行混合</translation></message>
+    <message><source>Go to %1</source><translation>定位到%1</translation></message>
+    <message><source>Expand %1</source><translation>展开%1</translation></message>
+    <message><source>Collapse %1</source><translation>收起%1</translation></message>
+</context>
+<context>
+    <name>EditorGraphViewSwitch</name>
+    <message><source>Nodes</source><translation>节点</translation></message>
+    <message><source>Layers</source><translation>图层</translation></message>
+</context>
+<context>
+    <name>EditorMixerPanel</name>
+    <message><source>Layer Mixer</source><translation>图层混合</translation></message>
+    <message><source>Parallel Mixer</source><translation>并行混合</translation></message>
+    <message><source>Mixer actions</source><translation>混合器操作</translation></message>
+    <message><source>Remove Mixer…</source><translation>移除混合器…</translation></message>
+    <message><source>Parallel</source><translation>并行</translation></message>
+    <message><source>Layer</source><translation>图层</translation></message>
+    <message><source>Composite Mode</source><translation>合成模式</translation></message>
+    <message><source>Normal</source><translation>正常</translation></message>
+    <message><source>Color</source><translation>颜色</translation></message>
+    <message><source>Luminosity</source><translation>明度</translation></message>
+    <message><source>Multiply</source><translation>正片叠底</translation></message>
+    <message><source>Add</source><translation>添加</translation></message>
+    <message><source>Screen</source><translation>滤色</translation></message>
+    <message><source>Soft Light</source><translation>柔光</translation></message>
+    <message><source>Difference</source><translation>差值</translation></message>
+    <message><source>Inputs</source><translation>输入</translation></message>
+    <message><source>Add Input</source><translation>添加输入</translation></message>
+    <message><source>New Grade</source><translation>新建调色节点</translation></message>
+    <message><source>Connect Existing Node…</source><translation>连接已有节点…</translation></message>
+    <message><source>Move %1</source><translation>移动%1</translation></message>
+    <message><source>Move Up</source><translation>上移</translation></message>
+    <message><source>Move Down</source><translation>下移</translation></message>
+    <message><source>Go to %1</source><translation>定位到%1</translation></message>
+    <message><source>Input actions for %1</source><translation>%1 的输入操作</translation></message>
+    <message><source>Reconnect…</source><translation>重新连接…</translation></message>
+    <message><source>Remove Input…</source><translation>移除输入…</translation></message>
+</context>
+<context>
+    <name>EditorMixerChange</name>
+    <message><source>Add Input</source><translation>添加输入</translation></message>
+    <message><source>Replace %1</source><translation>替换%1</translation></message>
+    <message><source>Remove %1?</source><translation>移除%1？</translation></message>
+    <message><source>Remove input %1?</source><translation>移除输入%1？</translation></message>
+    <message><source>Choose a source</source><translation>选择来源</translation></message>
+    <message><source>Select source</source><translation>请选择来源</translation></message>
+    <message><source>These Grades will be disconnected. Adjustments and masks are kept.
+%1</source><translation>以下调色节点将断开连接，调整和蒙版会保留。
+%1</translation></message>
+    <message><source>No other connected source</source><translation>没有其他已连接的来源</translation></message>
+    <message><source>Other connections will be kept.</source><translation>其他连接保持不变。</translation></message>
+    <message><source>Cancel</source><translation>取消</translation></message>
+    <message><source>Remove</source><translation>移除</translation></message>
+    <message><source>Connect</source><translation>连接</translation></message>
+</context>
+<context>
+    <name>EditorNodeGraphPresentation</name>
+    <message><source>Layer Mixer</source><translation>图层混合</translation></message>
+    <message><source>Parallel Mixer</source><translation>并行混合</translation></message>
+    <message><source>%1 input %2</source><translation>%1 的输入 %2</translation></message>
+    <message><source>%1 (%2)</source><translation>%1（%2）</translation></message>
+    <message><source>Choose a source for every output</source><translation>请为每个输出选择来源</translation></message>
+</context>
+<context>
+    <name>EditorCompareAction</name>
+    <message><source>Close export to compare</source><translation>关闭导出面板后即可对比</translation></message>
+    <message><source>Compare before and after</source><translation>对比调整前后</translation></message>
+</context>
+<context>
+    <name>EditorMemoryIndicator</name>
+    <message><source>Estimate without swap</source><translation>按不使用交换估算</translation></message>
+    <message><source>Checking memory</source><translation>正在估算显存用量</translation></message>
+    <message><source>GPU memory</source><translation>GPU 显存</translation></message>
+    <message><source>Full-resolution export peak</source><translation>全分辨率导出峰值估算</translation></message>
+    <message><source>Current edit</source><translation>当前编辑</translation></message>
+    <message><source>Earlier frame</source><translation>较早的帧</translation></message>
+    <message><source>Rendering</source><translation>渲染中</translation></message>
+    <message><source>Measured</source><translation>实测</translation></message>
+    <message><source>GPU</source><translation>显存</translation></message>
+    <message><source>Last swap</source><translation>上帧交换</translation></message>
+    <message><source>Peak swap</source><translation>交换峰值</translation></message>
+    <message><source>Swap</source><translation>本次交换</translation></message>
+    <message><source>No measured frame</source><translation>暂无已完成帧</translation></message>
+    <message><source>Memory details</source><translation>用量明细</translation></message>
+</context>
+<context>
+    <name>altraw::ui::EditorBehaviorPreferences</name>
+    <message><source>Cannot read the GPU swap limit. Check %1 in %2.</source><translation>无法读取 GPU 交换上限。请检查 %2 中的 %1。</translation></message>
+    <message><source>Enter a whole number from 0 to %1 MiB.</source><translation>请输入 0 到 %1 之间的整数，单位为 MiB。</translation></message>
+    <message><source>Cannot save the GPU swap limit. Check write access to %1 and try again.</source><translation>无法保存 GPU 交换上限。请检查 %1 的写入权限后重试。</translation></message>
+</context>
+<context>
+    <name>altraw::ui::EditorMemoryIndicator</name>
+    <message><source>%1 MiB</source><translation>%1 MiB</translation></message>
+    <message><source>Swap limit: %1</source><translation>交换上限 %1</translation></message>
+    <message><source>Swap limit: Automatic (%1)</source><translation>交换上限 自动（%1）</translation></message>
+    <message><source>Swap limit: Automatic</source><translation>交换上限 自动</translation></message>
+    <message><source>Swap in use: %1</source><translation>已占用交换额度 %1</translation></message>
+    <message><source>Swap reserved: %1</source><translation>已预留交换额度 %1</translation></message>
+    <message><source>Available swap: 0 MiB (unified memory)</source><translation>可用交换额度 0 MiB（统一内存）</translation></message>
+    <message><source>Export may exceed the current GPU budget. Memory is checked again at export.</source><translation>预计需求可能超出当前可用显存，导出时将重新检查。</translation></message>
+    <message><source>Full export exceeds system RAM</source><translation>预计全分辨率导出系统内存不足</translation></message>
+    <message><source>Full export exceeds the swap limit</source><translation>预计全分辨率导出超出交换额度</translation></message>
+    <message><source>Editing is using swap</source><translation>正在使用系统内存交换</translation></message>
+    <message><source>Checking memory</source><translation>正在检查内存</translation></message>
+    <message><source>Estimate unavailable</source><translation>暂无法估算</translation></message>
+    <message><source>Export needs swap</source><translation>预计导出时需要内存交换</translation></message>
+    <message><source>Last frame used swap</source><translation>上一帧使用了内存交换</translation></message>
+    <message><source>No swap expected</source><translation>预计无需交换</translation></message>
+    <message><source>Memory temporarily reserved</source><translation>内存暂被占用</translation></message>
+    <message><source>Largest allocation: %1 (%2)</source><translation>最大分配项 %1（%2）</translation></message>
+    <message><source>Stage: %1</source><translation>阶段 %1</translation></message>
+    <message><source>Node: %1</source><translation>节点 %1</translation></message>
+    <message><source>Device capacity: %1</source><translation>总显存 %1</translation></message>
+    <message><source>Available GPU memory: %1</source><translation>可用显存 %1</translation></message>
+    <message><source>Available RAM: %1</source><translation>可用系统内存 %1</translation></message>
+    <message><source>Available swap: %1</source><translation>可用交换额度 %1</translation></message>
+    <message><source>%1 available: %2</source><translation>%1 可用 %2</translation></message>
+    <message><source>Retained in measured use: %1</source><translation>实测用量中可复用 %1</translation></message>
+    <message><source>Last frame peak: %1</source><translation>上帧显存峰值 %1</translation></message>
+    <message><source>Last frame swap: %1</source><translation>上帧交换峰值 %1</translation></message>
+    <message><source>%1 × %2</source><translation>%1 × %2</translation></message>
+    <message><source>Without swap: %1</source><translation>无交换峰值 %1</translation></message>
+    <message><source>Device peak: %1</source><translation>显存峰值 %1</translation></message>
+    <message><source>Swap peak: %1</source><translation>交换峰值 %1</translation></message>
+    <message><source>Required device memory, at least %1</source><translation>至少需要 %1 显存</translation></message>
+    <message><source>Short by %1</source><translation>还差 %1</translation></message>
+    <message><source>Reserved by %1</source><translation>%1 已预留内存</translation></message>
+    <message><source>Feasible with %1 of swap</source><translation>交换额度为 %1 时可行</translation></message>
+    <message><source>0 – %1</source><translation>0 – %1</translation></message>
 </context>
 </TS>
