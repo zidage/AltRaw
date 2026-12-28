@@ -16,9 +16,13 @@
 #include <utility>
 
 #include "app/pipeline_document_history.hpp"
+#include "edit/graph/adjustment_ownership.hpp"
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/graph/pipeline_graph.hpp"
+#include "edit/graph/pipeline_graph_commands.hpp"
 #include "edit/graph/scene_topology.hpp"
+#include "edit/mask/mask_expression.hpp"
+#include "edit/mask/mask_id.hpp"
 #include "edit/operators/models/builtin_type_ids.hpp"
 
 namespace altraw {
@@ -40,6 +44,35 @@ auto FreshId(const char* prefix) -> std::string {
   return prefix + std::to_string(random()) + "." + std::to_string(random());
 }
 
+/// Same-photo copies retain immutable Brush and AI assets. The new Grade owns every
+/// adjustment and mask, including the leaf identities in nested expressions.
+auto CopyGrade(const ColorGradeNodeModel& source, const NodeId& id)
+    -> std::unique_ptr<ColorGradeNodeModel> {
+  auto copy = std::make_unique<ColorGradeNodeModel>(id);
+  copy->SetEnabled(source.Enabled());
+  copy->SetMix(source.Mix());
+  for (std::size_t i = 0; i < source.AdjustmentCount(); ++i) {
+    const auto& model    = source.AdjustmentAt(i);
+    auto        instance = MakeAdjustmentInstanceId(id, model.Type());
+    if (source.AdjustmentIdAt(i) != MakeAdjustmentInstanceId(source.Id(), model.Type()))
+      instance = AdjustmentInstanceId{FreshId("adjustment.")};
+    copy->InsertAdjustment(i, std::move(instance), model.Clone());
+  }
+  std::map<MaskId, MaskId> masks;
+  for (auto mask : source.Masks()) {
+    const MaskId next{FreshId("mask.")};
+    masks.emplace(mask.id, next);
+    mask.id = next;
+    copy->AddMask(std::move(mask), copy->MaskCount());
+  }
+  auto expression = source.Expression();
+  for (auto& term : expression) {
+    if (term.op == MaskOp::Leaf) term.mask = masks.at(term.mask);
+  }
+  copy->SetMaskExpression(std::move(expression));
+  return copy;
+}
+
 /// Construct only the changed bindings and the before/after values needed for replay.
 class MixerChangeBuilder {
  public:
@@ -55,7 +88,20 @@ class MixerChangeBuilder {
 
   auto Build() -> MixerChange {
     const auto* node = graph_.FindNode(edit_.id);
-    if (const auto* insert = std::get_if<InsertConnectedNode>(&edit_.operation)) {
+    if (std::holds_alternative<RewireScene>(edit_.operation)) {
+      if (edit_.connect.empty() && edit_.disconnect.empty()) Fail("expected connection changes");
+    } else if (std::holds_alternative<AddDetachedGrade>(edit_.operation)) {
+      RequireSingleTarget();
+      AppendGrade();
+    } else if (std::holds_alternative<DuplicateGrade>(edit_.operation)) {
+      RequireSingleTarget();
+      const auto* grade = dynamic_cast<const ColorGradeNodeModel*>(node);
+      if (!grade) Fail("expected an existing Color Grade");
+      AppendGrade(std::nullopt, grade);
+    } else if (const auto* move = std::get_if<MoveSerialGrade>(&edit_.operation)) {
+      RequireSingleTarget();
+      MoveGrade(move->target);
+    } else if (const auto* insert = std::get_if<InsertConnectedNode>(&edit_.operation)) {
       InsertOnEdge(*insert);
     } else if (const auto* create = std::get_if<CreateMixer>(&edit_.operation)) {
       if (node) Fail("node ID already exists");
@@ -120,17 +166,46 @@ class MixerChangeBuilder {
     change_.inserted_nodes.push_back({next.ToJson(), index});
   }
 
+  /// Stop at a split or Mixer. The last Grade may feed a named Mixer input.
+  void MoveGrade(const NodeId& target) {
+    const auto reaches = [&](NodeId from, const NodeId& to) {
+      while (dynamic_cast<const ColorGradeNodeModel*>(graph_.FindNode(from))) {
+        const auto* next = FindSceneImageSuccessor(graph_, from);
+        if (!next) return false;
+        if (from == to) return true;
+        from = next->to_node;
+      }
+      return false;
+    };
+    const auto& id    = edit_.id;
+    const bool  after = reaches(id, target);
+    const auto* in    = FindSceneImagePredecessor(graph_, id);
+    const auto* out   = FindSceneImageSuccessor(graph_, id);
+    const auto* slot =
+        after ? FindSceneImageSuccessor(graph_, target) : FindSceneImagePredecessor(graph_, target);
+    if (id == target || !in || !out || !slot || (!after && !reaches(target, id)))
+      Fail("Choose two Grades in one serial branch");
+    Disconnect(*in);
+    Disconnect(*out);
+    Disconnect(*slot);
+    Connect({in->from_node, in->from_port, out->to_node, out->to_port});
+    Connect({slot->from_node, slot->from_port, id, in->to_port});
+    Connect({id, out->from_port, slot->to_node, slot->to_port});
+  }
+
   /// Reserve a name in this delta only. New Grades follow all existing node positions.
-  auto AppendGrade(const GraphValueId& source) -> NodeId {
+  auto AppendGrade(std::optional<GraphValueId> source    = std::nullopt,
+                   const ColorGradeNodeModel*  duplicate = nullptr) -> NodeId {
     auto& number = change_.after_next_color_grade_name_number;
     if (number == std::numeric_limits<std::uint64_t>::max())
       Fail("Color Grade display-name number is exhausted");
     inserted_grade_ = NodeId{FreshId("grade.")};
-    auto grade      = CreateCleanColorGradeNode(inserted_grade_);
+    auto grade      = duplicate ? CopyGrade(*duplicate, inserted_grade_)
+                                : CreateCleanColorGradeNode(inserted_grade_);
     grade->SetDisplayName(DefaultColorGradeDisplayName(number++));
     const auto index = graph_.NodeCount() + change_.inserted_nodes.size();
     change_.inserted_nodes.push_back({grade->ToJson(), static_cast<std::uint32_t>(index)});
-    Connect({source.producer, source.output_port, inserted_grade_, PortId{"image"}});
+    if (source) Connect({source->producer, source->output_port, inserted_grade_, PortId{"image"}});
     return inserted_grade_;
   }
 

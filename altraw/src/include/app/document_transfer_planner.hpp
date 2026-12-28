@@ -30,7 +30,7 @@ class TransferIdentitySource {
  public:
   virtual ~TransferIdentitySource()   = default;
 
-  /** @brief Next Color Grade NodeId. Must not be empty. */
+  /** @brief Next Grade or Mixer NodeId. Must not be empty. */
   virtual auto NextNodeId() -> NodeId = 0;
 
   /**
@@ -96,7 +96,7 @@ struct DocumentTransferPasteOptions {
 };
 
 /**
- * @brief Plans one root-relative Paste batch from a sparse v7 transfer package.
+ * @brief Plans one root-relative Paste batch from a serial selection or a project graph.
  *
  * Starts from the target immutable root document, applies the selected Develop
  * fields and geometry to the target root Develop node and document geometry
@@ -119,6 +119,10 @@ class DocumentTransferPlanner {
    * Reads @p root_document for target Develop, geometry, DRT identity, and
    * occupied IDs. Does not mutate @p root_document. Rejects ID collisions
    * before any live document change.
+   *
+   * Whole graphs preserve the source default (including its absence), ordered instances,
+   * Mixer ports, bindings and detached Grades. Replay the batch privately before publication.
+   * The rules below apply to serial selections.
    *
    * Selected Color Grades start from clean defaults; only their selected
    * values are applied. An empty Color Grade set leaves the target root Grade

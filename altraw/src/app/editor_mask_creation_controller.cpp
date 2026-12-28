@@ -507,6 +507,25 @@ auto EditorMaskCreationController::SelectMask(const NodeId& grade_id, const Mask
   return result;
 }
 
+auto EditorMaskCreationController::AddAnalyticMask(const NodeId& grade, const MaskSource& source)
+    -> EditorMaskCreationResult {
+  if (!document_ || !history_ || HasOpenOperation()) return Reject("Mask edit unavailable");
+  if (!CreationSourceValid(source)) return Reject("Invalid analytic mask geometry");
+  EditorMaskCreationController edit;
+  edit.Bind(*document_, *history_);
+  edit.SetSettlePublisher(settle_publisher_);
+  edit.node_id_  = grade;
+  edit.kind_     = GetMaskSourceKind(source);
+  edit.creating_ = true;
+  if (!edit.InsertProvisional(source)) return Reject("Cannot add analytic mask");
+  try {
+    return edit.PublishAddMask();
+  } catch (const std::exception& ex) {
+    edit.RestoreLive();
+    return Reject(ex.what());
+  }
+}
+
 auto EditorMaskCreationController::SetMaskExpression(const NodeId&             grade_id,
                                                      const MaskExpressionEdit& edit)
     -> EditorMaskCreationResult {

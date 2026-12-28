@@ -10,12 +10,15 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "app/adjustment_transfer_types.hpp"
+#include "app/editor_parameter_write.hpp"
 #include "app/editor_session_ports.hpp"
 #include "app/pipeline_root_state.hpp"
 #include "edit/graph/graph_ids.hpp"
 #include "edit/history/commit_graph.hpp"
+#include "edit/history/edit_commit_attribution.hpp"
 #include "edit/history/pipeline_edit_batch.hpp"
 #include "edit/mask/mask_id.hpp"
 #include "edit/mask/mask_model.hpp"
@@ -65,28 +68,43 @@ class EditorSessionHistoryPort final : public altraw::IEditorHistoryPort {
   auto CommitAdjustment(const altraw::EditorHistoryGuardHandle& guard,
                         const altraw::EditorAdjustmentPatch& patch, std::string* error)
       -> bool override;
+  /// Publish one Grade edit or leave both document and head intact. Report effective changes.
+  auto CommitGradeFields(const altraw::EditorHistoryGuardHandle& guard, const altraw::NodeId& id,
+                         const std::vector<altraw::GradeFieldWrite>& writes,
+                         const altraw::EditCommitAttribution& attribution, bool& changed,
+                         std::string* error) -> bool override;
   auto CommitPipelineEditBatch(const altraw::EditorHistoryGuardHandle& guard,
                                altraw::PipelineEditBatch batch, std::string* error) -> bool;
   auto EditNodeGraph(const altraw::EditorHistoryGuardHandle& guard,
-                     altraw::NodeGraphTopologyChange change, std::string* error) -> bool override;
-  auto RenameColorGrade(const altraw::EditorHistoryGuardHandle& guard, const altraw::NodeId& node_id,
-                        std::string display_name, std::string* error) -> bool override;
+                     altraw::NodeGraphTopologyChange change, std::string* error,
+                     std::optional<altraw::EditCommitAttribution> = std::nullopt) -> bool override;
+  auto RenameColorGrade(const altraw::EditorHistoryGuardHandle& guard,
+                        const altraw::NodeId& node_id, std::string display_name, std::string* error,
+                        std::optional<altraw::EditCommitAttribution> = std::nullopt)
+      -> bool override;
   /// Serialize a deletion-lock edit; equal values do not create a history commit.
   auto SetColorGradeDeletionProtected(const altraw::EditorHistoryGuardHandle& guard,
                                       const altraw::NodeId& node_id, bool deletion_protected,
-                                      std::string* error, bool* changed = nullptr) -> bool override;
+                                      std::string* error, bool* changed = nullptr,
+                                      std::optional<altraw::EditCommitAttribution> = std::nullopt)
+      -> bool override;
   auto InsertColorGradeAtTop(const altraw::EditorHistoryGuardHandle& guard,
                              const altraw::NodeId& new_id,
                              const altraw::NodeId& expected_predecessor_id, std::string* error)
       -> bool override;
   auto RemoveColorGradeAndBridge(const altraw::EditorHistoryGuardHandle& guard,
-                                 const altraw::NodeId& node_id, std::string* error)
+                                 const altraw::NodeId& node_id, std::string* error,
+                                 std::optional<altraw::EditCommitAttribution> = std::nullopt)
       -> bool override;
-  auto SetColorGradeEnabled(const altraw::EditorHistoryGuardHandle& guard, const altraw::NodeId& node_id,
-                            bool enabled, std::string* error, bool* changed = nullptr)
+  auto SetColorGradeEnabled(const altraw::EditorHistoryGuardHandle& guard,
+                            const altraw::NodeId& node_id, bool enabled, std::string* error,
+                            bool* changed                                = nullptr,
+                            std::optional<altraw::EditCommitAttribution> = std::nullopt)
       -> bool override;
-  auto SetColorGradeMix(const altraw::EditorHistoryGuardHandle& guard, const altraw::NodeId& node_id,
-                        float mix, std::string* error) -> bool;
+  auto SetColorGradeMix(const altraw::EditorHistoryGuardHandle& guard,
+                        const altraw::NodeId& node_id, float mix, std::string* error,
+                        std::optional<altraw::EditCommitAttribution> = std::nullopt)
+      -> bool override;
   auto AddMask(const altraw::EditorHistoryGuardHandle& guard, const altraw::NodeId& node_id,
                altraw::MaskModel mask, std::uint32_t display_index, std::string* error) -> bool;
   auto RemoveMask(const altraw::EditorHistoryGuardHandle& guard, const altraw::NodeId& node_id,
@@ -172,7 +190,8 @@ class EditorSessionHistoryPort final : public altraw::IEditorHistoryPort {
                               const altraw::NodeId& node_id, std::uint64_t session_generation,
                               std::string* error) -> bool override;
   auto WithWorkingDocument(const altraw::EditorHistoryGuardHandle&           guard,
-                           const altraw::IEditorHistoryPort::MaskDocumentOp& op, std::string* error)
+                           const altraw::IEditorHistoryPort::MaskDocumentOp& op, std::string* error,
+                           std::optional<altraw::EditCommitAttribution> = std::nullopt)
       -> bool override;
   auto CaptureSaveCheckpoint(const altraw::EditorHistoryGuardHandle& guard, std::string* error)
       -> std::shared_ptr<const altraw::EditorMiniGitSaveCapture> override;

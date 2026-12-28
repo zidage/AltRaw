@@ -4,11 +4,14 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include "edit/graph/graph_ids.hpp"
+#include "edit/graph/mixer_node_model.hpp"
+#include "edit/graph/pipeline_graph.hpp"
 #include "edit/history/commit_types.hpp"
 #include "edit/history/pipeline_history_format.hpp"
 #include "edit/mask/mask_expression.hpp"
@@ -138,9 +141,20 @@ struct TransferDevelopValue {
   }
 };
 
+/// Session-only topology. Copy must outlive edits to the source Version. Keep immutable Mixers
+/// and the bindings and node order at copy time until the project closes. Grade values live
+/// once in the package. Endpoint IDs identify connections only, never source camera data.
+struct TransferScene {
+  NodeId                                             develop;
+  NodeId                                             drt;
+  std::uint64_t                                      next_grade_number = 0;
+  std::vector<NodeId>                                order;
+  std::vector<std::shared_ptr<const MixerNodeModel>> mixers;
+  std::vector<GraphEdge>                             edges;
+};
+
 /**
- * @brief Portable sparse Develop, geometry, Color Grade, Mask, and DRT/Post
- *        selection for Paste.
+ * @brief Selected adjustments for serial Paste or a complete graph for the open project.
  *
  * Contains only selected values. Does not contain the camera profile, as-shot
  * white balance, history, Version ids, cache paths, or UI state. @p fingerprint_
@@ -151,12 +165,14 @@ struct AdjustmentTransferPackage {
   std::uint32_t                        document_format_version_ = kPipelineDocumentFormatVersion;
   /// Selected Develop fields and document geometry.
   TransferDevelopValue                 develop_;
-  /// Included Color Grades in source backbone order.
+  /// Connected Grades in producer order, then any detached Grades for a whole graph.
   std::vector<TransferColorGradeValue> color_grades_;
   /// Source default Grade when it is part of the selection; empty otherwise.
   NodeId                               default_grade_id_;
   TransferDrtPostValue                 drt_post_;
   std::string                          fingerprint_;
+  /// Present only for explicit whole-graph copies. Never export these as serial presets.
+  std::optional<TransferScene>         scene_;
 
   /// True when nothing transferable was selected anywhere in the package.
   [[nodiscard]] auto Empty() const -> bool {

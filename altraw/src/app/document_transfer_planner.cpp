@@ -3,8 +3,11 @@
 
 #include "app/document_transfer_planner.hpp"
 
+#include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -24,9 +27,11 @@
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/graph/drt_node_model.hpp"
 #include "edit/graph/film_format.hpp"
+#include "edit/graph/mixer_node_model.hpp"
 #include "edit/graph/pipeline_graph_commands.hpp"
 #include "edit/mask/ai_mask_asset_references.hpp"
 #include "edit/mask/mask_model.hpp"
+#include "edit/operators/models/adjustment_catalog.hpp"
 #include "edit/operators/models/builtin_type_ids.hpp"
 #include "type/hash_type.hpp"
 
@@ -60,6 +65,9 @@ auto OccupiedIdentities(const PipelineDocument& document) -> std::set<std::strin
 
 void CollectSourceIdentities(const AdjustmentTransferPackage& package,
                              std::set<std::string>*           occupied) {
+  if (package.scene_) {
+    for (const auto& id : package.scene_->order) occupied->insert(std::string{id.Value()});
+  }
   for (const auto& grade : package.color_grades_) {
     occupied->insert(std::string{grade.source_node_id.Value()});
     for (const auto& adjustment : grade.adjustments) {
@@ -88,7 +96,8 @@ void RejectCollision(const std::string& id, const std::set<std::string>& occupie
 
 class DefaultTransferIdentitySource final : public TransferIdentitySource {
  public:
-  auto NextNodeId() -> NodeId override { return NodeId{"grade." + Token()}; }
+  explicit DefaultTransferIdentitySource(bool graph) : prefix_(graph ? "node." : "grade.") {}
+  auto NextNodeId() -> NodeId override { return NodeId{prefix_ + Token()}; }
   auto NextAdjustmentInstanceId(const NodeId& node_id, const OperatorTypeId& type)
       -> AdjustmentInstanceId override {
     auto id = MakeAdjustmentInstanceId(node_id, type);
@@ -110,6 +119,7 @@ class DefaultTransferIdentitySource final : public TransferIdentitySource {
     return Hash128::Compute(payload, sizeof(payload)).ToString().substr(0, 12);
   }
 
+  std::string           prefix_;
   std::uint64_t         seq_ = 1;
   std::set<std::string> used_;
 };
@@ -139,7 +149,8 @@ auto RootDefaultGrade(const PipelineDocument& root) -> const ColorGradeNodeModel
 /**
  * @brief Materialize one selected source Grade.
  *
- * Paste replaces the Color Grades of the target root. The entry that becomes the
+ * A complete graph supplies its own ordered instances, default identity and protection.
+ * For serial selections, the entry that becomes the
  * target default Grade replaces the root default Grade, so it starts from the
  * enabled, mix, and adjustment values of @p base (that root Grade, for example
  * the product Default look of an imported photo). Every other entry has no
@@ -153,14 +164,15 @@ auto RootDefaultGrade(const PipelineDocument& root) -> const ColorGradeNodeModel
  */
 auto RemapGradeEntry(const TransferColorGradeValue& grade, TransferIdentitySource& identity,
                      std::set<std::string>* occupied, bool becomes_default,
-                     const ColorGradeNodeModel* base) -> RemappedGradeEntry {
+                     const ColorGradeNodeModel* base, bool whole_graph) -> RemappedGradeEntry {
   const auto new_node = identity.NextNodeId();
   RejectCollision(std::string{new_node.Value()}, *occupied, "NodeId");
   occupied->insert(std::string{new_node.Value()});
 
-  auto clean = ColorGradeNodeModel::MakeClean(new_node);
+  auto clean = whole_graph ? std::make_unique<ColorGradeNodeModel>(new_node)
+                           : ColorGradeNodeModel::MakeClean(new_node);
   clean->SetDisplayName(grade.display_name);
-  clean->SetDeletionProtected(becomes_default || grade.deletion_protected);
+  clean->SetDeletionProtected((!whole_graph && becomes_default) || grade.deletion_protected);
   if (becomes_default && base != nullptr) {
     clean->SetEnabled(base->Enabled());
     clean->SetMix(base->Mix());
@@ -179,11 +191,25 @@ auto RemapGradeEntry(const TransferColorGradeValue& grade, TransferIdentitySourc
   }
 
   RemappedGradeEntry remapped;
-  remapped.value                    = grade;
+  remapped.value.display_name       = grade.display_name;
+  remapped.value.enabled            = grade.enabled;
+  remapped.value.mix                = grade.mix;
+  remapped.value.expression         = grade.expression;
   remapped.value.source_node_id     = new_node;
   remapped.value.deletion_protected = clean->DeletionProtected();
-  remapped.value.adjustments.clear();
+  remapped.value.adjustments.reserve(grade.adjustments.size());
   for (const auto& adjustment : grade.adjustments) {
+    if (whole_graph) {
+      // A complete Grade can contain several instances of the same type in user order.
+      auto id = identity.NextAdjustmentInstanceId(new_node, adjustment.type);
+      RejectCollision(std::string{id.Value()}, *occupied, "AdjustmentInstanceId");
+      occupied->insert(std::string{id.Value()});
+      auto model = BuiltinAdjustmentCatalog::Instance().CreateDefault(adjustment.type);
+      model->LoadJson(adjustment.params);
+      clean->InsertAdjustment(clean->AdjustmentCount(), id, std::move(model));
+      remapped.value.adjustments.push_back({std::move(id), adjustment.type, adjustment.params});
+      continue;
+    }
     auto* model = clean->FindAdjustmentByType(adjustment.type);
     if (model == nullptr) {
       Fail("clean Color Grade cannot place transfer adjustment type '" +
@@ -385,6 +411,122 @@ void AppendDevelopParameterChanges(const PipelineDocument& root, const TransferD
   }
 }
 
+/// Bind every source endpoint once. Mixer ports are local to their owner, so keep their IDs
+/// and priority. A missing owner or a duplicate position cannot describe a complete scene.
+void RemapScene(const AdjustmentTransferPackage& source, const PipelineDocument& root,
+                TransferIdentitySource& identity, std::set<std::string>& occupied,
+                AdjustmentTransferPackage& target) {
+  const auto& original    = *source.scene_;
+  auto&       scene       = target.scene_.emplace();
+  scene.develop           = root.Develop()->Id();
+  scene.drt               = root.Drt()->Id();
+  scene.next_grade_number = std::max(original.next_grade_number, root.NextColorGradeNameNumber());
+  std::map<NodeId, NodeId> ids{{original.develop, scene.develop}, {original.drt, scene.drt}};
+  for (std::size_t i = 0; i < source.color_grades_.size(); ++i)
+    ids.emplace(source.color_grades_[i].source_node_id, target.color_grades_[i].source_node_id);
+  for (const auto& mixer : original.mixers) {
+    const auto id = identity.NextNodeId();
+    RejectCollision(std::string{id.Value()}, occupied, "Mixer");
+    occupied.insert(std::string{id.Value()});
+    ids.emplace(mixer->Id(), id);
+    std::vector<PortId> ports;
+    for (const auto& input : mixer->InputPorts()) ports.push_back(input.id);
+    scene.mixers.push_back(std::make_shared<MixerNodeModel>(id, std::move(ports), mixer->Mode()));
+  }
+  const auto resolve = [&](const NodeId& id) -> const NodeId& {
+    const auto it = ids.find(id);
+    if (it == ids.end()) Fail("Unknown graph owner: " + std::string{id.Value()});
+    return it->second;
+  };
+  // The two retained endpoints precede the inserted nodes in the target document.
+  for (const auto& node : root.Graph().Nodes()) {
+    if (node->Id() == scene.develop || node->Id() == scene.drt) scene.order.push_back(node->Id());
+  }
+  std::set<NodeId> seen;
+  for (const auto& id : original.order) {
+    if (!seen.insert(id).second) Fail("Duplicate node in graph order");
+    if (id != original.develop && id != original.drt) scene.order.push_back(resolve(id));
+  }
+  if (seen.size() != ids.size()) Fail("Incomplete node order in graph package");
+  for (const auto& edge : original.edges)
+    scene.edges.push_back(
+        {resolve(edge.from_node), edge.from_port, resolve(edge.to_node), edge.to_port});
+  for (auto& item : target.drt_post_.adjustments) {
+    const auto* id = root.Drt()->FindAdjustmentIdByType(item.type);
+    if (!id) Fail("Missing target Post adjustment: " + std::string{item.type.Text()});
+    item.source_id = *id;
+  }
+}
+
+/// The existing Add change owns default identity. Clear the root with exact Undo indices,
+/// establish that Grade on the endpoint edge, then wire the entire scene in one topology edit.
+/// All three changes are private to the same Paste commit.
+auto BuildGraphPaste(const PipelineDocument& root, const AdjustmentTransferPackage& package,
+                     std::vector<nlohmann::json> grades) -> PipelineEditBatch {
+  const auto&                     scene = *package.scene_;
+  std::vector<PipelineEditChange> changes;
+  AppendDevelopParameterChanges(root, package.develop_, &changes);
+  NodeGraphTopologyChange clear;
+  clear.before_next_color_grade_name_number = root.NextColorGradeNameNumber();
+  clear.after_next_color_grade_name_number  = scene.next_grade_number;
+  clear.removed_default_grade_id            = root.DefaultGradeId();
+  const auto& nodes                         = root.Graph().Nodes();
+  for (std::uint32_t i = 0; i < nodes.size(); ++i) {
+    if (nodes[i]->Id() != scene.develop && nodes[i]->Id() != scene.drt)
+      clear.removed_nodes.push_back({nodes[i]->ToJson(), i});
+  }
+  const auto& edges = root.Graph().Edges();
+  for (std::uint32_t i = 0; i < edges.size(); ++i)
+    clear.disconnected_edges.push_back({ToPipelineSceneEdge(edges[i]), i});
+  const PortId            image{"image"};
+  const PipelineSceneEdge direct{scene.develop, image, scene.drt, image};
+  clear.connected_edges.push_back({direct, 0});
+  changes.emplace_back(std::move(clear));
+
+  std::map<NodeId, nlohmann::json> values;
+  for (std::size_t i = 0; i < grades.size(); ++i)
+    values.emplace(package.color_grades_[i].source_node_id, std::move(grades[i]));
+  for (const auto& mixer : scene.mixers) values.emplace(mixer->Id(), mixer->ToJson());
+  NodeGraphTopologyChange wire;
+  wire.before_next_color_grade_name_number = scene.next_grade_number;
+  wire.after_next_color_grade_name_number  = scene.next_grade_number;
+  const auto& primary                      = package.default_grade_id_;
+  if (primary.Empty()) {
+    wire.disconnected_edges.push_back({direct, 0});
+  } else {
+    AddColorGradeChange add;
+    add.node_id                             = primary;
+    add.node                                = std::move(values.at(primary));
+    add.establishes_default_grade           = true;
+    add.predecessor_id                      = scene.develop;
+    add.successor_id                        = scene.drt;
+    add.incoming_edge                       = {scene.develop, image, primary, image};
+    add.outgoing_edge                       = {primary, image, scene.drt, image};
+    add.before_next_color_grade_name_number = scene.next_grade_number;
+    add.after_next_color_grade_name_number  = scene.next_grade_number;
+    wire.disconnected_edges                 = {{add.incoming_edge, 0}, {add.outgoing_edge, 1}};
+    changes.emplace_back(std::move(add));
+  }
+  // Both target endpoints stay in place. Keep the captured order of all Grades and Mixers.
+  std::uint32_t index = 2;
+  for (const auto& id : scene.order) {
+    if (id == scene.develop || id == scene.drt) continue;
+    if (id != primary) wire.inserted_nodes.push_back({std::move(values.at(id)), index});
+    ++index;
+  }
+  for (std::uint32_t i = 0; i < scene.edges.size(); ++i)
+    wire.connected_edges.push_back({ToPipelineSceneEdge(scene.edges[i]), i});
+  changes.emplace_back(std::move(wire));
+  AppendDrtParameterChanges(root, package.drt_post_, &changes);
+  auto        batch     = MakePasteBatch(std::move(changes));
+  // Check the actual replay path before either caller creates a Version or writes the journal.
+  auto        candidate = ClonePipelineDocument(root);
+  std::string error;
+  if (!ApplyPipelineEditBatch(candidate, batch, PipelineEditApplyDirection::Forward, &error))
+    Fail(error);
+  return batch;
+}
+
 auto BuildPasteBatch(const PipelineDocument&            root,
                      const std::vector<nlohmann::json>& materialized_grades,
                      const TransferDevelopValue&        develop,
@@ -484,7 +626,14 @@ auto DocumentTransferPlanner::Plan(const AdjustmentTransferPackage&    package,
                                    const DocumentTransferPasteOptions& options)
     -> PreparedDocumentPaste {
   ValidateDocumentTransfer(package);
-  RequireSerialTransferPath(root_document);
+  if (package.scene_) {
+    if (const auto errors = root_document.Graph().Validate(); !errors.empty())
+      Fail(errors.front().message);
+    if (const auto errors = root_document.Graph().ValidateImageBackbone(); !errors.empty())
+      Fail(errors.front().message);
+  } else {
+    RequireSerialTransferPath(root_document);
+  }
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
   MaskReferences references;
   // Paste creates independent mask IDs. The immutable stroke chain and raster stay in this project.
@@ -505,7 +654,7 @@ auto DocumentTransferPlanner::Plan(const AdjustmentTransferPackage&    package,
     Fail("target root must contain Develop and DRT");
   }
 
-  DefaultTransferIdentitySource owned_identity;
+  DefaultTransferIdentitySource owned_identity(package.scene_.has_value());
   TransferIdentitySource*       identity = options.identity_source;
   if (identity == nullptr && g_identity_for_testing != nullptr) {
     identity = g_identity_for_testing;
@@ -516,21 +665,18 @@ auto DocumentTransferPlanner::Plan(const AdjustmentTransferPackage&    package,
   CollectSourceIdentities(package, &occupied);
 
   PreparedDocumentPaste prepared;
-  prepared.package = package;
-  prepared.package.color_grades_.clear();
-  prepared.package.default_grade_id_ = NodeId{};
+  prepared.package.color_grades_.reserve(package.color_grades_.size());
   std::vector<nlohmann::json> materialized_grades;
   materialized_grades.reserve(package.color_grades_.size());
-  const auto* base = RootDefaultGrade(root_document);
+  const auto* base = package.scene_ ? nullptr : RootDefaultGrade(root_document);
   for (std::size_t index = 0; index < package.color_grades_.size(); ++index) {
     const auto& grade           = package.color_grades_[index];
-    // The remapped source default stays default. When the package omits the
-    // source default, the first included Grade becomes the target default so
-    // the pasted document keeps one valid default Grade identity.
+    // Only serial selections promote the first Grade when the source default is absent.
     const bool  becomes_default = !package.default_grade_id_.Empty()
                                       ? grade.source_node_id == package.default_grade_id_
-                                      : index == 0;
-    auto        remapped        = RemapGradeEntry(grade, source, &occupied, becomes_default, base);
+                                      : !package.scene_ && index == 0;
+    auto        remapped        = RemapGradeEntry(grade, source, &occupied, becomes_default, base,
+                                                  package.scene_.has_value());
     materialized_grades.push_back(std::move(remapped.node));
     if (becomes_default) {
       prepared.package.default_grade_id_ = remapped.value.source_node_id;
@@ -539,6 +685,13 @@ auto DocumentTransferPlanner::Plan(const AdjustmentTransferPackage&    package,
   }
   prepared.package.develop_     = package.develop_;
   prepared.package.drt_post_    = package.drt_post_;
+  if (package.scene_) {
+    RemapScene(package, root_document, source, occupied, prepared.package);
+    prepared.batch =
+        BuildGraphPaste(root_document, prepared.package, std::move(materialized_grades));
+    prepared.package.fingerprint_ = DocumentTransferFingerprint(prepared.package);
+    return prepared;
+  }
   prepared.package.fingerprint_ = DocumentTransferFingerprint(prepared.package);
   prepared.batch                = BuildPasteBatch(root_document, materialized_grades,
                                                   prepared.package.develop_, prepared.package.drt_post_,

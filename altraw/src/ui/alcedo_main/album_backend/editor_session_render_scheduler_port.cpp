@@ -1112,6 +1112,7 @@ void EditorSessionRenderSchedulerPort::RunImageJob(
       }
       // ApplyImage downloads this image before it returns, so the next document starts only after
       // the host pixels of this one exist.
+      if (&snapshot == &request.snapshots.back()) apply.mask_coverage_probe = request.coverage;
       result.images.push_back(executor->ApplyImage(*snapshot, input, apply));
     }
     if (request.release_gpu_caches_after_download && !result.images.empty()) {

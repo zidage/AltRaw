@@ -10,6 +10,7 @@
 #include <QPointer>
 #include <QVariant>
 #include <QVariantMap>
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -25,13 +26,17 @@
 #include "app/album_browse_service.hpp"
 #include "app/editor_action_policy.hpp"
 #include "app/editor_adjustment_context.hpp"
+#include "app/editor_adjustment_types.hpp"
 #include "app/editor_history_types.hpp"
 #include "app/editor_panel_projection.hpp"
 #include "app/editor_parameter_catalog.hpp"
 #include "app/editor_parameter_write.hpp"
 #include "app/editor_session_service.hpp"
 #include "app/editor_session_types.hpp"
+#include "edit/graph/color_grade_node_model.hpp"
+#include "edit/graph/graph_ids.hpp"
 #include "edit/history/edit_commit_attribution.hpp"
+#include "edit/scope/final_display_frame_tap.hpp"
 #include "json.hpp"
 #include "storage/store/sleeve/element_store.hpp"
 #include "ui/alcedo_main/album_backend/editor_panel_presentation.hpp"
@@ -43,6 +48,24 @@
 #include "ui/editor_rhi/editor_viewport_item.hpp"
 
 namespace altraw::automation {
+/// Source size of the frame that the editor presented last, like the Geometry panel reads it:
+/// from the bound viewport, otherwise from the headless sink. Zero before the first frame.
+auto AutomationReferenceExtent(const ui::EditorSessionController& editor) -> Extent2D {
+  Extent2D extent{};
+  if (const auto* item =
+          qobject_cast<const editor_rhi::EditorViewportItem*>(editor.presentation_viewport())) {
+    extent = item->presentedMaskGeometry().full_reference_extent;
+  } else {
+    // A scope tap can decorate the headless target. Read the presented geometry from its sink.
+    const auto* target = editor.presentation_target_frame_sink();
+    if (const auto* tap = dynamic_cast<const FinalDisplayFrameTapSink*>(target))
+      target = tap->downstream_sink();
+    if (const auto* sink = dynamic_cast<const HeadlessFrameSink*>(target))
+      extent = sink->presented_source_extent();
+  }
+  return extent;
+}
+
 namespace {
 
 /// Most changes of one editor.batch_set call.
@@ -132,23 +155,37 @@ auto HeadValue(const EditorHistorySnapshot& history) -> QJsonValue {
   return QString::fromStdString(history.active_head->ToString());
 }
 
+/// A selected Grade also exposes Post controls. Explicit Grade requests exclude those fields.
+auto GradeTarget(const PipelineDocument& document, const NodeId& id, std::string field,
+                 std::string* error) -> std::optional<EditorParameterTarget> {
+  auto target = CompleteSelectedNodeParameterTarget(document, id, std::move(field), error);
+  if (target &&
+      (target->owner_kind != EditorParameterOwnerKind::ColorGrade || target->node_id != id)) {
+    *error = "The named Grade does not own this field.";
+    return std::nullopt;
+  }
+  return target;
+}
+
 /// The panel values of the open image, read from its current document. Each field is read from
 /// its owner node (FieldOwnerParameterTarget): a Color Grade field from the selected Color Grade,
 /// and crop, white balance, and the display transform from their nodes whatever node is
 /// selected. A field without an owner in the image is left out. Empty when the document cannot be
 /// read.
-auto CurrentPanelValues(const ui::EditorSessionController& editor) -> QVariantMap {
+auto CurrentPanelValues(const ui::EditorSessionController& editor,
+                        const std::optional<NodeId>&       grade = {}) -> QVariantMap {
   const auto document = editor.pipeline_document();
   if (!document) {
     return {};
   }
-  const NodeId                       selected = editor.selected_node_id();
+  const NodeId                       selected = grade.value_or(editor.selected_node_id());
   const auto                         table    = EditorPanelAdapterTable::Production();
   std::vector<EditorParameterTarget> targets;
   for (const auto& adapter : table.Adapters()) {
     std::string error;
-    auto        target =
-        FieldOwnerParameterTarget(*document, selected, std::string{adapter.field_key}, &error);
+    auto target = grade ? GradeTarget(*document, selected, std::string{adapter.field_key}, &error)
+                        : FieldOwnerParameterTarget(*document, selected,
+                                                    std::string{adapter.field_key}, &error);
     if (target.has_value()) {
       targets.push_back(std::move(*target));
     }
@@ -159,6 +196,18 @@ auto CurrentPanelValues(const ui::EditorSessionController& editor) -> QVariantMa
     return {};
   }
   return ui::PanelProjectionToVariantMap(projection);
+}
+
+/// An explicit target must be a Grade even if the requested field exists on another node.
+auto ReadGradeId(const ui::EditorSessionController& editor, const QJsonObject& params,
+                 AutomationReply& reply, std::optional<NodeId>& grade) -> bool {
+  if (!params.contains("node_id")) return true;
+  grade.emplace(params.value("node_id").toString().toStdString());
+  const auto document = editor.pipeline_document();
+  if (document && dynamic_cast<const ColorGradeNodeModel*>(document->Graph().FindNode(*grade)))
+    return true;
+  SendAutomationParamError(reply, "/node_id", "Expected a Color Grade in the open image.");
+  return false;
 }
 
 /// The owner target of @p field in the open image; nothing when the editor cannot edit or the
@@ -225,35 +274,40 @@ struct PreparedWrite {
   std::optional<EditorParameterTarget> target_;
 };
 
-/// Source size of the frame that the editor presented last, like the Geometry panel reads it:
-/// from the bound viewport, otherwise from the headless sink. Zero before the first frame.
-auto PresentedSource(const ui::EditorSessionController& editor) -> EditorParameterSource {
-  Extent2D extent{};
-  if (const auto* item =
-          qobject_cast<const editor_rhi::EditorViewportItem*>(editor.presentation_viewport())) {
-    extent = item->presentedMaskGeometry().full_reference_extent;
-  } else if (const auto* sink =
-                 dynamic_cast<const HeadlessFrameSink*>(editor.presentation_target_frame_sink())) {
-    extent = sink->presented_source_extent();
-  }
-  return EditorParameterSource{extent.width, extent.height};
-}
-
 /// Converts the UI value @p value of @p field to one typed write. Writes the reason to @p error.
 auto PrepareWrite(const ui::EditorSessionController& editor, const QString& field,
-                  const QJsonValue& value, QString* error) -> std::optional<PreparedWrite> {
+                  const QJsonValue& value, QString* error, const std::optional<NodeId>& grade = {},
+                  QString* error_path = nullptr, const QVariantMap* current = nullptr)
+    -> std::optional<PreparedWrite> {
+  if (error_path) *error_path = "/field";
   const auto* entry = EditorParameterCatalog::Find(field.toStdString());
   if (entry == nullptr) {
     *error = QStringLiteral("unknown editor field: %1; editor.catalog lists the fields").arg(field);
     return std::nullopt;
   }
   std::string reason;
+  std::optional<EditorParameterTarget> target;
+  if (grade) {
+    const auto document = editor.pipeline_document();
+    if (!document) {
+      *error = "The editor document is unavailable.";
+      return std::nullopt;
+    }
+    target = GradeTarget(*document, *grade, std::string(entry->field), &reason);
+    if (!target) {
+      *error = QString::fromStdString(reason);
+      return std::nullopt;
+    }
+  }
+  if (error_path) *error_path = "/value";
   // The crop constraint needs the source size: a locked aspect is a ratio of pixels, not of
   // normalized coordinates.
-  const auto  model = EditorParameterCatalog::ToModelJson(
+  const auto extent = AutomationReferenceExtent(editor);
+  const auto model  = EditorParameterCatalog::ToModelJson(
       entry->field, ToModelValue(value),
-      CurrentModelValue(CurrentPanelValues(editor), entry->field), PresentedSource(editor),
-      &reason);
+      current ? CurrentModelValue(*current, entry->field)
+               : CurrentModelValue(CurrentPanelValues(editor, grade), entry->field),
+      EditorParameterSource{extent.width, extent.height}, &reason);
   if (!model.has_value()) {
     *error = QString::fromStdString(reason);
     return std::nullopt;
@@ -264,7 +318,7 @@ auto PrepareWrite(const ui::EditorSessionController& editor, const QString& fiel
     return std::nullopt;
   }
   return PreparedWrite{std::string(entry->field), std::move(*write),
-                       FieldTarget(editor, std::string(entry->field))};
+                       grade ? std::move(target) : FieldTarget(editor, std::string(entry->field))};
 }
 
 /// The attribution of the commits of one write command: the author agent and @p params.note.
@@ -397,7 +451,8 @@ void SendHistoryMove(ui::EditorSessionController* editor, AutomationCommandWait*
   operation->Start(result.operation_id);
 }
 
-/// One editor.batch_set call: applies the changes in order, each after the previous frame.
+/// One editor.batch_set call. Grouped edits validate all fields before one session command.
+/// Sequential edits apply each change after the previous frame.
 /// Agent control is checked again before each change after the first: when the user took
 /// control, the batch stops with the refusal, and the changes before it stay. A change of the
 /// display transform method is followed by the Film Grain of the method rule
@@ -405,17 +460,58 @@ void SendHistoryMove(ui::EditorSessionController* editor, AutomationCommandWait*
 class BatchApply final : public std::enable_shared_from_this<BatchApply> {
  public:
   BatchApply(const AutomationCommandRegistry* registry, ui::EditorSessionController* editor,
-             AutomationCommandWait* wait, QJsonArray changes, EditCommitAttribution attribution)
+             AutomationCommandWait* wait, QJsonArray changes, EditCommitAttribution attribution,
+             std::optional<NodeId> grade)
       : registry_(registry),
         editor_(editor),
         wait_(wait),
         changes_(std::move(changes)),
-        attribution_(std::move(attribution)) {
+        attribution_(std::move(attribution)),
+        grade_(std::move(grade)) {
     for (const auto& change : changes_) {
       const auto* entry =
           EditorParameterCatalog::Find(change.toObject().value("field").toString().toStdString());
       explicit_grain_ = explicit_grain_ || (entry != nullptr && entry->field == kFilmGrainField);
     }
+  }
+
+  /// Prepare distinct fields from the same initial Grade values and wait for one frame.
+  void ApplyGroup() {
+    std::vector<GradeFieldWrite> writes;
+    const auto                   current = CurrentPanelValues(*editor_, grade_);
+    for (qsizetype index = 0; index < changes_.size(); ++index) {
+      auto prepared = Prepare(index, &current);
+      if (!prepared) return;
+      if (std::ranges::find(writes, prepared->field_, &GradeFieldWrite::field) != writes.end()) {
+        const QString reason = "A grouped edit can name each field only once.";
+        wait_->SendError(AutomationErrorCode::InvalidParams, reason,
+                         FailureData(reason, QString("/changes/%1/field").arg(index)));
+        return;
+      }
+      writes.push_back({std::move(prepared->field_), std::move(prepared->write_)});
+    }
+    auto self = shared_from_this();
+    auto operation =
+        OperationWait::Begin(editor_, wait_, [self](std::optional<OperationFailure> failure) {
+          if (!self->wait_) return;
+          if (!failure || failure->committed_) self->applied_ = self->changes_.size();
+          AfterQueuedChanges(self->wait_, [self, failure] {
+            if (!self->wait_) return;
+            if (failure) {
+              self->wait_->SendError(failure->code_, failure->message_,
+                                     self->FailureData(failure->message_, {}));
+            } else {
+              self->SendDone();
+            }
+          });
+        });
+    const auto result =
+        editor_->RequestGradeFields(*grade_, std::move(writes), std::move(attribution_));
+    if (EditorSessionResultIsFailure(result.kind)) {
+      operation->Fail({AutomationErrorCode::Rejected, QString::fromStdString(result.message)});
+      return;
+    }
+    operation->Start(result.operation_id);
   }
 
   void Next() {
@@ -436,19 +532,15 @@ class BatchApply final : public std::enable_shared_from_this<BatchApply> {
         return;
       }
     }
-    const QJsonObject change  = changes_.at(applied_).toObject();
-    const QString     field   = change.value("field").toString();
-    const QString     pointer = QStringLiteral("/changes/%1/%2")
-                                .arg(applied_)
-                                .arg(EditorParameterCatalog::Find(field.toStdString()) == nullptr
-                                         ? QStringLiteral("field")
-                                         : QStringLiteral("value"));
-    QString error;
-    auto    prepared = PrepareWrite(*editor_, field, change.value("value"), &error);
-    if (!prepared.has_value()) {
-      wait_->SendError(AutomationErrorCode::InvalidParams, error, FailureData(error, pointer));
-      return;
+    if (grade_) {
+      const auto refusal = editor_->NodeWriteRefusal();
+      if (!refusal.isEmpty()) {
+        wait_->SendError(AutomationErrorCode::Rejected, refusal, FailureData(refusal, {}));
+        return;
+      }
     }
+    auto prepared = Prepare(applied_);
+    if (!prepared) return;
     previous_method_ = MethodBeforeWrite(*editor_, prepared->field_, explicit_grain_);
     auto self        = shared_from_this();
     ApplyWrite(editor_, wait_, std::move(*prepared), attribution_,
@@ -456,6 +548,19 @@ class BatchApply final : public std::enable_shared_from_this<BatchApply> {
   }
 
  private:
+  /// Keep the failed field or value path relative to this change in either mode.
+  auto Prepare(qsizetype index, const QVariantMap* current = nullptr)
+      -> std::optional<PreparedWrite> {
+    const auto change = changes_.at(index).toObject();
+    QString    error, path;
+    auto prepared = PrepareWrite(*editor_, change.value("field").toString(), change.value("value"),
+                                 &error, grade_, &path, current);
+    if (!prepared)
+      wait_->SendError(AutomationErrorCode::InvalidParams, error,
+                       FailureData(error, QString("/changes/%1").arg(index) + path));
+    return prepared;
+  }
+
   void Finished(const std::optional<OperationFailure>& failure) {
     if (wait_ == nullptr) {
       return;
@@ -528,7 +633,7 @@ class BatchApply final : public std::enable_shared_from_this<BatchApply> {
   }
 
   void SendDone() {
-    const QVariantMap current = CurrentPanelValues(*editor_);
+    const QVariantMap current = CurrentPanelValues(*editor_, grade_);
     QJsonObject       values;
     for (const auto& change : changes_) {
       const QString field = change.toObject().value("field").toString();
@@ -544,9 +649,11 @@ class BatchApply final : public std::enable_shared_from_this<BatchApply> {
         values.insert(Text(kFilmGrainField), *value);
       }
     }
-    wait_->SendResult(QJsonObject{{"applied", applied_},
-                                  {"head_commit", HeadValue(editor_->history_snapshot())},
-                                  {"values", values}});
+    QJsonObject result{{"applied", applied_},
+                       {"head_commit", HeadValue(editor_->history_snapshot())},
+                       {"values", values}};
+    if (grade_) result.insert("node_id", Text(grade_->Value()));
+    wait_->SendResult(result);
   }
 
   const AutomationCommandRegistry* registry_;
@@ -554,6 +661,7 @@ class BatchApply final : public std::enable_shared_from_this<BatchApply> {
   QPointer<AutomationCommandWait>  wait_;
   QJsonArray                       changes_;
   EditCommitAttribution            attribution_;
+  std::optional<NodeId>            grade_;
   qsizetype                        applied_ = 0;
   /// True when a change of the batch writes film_grain: the method rule then writes nothing.
   bool                             explicit_grain_ = false;
@@ -568,8 +676,8 @@ class BatchApply final : public std::enable_shared_from_this<BatchApply> {
 /// wrote: @p field, and film_grain when @p grain_written (the method rule wrote it).
 void SendSetResult(const QPointer<AutomationCommandWait>& wait,
                    const ui::EditorSessionController& editor, const QString& field,
-                   bool grain_written) {
-  const QVariantMap current = CurrentPanelValues(editor);
+                   bool grain_written, const std::optional<NodeId>& grade = {}) {
+  const QVariantMap current = CurrentPanelValues(editor, grade);
   const auto*       entry   = EditorParameterCatalog::Find(field.toStdString());
   const auto        value   = CurrentUiValue(current, *entry);
   QJsonObject       values;
@@ -582,10 +690,12 @@ void SendSetResult(const QPointer<AutomationCommandWait>& wait,
       values.insert(Text(kFilmGrainField), *grain);
     }
   }
-  wait->SendResult(QJsonObject{{"field", field},
-                               {"value", value.value_or(QJsonValue(QJsonValue::Null))},
-                               {"values", values},
-                               {"head_commit", HeadValue(editor.history_snapshot())}});
+  QJsonObject result{{"field", field},
+                     {"value", value.value_or(QJsonValue(QJsonValue::Null))},
+                     {"values", values},
+                     {"head_commit", HeadValue(editor.history_snapshot())}};
+  if (grade) result.insert("node_id", Text(grade->Value()));
+  wait->SendResult(result);
 }
 
 auto IsPersistBusy(const ui::EditorSessionController& editor) -> bool {
@@ -777,15 +887,21 @@ auto RegisterAutomationEditorCommands(AutomationCommandRegistry& registry,
   };
   RegisterOrFail(registry, std::move(close), &ok, error);
 
+  const QJsonObject     grade_schema{{"type", "string"},
+                                     {"description",
+                                      "Explicit Grade ID from nodes.graph. Only fields of that Grade "
+                                          "are valid. Selection is unchanged."}};
   AutomationCommandSpec get;
   get.method      = QStringLiteral("editor.get");
   get.description = QStringLiteral(
       "Returns the UI values of the open image: the values that the editor panels show, in the "
       "units of editor.catalog. Without 'fields', every field that the image shows.");
   get.params_schema = AutomationClosedParamsSchema(
-      QJsonObject{{"fields", QJsonObject{{"type", "array"}, {"items", text_schema}}}});
+      QJsonObject{{"node_id", grade_schema},
+                  {"fields", QJsonObject{{"type", "array"}, {"items", text_schema}}}});
   get.result_schema = AutomationObjectSchema(
-      QJsonObject{{"element_id", QJsonObject{{"type", "integer"}}},
+      QJsonObject{{"node_id", grade_schema},
+                  {"element_id", QJsonObject{{"type", "integer"}}},
                   {"image_id", QJsonObject{{"type", "integer"}}},
                   {"state", text_schema},
                   {"head_commit", head_schema},
@@ -796,7 +912,9 @@ auto RegisterAutomationEditorCommands(AutomationCommandRegistry& registry,
     if (editor == nullptr) {
       return;
     }
-    const QVariantMap current = CurrentPanelValues(*editor);
+    std::optional<NodeId> grade;
+    if (!ReadGradeId(*editor, params, reply, grade)) return;
+    const QVariantMap current = CurrentPanelValues(*editor, grade);
     QJsonObject       values;
     if (params.contains("fields")) {
       const QJsonArray fields = params.value("fields").toArray();
@@ -812,6 +930,10 @@ auto RegisterAutomationEditorCommands(AutomationCommandRegistry& registry,
         }
         if (const auto value = CurrentUiValue(current, *entry)) {
           values.insert(field, *value);
+        } else if (grade) {
+          SendAutomationParamError(reply, QStringLiteral("/fields/%1").arg(i),
+                                   "The named Grade does not own this field.");
+          return;
         }
       }
     } else {
@@ -823,6 +945,7 @@ auto RegisterAutomationEditorCommands(AutomationCommandRegistry& registry,
     }
     QJsonObject result = EditorIdentity(*editor);
     result.insert("values", values);
+    if (grade) result.insert("node_id", Text(grade->Value()));
     reply.SendResult(result);
   };
   RegisterOrFail(registry, std::move(get), &ok, error);
@@ -839,11 +962,14 @@ auto RegisterAutomationEditorCommands(AutomationCommandRegistry& registry,
       "the rule of the Display Transform panel: method film_print turns on film_grain at 100 "
       "when it is 0, and another method on film_print sets film_grain to 0, in a second commit. "
       "'values' lists each field that the call wrote.");
-  set.params_schema = AutomationClosedParamsSchema(
-      QJsonObject{{"field", text_schema}, {"value", ValueSchema()}, {"note", NoteSchema()}},
-      QJsonArray{"field", "value"});
+  set.params_schema = AutomationClosedParamsSchema(QJsonObject{{"node_id", grade_schema},
+                                                               {"field", text_schema},
+                                                               {"value", ValueSchema()},
+                                                               {"note", NoteSchema()}},
+                                                   QJsonArray{"field", "value"});
   set.result_schema = AutomationObjectSchema(
-      QJsonObject{{"field", text_schema},
+      QJsonObject{{"node_id", grade_schema},
+                  {"field", text_schema},
                   {"value", QJsonObject{{"type", QJsonArray{"number", "object", "null"}}}},
                   {"values", QJsonObject{{"type", "object"}}},
                   {"head_commit", head_schema}},
@@ -853,19 +979,26 @@ auto RegisterAutomationEditorCommands(AutomationCommandRegistry& registry,
     ui::EditorSessionController* editor = host->editor_session();
     const QString                field  = params.value("field").toString();
     QString                      reason;
-    auto prepared = PrepareWrite(*editor, field, params.value("value"), &reason);
+    std::optional<NodeId>        grade;
+    if (!ReadGradeId(*editor, params, reply, grade)) return;
+    if (grade) {
+      const auto refusal = editor->NodeWriteRefusal();
+      if (!refusal.isEmpty()) {
+        SendAutomationOwnerError(reply, AutomationErrorCode::Rejected, refusal);
+        return;
+      }
+    }
+    QString error_path;
+    auto    prepared =
+        PrepareWrite(*editor, field, params.value("value"), &reason, grade, &error_path);
     if (!prepared.has_value()) {
-      SendAutomationParamError(reply,
-                               EditorParameterCatalog::Find(field.toStdString()) == nullptr
-                                         ? QStringLiteral("/field")
-                                         : QStringLiteral("/value"),
-                                     reason);
+      SendAutomationParamError(reply, error_path, reason);
       return;
     }
     QPointer<AutomationCommandWait> wait = new AutomationCommandWait(std::move(reply), host);
     const auto previous_method           = MethodBeforeWrite(*editor, prepared->field_, false);
     ApplyWrite(editor, wait, std::move(*prepared), AgentAttribution(params),
-               [wait, editor, field, previous_method,
+               [wait, editor, field, previous_method, grade,
                 attribution = AgentAttribution(params)](std::optional<OperationFailure> failure) {
                  if (wait == nullptr) {
                    return;
@@ -874,12 +1007,13 @@ auto RegisterAutomationEditorCommands(AutomationCommandRegistry& registry,
                    SendOperationFailure(wait, editor, *failure);
                    return;
                  }
-                 AfterQueuedChanges(wait, [wait, editor, field, previous_method, attribution] {
+                 AfterQueuedChanges(wait, [wait, editor, field, previous_method, attribution,
+                                           grade] {
                    if (wait == nullptr) {
                      return;
                    }
                    if (!previous_method.has_value()) {
-                     SendSetResult(wait, *editor, field, false);
+                     SendSetResult(wait, *editor, field, false, grade);
                      return;
                    }
                    ApplyFilmGrainRule(
@@ -906,7 +1040,11 @@ auto RegisterAutomationEditorCommands(AutomationCommandRegistry& registry,
   AutomationCommandSpec batch;
   batch.method      = QStringLiteral("editor.batch_set");
   batch.description = QStringLiteral(
-      "Sets several fields in order. Each change that alters a value is one history commit, "
+      "Set 1 to 64 fields. Use node_id to address one Grade without selecting it. With "
+      "grouped=true, node_id is required. Submit distinct Grade fields for one Undo step. "
+      "For a grouped edit, an invalid field or journal failure changes nothing. "
+      "Equal values add no commit. "
+      "By default, each change that alters a value is one history commit, "
       "applied after the frame "
       "of the previous one. The first change that fails stops the batch: the error data has "
       "'applied' (the changes before it, which stay) and 'head_commit'. A change whose frame "
@@ -916,6 +1054,10 @@ auto RegisterAutomationEditorCommands(AutomationCommandRegistry& registry,
       "belongs to that change and 'values' then lists film_grain.");
   batch.params_schema = AutomationClosedParamsSchema(
       QJsonObject{
+          {"node_id", grade_schema},
+          {"grouped", QJsonObject{{"type", "boolean"},
+                                  {"description",
+                                   "Commit distinct fields of node_id together. Default false."}}},
           {"changes",
            QJsonObject{{"type", "array"},
                        {"minItems", 1},
@@ -925,7 +1067,8 @@ auto RegisterAutomationEditorCommands(AutomationCommandRegistry& registry,
           {"note", NoteSchema()}},
       QJsonArray{"changes"});
   batch.result_schema =
-      AutomationObjectSchema(QJsonObject{{"applied", QJsonObject{{"type", "integer"}}},
+      AutomationObjectSchema(QJsonObject{{"node_id", grade_schema},
+                                         {"applied", QJsonObject{{"type", "integer"}}},
                                          {"head_commit", head_schema},
                                          {"values", QJsonObject{{"type", "object"}}}},
                              QJsonArray{"applied", "head_commit", "values"});
@@ -938,10 +1081,21 @@ auto RegisterAutomationEditorCommands(AutomationCommandRegistry& registry,
           QStringLiteral("a batch has at most %1 changes").arg(kMaxBatchChanges));
       return;
     }
+    auto*                 editor = host->editor_session();
+    std::optional<NodeId> grade;
+    if (!ReadGradeId(*editor, params, reply, grade)) return;
+    const bool grouped = params.value("grouped").toBool();
+    if (grouped && !grade) {
+      SendAutomationParamError(reply, "/node_id", "A grouped edit requires a Grade ID.");
+      return;
+    }
     auto* wait = new AutomationCommandWait(std::move(reply), host);
-    std::make_shared<BatchApply>(&registry, host->editor_session(), wait, changes,
-                                 AgentAttribution(params))
-        ->Next();
+    auto  batch = std::make_shared<BatchApply>(&registry, editor, wait, changes,
+                                               AgentAttribution(params), std::move(grade));
+    if (grouped)
+      batch->ApplyGroup();
+    else
+      batch->Next();
   };
   RegisterOrFail(registry, std::move(batch), &ok, error);
 

@@ -24,6 +24,7 @@
 #include "edit/operators/models/color_wheel_model.hpp"
 #include "edit/operators/models/curve_model.hpp"
 #include "edit/operators/models/hls_model.hpp"
+#include "edit/operators/models/i_operator_model.hpp"
 #include "edit/operators/models/lmt_model.hpp"
 #include "edit/operators/models/scalar_operator_model.hpp"
 #include "edit/operators/models/sharpen_model.hpp"
@@ -155,6 +156,8 @@ void ApplyDetailWrite(IOperatorModel& model, const EditorDetailField& field,
   ApplyDetailUpdate<SharpenModel, GradeSharpenModel>(model, field, std::move(update));
 }
 
+}  // namespace
+
 void ApplyColorGradeWrite(IOperatorModel& model, std::string_view field,
                           const EditorParameterWrite& write) {
   if (field == "exposure") {
@@ -239,6 +242,8 @@ void ApplyColorGradeWrite(IOperatorModel& model, std::string_view field,
   }
   throw std::invalid_argument("Unsupported Color Grade parameter field: " + std::string{field});
 }
+
+namespace {
 
 void ApplyDrtPostWrite(IOperatorModel& model, std::string_view field,
                        const EditorParameterWrite& write) {

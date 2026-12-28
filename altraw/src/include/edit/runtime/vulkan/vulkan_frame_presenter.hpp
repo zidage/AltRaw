@@ -56,6 +56,11 @@ struct FramePresenter<VulkanBackend> {
   static auto Download(VulkanRenderDevice& device, const GraphValueId& output_id,
                        const std::optional<RectI>& region = std::nullopt)
       -> std::shared_ptr<ImageBuffer>;
+  /// Download the same region of the coverage display as the photo, before releasing the frame.
+  static auto DownloadCoverage(VulkanRenderDevice&                             device,
+                               const MaskCoverageDisplayTarget<VulkanBackend>& target,
+                               const std::optional<RectI>& region = std::nullopt)
+      -> std::shared_ptr<ImageBuffer>;
 };
 
 }  // namespace altraw

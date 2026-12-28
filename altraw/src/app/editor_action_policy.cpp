@@ -201,9 +201,11 @@ auto EditorActionPolicy::ActionForCommand(EditorSessionCommandKind kind)
     case EditorSessionCommandKind::PreviewAdjustment:
       return EditorAction::PreviewAdjustment;
     case EditorSessionCommandKind::CommitAdjustment:
+    case EditorSessionCommandKind::EditMask:
     case EditorSessionCommandKind::RenameColorGrade:
     case EditorSessionCommandKind::SetColorGradeDeletionProtected:
     case EditorSessionCommandKind::SetColorGradeEnabled:
+    case EditorSessionCommandKind::SetColorGradeMix:
     case EditorSessionCommandKind::EditNodeGraph:
     case EditorSessionCommandKind::InsertColorGradeAtTop:
     case EditorSessionCommandKind::RemoveColorGradeAndBridge:

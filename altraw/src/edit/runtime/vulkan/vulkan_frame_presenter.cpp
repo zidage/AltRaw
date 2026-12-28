@@ -27,6 +27,19 @@ namespace altraw {
 
 namespace {
 
+/// Copy one resolved photo or coverage texture to independently owned host pixels.
+auto DownloadRgba(VulkanRenderDevice& device, const VulkanBackend::Texture2D& texture)
+    -> std::shared_ptr<ImageBuffer> {
+  if (texture.Format() != TextureFormat::Rgba32f) {
+    throw std::runtime_error("VulkanRenderer: the download source is not an RGBA32F image");
+  }
+  cv::Mat pixels(static_cast<int>(texture.Height()), static_cast<int>(texture.Width()), CV_32FC4);
+  const auto bytes = std::span<std::byte>{reinterpret_cast<std::byte*>(pixels.data),
+                                          pixels.total() * pixels.elemSize()};
+  device.Workspace().Device().DownloadTexture2D(texture, bytes, device.CommandContext());
+  return std::make_shared<ImageBuffer>(std::move(pixels));
+}
+
 /// The frame image of @p mapping, or null when the mapping is not a Vulkan frame image.
 auto VulkanTargetOf(const FrameWriteMapping& mapping) -> const vulkan::VulkanPresentTarget* {
   if (mapping.pixel_format != FramePixelFormat::RGBA16F ||
@@ -247,14 +260,16 @@ auto FramePresenter<VulkanBackend>::Download(VulkanRenderDevice&         device,
   ResourceLease<VulkanBackend> crop;
   const auto&                  texture =
       RegionTexture(device, [lease]() -> const auto& { return lease->Texture(); }, region, crop);
-  if (texture.Format() != TextureFormat::Rgba32f) {
-    throw std::runtime_error("VulkanRenderer: the DRT output is not an RGBA32F image");
-  }
-  cv::Mat pixels(static_cast<int>(texture.Height()), static_cast<int>(texture.Width()), CV_32FC4);
-  const auto bytes = std::span<std::byte>{reinterpret_cast<std::byte*>(pixels.data),
-                                          pixels.total() * pixels.elemSize()};
-  device.Workspace().Device().DownloadTexture2D(texture, bytes, device.CommandContext());
-  return std::make_shared<ImageBuffer>(std::move(pixels));
+  return DownloadRgba(device, texture);
+}
+
+auto FramePresenter<VulkanBackend>::DownloadCoverage(
+    VulkanRenderDevice& device, const MaskCoverageDisplayTarget<VulkanBackend>& target,
+    const std::optional<RectI>& region) -> std::shared_ptr<ImageBuffer> {
+  ResourceLease<VulkanBackend> crop;
+  const auto&                  texture =
+      RegionTexture(device, [&target]() -> const auto& { return target.texture; }, region, crop);
+  return DownloadRgba(device, texture);
 }
 
 }  // namespace altraw

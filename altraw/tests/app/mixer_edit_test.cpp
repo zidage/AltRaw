@@ -15,7 +15,11 @@
 #include "app/pipeline_document_history.hpp"
 #include "app/pipeline_history_applier.hpp"
 #include "edit/graph/color_grade_node_model.hpp"
+#include "edit/graph/grade_owned_mask_support.hpp"
 #include "edit/graph/pipeline_graph_commands.hpp"
+#include "edit/mask/mask_expression.hpp"
+#include "edit/mask/mask_model.hpp"
+#include "edit/operators/models/builtin_type_ids.hpp"
 #include "support/mixer_edit_support.hpp"
 
 namespace altraw {
@@ -68,6 +72,77 @@ auto Replay(PipelineDocument& doc, const MixerEdit& request) -> NodeId {
   EXPECT_EQ(doc.ToJson(), after);
   return prepared.inserted_grade;
 }
+
+TEST(SceneMixer, DuplicateOwnsNewAdjustmentAndMaskIdsAndRewritesGroupedOperands) {
+  auto  doc   = CreateDefaultPipelineDocument();
+  auto& owner = *doc.PrimaryGrade();
+  owner.SetMix(0.625f);
+  owner.SetEnabled(false);
+  const auto* exposure = std::as_const(owner).FindAdjustmentByType(type_ids::Exposure());
+  ASSERT_NE(exposure, nullptr);
+  owner.InsertAdjustment(0, AdjustmentInstanceId{"extra"}, exposure->Clone());
+  const MaskId radial{"spot"}, ai{"sky"};
+  grade_mask_test::AddRadialMask(doc, radial);
+  grade_mask_test::AddMask(owner, grade_mask_test::MakeAiSegmentationMask(ai));
+  owner.SetMaskDeletionProtected(ai, true);
+  owner.SetMaskExpression(
+      {{MaskOp::Leaf, ai}, {MaskOp::Leaf, radial}, {MaskOp::Group}, {MaskOp::Subtract}});
+  const auto before = doc.Freeze();
+  const auto id     = Replay(doc, {kPrimary, DuplicateGrade{}});
+  ASSERT_TRUE(doc.Graph().IsDetachedColorGrade(id));
+  EXPECT_EQ(doc.Graph().Edges(), before->Graph().Edges());
+  EXPECT_EQ(doc.DefaultGradeId(), kPrimary);
+  EXPECT_EQ(doc.NextColorGradeNameNumber(), before->NextColorGradeNameNumber() + 1);
+  const auto& source = *before->PrimaryGrade();
+  const auto* copy =
+      dynamic_cast<const ColorGradeNodeModel*>(std::as_const(doc).Graph().FindNode(id));
+  ASSERT_NE(copy, nullptr);
+  EXPECT_FALSE(copy->DeletionProtected());
+  EXPECT_FALSE(copy->Enabled());
+  EXPECT_EQ(copy->Mix(), 0.625f);
+  EXPECT_NE(copy->DisplayName(), source.DisplayName());
+  ASSERT_EQ(copy->AdjustmentCount(), source.AdjustmentCount());
+  for (std::size_t i = 0; i < copy->AdjustmentCount(); ++i) {
+    EXPECT_EQ(copy->AdjustmentAt(i).Type(), source.AdjustmentAt(i).Type());
+    EXPECT_EQ(copy->AdjustmentAt(i).ToJson(), source.AdjustmentAt(i).ToJson());
+    EXPECT_EQ(source.FindAdjustment(copy->AdjustmentIdAt(i)), nullptr);
+    EXPECT_EQ(copy->FindAdjustment(copy->AdjustmentIdAt(i)), &copy->AdjustmentAt(i));
+  }
+  ASSERT_EQ(copy->MaskCount(), 2u);
+  for (std::size_t i = 0; i < 2; ++i) {
+    EXPECT_FALSE(source.FindMask(copy->MaskAt(i).id));
+    auto expected = source.MaskAt(i);
+    expected.id   = copy->MaskAt(i).id;
+    EXPECT_EQ(MaskModelToJson(copy->MaskAt(i)), MaskModelToJson(expected));
+  }
+  EXPECT_EQ(copy->Expression(), (MaskExpression{{MaskOp::Leaf, copy->MaskAt(1).id},
+                                                {MaskOp::Leaf, copy->MaskAt(0).id},
+                                                {MaskOp::Group},
+                                                {MaskOp::Subtract}}));
+  EXPECT_EQ(std::as_const(doc).PrimaryGrade()->ToJson(), source.ToJson());
+  EXPECT_THROW((void)MakeMixerChange(doc, {kDrt, DuplicateGrade{}}), std::invalid_argument);
+  EXPECT_THROW((void)MakeMixerChange(doc, {id, DuplicateGrade{}, {ImageEdge("develop", "drt")}}),
+               std::invalid_argument);
+}
+
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+TEST(SceneMixer, DuplicateDetachedBrushSharesOnlyTheImmutableStrokeReference) {
+  auto doc = CreateDefaultPipelineDocument();
+  grade_mask_test::AddBrushMask(doc, MaskId{"brush"}, std::string(32, 'd'));
+  const auto  first    = Replay(doc, {kPrimary, DuplicateGrade{}});
+  const auto  next     = Replay(doc, {first, DuplicateGrade{}});
+  auto&       copy     = dynamic_cast<ColorGradeNodeModel&>(*doc.Graph().FindNode(next));
+  const auto& original = *std::as_const(doc).PrimaryGrade();
+  ASSERT_EQ(copy.MaskCount(), 1u);
+  const auto id = copy.MaskAt(0).id;
+  EXPECT_NE(id, original.MaskAt(0).id);
+  EXPECT_EQ(MaskSourceToJson(copy.MaskAt(0).source), MaskSourceToJson(original.MaskAt(0).source));
+  copy.SetMaskOpacity(id, 0.5f);
+  EXPECT_NE(copy.MaskAt(0).opacity, original.MaskAt(0).opacity);
+  EXPECT_TRUE(copy.Expression().empty());
+  EXPECT_TRUE(doc.Graph().IsDetachedColorGrade(next));
+}
+#endif
 
 TEST(SceneMixer, OneAddCreatesTwoInputsAndUndoesInOneStep) {
   for (const auto action : {Action::Parallel, Action::Layer}) {

@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "app/editor_history_types.hpp"
+#include "app/editor_parameter_write.hpp"
 #include "app/editor_pipeline_command_service.hpp"
 #include "app/pipeline_document_history.hpp"
 #include "app/pipeline_service.hpp"
@@ -136,6 +137,47 @@ auto DocumentClarity(const altraw::PipelineDocument& document) -> float {
   EXPECT_TRUE(altraw::ReadEditorParameterJson(document, DrtPostFieldTarget("clarity"), &json, &error))
       << error;
   return json.at("clarity").get<float>();
+}
+
+TEST_F(EditorDocumentHistoryTest, GradeBatchJournalRefusalRestoresEveryFieldAndTheHead) {
+  std::string error;
+  const auto  handle = history_.Acquire(42, &error);
+  ASSERT_TRUE(handle.valid) << error;
+  const auto before  = Working()->Document().ToJson();
+  const auto id      = Working()->Document().DefaultGradeId();
+  const auto head    = Head();
+  const auto chain   = Chain();
+  const auto count   = Graph()->CommitCount();
+  bool       changed = true;
+  const auto submit  = [&](EditorParameterWrite second) {
+    error.clear();
+    return history_.CommitGradeFields(
+        handle, id, {{"exposure", EditorScalarWrite{1.25f}}, {"contrast", std::move(second)}},
+        {"agent", "valley"}, changed, &error);
+  };
+  const auto unchanged = [&] {
+    EXPECT_FALSE(changed);
+    EXPECT_EQ(Head(), head);
+    EXPECT_EQ(Chain(), chain);
+    EXPECT_EQ(Graph()->CommitCount(), count);
+    EXPECT_EQ(Working()->Document().ToJson(), before);
+  };
+  EXPECT_FALSE(submit(EditorToggleWrite{true}));
+  EXPECT_FALSE(error.empty());
+  unchanged();
+  ASSERT_TRUE(std::filesystem::create_directory(journal_path_));
+  EXPECT_FALSE(submit(EditorScalarWrite{0.12f}));
+  EXPECT_EQ(error, test::JournalDirectoryError(journal_path_));
+  unchanged();
+  ASSERT_TRUE(std::filesystem::remove(journal_path_));
+  ASSERT_TRUE(submit(EditorScalarWrite{0.12f})) << error;
+  ASSERT_TRUE(changed);
+  EXPECT_NE(Head(), head);
+  EXPECT_EQ(Graph()->CommitCount(), count + 1);
+  EXPECT_FLOAT_EQ(DocumentExposureEv(Working()->Document(), std::string(id.Value())), 1.25f);
+  ASSERT_TRUE(history_.Undo(handle, &error)) << error;
+  EXPECT_EQ(Working()->Document().ToJson(), before);
+  EXPECT_EQ(Head(), head);
 }
 
 TEST_F(EditorDocumentHistoryTest, ProtectedGradeBatchRemovalKeepsDocumentAndHistoryUnchanged) {
@@ -1227,7 +1269,7 @@ TEST_F(EditorDocumentHistoryTest,
   EXPECT_FALSE(CommitCapturedAddColorGrade(history_, handle, Working()->Document(),
                                            altraw::NodeId{"drt"}, altraw::NodeId{"grade.failed"},
                                            &error));
-  EXPECT_EQ(error, "mini-Git journal file could not be opened for append");
+  EXPECT_EQ(error, test::JournalDirectoryError(journal_path_));
   EXPECT_EQ(altraw::CanonicalPipelineDocumentJson(Working()->Document()), before_document);
   EXPECT_EQ(Head(), before_head);
   EXPECT_EQ(Graph()->CommitCount(), before_count);

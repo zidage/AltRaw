@@ -17,6 +17,7 @@
 
 #include "app/editor_adjustment_context.hpp"
 #include "app/editor_session_service.hpp"
+#include "app/mixer_edit.hpp"
 #include "edit/graph/mixer_node_model.hpp"
 #include "edit/graph/pipeline_graph_commands.hpp"
 #include "ui/alcedo_main/album_backend/alcedo_qan_graph.hpp"
@@ -1115,6 +1116,16 @@ auto EditorNodeController::ValidateCommandState() -> bool {
   return true;
 }
 
+bool EditorNodeController::duplicateColorGrade(const QString& node_id) {
+  if (!ValidateCommandState()) return false;
+  if (draft_ || selected_node_ids_.size() != 1 || !IsColorGrade(selected_node_id_) ||
+      selected_node_id_ != NodeIdFromQString(node_id)) {
+    SetLastError(tr("Select one Color Grade in a complete graph"));
+    return false;
+  }
+  return SubmitConnected({selected_node_id_, DuplicateGrade{}}, {});
+}
+
 bool EditorNodeController::addCleanColorGrade() {
   if (!ValidateCommandState()) {
     return false;
@@ -1662,42 +1673,18 @@ bool EditorNodeController::moveMaskGroupToIndex(const QString& node_id, int targ
     SetLastError(tr("No editable node graph is available"));
     return false;
   }
-  const auto& graph   = document->Graph();
-  // Follow only exclusive serial edges. A named Mixer input may end the run.
-  auto        reaches = [&](NodeId from, const NodeId& to) {
-    while (IsColorGrade(from)) {
-      const auto* edge = FindSceneImageSuccessor(graph, from);
-      if (!edge) return false;
-      if (from == to) return true;
-      from = edge->to_node;
-    }
-    return false;
-  };
-  const bool  after = reaches(id, target);
-  const auto* in    = FindSceneImagePredecessor(graph, id);
-  const auto* out   = FindSceneImageSuccessor(graph, id);
-  const auto* slot =
-      after ? FindSceneImageSuccessor(graph, target) : FindSceneImagePredecessor(graph, target);
-  if (!in || !out || !slot || (!after && !reaches(target, id))) {
-    SetLastError(tr("Choose a single branch in Layers"));
-    return false;
-  }
-  auto move_draft = EditorNodeGraphDraft::FromDocument(*document);
-  auto bind       = [&](const NodeId& producer, const GraphEdge& destination) {
-    const auto edit = move_draft.Connect(producer, destination.to_node, destination.to_port);
-    if (!edit.succeeded) SetLastError(PresentNodeGraphDraftMutation(edit));
-    return edit.succeeded;
-  };
-  if (!bind(in->from_node, *out) || !bind(slot->from_node, *in) || !bind(id, *slot)) return false;
-  if (!move_draft.SubmissionValid() || move_draft.DeltaEmpty()) {
-    SetLastError(tr("The Mask Group move did not produce a valid node graph"));
+  NodeGraphTopologyChange change;
+  try {
+    change = MakeMixerChange(*document, {id, MoveSerialGrade{target}}).topology;
+  } catch (const std::exception& ex) {
+    SetLastError(QString::fromUtf8(ex.what()));
     return false;
   }
 
   SetCommandActive(true);
   const auto reset_active = qScopeGuard([this] { SetCommandActive(false); });
   // A layer reorder restacks the cards in the new chain order.
-  const auto result = session_->SubmitNodeGraphTopologyEdit(move_draft.MakeChange());
+  const auto result       = session_->SubmitNodeGraphTopologyEdit(change);
   if (altraw::EditorSessionResultIsFailure(result.kind)) {
     SetLastError(QString::fromStdString(result.message));
     return false;

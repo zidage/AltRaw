@@ -78,6 +78,10 @@ def limits_text(schema: dict) -> str:
         parts.append(f"at least {number(schema['minimum'])}")
     elif "maximum" in schema:
         parts.append(f"at most {number(schema['maximum'])}")
+    if "exclusiveMinimum" in schema:
+        parts.append(f"greater than {number(schema['exclusiveMinimum'])}")
+    if "exclusiveMaximum" in schema:
+        parts.append(f"less than {number(schema['exclusiveMaximum'])}")
     if "minItems" in schema and "maxItems" in schema:
         parts.append(f"{schema['minItems']} to {schema['maxItems']} items")
     elif "minItems" in schema:
@@ -98,7 +102,7 @@ def flatten(properties: dict, required: list, prefix: str = ""):
             continue
         full_name = f"{prefix}{name}"
         yield full_name, schema, name in required
-        if schema.get("type") == "object" and "properties" in schema:
+        if "properties" in schema:
             yield from flatten(schema["properties"], schema.get("required", []), full_name + ".")
         items = schema.get("items", {})
         if schema.get("type") == "array" and items.get("type") == "object" and \

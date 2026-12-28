@@ -5,11 +5,15 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
+#include <vector>
 
+#include "app/editor_parameter_write.hpp"
 #include "app/editor_session_ports.hpp"
 #include "app/editor_session_types.hpp"
 #include "edit/graph/graph_ids.hpp"
+#include "edit/history/edit_commit_attribution.hpp"
 #include "edit/history/pipeline_edit_batch.hpp"
 #include "edit/mask/mask_id.hpp"
 #include "edit/mask/mask_model.hpp"
@@ -49,19 +53,27 @@ class EditorHistoryMutation {
   auto CommitAdjustment(const altraw::EditorHistoryGuardHandle& guard,
                         const altraw::EditorAdjustmentPatch& patch, std::string* error) -> bool;
 
-  /// Apply @p batch to the live document, then append one typed commit.
-  /// WAL failure inverse-applies the batch. Used by graph/Mask commands and tests.
+  /// Publish one Grade edit or leave both document and head intact. Report effective changes.
+  auto CommitGradeFields(const altraw::EditorHistoryGuardHandle& guard, const altraw::NodeId& id,
+                         const std::vector<altraw::GradeFieldWrite>& writes,
+                         const altraw::EditCommitAttribution& attribution, bool& changed,
+                         std::string* error) -> bool;
+  /// Apply the batch and append one typed commit. Restore the document on journal failure.
   auto CommitPipelineEditBatch(const altraw::EditorHistoryGuardHandle& guard,
                                altraw::PipelineEditBatch batch, std::string* error) -> bool;
 
   auto EditNodeGraph(const altraw::EditorHistoryGuardHandle& guard,
-                     altraw::NodeGraphTopologyChange change, std::string* error) -> bool;
-  auto RenameColorGrade(const altraw::EditorHistoryGuardHandle& guard, const altraw::NodeId& node_id,
-                        std::string display_name, std::string* error) -> bool;
+                     altraw::NodeGraphTopologyChange change, std::string* error,
+                     std::optional<altraw::EditCommitAttribution> = std::nullopt) -> bool;
+  auto RenameColorGrade(const altraw::EditorHistoryGuardHandle& guard,
+                        const altraw::NodeId& node_id, std::string display_name, std::string* error,
+                        std::optional<altraw::EditCommitAttribution> = std::nullopt) -> bool;
   /// Commit deletion-only metadata; @p changed is false for equal values or failure.
   auto SetColorGradeDeletionProtected(const altraw::EditorHistoryGuardHandle& guard,
                                       const altraw::NodeId& node_id, bool deletion_protected,
-                                      std::string* error, bool* changed = nullptr) -> bool;
+                                      std::string* error, bool* changed = nullptr,
+                                      std::optional<altraw::EditCommitAttribution> = std::nullopt)
+      -> bool;
   /// Mask Groups: capture and commit one clean Color Grade inserted at the top
   /// of the Mask Groups stack (the node before DRT/Post must equal
   /// @p expected_predecessor_id).
@@ -72,11 +84,16 @@ class EditorHistoryMutation {
   /// Mask Groups: capture and commit one bridge-removal of a backbone Color
   /// Grade.
   auto RemoveColorGradeAndBridge(const altraw::EditorHistoryGuardHandle& guard,
-                                 const altraw::NodeId& node_id, std::string* error) -> bool;
-  auto SetColorGradeEnabled(const altraw::EditorHistoryGuardHandle& guard, const altraw::NodeId& node_id,
-                            bool enabled, std::string* error, bool* changed = nullptr) -> bool;
-  auto SetColorGradeMix(const altraw::EditorHistoryGuardHandle& guard, const altraw::NodeId& node_id,
-                        float mix, std::string* error) -> bool;
+                                 const altraw::NodeId& node_id, std::string* error,
+                                 std::optional<altraw::EditCommitAttribution> = std::nullopt)
+      -> bool;
+  auto SetColorGradeEnabled(const altraw::EditorHistoryGuardHandle& guard,
+                            const altraw::NodeId& node_id, bool enabled, std::string* error,
+                            bool* changed                                = nullptr,
+                            std::optional<altraw::EditCommitAttribution> = std::nullopt) -> bool;
+  auto SetColorGradeMix(const altraw::EditorHistoryGuardHandle& guard,
+                        const altraw::NodeId& node_id, float mix, std::string* error,
+                        std::optional<altraw::EditCommitAttribution> = std::nullopt) -> bool;
   auto AddMask(const altraw::EditorHistoryGuardHandle& guard, const altraw::NodeId& node_id,
                altraw::MaskModel mask, std::uint32_t display_index, std::string* error) -> bool;
   auto RemoveMask(const altraw::EditorHistoryGuardHandle& guard, const altraw::NodeId& node_id,
@@ -125,8 +142,8 @@ class EditorHistoryMutation {
    * @p settle publishes typed batches whose live document already holds after values.
    */
   auto WithWorkingDocument(const altraw::EditorHistoryGuardHandle&           guard,
-                           const altraw::IEditorHistoryPort::MaskDocumentOp& op, std::string* error)
-      -> bool;
+                           const altraw::IEditorHistoryPort::MaskDocumentOp& op, std::string* error,
+                           std::optional<altraw::EditCommitAttribution> = std::nullopt) -> bool;
 
  private:
   EditorHistoryState& state_;

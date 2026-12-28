@@ -576,9 +576,13 @@ auto ApplyOneChange(PipelineDocument& document, const PipelineEditChange& change
         } else if constexpr (std::is_same_v<Typed, SetMaskFieldChange>) {
           return ApplySetMaskField(document, typed, direction, error);
         } else if constexpr (std::is_same_v<Typed, NodeGraphTopologyChange>) {
-          return ApplyGraph(
-              ApplyNodeGraphTopologyChange(document, typed, direction, context.after_topology_step),
-              error);
+          try {
+            return ApplyGraph(ApplyNodeGraphTopologyChange(document, typed, direction,
+                                                           context.after_topology_step),
+                              error);
+          } catch (const std::exception& ex) {
+            return SetError(error, ex.what());
+          }
         } else {
           return SetError(error, "PipelineEditChange: unhandled typed change");
         }

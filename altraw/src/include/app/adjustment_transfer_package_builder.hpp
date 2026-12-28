@@ -7,14 +7,33 @@
 #include <vector>
 
 #include "app/adjustment_transfer_types.hpp"
+#include "app/transfer_scene_path.hpp"
 #include "edit/graph/graph_ids.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/mask/mask_id.hpp"
 
 namespace altraw {
 
+/// One AI Mask that a transfer package does not copy.
+struct AiMaskTransferExclusion {
+  NodeId      node_id;
+  MaskId      mask_id;
+  std::string display_name;
+
+  friend auto operator==(const AiMaskTransferExclusion&, const AiMaskTransferExclusion&)
+      -> bool = default;
+};
+
+/// Source checks for Copy. Empty graph_error permits a whole-graph copy. Serial selections
+/// can omit a Masks item even if its AI operands prevent a complete copy.
+struct AdjustmentCopySupport {
+  bool                                 serial = false;
+  std::string                          graph_error;
+  std::vector<AiMaskTransferExclusion> excluded;
+};
+
 /**
- * @brief Builds sparse v6 transfer packages from one source document.
+ * @brief Builds serial selections and complete graph copies from one source document.
  *
  * Validates stable selection identities against the replayed source document,
  * preserves source backbone order, copies only selected values, and copies all
@@ -48,27 +67,25 @@ class AdjustmentTransferPackageBuilder {
   [[nodiscard]] static auto Build(const PipelineDocument&            document,
                                   const AdjustmentTransferSelection& selection)
       -> AdjustmentTransferPackage;
-};
 
-/// One AI Mask that a transfer package does not copy.
-struct AiMaskTransferExclusion {
-  NodeId      node_id;
-  MaskId      mask_id;
-  std::string display_name;
+  /// Check source topology and list AI exclusions before copying any values.
+  [[nodiscard]] static auto CopySupport(const PipelineDocument& document) -> AdjustmentCopySupport;
 
-  friend auto operator==(const AiMaskTransferExclusion&, const AiMaskTransferExclusion&)
-      -> bool = default;
+  /// Build an all-or-nothing session package. Never accept a partial list for a graph.
+  [[nodiscard]] static auto BuildGraph(const PipelineDocument& document)
+      -> AdjustmentTransferPackage;
 };
 
 /**
  * @brief AI Masks that @ref AdjustmentTransferPackageBuilder::Build skips for @p selection.
  *
- * Lists, in source backbone and Mask order, the AI Masks of each Color Grade whose Masks item is
+ * Lists, in transfer and Mask order, the AI Masks of each Color Grade whose Masks item is
  * in @p selection. Unknown nodes and Grades without a Masks item add nothing; Build reports
  * selection errors. Reads @p document only.
  */
 [[nodiscard]] auto ListAiMasksExcludedFromTransfer(const PipelineDocument&            document,
-                                                   const AdjustmentTransferSelection& selection)
+                                                   const AdjustmentTransferSelection& selection,
+                                                   TransferScope scope = TransferScope::Serial)
     -> std::vector<AiMaskTransferExclusion>;
 
 /**

@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "app/editor_adjustment_types.hpp"
+#include "app/editor_parameter_write.hpp"
 #include "app/editor_render_intent.hpp"
 #include "edit/geometry/types.hpp"
 #include "edit/graph/graph_ids.hpp"
@@ -22,6 +23,12 @@
 #include "json.hpp"
 
 namespace altraw {
+
+/// Validate the typed writes against the current Grade without changing the document.
+/// Return no batch for equal values. Throw on a missing owner or an invalid write.
+[[nodiscard]] auto MakeGradeFieldBatch(const PipelineDocument& document, const NodeId& grade,
+                                       const std::vector<GradeFieldWrite>& writes)
+    -> std::optional<PipelineEditBatch>;
 
 /**
  * @brief Convert a complete editor parameter target into a stored typed target.

@@ -6,6 +6,7 @@
 #include "storage/mapper/duckorm/duckdb_orm.hpp"
 #include "support/brush_session_fixture.hpp"
 #include "support/default_document_render_backend.hpp"
+#include "support/mixer_edit_support.hpp"
 #include "support/storage_test_access.hpp"
 
 namespace altraw::ui::brush_test {
@@ -157,6 +158,52 @@ TEST_F(BrushSessionTest, PortraitInputEditsLandscapeCoverageInItsOriginalBasis) 
   EXPECT_GT(pixels.at(192 * 640 + 256), 0);
   EXPECT_GT(pixels.at(16 * 640 + 16), 0);
   EXPECT_EQ(Count(), 2u);
+}
+
+TEST_F(BrushSessionTest, GraphPasteReusesBrushAssetsAndRejectsMissingTilesBeforeCreatingVersion) {
+  project_->SaveProject(dir_ / "photo.json");
+  Click();
+  Send(Kind::Close);
+  const auto key    = Key();
+  const auto count  = Count();
+  const auto writes = writes_->calls.load();
+  auto       source = ClonePipelineDocument(test::EditorWorkingPreview(*pipeline_, 52)->Document());
+  test::EditGroup(source, test::CreateGroup());
+  const auto package = Transfer::CaptureGraph(source);
+  const auto root    = CreateDefaultPipelineDocument();
+  EXPECT_THROW((void)DocumentTransferPlanner::Plan(package, root), std::runtime_error);
+  service_->InitializeImageRoot(53, CreateDefaultPipelineDocument(), nullptr);
+  const auto  base  = service_->LoadHistorySnapshot(53);
+  CommitGraph graph = *base.graph_;
+  const auto  paste = [&] {
+    return Transfer::PasteAsRootRelativeVersion(graph, base.root_->document, package, "Brush",
+                                                 {.project = service_.get()});
+  };
+  const auto result = paste();
+  ASSERT_TRUE(result.pasted) << result.error;
+  const auto photo = service_->PersistHistory(base, graph);
+  ASSERT_EQ(photo->Head(), result.new_head);
+  const auto& doc = photo->Document();
+  EXPECT_EQ(doc.Graph().Edges().size(), source.Graph().Edges().size());
+  ASSERT_EQ(doc.PrimaryGrade()->MaskCount(), 1u);
+  const auto& mask = doc.PrimaryGrade()->MaskAt(0);
+  EXPECT_NE(mask.id, source.PrimaryGrade()->MaskAt(0).id);
+  EXPECT_EQ(std::get<BrushMaskSource>(mask.source).state_key, key);
+  EXPECT_EQ(Count(), count);
+  EXPECT_EQ(writes_->calls.load(), writes);
+  {
+    auto guard = StorageTestAccess::GetDatabase(*project_->GetStorage()).GetConnectionGuard();
+    auto lock  = guard.Lock();
+    duckorm::execute(guard.conn_, duckorm::expr::raw("DELETE FROM MaskAsset"));
+  }
+  const auto rejected = paste();
+  EXPECT_FALSE(rejected.pasted);
+  EXPECT_EQ(writes_->calls.load(), writes);
+  EXPECT_FALSE(rejected.error.empty());
+  EXPECT_EQ(graph.GetActiveVersionId(), result.new_version_id);
+  EXPECT_EQ(graph.GetActiveVersionRef().head_commit_hash, result.new_head);
+  EXPECT_EQ(graph.GetAllVersionRefs().size(), 2u);
+  EXPECT_EQ(graph.CommitCount(), 1u);
 }
 
 TEST_F(BrushSessionTest, MissingTileLeavesDestinationUnchanged) {

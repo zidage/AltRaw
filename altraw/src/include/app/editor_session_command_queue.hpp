@@ -48,6 +48,7 @@ enum class EditorSessionCommandKind : std::uint8_t {
   Shutdown,
   PreviewAdjustment,
   CommitAdjustment,
+  EditMask,
   Undo,
   Redo,
   MoveHead,
@@ -79,6 +80,7 @@ enum class EditorSessionCommandKind : std::uint8_t {
   SetColorGradeDeletionProtected,
   /// Show or hide one Color Grade as one history commit that renders.
   SetColorGradeEnabled,
+  SetColorGradeMix,
   EditNodeGraph,
   /// Mask Groups: insert one clean Color Grade at the top of the backbone.
   InsertColorGradeAtTop,
@@ -169,7 +171,7 @@ struct EditorSessionCommand {
   commit_hash_t                           commit_id{};
   AdjustmentTransferPackage               transfer_package{};
   std::string                             text;
-  /// ApplyPaste: author of the Paste commit; nullopt is the user.
+  /// Author of a Paste or node edit. An absent value identifies a user edit.
   std::optional<EditCommitAttribution>    attribution;
   bool                                    persist_changes = true;
   /// Presentation binding for SetPresentationTarget / SetPresentationSize /

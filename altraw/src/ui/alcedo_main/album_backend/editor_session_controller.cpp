@@ -1221,14 +1221,15 @@ auto EditorSessionController::SubmitRenameColorGrade(const altraw::NodeId& node_
   if (const QString refusal = UserStateChangeRefusalText(); !refusal.isEmpty()) {
     return RejectedResult(refusal);
   }
-  if (!session_backend_) {
-    altraw::EditorSessionResult result;
-    result.kind    = altraw::EditorSessionResultKind::Rejected;
-    result.state   = session_state();
-    result.message = "Editor session backend is unavailable";
-    return result;
-  }
-  return session_backend_->RenameColorGrade(node_id, std::move(display_name));
+  return RequestRenameColorGrade(node_id, std::move(display_name));
+}
+
+auto EditorSessionController::RequestRenameColorGrade(
+    const altraw::NodeId& node_id, std::string display_name,
+    std::optional<altraw::EditCommitAttribution> attribution) -> altraw::EditorSessionResult {
+  if (!session_backend_) return RejectedResult(tr("Editor session backend is unavailable"));
+  return session_backend_->RenameColorGrade(node_id, std::move(display_name),
+                                            std::move(attribution));
 }
 
 auto EditorSessionController::SubmitSetColorGradeDeletionProtected(
@@ -1236,14 +1237,15 @@ auto EditorSessionController::SubmitSetColorGradeDeletionProtected(
   if (const QString refusal = UserStateChangeRefusalText(); !refusal.isEmpty()) {
     return RejectedResult(refusal);
   }
-  if (!session_backend_) {
-    altraw::EditorSessionResult result;
-    result.kind    = altraw::EditorSessionResultKind::Rejected;
-    result.state   = session_state();
-    result.message = "Editor session backend is unavailable";
-    return result;
-  }
-  return session_backend_->SetColorGradeDeletionProtected(node_id, deletion_protected);
+  return RequestSetColorGradeDeletionProtected(node_id, deletion_protected);
+}
+
+auto EditorSessionController::RequestSetColorGradeDeletionProtected(
+    const altraw::NodeId& node_id, bool deletion_protected,
+    std::optional<altraw::EditCommitAttribution> attribution) -> altraw::EditorSessionResult {
+  if (!session_backend_) return RejectedResult(tr("Editor session backend is unavailable"));
+  return session_backend_->SetColorGradeDeletionProtected(node_id, deletion_protected,
+                                                          std::move(attribution));
 }
 
 auto EditorSessionController::SubmitSetColorGradeEnabled(const altraw::NodeId& node_id,
@@ -1255,23 +1257,50 @@ auto EditorSessionController::SubmitSetColorGradeEnabled(const altraw::NodeId& n
   return RequestSetColorGradeEnabled(node_id, enabled);
 }
 
-auto EditorSessionController::RequestSetColorGradeEnabled(const altraw::NodeId& node_id,
-                                                          bool                  enabled)
+auto EditorSessionController::RequestSetColorGradeEnabled(
+    const altraw::NodeId& node_id, bool enabled,
+    std::optional<altraw::EditCommitAttribution> attribution) -> altraw::EditorSessionResult {
+  if (!session_backend_) return RejectedResult(tr("Editor session backend is unavailable"));
+  return session_backend_->SetColorGradeEnabled(node_id, enabled, std::move(attribution));
+}
+
+auto EditorSessionController::NodeWriteRefusal() const -> QString {
+  if (!session_backend_ || !can_edit()) return tr("The graph is read-only");
+  if (node_controller_ && (node_controller_->has_draft() || node_controller_->command_active()))
+    return tr("Finish or cancel the current connections first");
+  if (active_adjustment_panel() == "compare" ||
+      (mask_creation() && mask_creation()->mask_controls_active()))
+    return tr("Finish the active tool before changing connections");
+  for (const auto& sequence : PeekPendingInput().sequences)
+    if (!sequence.fields.empty()) return tr("Finish pending adjustments first");
+  return {};
+}
+
+auto EditorSessionController::RequestGradeFields(const altraw::NodeId&                id,
+                                                 std::vector<altraw::GradeFieldWrite> writes,
+                                                 altraw::EditCommitAttribution        attribution)
     -> altraw::EditorSessionResult {
-  if (!session_backend_) {
-    altraw::EditorSessionResult result;
-    result.kind    = altraw::EditorSessionResultKind::Rejected;
-    result.state   = session_state();
-    result.message = "Editor session backend is unavailable";
-    return result;
-  }
-  return session_backend_->SetColorGradeEnabled(node_id, enabled);
+  if (const auto refusal = NodeWriteRefusal(); !refusal.isEmpty()) return RejectedResult(refusal);
+  return session_backend_->CommitGradeFields(id, std::move(writes), std::move(attribution));
+}
+
+auto EditorSessionController::RequestSetColorGradeMix(const altraw::NodeId& id, float mix,
+                                                      altraw::EditCommitAttribution attribution)
+    -> altraw::EditorSessionResult {
+  if (!session_backend_) return RejectedResult(tr("Editor session backend is unavailable"));
+  return session_backend_->SetColorGradeMix(id, mix, std::move(attribution));
 }
 
 auto EditorSessionController::SubmitMixerEdit(altraw::MixerEdit edit)
     -> altraw::EditorSessionResult {
   if (const auto refusal = UserStateChangeRefusalText(); !refusal.isEmpty())
     return RejectedResult(refusal);
+  return RequestMixerEdit(std::move(edit));
+}
+
+auto EditorSessionController::RequestMixerEdit(
+    altraw::MixerEdit edit, std::optional<altraw::EditCommitAttribution> attribution)
+    -> altraw::EditorSessionResult {
   if (!session_backend_ || !can_edit()) return RejectedResult(tr("The graph is read-only"));
   if (active_adjustment_panel() == "compare" ||
       (mask_creation() && mask_creation()->mask_controls_active()))
@@ -1283,7 +1312,7 @@ auto EditorSessionController::SubmitMixerEdit(altraw::MixerEdit edit)
       break;
     }
   }
-  return session_backend_->EditMixer(std::move(edit));
+  return session_backend_->EditMixer(std::move(edit), std::move(attribution));
 }
 
 auto EditorSessionController::SubmitNodeGraphTopologyEdit(
@@ -1322,14 +1351,14 @@ auto EditorSessionController::SubmitRemoveColorGradeAndBridge(const altraw::Node
   if (const QString refusal = UserStateChangeRefusalText(); !refusal.isEmpty()) {
     return RejectedResult(refusal);
   }
-  if (!session_backend_) {
-    altraw::EditorSessionResult result;
-    result.kind    = altraw::EditorSessionResultKind::Rejected;
-    result.state   = session_state();
-    result.message = "Editor session backend is unavailable";
-    return result;
-  }
-  return session_backend_->RemoveColorGradeAndBridge(node_id);
+  return RequestRemoveColorGradeAndBridge(node_id);
+}
+
+auto EditorSessionController::RequestRemoveColorGradeAndBridge(
+    const altraw::NodeId& node_id, std::optional<altraw::EditCommitAttribution> attribution)
+    -> altraw::EditorSessionResult {
+  if (!session_backend_) return RejectedResult(tr("Editor session backend is unavailable"));
+  return session_backend_->RemoveColorGradeAndBridge(node_id, std::move(attribution));
 }
 
 void EditorSessionController::MoveHeadToCommit(const QString& commitId) {

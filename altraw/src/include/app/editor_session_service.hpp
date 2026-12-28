@@ -25,6 +25,7 @@
 #include "app/editor_mask_coverage_port.hpp"
 #include "app/editor_mask_coverage_preview.hpp"
 #include "app/editor_mask_creation_controller.hpp"
+#include "app/editor_mask_edit.hpp"
 #include "app/editor_panel_projection.hpp"
 #include "app/editor_parameter_write.hpp"
 #include "app/editor_pending_input.hpp"
@@ -42,6 +43,7 @@
 #include "app/mixer_edit.hpp"
 #include "edit/graph/develop_color_transform.hpp"
 #include "edit/graph/graph_ids.hpp"
+#include "edit/history/edit_commit_attribution.hpp"
 #include "edit/input/ai_denoise_error.hpp"
 #include "edit/mask/mask_asset.hpp"
 #include "edit/mask/mask_id.hpp"
@@ -574,7 +576,8 @@ class IEditorSessionBackend {
   /// them; without a clock (null) each starts at once. Any thread.
   virtual void SetDisplayFrameClock(std::shared_ptr<IEditorDisplayFrameClock> /*clock*/) {}
   /// Rename a Color Grade as a metadata-only history change. Default backends reject.
-  virtual auto RenameColorGrade(const NodeId& /*node_id*/, std::string /*display_name*/)
+  virtual auto RenameColorGrade(const NodeId& /*node_id*/, std::string /*display_name*/,
+                                std::optional<altraw::EditCommitAttribution> = std::nullopt)
       -> EditorSessionResult {
     EditorSessionResult result;
     result.kind     = EditorSessionResultKind::Rejected;
@@ -584,8 +587,9 @@ class IEditorSessionBackend {
     return result;
   }
   /// Set deletion-only protection as metadata history; equal values are no-ops. Default rejects.
-  virtual auto SetColorGradeDeletionProtected(const NodeId& /*node_id*/, bool /*deletion_protected*/)
-      -> EditorSessionResult {
+  virtual auto SetColorGradeDeletionProtected(
+      const NodeId& /*node_id*/, bool /*deletion_protected*/,
+      std::optional<altraw::EditCommitAttribution> = std::nullopt) -> EditorSessionResult {
     EditorSessionResult result;
     result.kind     = EditorSessionResultKind::Rejected;
     result.state    = state();
@@ -595,7 +599,8 @@ class IEditorSessionBackend {
   }
   /// Show or hide one Color Grade as one history commit that renders; equal values are
   /// no-ops. Default rejects.
-  virtual auto SetColorGradeEnabled(const NodeId& /*node_id*/, bool /*enabled*/)
+  virtual auto SetColorGradeEnabled(const NodeId& /*node_id*/, bool /*enabled*/,
+                                    std::optional<altraw::EditCommitAttribution> = std::nullopt)
       -> EditorSessionResult {
     EditorSessionResult result;
     result.kind     = EditorSessionResultKind::Rejected;
@@ -604,9 +609,27 @@ class IEditorSessionBackend {
     result.message  = "Color Grade visibility is not supported by this backend";
     return result;
   }
+  /// Queue one reversible edit on a named Grade. A rejected field cancels all writes.
+  virtual auto CommitGradeFields(const NodeId&, std::vector<GradeFieldWrite>, EditCommitAttribution)
+      -> EditorSessionResult {
+    EditorSessionResult result;
+    result.kind    = EditorSessionResultKind::Rejected;
+    result.message = "Grouped Grade edits are not supported by this backend";
+    return result;
+  }
+  /// Change the Mix of one Grade. Do not change the selected node.
+  virtual auto SetColorGradeMix(const NodeId&, float,
+                                std::optional<EditCommitAttribution> = std::nullopt)
+      -> EditorSessionResult {
+    EditorSessionResult result;
+    result.kind    = EditorSessionResultKind::Rejected;
+    result.message = "Color Grade Mix is not supported by this backend";
+    return result;
+  }
   /// Submit a connected insertion or Mixer edit on the owner thread. The published result
   /// identifies the last new Grade only after history accepts the complete change.
-  virtual auto EditMixer(MixerEdit) -> EditorSessionResult {
+  virtual auto EditMixer(MixerEdit, std::optional<altraw::EditCommitAttribution> = std::nullopt)
+      -> EditorSessionResult {
     EditorSessionResult result;
     result.kind     = EditorSessionResultKind::Rejected;
     result.state    = state();
@@ -640,7 +663,9 @@ class IEditorSessionBackend {
   }
   /// Mask Groups: remove one Color Grade and bridge its scene-image neighbors
   /// as one typed history commit. Default backends reject.
-  virtual auto RemoveColorGradeAndBridge(const NodeId& /*node_id*/) -> EditorSessionResult {
+  virtual auto RemoveColorGradeAndBridge(
+      const NodeId& /*node_id*/, std::optional<altraw::EditCommitAttribution> = std::nullopt)
+      -> EditorSessionResult {
     EditorSessionResult result;
     result.kind     = EditorSessionResultKind::Rejected;
     result.state    = state();
@@ -745,8 +770,8 @@ class IEditorSessionBackend {
    *         including a refusal on the owner, reaches @p on_complete exactly once.
    */
   virtual auto RenderPreviewImages(RenderRequest /*geometry*/, EditorPreviewImageSet /*images*/,
-                                   EditorPreviewImagesCompletion /*on_complete*/)
-      -> EditorSessionResult {
+                                   EditorPreviewImagesCompletion /*on_complete*/,
+                                   std::optional<MaskCoverageProbe> = {}) -> EditorSessionResult {
     EditorSessionResult result;
     result.kind    = EditorSessionResultKind::Rejected;
     result.state   = state();
@@ -1119,6 +1144,9 @@ class EditorSessionService final : public IEditorSessionBackend {
 
   explicit EditorSessionService(Dependencies dependencies);
   ~EditorSessionService() override;
+  /// Queue a complete edit against the current image. The correlated result follows journal
+  /// publication and identifies any inserted mask. Reject an active tool or a missing target.
+  auto EditMask(EditorMaskEdit edit, EditCommitAttribution attribution) -> EditorSessionResult;
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
   /// Queue one mapped Brush input. Publication follows object completion on the session owner.
   auto SubmitBrushInput(BrushInput input) -> EditorSessionResult override;
@@ -1266,18 +1294,29 @@ class EditorSessionService final : public IEditorSessionBackend {
   [[nodiscard]] auto serial_frame_admission() -> EditorSerialFrameAdmission& {
     return serial_admission_;
   }
-  auto RenameColorGrade(const NodeId& node_id, std::string display_name)
+  auto RenameColorGrade(const NodeId& node_id, std::string display_name,
+                        std::optional<altraw::EditCommitAttribution> = std::nullopt)
       -> EditorSessionResult override;
   /// Queue a metadata-only deletion-lock command against the active history session.
-  auto SetColorGradeDeletionProtected(const NodeId& node_id, bool deletion_protected)
+  auto SetColorGradeDeletionProtected(const NodeId& node_id, bool deletion_protected,
+                                      std::optional<altraw::EditCommitAttribution> = std::nullopt)
       -> EditorSessionResult override;
   /// Queue a show/hide command against the active history session; a change renders.
-  auto SetColorGradeEnabled(const NodeId& node_id, bool enabled) -> EditorSessionResult override;
-  auto EditMixer(MixerEdit edit) -> EditorSessionResult override;
+  auto SetColorGradeEnabled(const NodeId& node_id, bool enabled,
+                            std::optional<altraw::EditCommitAttribution> = std::nullopt)
+      -> EditorSessionResult override;
+  auto CommitGradeFields(const NodeId&, std::vector<GradeFieldWrite>, EditCommitAttribution)
+      -> EditorSessionResult override;
+  auto SetColorGradeMix(const NodeId&, float, std::optional<EditCommitAttribution> = std::nullopt)
+      -> EditorSessionResult override;
+  auto EditMixer(MixerEdit edit, std::optional<altraw::EditCommitAttribution> = std::nullopt)
+      -> EditorSessionResult override;
   auto EditNodeGraph(NodeGraphTopologyChange change) -> EditorSessionResult override;
   auto InsertColorGradeAtTop(const NodeId& new_id, const NodeId& expected_predecessor_id)
       -> EditorSessionResult override;
-  auto RemoveColorGradeAndBridge(const NodeId& node_id) -> EditorSessionResult override;
+  auto RemoveColorGradeAndBridge(const NodeId& node_id,
+                                 std::optional<altraw::EditCommitAttribution> = std::nullopt)
+      -> EditorSessionResult override;
   auto Patch(std::string patch_key) -> EditorSessionResult;
   auto CommitAdjustment(std::string patch_key) -> EditorSessionResult;
   auto Undo() -> EditorSessionResult override;
@@ -1309,7 +1348,8 @@ class EditorSessionService final : public IEditorSessionBackend {
   auto CloseComparison(bool refresh_current_view, std::optional<ViewportRenderRegion> region)
       -> EditorSessionResult override;
   auto RenderPreviewImages(RenderRequest geometry, EditorPreviewImageSet images,
-                           EditorPreviewImagesCompletion on_complete)
+                           EditorPreviewImagesCompletion    on_complete,
+                           std::optional<MaskCoverageProbe> coverage = {})
       -> EditorSessionResult override;
   auto RenderAiMaskAnalysisImage(EditorAiMaskAnalysisContent    content,
                                  EditorAiMaskAnalysisCompletion on_complete)
@@ -1530,11 +1570,12 @@ class EditorSessionService final : public IEditorSessionBackend {
    * @param inserted_grade Selection target of a connected insertion, empty for other edits.
    * @pre Called on the session owner thread after a successful history mutation.
    */
-  auto PublishTypedNodeHistorySuccess(std::string message, NodeId inserted_grade = {})
-      -> EditorSessionResult;
+  auto PublishTypedNodeHistorySuccess(std::string message, NodeId inserted_grade = {},
+                                      MaskId inserted_mask = {}) -> EditorSessionResult;
 
   /// Commit one validated change on the owner thread. Publish its selection only after the write.
-  auto CommitNodeGraph(NodeGraphTopologyChange change, NodeId inserted_grade)
+  auto CommitNodeGraph(NodeGraphTopologyChange change, NodeId inserted_grade,
+                       std::optional<altraw::EditCommitAttribution> = std::nullopt)
       -> EditorSessionResult;
 
   void RequestPendingInputConsume();

@@ -176,6 +176,7 @@ auto AutomationHostSession::RegisterCommands(QString* error) -> bool {
          RegisterAutomationEditorCommands(registry_, host_, error) &&
          RegisterAutomationVersionCommands(registry_, host_, error) &&
          RegisterAutomationNodeCommands(registry_, host_, error) &&
+         RegisterAutomationMaskCommands(registry_, host_, error) &&
          RegisterAutomationRenderCommands(registry_, host_, error) &&
          RegisterAutomationAdjustmentCommands(registry_, host_, options_.host_mode, error) &&
          RegisterAutomationPresetCommands(registry_, host_, options_.host_mode, error);

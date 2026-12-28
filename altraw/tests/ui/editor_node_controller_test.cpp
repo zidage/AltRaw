@@ -31,6 +31,7 @@
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/graph/pipeline_graph_commands.hpp"
+#include "edit/history/edit_commit_attribution.hpp"
 #include "edit/operators/models/builtin_type_ids.hpp"
 #include "grade_owned_mask_support.hpp"
 #include "lut_library_model_test_support.hpp"
@@ -163,7 +164,8 @@ class DocumentSessionBackend final : public IEditorSessionBackend {
   auto Undo() -> EditorSessionResult override { return {}; }
   auto Redo() -> EditorSessionResult override { return {}; }
 
-  auto RenameColorGrade(const NodeId& node_id, std::string display_name)
+  auto RenameColorGrade(const NodeId& node_id, std::string display_name,
+                        std::optional<altraw::EditCommitAttribution> = std::nullopt)
       -> EditorSessionResult override {
     ++rename_count_;
     if (fail_commands_) return Rejected("mini-Git journal append failed");
@@ -172,7 +174,9 @@ class DocumentSessionBackend final : public IEditorSessionBackend {
     NotifyChange();
     return Accepted("Color Grade renamed");
   }
-  auto EditMixer(altraw::MixerEdit edit) -> EditorSessionResult override {
+  auto EditMixer(altraw::MixerEdit edit,
+                 std::optional<altraw::EditCommitAttribution> = std::nullopt)
+      -> EditorSessionResult override {
     try {
       auto change = altraw::MakeMixerChange(document_, edit);
       auto result = EditNodeGraph(std::move(change.topology));
@@ -226,7 +230,9 @@ class DocumentSessionBackend final : public IEditorSessionBackend {
     result.kind = altraw::EditorSessionResultKind::RenderRouted;
     return result;
   }
-  auto RemoveColorGradeAndBridge(const NodeId& node_id) -> EditorSessionResult override {
+  auto RemoveColorGradeAndBridge(const NodeId& node_id,
+                                 std::optional<altraw::EditCommitAttribution> = std::nullopt)
+      -> EditorSessionResult override {
     ++remove_grade_count_;
     last_removed_node_id_ = node_id;
     if (fail_commands_) return Rejected("mini-Git journal append failed");
@@ -1295,6 +1301,43 @@ TEST(EditorNodeController, OnlyACompleteNamedConnectionPublishesLayers) {
   EXPECT_EQ(controller.mask_group_snapshot(), EditorNodeGraphProjection::BuildMaskGroups(doc));
   EXPECT_EQ(controller.snapshot().edges, EditorNodeGraphProjection::Build(doc, 1).edges);
   EXPECT_EQ(controller.snapshot().edges.size(), 5u);
+}
+
+TEST(EditorNodeController, DuplicateSelectsOnlyThePublishedGradeAndKeepsEveryConnection) {
+  for (bool success : {false, true}) {
+    DocumentSessionBackend backend;
+    auto&                  doc = backend.Document();
+    altraw::test::AddLandscapeLayers(doc);
+    EditorSessionController session(&backend);
+    EditorNodeController    controller;
+    controller.set_editor_session(&session);
+    controller.selectNode("Sky");
+    const auto before = doc.Freeze();
+    EXPECT_FALSE(controller.duplicateColorGrade("Lake"));
+    EXPECT_FALSE(controller.duplicateColorGrade("outer"));
+    EXPECT_EQ(backend.edit_node_graph_count(), 0);
+    backend.DeferGraphEdit();
+    ASSERT_TRUE(controller.duplicateColorGrade("Sky"));
+    ASSERT_TRUE(controller.command_active());
+    EXPECT_FALSE(controller.duplicateColorGrade("Sky"));
+    EXPECT_EQ(controller.selected_node_id(), NodeId{"Sky"});
+    EXPECT_EQ(doc.ToJson(), before->ToJson());
+    backend.FinishGraphEdit(success);
+    EXPECT_EQ(backend.edit_node_graph_count(), 1);
+    EXPECT_FALSE(controller.command_active());
+    EXPECT_EQ(doc.Graph().Edges(), before->Graph().Edges());
+    if (!success) {
+      EXPECT_EQ(controller.last_error(), "journal refused connection");
+      EXPECT_EQ(doc.ToJson(), before->ToJson());
+      EXPECT_EQ(controller.selected_node_id(), NodeId{"Sky"});
+      continue;
+    }
+    const auto added = controller.selected_node_id();
+    EXPECT_NE(added, NodeId{"Sky"});
+    EXPECT_TRUE(doc.Graph().IsDetachedColorGrade(added));
+    EXPECT_EQ(doc.Graph().NodeCount(), before->Graph().NodeCount() + 1);
+    EXPECT_EQ(doc.DefaultGradeId(), before->DefaultGradeId());
+  }
 }
 
 TEST(EditorNodeController, ConnectedSelectionWaitsForPublicationAndSurvivesRefusal) {

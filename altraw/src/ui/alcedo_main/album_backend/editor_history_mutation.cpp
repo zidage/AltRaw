@@ -12,6 +12,7 @@
 
 #include "app/editor_adjustment_context.hpp"
 #include "app/editor_adjustment_pipeline.hpp"
+#include "app/editor_node_graph_draft.hpp"
 #include "app/editor_panel_projection.hpp"
 #include "app/editor_parameter_write.hpp"
 #include "app/editor_pipeline_command_service.hpp"
@@ -620,6 +621,30 @@ auto EditorHistoryMutation::MoveHeadToRoot(const altraw::EditorHistoryGuardHandl
   return ApplyPreparedHeadMoveOnLivePipeline(*state, state_, prepared, error);
 }
 
+auto EditorHistoryMutation::CommitGradeFields(const altraw::EditorHistoryGuardHandle&     guard,
+                                              const altraw::NodeId&                       id,
+                                              const std::vector<altraw::GradeFieldWrite>& writes,
+                                              const altraw::EditCommitAttribution& attribution,
+                                              bool& changed, std::string* error) -> bool {
+  changed    = false;
+  auto state = state_.EnsureWorkingState(guard.element_id, error);
+  if (!state) return false;
+  if (!state->history || !state->pending_document_sequence.empty()) {
+    if (error) *error = "Grade edits require settled history";
+    return false;
+  }
+  std::optional<PipelineEditBatch> batch;
+  try {
+    batch = MakeGradeFieldBatch(state->document->Document(), id, writes);
+  } catch (const std::exception& ex) {
+    if (error) *error = ex.what();
+    return false;
+  }
+  if (!batch) return true;
+  changed = PublishAppliedTypedBatch(*state, state_, *batch, false, error, attribution);
+  return changed;
+}
+
 auto EditorHistoryMutation::CommitPipelineEditBatch(const altraw::EditorHistoryGuardHandle& guard,
                                                     altraw::PipelineEditBatch batch,
                                                     std::string* error) -> bool {
@@ -632,9 +657,11 @@ auto EditorHistoryMutation::CommitPipelineEditBatch(const altraw::EditorHistoryG
   return PublishAppliedTypedBatch(*state, state_, batch, false, error);
 }
 
-auto EditorHistoryMutation::EditNodeGraph(const altraw::EditorHistoryGuardHandle& guard,
-                                          altraw::NodeGraphTopologyChange change,
-                                          std::string* error) -> bool {
+auto EditorHistoryMutation::EditNodeGraph(const altraw::EditorHistoryGuardHandle&      guard,
+                                          altraw::NodeGraphTopologyChange              change,
+                                          std::string*                                 error,
+                                          std::optional<altraw::EditCommitAttribution> attribution)
+    -> bool {
   auto state = state_.EnsureWorkingState(guard.element_id, error);
   if (!state) return false;
   if (!state->history) {
@@ -642,17 +669,18 @@ auto EditorHistoryMutation::EditNodeGraph(const altraw::EditorHistoryGuardHandle
     return false;
   }
   try {
-    return PublishAppliedTypedBatch(*state, state_, MakeEditNodeGraphBatch(std::move(change)), false,
-                                    error);
+    return PublishAppliedTypedBatch(*state, state_, MakeEditNodeGraphBatch(std::move(change)),
+                                    false, error, std::move(attribution));
   } catch (const std::exception& ex) {
     if (error) *error = ex.what();
     return false;
   }
 }
 
-auto EditorHistoryMutation::RenameColorGrade(const altraw::EditorHistoryGuardHandle& guard,
-                                             const altraw::NodeId& node_id, std::string display_name,
-                                             std::string* error) -> bool {
+auto EditorHistoryMutation::RenameColorGrade(
+    const altraw::EditorHistoryGuardHandle& guard, const altraw::NodeId& node_id,
+    std::string display_name, std::string* error,
+    std::optional<altraw::EditCommitAttribution> attribution) -> bool {
   auto state = state_.EnsureWorkingState(guard.element_id, error);
   if (!state) return false;
   if (!state->history) {
@@ -667,13 +695,14 @@ auto EditorHistoryMutation::RenameColorGrade(const altraw::EditorHistoryGuardHan
   }
   auto batch = MakeRenameColorGradeBatch(node_id, std::string{grade->DisplayName()},
                                          std::move(display_name));
-  return PublishAppliedTypedBatch(*state, state_, batch, false, error);
+  return PublishAppliedTypedBatch(*state, state_, batch, false, error, std::move(attribution));
 }
 
 /// Commit deletion metadata under the render lock; equal values clear stale render intent only.
 auto EditorHistoryMutation::SetColorGradeDeletionProtected(
     const altraw::EditorHistoryGuardHandle& guard, const altraw::NodeId& node_id,
-    bool deletion_protected, std::string* error, bool* changed) -> bool {
+    bool deletion_protected, std::string* error, bool* changed,
+    std::optional<altraw::EditCommitAttribution> attribution) -> bool {
   if (changed) *changed = false;
   auto state = state_.EnsureWorkingState(guard.element_id, error);
   if (!state) return false;
@@ -695,7 +724,8 @@ auto EditorHistoryMutation::SetColorGradeDeletionProtected(
       PipelineEditOperationKind::SetNodeDeletionProtection,
       {SetNodeDeletionProtectionChange{node_id, grade->DeletionProtected(), deletion_protected}},
       PresentationKeyForOperation(PipelineEditOperationKind::SetNodeDeletionProtection));
-  if (!PublishAppliedTypedBatch(*state, state_, batch, false, error)) return false;
+  if (!PublishAppliedTypedBatch(*state, state_, batch, false, error, std::move(attribution)))
+    return false;
   if (changed) *changed = true;
   return true;
 }
@@ -721,9 +751,9 @@ auto EditorHistoryMutation::InsertColorGradeAtTop(const altraw::EditorHistoryGua
   }
 }
 
-auto EditorHistoryMutation::RemoveColorGradeAndBridge(const altraw::EditorHistoryGuardHandle& guard,
-                                                      const altraw::NodeId& node_id,
-                                                      std::string*          error) -> bool {
+auto EditorHistoryMutation::RemoveColorGradeAndBridge(
+    const altraw::EditorHistoryGuardHandle& guard, const altraw::NodeId& node_id,
+    std::string* error, std::optional<altraw::EditCommitAttribution> attribution) -> bool {
   auto state = state_.EnsureWorkingState(guard.element_id, error);
   if (!state) return false;
   if (!state->history) {
@@ -731,17 +761,28 @@ auto EditorHistoryMutation::RemoveColorGradeAndBridge(const altraw::EditorHistor
     return false;
   }
   try {
-    auto batch = MakeGradeRemovalBatch(state->document->Document(), node_id);
-    return PublishAppliedTypedBatch(*state, state_, batch, false, error);
+    const auto& document = state->document->Document();
+    if (document.Graph().IsDetachedColorGrade(node_id)) {
+      auto       draft   = EditorNodeGraphDraft::FromDocument(document);
+      const auto removal = draft.RemoveColorGrade(document, node_id);
+      if (!removal.succeeded) {
+        if (error) *error = removal.error;
+        return false;
+      }
+      return EditNodeGraph(guard, draft.MakeChange(), error, std::move(attribution));
+    }
+    auto batch = MakeGradeRemovalBatch(document, node_id);
+    return PublishAppliedTypedBatch(*state, state_, batch, false, error, std::move(attribution));
   } catch (const std::exception& ex) {
     if (error) *error = ex.what();
     return false;
   }
 }
 
-auto EditorHistoryMutation::SetColorGradeEnabled(const altraw::EditorHistoryGuardHandle& guard,
-                                                 const altraw::NodeId& node_id, bool enabled,
-                                                 std::string* error, bool* changed) -> bool {
+auto EditorHistoryMutation::SetColorGradeEnabled(
+    const altraw::EditorHistoryGuardHandle& guard, const altraw::NodeId& node_id, bool enabled,
+    std::string* error, bool* changed, std::optional<altraw::EditCommitAttribution> attribution)
+    -> bool {
   if (changed) *changed = false;
   auto state = state_.EnsureWorkingState(guard.element_id, error);
   if (!state) return false;
@@ -761,14 +802,15 @@ auto EditorHistoryMutation::SetColorGradeEnabled(const altraw::EditorHistoryGuar
   }
   auto batch = MakeSetNodeEnabledBatch(node_id, PipelineEditNodeKind::ColorGrade, grade->Enabled(),
                                        enabled, grade->DisplayName());
-  if (!PublishAppliedTypedBatch(*state, state_, batch, false, error)) return false;
+  if (!PublishAppliedTypedBatch(*state, state_, batch, false, error, std::move(attribution)))
+    return false;
   if (changed) *changed = true;
   return true;
 }
 
-auto EditorHistoryMutation::SetColorGradeMix(const altraw::EditorHistoryGuardHandle& guard,
-                                             const altraw::NodeId& node_id, float mix,
-                                             std::string* error) -> bool {
+auto EditorHistoryMutation::SetColorGradeMix(
+    const altraw::EditorHistoryGuardHandle& guard, const altraw::NodeId& node_id, float mix,
+    std::string* error, std::optional<altraw::EditCommitAttribution> attribution) -> bool {
   auto state = state_.EnsureWorkingState(guard.element_id, error);
   if (!state) return false;
   if (!state->history) {
@@ -782,7 +824,7 @@ auto EditorHistoryMutation::SetColorGradeMix(const altraw::EditorHistoryGuardHan
     return false;
   }
   auto batch = MakeSetNodeMixBatch(node_id, grade->Mix(), mix);
-  return PublishAppliedTypedBatch(*state, state_, batch, false, error);
+  return PublishAppliedTypedBatch(*state, state_, batch, false, error, std::move(attribution));
 }
 
 auto EditorHistoryMutation::AddMask(const altraw::EditorHistoryGuardHandle& guard,
@@ -1097,7 +1139,8 @@ auto EditorHistoryMutation::SetPanelProjectionNode(const altraw::EditorHistoryGu
 
 auto EditorHistoryMutation::WithWorkingDocument(
     const altraw::EditorHistoryGuardHandle&           guard,
-    const altraw::IEditorHistoryPort::MaskDocumentOp& op, std::string* error) -> bool {
+    const altraw::IEditorHistoryPort::MaskDocumentOp& op, std::string* error,
+    std::optional<altraw::EditCommitAttribution> attribution) -> bool {
   if (!op) {
     if (error) *error = "Locked Mask document operation is empty";
     return false;
@@ -1109,9 +1152,9 @@ auto EditorHistoryMutation::WithWorkingDocument(
     return false;
   }
   altraw::IEditorHistoryPort::MaskSettle settle =
-      [this, state](const altraw::PipelineEditBatch& batch, std::string* settle_error) {
-        return PublishAppliedTypedBatch(*state, state_, batch, true,
-                                        settle_error);
+      [this, state, attribution = std::move(attribution)](const altraw::PipelineEditBatch& batch,
+                                                          std::string* settle_error) {
+        return PublishAppliedTypedBatch(*state, state_, batch, true, settle_error, attribution);
       };
   bool       input_open = state->mask_input_open;
   const bool applied = op(state->document->Document(), *state->history, settle, &input_open, error);

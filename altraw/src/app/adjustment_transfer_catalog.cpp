@@ -411,7 +411,7 @@ auto AdjustmentTransferCatalogService::ListVersions(const CommitGraph& graph)
 auto AdjustmentTransferCatalogService::ReadVersion(const CommitGraph&      graph,
                                                    const PipelineDocument& root_document,
                                                    const version_ref_id_t& version_id,
-                                                   std::string*            error)
+                                                   std::string* error, TransferScope scope)
     -> std::optional<AdjustmentTransferCatalogRead> {
   try {
     const auto& ref     = graph.GetVersionRef(version_id);
@@ -424,7 +424,7 @@ auto AdjustmentTransferCatalogService::ReadVersion(const CommitGraph&      graph
       }
       return std::nullopt;
     }
-    auto nodes = BuildNodeDescriptors(*replayed, error);
+    auto nodes = BuildNodeDescriptors(*replayed, error, scope);
     if (!nodes.has_value()) {
       return std::nullopt;
     }
@@ -449,10 +449,10 @@ auto AdjustmentTransferCatalogService::ReadVersion(const CommitGraph&      graph
 }
 
 auto AdjustmentTransferCatalogService::BuildNodeDescriptors(const PipelineDocument& document,
-                                                            std::string*            error)
+                                                            std::string* error, TransferScope scope)
     -> std::optional<std::vector<AdjustmentTransferNodeDescriptor>> {
   try {
-    RequireSerialTransferPath(document);
+    if (scope == TransferScope::Serial) RequireSerialTransferPath(document);
     std::vector<AdjustmentTransferNodeDescriptor> nodes;
     const auto* develop = document.Develop();
     if (develop == nullptr) {
@@ -466,7 +466,7 @@ auto AdjustmentTransferCatalogService::BuildNodeDescriptors(const PipelineDocume
     develop_row.items        = BuildDevelopItems(document, *develop);
     nodes.push_back(std::move(develop_row));
 
-    for (const auto* grade : ColorGradesOnImageBackbone(document)) {
+    for (const auto* grade : TransferGrades(document, scope)) {
       if (grade == nullptr) {
         continue;
       }

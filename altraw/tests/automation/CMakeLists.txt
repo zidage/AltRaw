@@ -100,6 +100,18 @@ alcedo_add_automation_test(AutomationGuiSessionTest
     SOURCES automation_gui_session_test.cpp
     LIBRARIES AutomationHostLib Qt6::Network)
 
+alcedo_add_automation_test(AutomationNodeCommandsTest
+    SOURCES automation_node_commands_test.cpp
+    LIBRARIES AutomationHostLib Qt6::Network
+    LABEL ci_automation_flow
+    CATEGORIES ci_automation)
+
+alcedo_add_automation_test(AutomationMaskCommandsTest
+    SOURCES automation_mask_commands_test.cpp
+    LIBRARIES AutomationHostLib Qt6::Network
+    LABEL ci_automation_flow
+    CATEGORIES ci_automation)
+
 # The alcedo skill and its command reference live in https://github.com/zidage/alcedo-skills.
 # This repository does not pin a commit of it. Set ALCEDO_SKILLS_DIR to a local checkout to
 # compare its commands.json and editor_catalog.json with the schemas of a GUI session of this
@@ -206,6 +218,19 @@ target_compile_definitions(AutomationEditorE2ETest PRIVATE
     ALCEDO_CLI_PATH="$<TARGET_FILE:alcedo_cli>"
     ALCEDO_AUTOMATION_FAILURE_DIR="${CMAKE_BINARY_DIR}/automation-failures")
 add_dependencies(AutomationEditorE2ETest alcedo_main alcedo_cli)
+
+# Nested edits, recovery and transfer through real alcedo-cli and alcedo_main --headless
+# processes on a CI RAW file. Needs the GPU editor backend.
+alcedo_add_automation_test(AutomationMixerE2ETest
+    SOURCES automation_mixer_e2e_test.cpp
+    LIBRARIES AutomationHostLib EditorBackendStartCheck Qt6::Network
+    LABEL ci_automation_flow
+    CATEGORIES ci_automation)
+target_compile_definitions(AutomationMixerE2ETest PRIVATE
+    ALCEDO_MAIN_PATH="$<TARGET_FILE:alcedo_main>"
+    ALCEDO_CLI_PATH="$<TARGET_FILE:alcedo_cli>"
+    ALCEDO_AUTOMATION_FAILURE_DIR="${CMAKE_BINARY_DIR}/automation-failures")
+add_dependencies(AutomationMixerE2ETest alcedo_main alcedo_cli)
 
 # Version commands and commit attribution through real alcedo-cli and alcedo_main --headless
 # processes on a CI RAW file. Needs the GPU editor backend.

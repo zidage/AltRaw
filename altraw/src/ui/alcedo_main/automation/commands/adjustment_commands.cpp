@@ -15,7 +15,9 @@
 
 #include "app/adjustment_transfer_catalog.hpp"
 #include "app/adjustment_transfer_package_builder.hpp"
+#include "app/adjustment_transfer_service.hpp"
 #include "app/adjustment_transfer_types.hpp"
+#include "app/transfer_scene_path.hpp"
 #include "edit/history/edit_commit_attribution.hpp"
 #include "ui/alcedo_main/album_backend/adjustment_transfer_controller.hpp"
 #include "ui/alcedo_main/album_backend/application_module_host.hpp"
@@ -131,6 +133,16 @@ auto ItemJson(const AdjustmentTransferItemDescriptor& item) -> QJsonObject {
   return json;
 }
 
+auto Exclusions(const std::vector<AiMaskTransferExclusion>& masks) -> QJsonArray {
+  QJsonArray rows;
+  for (const auto& mask : masks) {
+    rows.push_back(QJsonObject{{"node_id", Text(mask.node_id.Value())},
+                               {"mask_id", Text(mask.mask_id.Value())},
+                               {"name", QString::fromStdString(mask.display_name)}});
+  }
+  return rows;
+}
+
 auto VersionJson(const AdjustmentTransferVersionDescriptor& version) -> QJsonObject {
   return QJsonObject{{"version_id", QString::fromStdString(version.version_id.ToString())},
                      {"name", QString::fromStdString(version.display_name)},
@@ -176,7 +188,8 @@ struct SourceCatalog {
 /// without it) through AdjustmentTransferController::ReadSourceHistory, the read of Copy
 /// Adjustments. Sends the error and returns nothing when the read fails.
 auto ReadSourceCatalog(ui::ApplicationModuleHost* host, const QJsonObject& params,
-                       AutomationReply& reply) -> std::optional<SourceCatalog> {
+                       AutomationReply& reply, TransferScope scope)
+    -> std::optional<SourceCatalog> {
   const auto project = AutomationEnteredProject(host, reply);
   if (!project) {
     return std::nullopt;
@@ -202,8 +215,8 @@ auto ReadSourceCatalog(ui::ApplicationModuleHost* host, const QJsonObject& param
     return std::nullopt;
   }
   std::string error;
-  auto        read =
-      AdjustmentTransferCatalogService::ReadVersion(*graph, *root, version->version_id, &error);
+  auto read = AdjustmentTransferCatalogService::ReadVersion(*graph, *root, version->version_id,
+                                                            &error, scope);
   if (!read.has_value()) {
     SendAutomationOwnerError(reply, AutomationErrorCode::Failed, QString::fromStdString(error));
     return std::nullopt;
@@ -383,6 +396,7 @@ auto RegisterAutomationAdjustmentCommands(AutomationCommandRegistry& registry,
                   {"kind", text_schema},
                   {"name", text_schema},
                   {"default_grade", QJsonObject{{"type", "boolean"}}},
+                  {"detached", QJsonObject{{"type", "boolean"}}},
                   {"items", QJsonObject{{"type", "array"}, {"items", item_schema}}}},
       QJsonArray{"node_id", "kind", "name", "items"});
   const QJsonObject version_schema =
@@ -391,6 +405,18 @@ auto RegisterAutomationAdjustmentCommands(AutomationCommandRegistry& registry,
                                          {"active", QJsonObject{{"type", "boolean"}}}},
                              QJsonArray{"version_id", "name", "active"});
 
+  const QJsonObject skipped_ai_mask_schema = AutomationObjectSchema(
+      QJsonObject{{"node_id", text_schema}, {"mask_id", text_schema}, {"name", text_schema}},
+      QJsonArray{"node_id", "mask_id", "name"});
+  const QJsonObject flag{{"type", "boolean"}};
+  const auto        support_schema = AutomationObjectSchema(
+      {{"serial_items", flag},
+              {"whole_graph", flag},
+              {"whole_graph_paste", flag},
+              {"graph_error", text_schema},
+              {"skipped_ai_masks", QJsonObject{{"type", "array"}, {"items", skipped_ai_mask_schema}}}},
+      {"serial_items", "whole_graph", "whole_graph_paste", "graph_error", "skipped_ai_masks"});
+
   AutomationCommandSpec items;
   items.method      = QStringLiteral("adjustments.items");
   items.description = QStringLiteral(
@@ -398,7 +424,9 @@ auto RegisterAutomationAdjustmentCommands(AutomationCommandRegistry& registry,
       "copy, like the Copy Adjustments dialog: the Develop node (raw_decode, color_temp, "
       "lens_calib, crop_rotate), each Color Grade (enabled, mix, each adjustment, masks), and "
       "the DRT/Post node (drt and each post adjustment). An item with 'available' false has "
-      "nothing to copy (a Color Grade without Masks).");
+      "nothing to copy (a Color Grade without Masks). Check support before copying. "
+      "Serial selections omit detached Grades. Whole graphs include detached Grades and "
+      "Mixers. AI masks are excluded. An expression that needs one blocks whole-graph copy.");
   items.params_schema = AutomationClosedParamsSchema(
       QJsonObject{{"element_id", id_schema}, {"version_id", version_id_schema}},
       QJsonArray{"element_id"});
@@ -407,13 +435,16 @@ auto RegisterAutomationAdjustmentCommands(AutomationCommandRegistry& registry,
                   {"version_id", text_schema},
                   {"version_name", text_schema},
                   {"versions", QJsonObject{{"type", "array"}, {"items", version_schema}}},
+                  {"support", support_schema},
                   {"nodes", QJsonObject{{"type", "array"}, {"items", node_schema}}}},
-      QJsonArray{"element_id", "version_id", "version_name", "versions", "nodes"});
+      QJsonArray{"element_id", "version_id", "version_name", "versions", "nodes", "support"});
   items.handler = [host](const QJsonObject& params, AutomationReply reply) {
-    const auto catalog = ReadSourceCatalog(host, params, reply);
+    const auto catalog = ReadSourceCatalog(host, params, reply, TransferScope::WholeGraph);
     if (!catalog.has_value()) {
       return;
     }
+    const auto& document = catalog->read_.document;
+    const auto  support  = AdjustmentTransferService::CopySupport(document);
     QJsonArray versions;
     for (const auto& version : catalog->versions_) {
       versions.push_back(VersionJson(version));
@@ -428,6 +459,7 @@ auto RegisterAutomationAdjustmentCommands(AutomationCommandRegistry& registry,
                                   {"kind", NodeKindName(node.kind)},
                                   {"name", QString::fromStdString(node.display_name)},
                                   {"default_grade", node.is_default_grade},
+                                  {"detached", document.Graph().IsDetachedColorGrade(node.node_id)},
                                   {"items", node_items}});
     }
     reply.SendResult(QJsonObject{
@@ -435,6 +467,11 @@ auto RegisterAutomationAdjustmentCommands(AutomationCommandRegistry& registry,
         {"version_id", QString::fromStdString(catalog->read_.version.version_id.ToString())},
         {"version_name", QString::fromStdString(catalog->read_.version.display_name)},
         {"versions", versions},
+        {"support", QJsonObject{{"serial_items", support.serial},
+                                {"whole_graph", support.graph_error.empty()},
+                                {"whole_graph_paste", support.graph_error.empty()},
+                                {"graph_error", QString::fromStdString(support.graph_error)},
+                                {"skipped_ai_masks", Exclusions(support.excluded)}}},
         {"nodes", nodes}});
   };
   RegisterOrFail(registry, std::move(items), &ok, error);
@@ -448,11 +485,15 @@ auto RegisterAutomationAdjustmentCommands(AutomationCommandRegistry& registry,
       "also crop_rotate and color_temp. An entry of 'items' names a node (adjustments.items) "
       "and one 'item' of it; an entry without 'item' copies every available item of the node. "
       "The package expires on project change or session end. Later edits of the photo do not "
-      "change it.");
+      "change it. For Mixer graphs set whole_graph to true and omit items. This captures every "
+      "connection and ordered input in the open project. Use adjustments.paste in this project.");
   copy.params_schema = AutomationClosedParamsSchema(
       QJsonObject{
           {"element_id", id_schema},
           {"version_id", version_id_schema},
+          {"whole_graph",
+           QJsonObject{{"type", "boolean"},
+                       {"description", "Capture all Grades and Mixers. Omit items."}}},
           {"items", QJsonObject{{"type", "array"},
                                 {"minItems", 1},
                                 {"items", QJsonObject{{"type", "object"},
@@ -471,11 +512,10 @@ auto RegisterAutomationAdjustmentCommands(AutomationCommandRegistry& registry,
                                          {"name", text_schema},
                                          {"value", text_schema}},
                              QJsonArray{"node_id", "node_name", "item", "name", "value"});
-  const QJsonObject skipped_ai_mask_schema = AutomationObjectSchema(
-      QJsonObject{{"node_id", text_schema}, {"mask_id", text_schema}, {"name", text_schema}},
-      QJsonArray{"node_id", "mask_id", "name"});
   copy.result_schema = AutomationObjectSchema(
       QJsonObject{{"package_id", text_schema},
+                  {"whole_graph", flag},
+                  {"fingerprint", text_schema},
                   {"element_id", QJsonObject{{"type", "integer"}}},
                   {"version_id", text_schema},
                   {"version_name", text_schema},
@@ -486,10 +526,16 @@ auto RegisterAutomationAdjustmentCommands(AutomationCommandRegistry& registry,
                                {"description",
                                 "AI Masks of the copied Masks items. A package never holds an AI "
                                 "Mask: it describes the content of its own photo."}}}},
-      QJsonArray{"package_id", "element_id", "version_id", "version_name", "items",
-                 "skipped_ai_masks"});
+      QJsonArray{"package_id", "whole_graph", "fingerprint", "element_id", "version_id",
+                 "version_name", "items", "skipped_ai_masks"});
   copy.handler = [host, store](const QJsonObject& params, AutomationReply reply) {
-    const auto catalog = ReadSourceCatalog(host, params, reply);
+    const bool whole = params.value("whole_graph").toBool();
+    if (whole && params.contains("items")) {
+      SendAutomationParamError(reply, "/items", "Omit items for a whole graph.");
+      return;
+    }
+    const auto catalog = ReadSourceCatalog(
+        host, params, reply, whole ? TransferScope::WholeGraph : TransferScope::Serial);
     if (!catalog.has_value()) {
       return;
     }
@@ -505,11 +551,13 @@ auto RegisterAutomationAdjustmentCommands(AutomationCommandRegistry& registry,
     const auto                selection = MakeSelection(catalog->read_.version.version_id, *chosen);
     AdjustmentTransferPackage package;
     try {
-      package = AdjustmentTransferPackageBuilder::Build(catalog->read_.document, selection);
+      package = whole ? AdjustmentTransferService::CaptureGraph(catalog->read_.document)
+                      : AdjustmentTransferPackageBuilder::Build(catalog->read_.document, selection);
     } catch (const std::exception& e) {
       SendAutomationOwnerError(reply, AutomationErrorCode::Rejected, QString::fromUtf8(e.what()));
       return;
     }
+    const auto    fingerprint = QString::fromStdString(package.fingerprint_);
     const QString package_id = QStringLiteral("package-%1").arg(++store->next_number_);
     store->packages_.emplace(package_id,
                              std::make_shared<const AdjustmentTransferPackage>(std::move(package)));
@@ -526,14 +574,13 @@ auto RegisterAutomationAdjustmentCommands(AutomationCommandRegistry& registry,
       }
       copied.push_back(row);
     }
-    QJsonArray skipped_ai_masks;
-    for (const auto& mask : ListAiMasksExcludedFromTransfer(catalog->read_.document, selection)) {
-      skipped_ai_masks.push_back(QJsonObject{{"node_id", Text(mask.node_id.Value())},
-                                             {"mask_id", Text(mask.mask_id.Value())},
-                                             {"name", QString::fromStdString(mask.display_name)}});
-    }
+    const auto skipped_ai_masks = Exclusions(
+        ListAiMasksExcludedFromTransfer(catalog->read_.document, selection,
+                                        whole ? TransferScope::WholeGraph : TransferScope::Serial));
     reply.SendResult(QJsonObject{
         {"package_id", package_id},
+        {"whole_graph", whole},
+        {"fingerprint", fingerprint},
         {"element_id", params.value("element_id")},
         {"version_id", QString::fromStdString(catalog->read_.version.version_id.ToString())},
         {"version_name", QString::fromStdString(catalog->read_.version.display_name)},
@@ -551,7 +598,10 @@ auto RegisterAutomationAdjustmentCommands(AutomationCommandRegistry& registry,
       "The photo open in the editor pastes first through the editor; 'editor' reports it. The "
       "other photos paste in a background task: wait for 'task_id' with tasks.wait; its "
       "'result' lists the pasted photos and each failed photo with the reason. Busy while "
-      "another Paste or an editor save runs.");
+      "another Paste or an editor save runs. A whole graph replaces the Grades and Mixers "
+      "in the new Version only. Read nodes.graph and masks.list for the new IDs. It keeps "
+      "the target camera profile and as-shot values. Brush masks require their project assets. "
+      "A serial package cannot paste onto an active Mixer graph.");
   paste.changes_state = true;
   paste.params_schema = AutomationClosedParamsSchema(
       QJsonObject{

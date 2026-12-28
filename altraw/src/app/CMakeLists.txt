@@ -761,6 +761,7 @@ def_library(PipelineHistoryApplier
         "${ALCEDO_INCLUDE_ROOT}/app/pipeline_document_history.hpp"
     PUBLIC_DEPS EditorPipelineCommandService EditorAdjustmentPipeline PipelineHistory EditGraph
                 EditMaskCore
+    PRIVATE_DEPS EditorPanelProjection
 )
 
 target_link_libraries(PipelineMgmtService PRIVATE PipelineHistoryApplier EditorAdjustmentPipeline
@@ -813,6 +814,7 @@ def_library(EditorMaskCoveragePreview
 
 def_library(EditorSessionService
     SOURCES
+        "${ALCEDO_APP_ROOT}/editor_mask_edit.cpp"
         "${ALCEDO_APP_ROOT}/editor_session_service.cpp"
         "${ALCEDO_APP_ROOT}/editor_render_coordinator.cpp"
         "${ALCEDO_INCLUDE_ROOT}/app/editor_session_types.hpp"
@@ -830,7 +832,7 @@ def_library(EditorSessionService
                  PipelineHistory EditorMiniGitMaterializer EditorSaveCheckpointService EditorSessionLifecycle
                  EditorSessionNavigationController EditorSessionRenderController
                  EditorSessionEditController EditorSessionCommandQueue EditorActionPolicy
-                 EditorSerialFrameAdmission EditorMaskCreationController EditorComparisonService
+                 EditorSerialFrameAdmission EditorMaskCreationController EditorNodeGraphProjection EditorComparisonService
                  AiMaskAnalysisImage BrowserPreviewImage
 )
 # The session header holds the coverage preview by value.

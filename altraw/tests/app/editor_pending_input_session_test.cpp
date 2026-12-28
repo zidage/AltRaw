@@ -6,8 +6,11 @@
 #include <algorithm>
 #include <memory>
 #include <string>
+#include <utility>
+#include <variant>
 #include <vector>
 
+#include "app/editor_mask_edit.hpp"
 #include "app/editor_pending_input.hpp"
 #include "app/editor_render_coordinator.hpp"
 #include "app/editor_session_bootstrap.hpp"
@@ -19,6 +22,7 @@
 #include "edit/history/commit_graph.hpp"
 #include "edit/history/mini_git_working_history.hpp"
 #include "edit/history/pipeline_edit_batch.hpp"
+#include "edit/mask/mask_model.hpp"
 #include "support/editor_parameter_write_test.hpp"
 #include "support/editor_session_command_queue_test_support.hpp"
 
@@ -418,8 +422,14 @@ class MaskDocumentHistoryPort final : public test::FakeEditorHistoryPort {
   bool                                   input_open_at_capture = false;
 
   auto WithWorkingDocument(const EditorHistoryGuardHandle&, const MaskDocumentOp& op,
-                           std::string* error) -> bool override {
-    MaskSettle settle = [this](const PipelineEditBatch& batch, std::string*) {
+                           std::string* error,
+                           std::optional<altraw::EditCommitAttribution> = std::nullopt)
+      -> bool override {
+    MaskSettle settle = [this](const PipelineEditBatch& batch, std::string* reason) {
+      if (fail_commit) {
+        *reason = "Mask journal refused";
+        return false;
+      }
       settled.push_back(batch.operation_kind);
       return true;
     };
@@ -478,8 +488,77 @@ class EditorMaskInputSealTest : public EditorPendingInputSessionTest {
     service_->DrainCommandQueueForTests();
   }
 
+  auto SubmitMask(EditorMaskEdit edit) -> EditorSessionResult {
+    const auto queued = service_->EditMask(std::move(edit), {"agent", "publication"});
+    service_->DrainCommandQueueForTests();
+    for (const auto& result : service_->results())
+      if (result.operation_id == queued.operation_id) return result;
+    ADD_FAILURE() << "No result for the mask edit";
+    return EditorSessionResult{};
+  }
+
   std::shared_ptr<MaskDocumentHistoryPort> mask_history_;
 };
+
+TEST_F(EditorMaskInputSealTest, RefusedMaskPublicationRestoresTheSourceAndAcceptsTheNextEdit) {
+  OpenInteractive();
+  auto&          document = mask_history_->document;
+  EditorMaskEdit add{EditorMaskEdit::Action::Add, document.DefaultGradeId()};
+  add.geometry               = RadialMaskSource{};
+  const auto before          = document.ToJson();
+  mask_history_->fail_commit = true;
+  const auto refused         = SubmitMask(add);
+  EXPECT_EQ(refused.kind, EditorSessionResultKind::Rejected);
+  EXPECT_EQ(refused.message, "Mask journal refused");
+  EXPECT_TRUE(refused.inserted_mask_id.Empty());
+  EXPECT_EQ(document.ToJson(), before);
+  EXPECT_FALSE(mask_history_->input_open);
+  EXPECT_TRUE(mask_history_->settled.empty());
+  mask_history_->fail_commit = false;
+  const auto added           = SubmitMask(add);
+  ASSERT_FALSE(added.inserted_mask_id.Empty()) << added.message;
+  ASSERT_EQ(document.PrimaryGrade()->MaskCount(), 1u);
+  EXPECT_EQ(document.PrimaryGrade()->MaskAt(0).id, added.inserted_mask_id);
+  const auto     stored = document.ToJson();
+  EditorMaskEdit update{EditorMaskEdit::Action::Update, add.grade, added.inserted_mask_id};
+  update.geometry            = RadialMaskSource{0.3f, 0.4f};
+  update.fields              = {{"display_name", "Left"}, {"opacity", 0.25f}, {"invert", true}};
+  mask_history_->fail_commit = true;
+  EXPECT_EQ(SubmitMask(update).message, "Mask journal refused");
+  EXPECT_EQ(document.ToJson(), stored);
+  EXPECT_EQ(SubmitMask({EditorMaskEdit::Action::Remove, add.grade, added.inserted_mask_id}).message,
+            "Mask journal refused");
+  EXPECT_EQ(document.ToJson(), stored);
+  EXPECT_EQ(mask_history_->settled.size(), 1u);
+  mask_history_->fail_commit = false;
+  const auto corrected       = SubmitMask(update);
+  EXPECT_FALSE(EditorSessionResultIsFailure(corrected.kind)) << corrected.message;
+  EXPECT_EQ(document.PrimaryGrade()->MaskAt(0).display_name, "Left");
+  EXPECT_EQ(mask_history_->settled.size(), 2u);
+}
+
+TEST_F(EditorMaskInputSealTest, MovingGradientEndpointsKeepsTheStoredCoverageValues) {
+  OpenInteractive();
+  const auto&              document = mask_history_->document;
+  EditorMaskEdit           add{EditorMaskEdit::Action::Add, document.DefaultGradeId()};
+  LinearGradientMaskSource gradient;
+  gradient.start_value = 0.85f;
+  gradient.end_value   = 0.25f;
+  add.geometry         = gradient;
+  const auto added     = SubmitMask(add);
+  ASSERT_FALSE(added.inserted_mask_id.Empty()) << added.message;
+  EditorMaskEdit move{EditorMaskEdit::Action::Update, add.grade, added.inserted_mask_id};
+  move.geometry    = LinearGradientMaskSource{0.3f, 0.6f};
+  const auto moved = SubmitMask(move);
+  ASSERT_FALSE(EditorSessionResultIsFailure(moved.kind)) << moved.message;
+  gradient.origin_x = 0.3f;
+  gradient.origin_y = 0.6f;
+  EXPECT_EQ(std::get<LinearGradientMaskSource>(document.PrimaryGrade()->MaskAt(0).source),
+            gradient);
+  EXPECT_EQ(mask_history_->settled.size(), 2u);
+  SubmitMask(move);
+  EXPECT_EQ(mask_history_->settled.size(), 2u);
+}
 
 TEST_F(EditorMaskInputSealTest, SessionCommitsOnlyTheMatchingExpressionSpan) {
   OpenInteractive();

@@ -80,6 +80,16 @@ auto AdjustmentTransferService::Capture(const PipelineDocument& document)
   return CaptureDocumentTransfer(document);
 }
 
+auto AdjustmentTransferService::CopySupport(const PipelineDocument& document)
+    -> AdjustmentCopySupport {
+  return AdjustmentTransferPackageBuilder::CopySupport(document);
+}
+
+auto AdjustmentTransferService::CaptureGraph(const PipelineDocument& document)
+    -> AdjustmentTransferPackage {
+  return AdjustmentTransferPackageBuilder::BuildGraph(document);
+}
+
 auto AdjustmentTransferService::ImportPackage(const nlohmann::json& package_json)
     -> AdjustmentTransferPackage {
   return ImportDocumentTransfer(package_json);
@@ -104,7 +114,7 @@ auto AdjustmentTransferService::PasteAsRootRelativeVersion(
   result.prior_version_id = graph.GetActiveVersionId();
   PreparedDocumentPaste prepared;
   try {
-    CheckActiveVersion(graph);
+    if (!package.scene_) CheckActiveVersion(graph);
     prepared = DocumentTransferPlanner::Plan(package, root_document, options);
   } catch (const std::exception& ex) {
     result.error = ex.what();

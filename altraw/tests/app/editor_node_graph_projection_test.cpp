@@ -63,8 +63,10 @@ TEST(EditorNodeGraphProjection, MixerProjectionKeepsPortOrderWithoutGradeControl
     ASSERT_EQ(groups.groups.size(), 1u);
     EXPECT_EQ(groups.groups.front().node_id, doc.DefaultGradeId());
     std::string error;
-    EXPECT_TRUE(SupportedAdjustmentPanels(kind).empty());
-    EXPECT_TRUE(DefaultAdjustmentPanel(kind).empty());
+    const auto  panels = SupportedAdjustmentPanels(kind);
+    ASSERT_EQ(panels.size(), 1u);
+    EXPECT_EQ(panels.front(), kAdjustmentPanelMixer);
+    EXPECT_EQ(DefaultAdjustmentPanel(kind), kAdjustmentPanelMixer);
     EXPECT_FALSE(FieldOwnerParameterTarget(doc, id, "exposure", &error));
     EXPECT_FALSE(CompleteSelectedNodeParameterTarget(doc, id, "contrast", &error));
     EXPECT_THROW((void)MakeMaskRowEdit(doc, id, MaskId{"test"}, MaskOp::Leaf),
