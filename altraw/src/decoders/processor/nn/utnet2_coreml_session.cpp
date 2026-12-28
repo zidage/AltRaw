@@ -302,10 +302,15 @@ auto UtNet2CoreMlSession::IsReadyFor(int width, int height) const -> bool {
   return impl_->ran_shapes.contains({width, height});
 }
 
-auto UtNet2CoreMlSession::DeviceMemory() const -> DeviceMemoryState {
+auto CoreMlColdMemory() -> DeviceMemoryState {
   const auto        physical  = PhysicalMemoryBytes();
   const auto        available = physical / 100 * AvailableMemoryPercent();
   DeviceMemoryState state{.budget_bytes = physical, .usage_bytes = physical - available};
+  return state;
+}
+
+auto UtNet2CoreMlSession::DeviceMemory() const -> DeviceMemoryState {
+  auto state = CoreMlColdMemory();
   for (const auto& entry : UtNet2Spec::kCoreMlTileMemory) {
     if (!impl_->sessions.empty() && entry.tile_size <= impl_->largest_tile_side) {
       state.held_bytes = std::max(state.held_bytes, entry.device_bytes);

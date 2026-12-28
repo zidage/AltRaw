@@ -195,11 +195,43 @@ class TexturePool {
       return;
     }
     --entry->lease_count;
+    if (!entry->lease_count && !entry->bytes) Destroy(*entry);
+  }
+
+  /// All leases must belong to this recording. Never move a presented or cached texture.
+  void CheckMovableMask(std::uint64_t handle, std::size_t writers) const {
+    const auto* entry = Find(handle);
+    if (!entry || !writers || entry->lease_count != writers || !entry->bytes ||
+        entry->request.format != TextureFormat::R8 || backend_->IsResourceBusy(entry->submitted_on))
+      throw std::runtime_error("Cannot move a missing, busy or externally leased mask");
+  }
+
+  /// After the download fence, keep every frame-local alias but drop its R8 allocation.
+  void SuspendMask(std::uint64_t handle, std::size_t writers) {
+    CheckMovableMask(handle, writers);
+    auto* entry    = Find(handle);
+    entry->texture = {};
+    used_bytes_ -= entry->bytes;
+    entry->bytes = 0;
+  }
+
+  /// Restore one handle for all aliases. Cancellation destroys the empty slot on last release.
+  template <class Upload>
+  void RestoreMask(std::uint64_t handle, Upload upload) {
+    auto* entry = Find(handle);
+    if (!entry || entry->bytes || !entry->lease_count)
+      throw std::runtime_error("Missing suspended mask");
+    const auto& request = entry->request;
+    auto        texture = backend_->CreateTexture2D(request.width, request.height, request.format);
+    upload(texture);
+    entry->texture = std::move(texture);
+    entry->bytes   = TextureBytes(request);
+    NoteNewAllocation(entry->bytes);
   }
 
   auto TextureAt(std::uint64_t handle) -> typename Backend::Texture2D& {
     auto* entry = Find(handle);
-    if (entry == nullptr) {
+    if (entry == nullptr || !entry->bytes) {
       throw std::runtime_error("TexturePool: invalid lease handle");
     }
     return entry->texture;
@@ -207,7 +239,7 @@ class TexturePool {
 
   auto TextureAt(std::uint64_t handle) const -> const typename Backend::Texture2D& {
     const auto* entry = Find(handle);
-    if (entry == nullptr) {
+    if (entry == nullptr || !entry->bytes) {
       throw std::runtime_error("TexturePool: invalid lease handle");
     }
     return entry->texture;

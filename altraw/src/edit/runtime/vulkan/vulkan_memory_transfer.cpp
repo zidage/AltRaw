@@ -1,0 +1,298 @@
+//  Copyright 2026 Yurun Zi
+//  SPDX-License-Identifier: Apache-2.0
+
+#include "edit/runtime/vulkan/vulkan_memory_transfer.hpp"
+
+#include <algorithm>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "edit/runtime/scene_memory.hpp"
+#include "edit/runtime/vulkan/vulkan_allocation_layout.hpp"
+#include "edit/runtime/vulkan/vulkan_submission_split.hpp"
+#include "vulkan/vulkan_context.hpp"
+
+namespace altraw {
+namespace {
+using enum RenderMove;
+
+auto SwapLayout(const InputAllocation& a) -> std::optional<VulkanSwapLayout> {
+  if (a.storage == InputStorage::Buffer) {
+    constexpr auto flags = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    if ((RenderBufferInfo(a.bytes).usage & flags) != flags) return {};
+    return VulkanSwapRequirements(a.bytes);
+  }
+  if (a.storage != InputStorage::R8 || !a.extent.width ||
+      std::uint64_t{a.extent.width} * a.extent.height != a.bytes)
+    return {};
+  const auto     image = RenderImageInfo(a.extent.width, a.extent.height, VK_FORMAT_R8_UNORM);
+  constexpr auto usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+  constexpr auto features =
+      VK_FORMAT_FEATURE_2_TRANSFER_SRC_BIT | VK_FORMAT_FEATURE_2_TRANSFER_DST_BIT;
+  const auto& caps = vulkan::VulkanContext::Instance().Capabilities();
+  if ((image.usage & usage) != usage || (caps.FormatFeatures(image.format) & features) != features)
+    return {};
+  return VulkanSwapRequirements(a.bytes, a.extent.width);
+}
+
+/// Reuse the executor's cache decisions. No lookup here can change the active binding.
+auto InspectScene(VulkanMemoryTransfer::Workspace& workspace, const BoundScene& bound,
+                  const ExecutionPlan& plan, const PipelineDocument& document,
+                  const PipelineApplyRequest& request) -> InputMemoryPlan {
+  SceneMemoryBindings bindings;
+  bindings.masks = &workspace.MaskAssets();
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  bindings.brush_draft = [&](std::string_view key) -> std::optional<Extent2D> {
+    const auto* draft = workspace.CurrentBrushDraft();
+    if (draft && draft->Key() == key) return draft->RasterExtent();
+    return {};
+  };
+#endif
+  bindings.capacity = [&](SceneWorkMember member) {
+    return workspace.SceneWork().Capacity(member);
+  };
+  bindings.lease = [&](const CompiledPassOutput& output) -> std::optional<std::uint64_t> {
+    for (const auto& v : bound.Work().values) {
+      if (v.leased && v.id == output.value) {
+        auto* lease = workspace.Images().Find(v.id);
+        if (!lease) throw std::runtime_error("Missing bound image during memory planning");
+        return lease->Handle();
+      }
+    }
+    return {};
+  };
+  auto result = DescribeSceneMemory(plan, document, request, VulkanInputRequirements, bindings,
+                                    workspace.LutResources());
+  if (!result.plan)
+    throw std::runtime_error(std::string(result.stage) + " / " + std::string(result.owner) + ": " +
+                             result.reason);
+  return std::move(*result.plan);
+}
+}  // namespace
+
+auto PlanVulkanScene(const InputMemoryPlan& trace, std::optional<std::uint64_t> growth)
+    -> RenderMemoryPlan {
+  auto&                                   context = vulkan::VulkanContext::Instance();
+  const VkPhysicalDeviceMemoryProperties* memory;
+  vmaGetMemoryProperties(context.PipelineAllocator(), &memory);
+  std::vector<vulkan::RenderMemoryUsage> heaps;
+  for (std::uint32_t i = 0; i < memory->memoryHeapCount; ++i)
+    heaps.push_back(context.RenderMemory().Inspect(i));
+  std::vector<bool> movable(trace.ranges.size());
+  for (const auto& e : trace.events)
+    if (e.movable && e.range) movable.at(*e.range) = true;
+  const auto resolve = [&](const InputRange& r) {
+    const auto    kind      = r.allocation.storage;
+    const auto    staging   = kind == InputStorage::Upload || kind == InputStorage::Download;
+    const auto    placement = VulkanPlacementFor(r.requirements.memory_types, staging);
+    const auto    index     = static_cast<std::size_t>(&r - trace.ranges.data());
+    RenderBacking backing{placement.heap, r.capacity, movable[index]};
+    if (backing.releasable && !heaps.at(placement.heap).unified) {
+      if (const auto layout = SwapLayout(r.allocation))
+        backing.copy = RenderCopyLayout{layout->capacity, 0, layout->heap};
+    }
+    return backing;
+  };
+  return PlanRenderMemory(
+      {.trace = trace, .heaps = heaps, .resolve = resolve, .device_growth_limit = growth});
+}
+
+VulkanMemoryTransfer::VulkanMemoryTransfer(Workspace& workspace, VulkanCommandContext& command,
+                                           const BoundScene& bound, const ExecutionPlan& plan,
+                                           const PipelineDocument&     document,
+                                           const PipelineApplyRequest& request)
+    : VulkanMemoryTransfer(workspace, command, bound,
+                           InspectScene(workspace, bound, plan, document, request), request) {}
+
+VulkanMemoryTransfer::VulkanMemoryTransfer(Workspace& workspace, VulkanCommandContext& command,
+                                           const BoundScene& bound, InputMemoryPlan trace,
+                                           const PipelineApplyRequest& request)
+    : workspace_(workspace),
+      command_(command),
+      bound_(bound),
+      trace_(std::move(trace)),
+      cancelled_(request.cancel_requested),
+      placement_(PlanVulkanScene(trace_, workspace.Device().GrowthLimit())) {
+  if (placement_.status != RenderPlacement::UsesSwap && placement_.status != RenderPlacement::Fits)
+    throw std::runtime_error("Render placement refused at " + std::string(placement_.stage) +
+                             " / " + std::string(placement_.owner) + ": " + placement_.reason +
+                             ", deficit " + std::to_string(placement_.deficit) + " bytes " +
+                             placement_.holder);
+  if (placement_.actions.empty()) return;
+  for (const auto& a : placement_.actions) {
+    const auto step = trace_.events.at(a.before).step;
+    if (!step || *step > bound_.Work().steps.size())
+      throw std::runtime_error("Transfer outside the bound scene");
+    if (!a.value) {
+      if (a.move == ReleaseIdle || a.move == Reacquire) continue;
+      throw std::runtime_error("Missing transfer binding");
+    }
+    const auto& value      = bound_.Work().values.at(*a.value);
+    const auto& allocation = trace_.ranges.at(a.range).allocation;
+    const bool  buffer     = allocation.storage == InputStorage::Buffer;
+    if (value.leased || value.bytes != allocation.bytes ||
+        (buffer ? value.resource.storage != WorkStorage::Buffer
+                : value.resource.format != WorkFormat::R8 ||
+                      value.resource.extent != allocation.extent))
+      throw std::runtime_error("Incompatible scene transfer binding");
+  }
+  workspace_.Device().ReleaseKeptMemory();
+  workspace_.Device().SetManagedAllocations(true);
+}
+
+VulkanMemoryTransfer::~VulkanMemoryTransfer() {
+  if (!placement_.actions.empty()) workspace_.Device().SetManagedAllocations(false);
+}
+
+auto VulkanMemoryTransfer::Due(std::size_t position) const -> bool {
+  return next_ < placement_.actions.size() &&
+         trace_.events[placement_.actions[next_].before].step == position;
+}
+
+void VulkanMemoryTransfer::CheckCancellation() const {
+  if (cancelled_ && cancelled_())
+    throw std::runtime_error("Render cancelled during Vulkan transfer");
+}
+
+void VulkanMemoryTransfer::Advance(std::size_t position) {
+  if (!Due(position)) return;
+  workspace_.Device().SynchronizeRecordedWork(command_);
+  while (Due(position)) {
+    CheckCancellation();
+    Apply(placement_.actions[next_]);
+    ++next_;
+  }
+}
+
+/// The original leaf can already have given its lease to the union. Resolve the surviving
+/// frame-local alias of this physical range, never a published cache entry.
+auto VulkanMemoryTransfer::MaskHandle(const RenderMemoryAction& action) const -> std::uint64_t {
+  const auto& images = workspace_.Images();
+  for (auto i = action.before; i > 0; --i) {
+    const auto& e = trace_.events[i - 1];
+    if (e.range != action.range) continue;
+    if (e.action == InputAction::Reuse) break;
+    if (e.action != InputAction::Bind || !e.value) continue;
+    if (const auto handle = images.UnpublishedHandle(bound_.Work().values.at(*e.value).id))
+      return handle;
+  }
+  throw std::runtime_error("Missing unpublished mask for swap");
+}
+
+void VulkanMemoryTransfer::Apply(const RenderMemoryAction& action) {
+  auto&       pool       = workspace_.SceneWork();
+  auto&       textures   = workspace_.Textures();
+  const auto& allocation = trace_.ranges.at(action.range).allocation;
+  const bool  buffer     = allocation.storage == InputStorage::Buffer;
+  if (action.move == ReleaseIdle || action.move == Reacquire) {
+    // Managed blocks bypass queue retention. A discarded allocation already returned by
+    // its owner needs no second free. Its next write acquires new storage lazily.
+    if (action.value && buffer) {
+      const auto member = bound_.Member(*action.value);
+      if (action.move == ReleaseIdle)
+        pool.ReleaseMember(member);
+      else
+        pool.PrepareWrite(member);
+    } else if (action.move == ReleaseIdle) {
+      textures.ReleaseUnleased();
+    }
+    return;
+  }
+  const auto value = action.value.value();
+  if (action.move == Download) {
+    const auto layout = SwapLayout(allocation);
+    if (!layout) throw std::runtime_error("Unavailable Vulkan swap layout");
+    auto [it, inserted] = saved_.try_emplace(action.range);
+    if (!inserted) throw std::logic_error("Duplicate Vulkan download");
+    auto& saved = it->second;
+    if (!buffer) {
+      saved.handle = MaskHandle(action);
+      textures.CheckMovableMask(saved.handle, workspace_.Images().UnpublishedAliases(saved.handle));
+    }
+    saved.ram = std::make_shared<VulkanSwapRange>(*layout);
+    if (buffer) {
+      const auto member = bound_.Member(value);
+      Copy(allocation, saved.ram, &pool.Resident(member).Storage(), nullptr, true);
+      pool.ReleaseMember(member);
+    } else {
+      Copy(allocation, saved.ram, nullptr, &textures.TextureAt(saved.handle), true);
+      textures.SuspendMask(saved.handle, workspace_.Images().UnpublishedAliases(saved.handle));
+    }
+  } else {
+    const auto& saved = saved_.at(action.range);
+    if (buffer) {
+      const auto member = bound_.Member(value);
+      pool.Restore(member, [&](auto& image) {
+        Copy(allocation, saved.ram, &image.Storage(), nullptr, false);
+      });
+    } else {
+      textures.RestoreMask(
+          saved.handle, [&](auto& image) { Copy(allocation, saved.ram, nullptr, &image, false); });
+    }
+    saved_.erase(action.range);
+  }
+}
+
+/// The pipeline queue owns both resources. Each bounded submission ends at a fence.
+/// Only the device accesses RAM, so there are no CPU cache ranges to flush or invalidate.
+void VulkanMemoryTransfer::Copy(const InputAllocation&                  allocation,
+                                const std::shared_ptr<VulkanSwapRange>& ram,
+                                VulkanBackend::Buffer* buffer, VulkanBackend::Texture2D* mask,
+                                bool download) {
+  const auto& vk      = vulkan::VulkanContext::Instance().PipelineDeviceFunctions();
+  auto&       backend = workspace_.Device();
+  const auto  width   = allocation.extent.width;
+  const auto  height  = allocation.extent.height;
+  if (mask && (mask->Format() != TextureFormat::R8 || mask->Width() != width ||
+               mask->Height() != height || ram->Pitch() < width))
+    throw std::runtime_error("Swap mask extent or format changed");
+  if (buffer && (buffer->Empty() || buffer->Bytes() < allocation.bytes))
+    throw std::runtime_error("Swap source exceeds the scene buffer");
+
+  constexpr std::uint64_t unit    = kVulkanUploadBandBytes;
+  const auto              stride  = mask ? std::uint64_t{ram->Pitch()} : 1;
+  const auto              quantum = mask ? kVulkanDownloadBandRows : unit;
+  const auto              total   = mask ? height : allocation.bytes;
+  const auto              limit   = std::max<std::uint64_t>(1, 4 * unit / (quantum * stride));
+  const VulkanBandKey     key{download ? VulkanBandKind::Download : VulkanBandKind::Upload,
+                          mask ? stride : unit / kVulkanDownloadBandRows, mask ? 1u : 2u};
+  for (std::uint64_t at = 0; at < total;) {
+    CheckCancellation();
+    const auto units = std::min(limit, (total - at - 1) / quantum + 1);
+    const auto band  = command_.PlanBand(backend, key, static_cast<std::uint32_t>(units));
+    const auto count = std::min(total - at, quantum * band.units);
+    const auto cmd   = backend.BeginCommand(command_);
+    command_.HoldSwap(ram);
+    if (mask) backend.PrepareImage(*mask, command_);
+    command_.BeginBand(cmd);
+    if (mask) {
+      VkBufferImageCopy region{};
+      region.bufferOffset     = at * stride;
+      region.bufferRowLength  = ram->Pitch();
+      region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+      region.imageOffset.y    = static_cast<std::int32_t>(at);
+      region.imageExtent      = {width, static_cast<std::uint32_t>(count), 1};
+      if (download)
+        vk.vkCmdCopyImageToBuffer(cmd, mask->Native(), VK_IMAGE_LAYOUT_GENERAL, ram->Native(), 1,
+                                  &region);
+      else
+        vk.vkCmdCopyBufferToImage(cmd, ram->Native(), mask->Native(), VK_IMAGE_LAYOUT_GENERAL, 1,
+                                  &region);
+    } else {
+      const VkBufferCopy region{at, at, count};
+      vk.vkCmdCopyBuffer(cmd, download ? buffer->Native() : ram->Native(),
+                         download ? ram->Native() : buffer->Native(), 1, &region);
+    }
+    command_.NoteWrite();
+    command_.EndBand(backend, cmd, key, band, false, download ? "Swap download" : "Swap restore");
+    backend.SubmitRecording(command_);
+    CheckCancellation();
+    backend.SynchronizeRecordedWork(command_);
+    CheckCancellation();
+    at += count;
+  }
+}
+}  // namespace altraw

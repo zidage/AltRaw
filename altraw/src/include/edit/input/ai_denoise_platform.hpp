@@ -22,6 +22,13 @@ namespace altraw {
  */
 class AiDenoisePlatform {
  public:
+  /// Memory and measured run sizes for the selected device before creating a session.
+  /// An empty table means this provider cannot give a cold estimate.
+  [[nodiscard]] virtual auto ColdMemory() -> nn::DeviceMemoryState { return {}; }
+  [[nodiscard]] virtual auto TileMemory() const -> std::span<const nn::UtNet2TileMemory> {
+    return {};
+  }
+
   virtual ~AiDenoisePlatform()                          = default;
 
   /**

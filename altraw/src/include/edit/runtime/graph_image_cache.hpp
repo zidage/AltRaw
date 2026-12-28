@@ -238,6 +238,20 @@ class GraphImageCache {
    */
   void ReleaseWrite(const GraphValueId& id) { write_slots_.erase(id); }
 
+  /// Only frame-local writes may change storage. Exclude published and presentation leases.
+  [[nodiscard]] auto UnpublishedHandle(const GraphValueId& id) const -> std::uint64_t {
+    const auto* slot = FindWrite(id);
+    return slot ? slot->texture.Handle() : 0;
+  }
+
+  /// Count every current alias on this handle before permitting a move.
+  [[nodiscard]] auto UnpublishedAliases(std::uint64_t handle) const -> std::size_t {
+    std::size_t count = 0;
+    for (const auto& [id, slot] : write_slots_)
+      if (slot.texture.Handle() == handle) ++count;
+    return count;
+  }
+
   [[nodiscard]] auto UnpublishedWriteCount() const -> std::size_t { return write_slots_.size(); }
 
   /**

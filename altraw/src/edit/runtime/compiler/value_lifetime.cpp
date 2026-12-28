@@ -123,6 +123,9 @@ class Definitions {
           std::ranges::find(reads.observation_writes, index) == reads.observation_writes.end())
         continue;
       for (const auto& output : pass.outputs) {
+        if (reads.cached_relation && pass.kind == GpuPassKind::MaskUnion &&
+            std::ranges::find(reads.held, output.value) != reads.held.end())
+          continue;
         if (!reads.aliases.contains(output.value)) define(output.value, step);
       }
     }

@@ -18,6 +18,7 @@
 #include <vma/vk_mem_alloc.h>
 // clang-format on
 
+#include "vulkan/render_memory_manager.hpp"
 #include "vulkan/vulkan_compute_pipeline_cache.hpp"
 #include "vulkan/vulkan_device_capabilities.hpp"
 #include "vulkan/vulkan_kernel_inventory.hpp"
@@ -201,6 +202,8 @@ class VulkanContext {
   /// The VMA allocator of the pipeline device (`VK_EXT_memory_budget`, buffer device addresses,
   /// and `VK_EXT_memory_priority` when the device has it).
   [[nodiscard]] auto PipelineAllocator() const -> VmaAllocator { return pipeline_allocator_; }
+  /// Shared accounting for clients of this physical device. Valid until context destruction.
+  [[nodiscard]] auto RenderMemory() const -> RenderMemoryManager& { return *render_memory_; }
   /// The extensions that the pipeline device has enabled, sorted.
   [[nodiscard]] auto PipelineDeviceExtensions() const -> const std::vector<std::string>& {
     return pipeline_device_extensions_;
@@ -353,6 +356,7 @@ class VulkanContext {
   void*                    metal_device_         = nullptr;
   PFN_vkVoidFunction       export_metal_objects_ = nullptr;
   VmaAllocator             pipeline_allocator_ = VK_NULL_HANDLE;
+  std::unique_ptr<RenderMemoryManager> render_memory_;
   std::unique_ptr<VulkanShaderModuleRegistry> shader_modules_;
   std::unique_ptr<VulkanComputePipelineCache> compute_pipelines_;
   bool                     loader_initialized_ = false;

@@ -265,6 +265,7 @@ alcedo_add_slang_kernels(AlcedoVulkanKernels
 )
 
 set(_alcedo_vulkan_context_sources
+    "${ALCEDO_SRC_ROOT}/vulkan/render_memory_manager.cpp"
     "${ALCEDO_SRC_ROOT}/vulkan/vulkan_api_counters.cpp"
     "${ALCEDO_SRC_ROOT}/vulkan/vulkan_compute_pipeline_cache.cpp"
     "${ALCEDO_SRC_ROOT}/vulkan/vulkan_context.cpp"

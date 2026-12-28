@@ -252,8 +252,11 @@ TEST(GradeLutCacheTest, EncodingChangeRepacksCompositeAndDefaultRestoresSourceTa
 
   LmtOf(*grade).SetEncodings("sony_slog3_sgamut3cine", "rec709_bt1886");
   const auto bakes     = LmtCompositeBakeCount();
+  const auto layout    = InspectGradeLut(*grade, Files());
+  EXPECT_EQ(LmtCompositeBakeCount(), bakes);
   const auto composite = TryPackGradeLut(*grade, Files());
   ASSERT_NE(composite, nullptr);
+  EXPECT_EQ(layout.bytes, composite->rgba.size());
   EXPECT_EQ(composite->edge, kLmtCompositeEdge);
   EXPECT_NE(composite->key, source->key);
   EXPECT_EQ(LmtCompositeBakeCount(), bakes + 1);

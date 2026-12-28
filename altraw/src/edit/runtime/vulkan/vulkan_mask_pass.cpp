@@ -22,6 +22,7 @@
 #include "edit/mask/mask_expression.hpp"
 #include "edit/runtime/compiled_grade_mask.hpp"
 #include "edit/runtime/compiled_mask_stack.hpp"
+#include "edit/runtime/mask_composition.hpp"
 #include "edit/runtime/texture_format.hpp"
 #include "edit/runtime/vulkan/vulkan_kernel_dispatch.hpp"
 #include "edit/runtime/vulkan/vulkan_scene_view.hpp"
@@ -226,91 +227,22 @@ void DisplayRelation(VulkanRenderDevice& device, const CompiledMaskStack& stack,
 auto ComposeMasks(VulkanRenderDevice& device, const CompiledMaskStack& stack, Extent2D extent,
                   const ColorGradeNodeModel& grade, Relation* relation, bool cached)
     -> VulkanMaskResult {
-  struct Operand {
-    MaskOp                       op     = MaskOp::Leaf;
-    const GraphValueId*          source = nullptr;
-    std::size_t                  left   = 0;
-    std::size_t                  right  = 0;
-    bool                         needed = false;
-    ResourceLease<VulkanBackend> scratch;
-  };
-  auto&                    workspace = device.Workspace();
-  std::vector<Operand>     nodes(1);
-  std::vector<std::size_t> operands;
-  // Track the selected subtree by stack depth, even when a disabled sibling disappears.
-  std::size_t              selected = 0, previous = 0, depth = 0;
-  bool                     local = false;
-  for (const auto& term : grade.Expression()) {
-    if (term.op == MaskOp::Leaf) {
-      const auto* source = stack.FindSource(term.mask);
-      if (!source) throw std::runtime_error("Missing compiled mask operand");
-      if (!grade.FindMask(term.mask)->enabled) {
-        operands.push_back(0);
-        continue;
-      }
-      operands.push_back(nodes.size());
-      nodes.emplace_back().source = &source->effective_output;
-      if (relation && term.mask == relation->probe.mask_id) {
-        selected = operands.back();
-        depth    = operands.size();
-        local    = true;
-      }
-      continue;
-    }
-    if (term.op == MaskOp::Group) {
-      if (!term.enabled) {
-        operands.back() = 0;
-        if (depth == operands.size()) selected = previous = depth = 0;
-      }
-      continue;
-    }
-    std::size_t right = 0;
-    if (term.op != MaskOp::Complement) {
-      right = operands.back();
-      if (depth == operands.size()) {
-        --depth;
-        if (local) {
-          relation->operation    = term.op;
-          relation->has_previous = operands[depth - 1] != 0;
-          if (term.op != MaskOp::Add) previous = operands[depth - 1];
-        }
-        local = false;
-      } else if (depth + 1 == operands.size()) {
-        local = false;
-      }
-      operands.pop_back();
-      if (!right) continue;
-      if (!operands.back()) {
-        if (term.op != MaskOp::Subtract) operands.back() = right;
-        continue;
-      }
-    }
-    if (!operands.back()) continue;
-    auto& node      = nodes.emplace_back();
-    node.op         = term.op;
-    node.left       = operands.back();
-    node.right      = right;
-    operands.back() = nodes.size() - 1;
-    if (local && depth == operands.size() && term.op == MaskOp::Complement) {
-      selected = operands.back();
-    }
+  auto& workspace   = device.Workspace();
+  auto  composition = PlanMaskComposition<ResourceLease<VulkanBackend>>(
+      stack, grade, relation ? &relation->probe.mask_id : nullptr, cached);
+  auto&      nodes = composition.nodes;
+  const auto root = composition.root, selected = composition.selected,
+             previous = composition.previous;
+  if (relation) {
+    relation->operation    = composition.operation;
+    relation->has_previous = composition.has_previous;
   }
-  const auto root = operands.back();
   std::size_t dispatches = 0;
   if (!cached && !root) {
     EncodeFillZero(device, EnsureOutput(workspace, stack.union_output, extent).Texture());
     ++dispatches;
   } else if (!cached && nodes[root].source) {
     (void)workspace.AliasImageFrom(stack.union_output, *nodes[root].source);
-  }
-  nodes[root].needed = !cached;
-  if (selected && selected != root) nodes[selected].needed = true;
-  if (previous && previous != root) nodes[previous].needed = true;
-  for (auto i = nodes.size() - 1; i > 0; --i) {
-    if (nodes[i].needed) {
-      nodes[nodes[i].left].needed  = true;
-      nodes[nodes[i].right].needed = true;
-    }
   }
   static const auto kernel  = kernels::ComposeDescriptor();
   const auto        texture = [&](std::size_t id) -> const VulkanBackend::Texture2D* {

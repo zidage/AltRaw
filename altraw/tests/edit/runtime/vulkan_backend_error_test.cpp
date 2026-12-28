@@ -128,6 +128,27 @@ TEST_F(VulkanBackendErrorTest, LostDeviceGivesItsBackendRecord) {
   EXPECT_EQ(record.scope, ErrorScope::Backend);
 }
 
+TEST_F(VulkanBackendErrorTest, PlanRefusalDoesNotConsumeTheDeviceRetry) {
+  const auto     input = LoadBayerInput();
+  VulkanRenderer renderer(ExecutorRole::Interactive);
+  auto&          backend = renderer.Device().Workspace().Device();
+  backend.SetMemoryLimitBytes(2u << 20);
+  const auto request = PreviewRequest(DecodeRes::FULL);
+  const auto record  = RecordOfFailedRender(renderer, input, request);
+  EXPECT_NE(record.detail.find("Render placement refused"), std::string::npos) << record.detail;
+  EXPECT_NE(record.category, ErrorCategory::OutOfDeviceMemory);
+  EXPECT_EQ(renderer.Stats().plan_cache_misses, 1U);
+  EXPECT_EQ(renderer.Stats().plan_cache_hits, 0U);
+  EXPECT_EQ(backend.SubmitCount(), 0U);
+  backend.SetMemoryLimitBytes(0);
+  vulkan::SetVulkanTestFault(ErrorCategory::OutOfDeviceMemory, 1);
+  const auto pixels = Render(renderer, input, request);
+  ASSERT_TRUE(pixels && pixels->cpu_data_valid_);
+  const auto stats = renderer.Stats();
+  EXPECT_EQ(stats.plan_cache_hits + stats.plan_cache_misses, 3U);
+  EXPECT_FALSE(vulkan::ConsumeVulkanTestFault(ErrorCategory::OutOfDeviceMemory));
+}
+
 TEST_F(VulkanBackendErrorTest, OutOfDeviceMemoryOnceRendersAfterTheCacheRelease) {
   const auto     input = LoadBayerInput();
   VulkanRenderer renderer(ExecutorRole::Interactive);

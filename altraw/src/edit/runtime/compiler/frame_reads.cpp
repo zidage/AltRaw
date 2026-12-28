@@ -117,9 +117,10 @@ auto compiler::ResolveReads(const ExecutionPlan& plan, const PipelineDocument& d
           output.kind == CompiledValueKind::AdjustedGrade ||
           output.kind == CompiledValueKind::Contribution ||
           (pass.kind == GpuPassKind::GradeMix && needed.contains(pass.outputs.back().value));
-      if (bind && !relation && !local && bind(output)) {
-        frame.held.push_back(output.value);
-      } else {
+      const bool cached = bind && !local && bind(output);
+      if (relation) frame.cached_relation = cached;
+      if (cached) frame.held.push_back(output.value);
+      if (!cached || relation) {
         required = true;
         margin   = std::max(margin, it->second);
       }

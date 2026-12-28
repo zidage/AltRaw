@@ -95,6 +95,8 @@ class VulkanDemosaicNet {
 
   [[nodiscard]] auto        Variant() const -> VulkanDemosaicNetVariant { return variant_; }
   [[nodiscard]] auto        Weights() const -> const VulkanBackend::Buffer& { return weights_; }
+  /// Packed device layout, including alignment of every layer. Requires no model load.
+  [[nodiscard]] static auto PackedWeightBytes(VulkanDemosaicNetVariant variant) -> std::size_t;
   [[nodiscard]] auto        ResidentWeightBytes() const -> std::size_t { return weights_.Bytes(); }
 
   [[nodiscard]] static auto TileGeometry(VulkanDemosaicNetVariant variant)

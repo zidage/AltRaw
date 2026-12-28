@@ -190,6 +190,23 @@ endif()
 gtest_discover_tests(PipelineAcceleratorTest TEST_PREFIX "PipelineAcceleratorTest.")
 alcedo_register_test_target(PipelineAcceleratorTest edit)
 
+# Simulated heaps and host memory. No loader initialization or physical device required.
+if(ALCEDO_VULKAN_ENABLED)
+  add_executable(RenderMemoryPlanTest
+    ${ALCEDO_TEST_ROOT}/edit/runtime/render_memory_plan_test.cpp
+    ${ALCEDO_TEST_ROOT}/edit/runtime/render_memory_placement_test.cpp
+    ${ALCEDO_TEST_ROOT}/edit/runtime/input_memory_test.cpp
+    ${ALCEDO_TEST_ROOT}/edit/runtime/scene_memory_test.cpp)
+  target_compile_definitions(RenderMemoryPlanTest PRIVATE
+    ALCEDO_RASTER_FIXTURE_DIR="${ALCEDO_TEST_ROOT}/resources/raster"
+    ALCEDO_AI_DENOISE_TEST_TEMP_ROOT="${CMAKE_SOURCE_DIR}/build/tmp/render_memory/inputs")
+  target_include_directories(RenderMemoryPlanTest PRIVATE ${ALCEDO_INCLUDE_DIR})
+  target_link_libraries(RenderMemoryPlanTest PRIVATE GTest::gtest_main EditRuntimeVulkanPasses VulkanDemosaicNet RawProcessorOpVulkan Image)
+  gtest_discover_tests(RenderMemoryPlanTest TEST_PREFIX "RenderMemoryPlanTest."
+    PROPERTIES LABELS "ci_core_flow;edit;runtime")
+  alcedo_register_test_target(RenderMemoryPlanTest edit)
+endif()
+
 # VulkanBackend, VulkanCommandContext, and the shared device and workspace templates on the local
 # GPU with the validation layer (#1036, phase VK2).
 if(ALCEDO_VULKAN_ENABLED)
@@ -275,6 +292,7 @@ if(ALCEDO_VULKAN_ENABLED)
     ${ALCEDO_TEST_ROOT}/edit/runtime/serial_scene_cost_test.cpp
     ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_scene_schedule_test.cpp
     ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_mixer_test.cpp
+    ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_memory_transfer_test.cpp
     ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_primary_grade_test.cpp)
   target_include_directories(VulkanPrimaryGradeTest PUBLIC ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR})
   target_link_libraries(VulkanPrimaryGradeTest PRIVATE
@@ -378,7 +396,10 @@ if(ALCEDO_VULKAN_ENABLED)
   alcedo_register_test_target(VulkanDrtTest gpu)
 
   # The film print on Vulkan (#1036, phase VK13).
-  add_executable(VulkanFilmPrintTest ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_film_print_test.cpp)
+  add_executable(VulkanFilmPrintTest
+    ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_film_print_test.cpp
+    ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_scene_memory_test.cpp
+    ${ALCEDO_TEST_ROOT}/edit/runtime/display_memory_test.cpp)
   target_include_directories(VulkanFilmPrintTest PUBLIC ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR})
   target_link_libraries(VulkanFilmPrintTest PRIVATE
     GTest::gtest_main EditRuntimeVulkanPasses EditInput EditGraph EditRuntimeDrt EditRuntimeFilm)
@@ -423,13 +444,15 @@ if(ALCEDO_VULKAN_ENABLED)
   # The export of the Vulkan backend through PipelineExecutor: the export split of plan section 4.2
   # (#1036, phase VK17), the memory of an export queue, and the AI Denoise session of an export
   # queue (#1287, a test platform).
-  add_executable(VulkanExportTest ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_export_test.cpp)
+  add_executable(VulkanExportTest
+    ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_export_test.cpp
+    ${ALCEDO_TEST_ROOT}/edit/runtime/export_output_memory_test.cpp)
   target_include_directories(VulkanExportTest PUBLIC ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR})
   target_compile_definitions(VulkanExportTest PRIVATE
     ALCEDO_AI_DENOISE_TEST_TEMP_ROOT="${CMAKE_SOURCE_DIR}/build/tmp/vulkan-export-ai-denoise-test")
   target_link_libraries(VulkanExportTest PRIVATE
     GTest::gtest_main EditPipeline AcceleratorBackend EditRuntimeVulkanPasses EditInput EditGraph
-    Image)
+    Image PipelineScheduler ExportRecipe)
   add_dependencies(VulkanExportTest AlcedoVulkanKernels)
   if(ALCEDO_FILM_PRINT_RESOURCE_DIR)
     add_custom_command(TARGET VulkanExportTest POST_BUILD

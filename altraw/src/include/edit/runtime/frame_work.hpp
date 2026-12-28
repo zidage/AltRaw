@@ -56,6 +56,7 @@ struct WorkStep {
   std::vector<WorkRead>      reads;
   std::vector<std::size_t>   writes;
   std::optional<std::size_t> replaceable;  ///< Eligible storage owner, subject to last use.
+  std::vector<std::size_t>   last_reads;   ///< Unique owners whose last read is in this step.
   std::size_t live_bytes = 0;              ///< Simultaneous materialized storage, including leases.
 };
 

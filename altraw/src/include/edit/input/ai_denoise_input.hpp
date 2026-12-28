@@ -99,6 +99,10 @@ struct AiDenoisePackedMosaic {
   [[nodiscard]] auto    OutputHeight() const -> int { return 2 * height; }
 };
 
+/// Resolve the packed extent and margins of a full Bayer input without reading or allocating
+/// pixels.
+[[nodiscard]] auto DenoiseMosaicLayout(const PreparedRawInput& cfa) -> AiDenoisePackedMosaic;
+
 /**
  * @brief Prepare the model input of @p cfa (input preparation version 1).
  *

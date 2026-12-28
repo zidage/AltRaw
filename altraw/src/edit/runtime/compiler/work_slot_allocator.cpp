@@ -63,6 +63,9 @@ void compiler::AssignSlots(const ExecutionPlan& plan, FrameWork& work) {
     auto& step = work.steps[i];
     for (const auto read : step.reads) {
       const auto& value = work.values[read.value];
+      if (value.last == i &&
+          std::ranges::find(step.last_reads, read.value) == step.last_reads.end())
+        step.last_reads.push_back(read.value);
       if (value.leased || value.resource.storage == WorkStorage::EncoderPrivate) continue;
       if (!value.slot || owners.at(*value.slot) != read.value)
         throw std::runtime_error("Read after slot replacement " + Label(value.id));

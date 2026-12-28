@@ -81,11 +81,15 @@ class BoundScene {
       point.grade_id = sample->grade_id;
       point.stage    = sample->stage;
     }
+    retain_masks |= std::ranges::any_of(plan.frame_reads.roots, [](const FrameRead& root) {
+      return root.kind == FrameReadKind::Thumbnail;
+    });
     const auto reads =
         GraphCompiler::BindFrameReads(plan, document,
                                       {histogram ? &curve : nullptr, sample ? &point : nullptr,
                                        probe, retain_masks, bind_grade, decode_in_drt},
                                       bind);
+    cached_relation_ = reads.cached_relation;
     work_ = ScheduleFrameWork(plan, reads);
     for (const auto& slot : work_.work_slots) {
       if (slot.storage == WorkStorage::Buffer) {
@@ -105,6 +109,17 @@ class BoundScene {
     if (!grades_.empty()) arena.Reserve(bytes);
   }
 
+  /// Only outputs with a persistent image representation can replace scheduled work.
+  static auto CanBind(const ExecutionPlan& plan, const CompiledPassOutput& output,
+                      bool geometry_with_color) -> bool {
+    const auto& id = output.value;
+    return output.kind == CompiledValueKind::Mask || id == plan.sensor_linear_output ||
+           id == plan.develop_output || id == plan.display_output ||
+           (id == plan.geometry_output && !geometry_with_color);
+  }
+
+  /// The final union is already bound. Record only the selected operands.
+  auto CachedRelation() const -> bool { return cached_relation_; }
   auto Work() const -> const FrameWork& { return work_; }
   auto SlotCount() const -> std::size_t { return count_; }
   /// True when a requested Grade only forwards its input.
@@ -178,18 +193,24 @@ class BoundScene {
   }
 
   /// A display pass can precede an independent observation. Protect every overlapping slot.
-  auto DisplayScratch(std::size_t position) const -> SceneWorkMember {
+  auto DisplayInputs(std::size_t position) const -> std::vector<bool> {
     std::vector<bool> busy(count_ + 1);
     for (const auto& v : work_.values)
       if (v.resource.storage == WorkStorage::Buffer && v.first <= position && position <= v.last)
         busy.at(static_cast<std::size_t>(slots_.at(v.slot.value()))) = true;
-    return SceneWorkMember{static_cast<std::size_t>(std::ranges::find(busy, false) - busy.begin())};
+    return busy;
+  }
+
+  /// Resolve the physical member for a scheduled work buffer, including contributions.
+  auto Member(std::size_t value) const -> SceneWorkMember {
+    return slots_.at(work_.values.at(value).slot.value());
   }
 
   auto Sample() const -> std::optional<std::size_t> { return sample_; }
   auto Candidate() const -> std::optional<std::size_t> { return candidate_; }
 
  private:
+  bool                            cached_relation_ = false;
   FrameWork                       work_;
   std::map<NodeId, GradeSchedule> grades_;
   std::vector<SceneWorkMember>    slots_;

@@ -16,6 +16,11 @@ class CoreMlAiDenoisePlatform final : public AiDenoisePlatform {
  public:
   [[nodiscard]] auto DeviceKey() -> std::string override { return nn::CoreMlDeviceKey(); }
 
+  auto ColdMemory() -> nn::DeviceMemoryState override { return nn::CoreMlColdMemory(); }
+  auto TileMemory() const -> std::span<const nn::UtNet2TileMemory> override {
+    return nn::UtNet2Spec::kCoreMlTileMemory;
+  }
+
   void               CheckRuntime() override { nn::LoadCoreMlRuntime(); }
 
   [[nodiscard]] auto CreateSession(const std::filesystem::path& graph_path,

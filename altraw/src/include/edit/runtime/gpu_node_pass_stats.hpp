@@ -37,6 +37,10 @@ struct GpuNodePassStats {
   /// Pipeline point samples recorded (issue #1457). A render without a
   /// PipelinePointSampleRequest records none.
   std::uint64_t         pipeline_point_sample_execute = 0;
+  /// Pool measurements after the last scene wait, before the first display allocation.
+  std::uint64_t         drt_entry_scene_bytes         = 0;
+  std::uint64_t         drt_entry_scene_members       = 0;
+  std::uint64_t         drt_entry_retired_members     = 0;
   std::uint64_t diffusion_filter_execute = 0;
   std::uint64_t diffusion_filter_skip    = 0;
   /// Active diffusion encodes that sampled the published full-frame scatter image.

@@ -19,6 +19,7 @@
 
 #include "edit/runtime/vulkan/vulkan_staging_buffers.hpp"
 #include "edit/runtime/vulkan/vulkan_submission_split.hpp"
+#include "edit/runtime/vulkan/vulkan_swap_range.hpp"
 #include "vulkan/vulkan_context.hpp"
 
 namespace altraw {
@@ -110,6 +111,8 @@ class VulkanCommandContext {
     return command_buffer_create_count_;
   }
   [[nodiscard]] auto FenceCreateCount() const -> std::uint64_t { return fence_create_count_; }
+  /// Pin the single swap range used by this copy until the batch fence or recording discard.
+  void               HoldSwap(const std::shared_ptr<VulkanSwapRange>& range);
   /// Staging buffers of both directions that this context created.
   [[nodiscard]] auto StagingBufferCreateCount() const -> std::uint64_t {
     return upload_staging_.CreatedCount() + download_staging_.CreatedCount();
@@ -183,6 +186,7 @@ class VulkanCommandContext {
     bool            preview_display_copy = false;
     /// Host time of the submission (steady_clock ns) of a timed batch.
     std::int64_t    preview_submit_ns    = 0;
+    std::shared_ptr<VulkanSwapRange> swap;
   };
   /// The timestamp bits of the pipeline queue family as a mask; 0 when it writes none.
   void               EnsureTimestampMask() noexcept;
@@ -247,6 +251,7 @@ class VulkanCommandContext {
   std::vector<Batch>                batches_;
   std::vector<VkCommandBuffer>      free_command_buffers_;
   std::vector<VkFence>              free_fences_;
+  std::shared_ptr<VulkanSwapRange>  recording_swap_;
   VulkanStagingBuffers              upload_staging_;
   VulkanStagingBuffers              download_staging_;
   /// A queued download and its staging range. Serial 0: its copy is in the open recording.

@@ -26,6 +26,7 @@
 #include <string>
 #include <vector>
 
+#include "../graph/test_camera_profile.hpp"
 #include "../input/prepared_raw_test_support.hpp"
 #include "decoders/processor/operators/gpu/vulkan_highlight_reconstruct.hpp"
 #include "decoders/processor/operators/gpu/vulkan_lmmse_demosaic.hpp"
@@ -38,10 +39,12 @@
 #include "edit/runtime/develop_demosaic.hpp"
 #include "edit/runtime/execution_plan.hpp"
 #include "edit/runtime/graph_compiler.hpp"
+#include "edit/runtime/input_memory.hpp"
 #include "edit/runtime/pass_kind.hpp"
 #include "edit/runtime/texture_format.hpp"
 #include "edit/runtime/vulkan/vulkan_develop_pass.hpp"
 #include "edit/runtime/vulkan/vulkan_pass_encoder.hpp"
+#include "vulkan/vulkan_api_counters.hpp"
 #include "vulkan_pass_test_support.hpp"
 #include "vulkan_workspace_test_support.hpp"
 
@@ -419,6 +422,50 @@ TEST_F(VulkanDevelopTest, LmmseDevelopOfABayerRawEqualsTheLmmseEncodeFunctions) 
     ExpectEqualToReference(hlr ? "LMMSE, highlight reconstruction" : "LMMSE",
                            LmmseWithTheEncodeFunctions(*input, hlr), RenderVulkan(document, *input),
                            width, Uniform(0.0), "the LMMSE encode functions");
+  }
+}
+
+TEST_F(VulkanDevelopTest, InputInspectionMatchesRecordedSensorAllocationsWithoutCreatingResources) {
+  const auto pattern = gpu_dag_test::MakeRggbPattern();
+  const auto input   = RawInputLoader::FromUnpackedCfa(
+      gpu_dag_test::MakeU16CfaPlane(1024, 768, pattern), pattern,
+      gpu_dag_test::DefaultLinearization(), gpu_dag_test::FullSensor(1024, 768), DecodeRes::FULL);
+  for (bool highlights : {false, true}) {
+    auto doc = MakeDocument(highlights);
+    gpu_dag_test::EnsureTestCameraProfile(doc);
+    const auto before = vulkan::ReadVulkanApiCounters();
+    const auto result = DescribeInputMemory(doc, input, {}, VulkanInputRequirements);
+    const auto delta  = vulkan::VulkanApiCounterDelta(before, vulkan::ReadVulkanApiCounters());
+    EXPECT_EQ(delta.memory_allocations + delta.buffer_creations + delta.image_creations, 0U);
+    EXPECT_EQ(delta.dispatches + delta.submits + delta.waits, 0U);
+    if (!vulkan::VulkanContext::Instance().Capabilities().features.maintenance4) {
+      EXPECT_FALSE(result.plan);
+      EXPECT_NE(result.reason.find("maintenance4"), std::string::npos);
+      continue;
+    }
+    ASSERT_TRUE(result.plan) << result.reason;
+    const auto& p   = *result.plan;
+    const auto wait = std::ranges::find(p.events, InputAction::Complete, &InputMemoryEvent::action);
+    ASSERT_NE(wait, p.events.end());
+    std::uint64_t arena = 0;
+    for (const auto& range : p.ranges) {
+      if (range.owner == "Parameter arena") arena += range.capacity;
+    }
+    // The isolated pass below runs without BoundScene and its parameter arena.
+    const auto         predicted = wait->held.device - arena;
+    const auto         plan = GraphCompiler::Compile(doc, input.CompileSource(), RenderRequest{});
+    VulkanRenderDevice device;
+    auto&              backend = device.Workspace().Device();
+    const auto         initial = backend.AllocationTotals().live_bytes;
+    device.BeginRender();
+    ExecuteVulkanDevelop(device, plan, input, doc);
+    const auto actual = backend.AllocationTotals().live_bytes - initial;
+    EXPECT_EQ(predicted, actual);
+    std::printf("highlights=%d sensor=%llu measured=%llu peak=%llu scene=%llu staging=%llu\n",
+                highlights, predicted, actual, p.events[p.device_peak].held.device,
+                p.events.back().held.device, p.events[p.host_peak].held.staging);
+    device.EndRender();
+    device.WaitIdle();
   }
 }
 

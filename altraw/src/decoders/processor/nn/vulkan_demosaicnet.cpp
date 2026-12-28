@@ -379,6 +379,22 @@ auto VulkanDemosaicNet::ActivationSlotBytes(VulkanDemosaicNetVariant variant) ->
   return AlignUp(bytes, 256);
 }
 
+auto VulkanDemosaicNet::PackedWeightBytes(VulkanDemosaicNetVariant variant) -> std::size_t {
+  const auto  t     = TopologyOf(variant);
+  std::size_t bytes = 0;
+  const auto  layer = [&](int out, int in, bool spatial) {
+    const auto count = spatial ? vulkan::nn::Conv3x3WeightFloatCount(out, in)
+                                : vulkan::nn::Conv1x1WeightFloatCount(out, in);
+    bytes            = AlignUp(bytes, kWeightAlignment) + count * sizeof(float);
+    bytes            = AlignUp(bytes, kWeightAlignment) + out * sizeof(float);
+  };
+  for (int i = 0; i < t.depth; ++i) layer(t.width, i == 0 ? t.pack_out_ch : t.width, true);
+  layer(t.residual_ch, t.width, false);
+  layer(t.width, 6, true);
+  layer(3, t.width, false);
+  return bytes;
+}
+
 auto VulkanDemosaicNet::Load(VulkanBackend& backend, VulkanCommandContext& command_context,
                              VulkanDemosaicNetVariant        variant,
                              const nn::SafetensorsTensorMap& tensors) -> VulkanDemosaicNet {
@@ -441,6 +457,8 @@ auto VulkanDemosaicNet::Load(VulkanBackend& backend, VulkanCommandContext& comma
   }
 
   const auto bytes = image.Bytes();
+  if (bytes.size() != PackedWeightBytes(variant))
+    throw std::runtime_error("DemosaicNet packed weight layout mismatch");
   net.weights_     = backend.CreateBuffer(bytes.size());
   backend.UploadBufferRange(net.weights_, 0, bytes, command_context);
   return net;

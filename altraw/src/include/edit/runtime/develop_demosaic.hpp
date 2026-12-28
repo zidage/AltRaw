@@ -40,6 +40,13 @@ namespace altraw {
   return RawDemosaicMethod::Lmmse;
 }
 
+/// A camera RGB sample or a persistent geometry result needs a separate resample target.
+[[nodiscard]] inline auto CombineGeometryAndCamera(bool raster, bool resample, bool exact_release,
+                                                   bool persist_geometry, bool sample_camera)
+    -> bool {
+  return !raster && resample && (exact_release || !persist_geometry) && !sample_camera;
+}
+
 /// The method of @p source: the CFA rule above, or Legacy for an RGB input, which has no demosaic.
 [[nodiscard]] inline auto ResolveDevelopDemosaicMethod(const DevelopPayload&       params,
                                                        const DevelopCompileSource& source)
