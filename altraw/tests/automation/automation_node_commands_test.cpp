@@ -413,6 +413,7 @@ TEST_F(AutomationNodeCommandsTest, UnfinishedConnectionsRefuseAgentWritesUntilCa
   ASSERT_TRUE(nodes.incomplete_draft());
   Acquire();
   Reject("nodes.create", {});
+  Reject("nodes.duplicate", {{"node_id", detached}});
   Reject("nodes.set_visibility", {{"node_id", primary}, {"visible", false}});
   Reject("editor.set", {{"node_id", primary}, {"field", "exposure"}, {"value", 1.5}});
   EXPECT_TRUE(nodes.incomplete_draft());
@@ -422,6 +423,27 @@ TEST_F(AutomationNodeCommandsTest, UnfinishedConnectionsRefuseAgentWritesUntilCa
   Acquire();
   Write("nodes.remove", {{"node_id", detached}});
   EXPECT_TRUE(FindNode(Graph(), detached).isEmpty());
+}
+
+TEST_F(AutomationNodeCommandsTest, OnlyAGradeCanBeDuplicatedAndTheOriginalStaysProtected) {
+  Acquire();
+  const auto initial = Graph();
+  const auto grade   = From(Incoming(initial, "drt"));
+  Reject("nodes.duplicate", {{"node_id", "drt"}});
+  Reject("nodes.duplicate", {{"node_id", "missing"}});
+  Insert("parallel", Incoming(initial, "drt"));
+  Reject("nodes.duplicate", {{"node_id", From(Incoming(Graph(), "drt"))}});
+  const auto before = Graph();
+  const auto id     = Write("nodes.duplicate", {{"node_id", grade}});
+  ASSERT_FALSE(id.isEmpty());
+  EXPECT_NE(id, grade);
+  EXPECT_EQ(FindNode(Graph(), grade), FindNode(before, grade));
+  EXPECT_EQ(FindNode(Graph(), id).value("detached"), true);
+  EXPECT_EQ(FindNode(Graph(), id).value("deletion_protected"), false);
+  EXPECT_EQ(FindNode(Graph(), grade).value("deletion_protected"), true);
+  EXPECT_EQ(Graph().value("edges"), before.value("edges"));
+  Write("nodes.remove", {{"node_id", id}});
+  EXPECT_EQ(Graph().value("nodes"), before.value("nodes"));
 }
 
 TEST_F(AutomationNodeCommandsTest, GradeChangesRespectProtectionAndKeepUserAttribution) {

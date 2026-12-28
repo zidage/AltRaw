@@ -467,6 +467,11 @@ auto RegisterAutomationNodeCommands(AutomationCommandRegistry& registry,
   topology("nodes.create", "Create a clean detached Grade. Use nodes.insert for a connected Grade.",
            Target::Graph, {}, {},
            [](const NodeId&, const QJsonObject&) { return MixerEdit{{}, AddDetachedGrade{}}; });
+  topology("nodes.duplicate",
+           "Duplicate one Grade on this photo with its adjustments and masks. "
+           "Return the new detached Grade ID. Existing connections stay unchanged.",
+           Target::Grade, {}, {},
+           [](const NodeId& id, const QJsonObject&) { return MixerEdit{id, DuplicateGrade{}}; });
   topology("nodes.move", "Move a Grade to another Grade's position in the same serial segment.",
            Target::Grade, {{"target_id", kText}}, {"target_id"},
            [](const NodeId& id, const QJsonObject& p) {

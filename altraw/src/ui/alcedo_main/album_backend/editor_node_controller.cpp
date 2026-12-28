@@ -17,6 +17,7 @@
 
 #include "app/editor_adjustment_context.hpp"
 #include "app/editor_session_service.hpp"
+#include "app/mixer_edit.hpp"
 #include "edit/graph/mixer_node_model.hpp"
 #include "edit/graph/pipeline_graph_commands.hpp"
 #include "ui/alcedo_main/album_backend/alcedo_qan_graph.hpp"
@@ -1113,6 +1114,16 @@ auto EditorNodeController::ValidateCommandState() -> bool {
     return false;
   }
   return true;
+}
+
+bool EditorNodeController::duplicateColorGrade(const QString& node_id) {
+  if (!ValidateCommandState()) return false;
+  if (draft_ || selected_node_ids_.size() != 1 || !IsColorGrade(selected_node_id_) ||
+      selected_node_id_ != NodeIdFromQString(node_id)) {
+    SetLastError(tr("Select one Color Grade in a complete graph"));
+    return false;
+  }
+  return SubmitConnected({selected_node_id_, DuplicateGrade{}}, {});
 }
 
 bool EditorNodeController::addCleanColorGrade() {

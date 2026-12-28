@@ -16,12 +16,91 @@
 #include "edit/graph/pipeline_graph_commands.hpp"
 #include "edit/history/commit_graph.hpp"
 #include "edit/history/edit_commit.hpp"
+#include "support/landscape_layers.hpp"
 #include "support/mixer_edit_support.hpp"
 #include "support/scene_join.hpp"
 
 namespace altraw {
 
-TEST(DocumentTransferTest, MixerTransferFailsBeforeAssetWrites) {
+TEST(DocumentTransferTest, GraphCopyPreservesEveryReaderAndOrderedMixerInput) {
+  auto doc = CreateDefaultPipelineDocument();
+  test::AddLandscapeLayers(doc);
+  doc.Graph().AddNode(CreateCleanColorGradeNode(NodeId{"unused"}));
+  test::EditGroup(doc, {NodeId{"outer"}, SetLayerMode{LayerMode::SoftLight}});
+  test::EditGroup(doc, {NodeId{"outer"},
+                        ReorderMixerInputs{{PortId{"sky"}, PortId{"direct"}, PortId{"land"}}}});
+  const auto before  = doc.Freeze();
+  const auto support = AdjustmentTransferService::CopySupport(doc);
+  EXPECT_FALSE(support.serial);
+  ASSERT_TRUE(support.graph_error.empty()) << support.graph_error;
+  const auto package = AdjustmentTransferService::CaptureGraph(doc);
+  ASSERT_TRUE(package.scene_);
+  const auto& scene = *package.scene_;
+  EXPECT_EQ(scene.develop, NodeId{"develop"});
+  EXPECT_EQ(scene.drt, NodeId{"drt"});
+  EXPECT_EQ(scene.edges, before->Graph().Edges());
+  EXPECT_EQ(scene.next_grade_number, before->NextColorGradeNameNumber());
+  ASSERT_EQ(scene.order.size(), before->Graph().NodeCount());
+  for (std::size_t i = 0; i < scene.order.size(); ++i)
+    EXPECT_EQ(scene.order[i], before->Graph().Nodes()[i]->Id());
+  ASSERT_EQ(scene.mixers.size(), 2u);
+  EXPECT_EQ(scene.mixers[0]->Id(), NodeId{"inner"});
+  EXPECT_FALSE(scene.mixers[0]->Mode());
+  EXPECT_EQ(scene.mixers[1]->Id(), NodeId{"outer"});
+  EXPECT_EQ(scene.mixers[1]->Mode(), LayerMode::SoftLight);
+  const auto ports = scene.mixers[1]->InputPorts();
+  ASSERT_EQ(ports.size(), 3u);
+  EXPECT_EQ(ports[0].id, PortId{"sky"});
+  EXPECT_EQ(ports[1].id, PortId{"direct"});
+  EXPECT_EQ(ports[2].id, PortId{"land"});
+  EXPECT_EQ(package.default_grade_id_, doc.DefaultGradeId());
+  ASSERT_EQ(package.color_grades_.size(), 7u);
+  EXPECT_EQ(package.color_grades_.back().source_node_id, NodeId{"unused"});
+  EXPECT_EQ(before->ToJson(), doc.ToJson());
+  EXPECT_EQ(before->Graph().Nodes(), doc.Graph().Nodes());
+  EXPECT_THROW((void)ExportDocumentTransfer(package), std::runtime_error);
+  EXPECT_EQ(AdjustmentTransferService::CaptureGraph(doc).fingerprint_, package.fingerprint_);
+  test::EditGroup(doc, {NodeId{"outer"}, SetLayerMode{LayerMode::Screen}});
+  const auto changed = AdjustmentTransferService::CaptureGraph(doc);
+  EXPECT_NE(changed.fingerprint_, package.fingerprint_);
+  EXPECT_EQ(scene.mixers[1]->Mode(), LayerMode::SoftLight);
+  test::EditGroup(doc, {NodeId{"outer"},
+                        ReorderMixerInputs{{PortId{"direct"}, PortId{"sky"}, PortId{"land"}}}});
+  EXPECT_NE(AdjustmentTransferService::CaptureGraph(doc).fingerprint_, changed.fingerprint_);
+  EXPECT_EQ(AdjustmentTransferService::PackageFingerprint(package), package.fingerprint_);
+}
+
+TEST(DocumentTransferTest, GraphCaptureRejectsUnknownJoinsAndIncompletePaths) {
+  auto joined = test::JoinedDocument();
+  EXPECT_FALSE(AdjustmentTransferService::CopySupport(joined).graph_error.empty());
+  EXPECT_THROW((void)AdjustmentTransferService::CaptureGraph(joined), std::runtime_error);
+  auto doc = CreateDefaultPipelineDocument();
+  doc.Graph().AddNode(CreateCleanColorGradeNode(NodeId{"open"}));
+  doc.Graph().Connect(NodeId{"develop"}, PortId{"image"}, NodeId{"open"}, PortId{"image"});
+  EXPECT_FALSE(AdjustmentTransferService::CopySupport(doc).graph_error.empty());
+  EXPECT_THROW((void)AdjustmentTransferService::CaptureGraph(doc), std::runtime_error);
+}
+
+TEST(DocumentTransferTest, GraphPackageCannotEnterSerialPasteOrAllocateTargetIds) {
+  auto source = CreateDefaultPipelineDocument();
+  test::EditGroup(source, test::CreateGroup());
+  const auto                     package = AdjustmentTransferService::CaptureGraph(source);
+  auto                           graph   = CommitGraph::CreateEmpty(42);
+  const auto                     version = graph.GetActiveVersionId();
+  const auto                     root    = CreateDefaultPipelineDocument();
+  CountingTransferIdentitySource ids, unused;
+  const auto                     result = AdjustmentTransferService::PasteAsRootRelativeVersion(
+      graph, root, package, "Branches", {.identity_source = &ids});
+  EXPECT_FALSE(result.pasted);
+  EXPECT_NE(result.error.find("Whole-graph"), std::string::npos) << result.error;
+  EXPECT_EQ(graph.GetAllVersionRefs().size(), 1u);
+  EXPECT_EQ(graph.GetActiveVersionId(), version);
+  EXPECT_EQ(graph.CommitCount(), 0u);
+  EXPECT_EQ(ids.NextNodeId(), unused.NextNodeId());
+  EXPECT_EQ(ids.NextMaskId(), unused.NextMaskId());
+}
+
+TEST(DocumentTransferTest, SerialMixerTransferFailsBeforeAssetWrites) {
   const auto serial    = CreateDefaultPipelineDocument();
   const auto package   = CaptureDocumentTransfer(serial);
   const auto selection = SelectAllTransferableItems(serial);

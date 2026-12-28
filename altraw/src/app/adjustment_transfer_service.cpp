@@ -80,6 +80,16 @@ auto AdjustmentTransferService::Capture(const PipelineDocument& document)
   return CaptureDocumentTransfer(document);
 }
 
+auto AdjustmentTransferService::CopySupport(const PipelineDocument& document)
+    -> AdjustmentCopySupport {
+  return AdjustmentTransferPackageBuilder::CopySupport(document);
+}
+
+auto AdjustmentTransferService::CaptureGraph(const PipelineDocument& document)
+    -> AdjustmentTransferPackage {
+  return AdjustmentTransferPackageBuilder::BuildGraph(document);
+}
+
 auto AdjustmentTransferService::ImportPackage(const nlohmann::json& package_json)
     -> AdjustmentTransferPackage {
   return ImportDocumentTransfer(package_json);

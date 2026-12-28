@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "app/adjustment_transfer_types.hpp"
+#include "app/transfer_scene_path.hpp"
 #include "edit/graph/graph_ids.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/history/commit_graph.hpp"
@@ -154,7 +155,8 @@ class AdjustmentTransferCatalogService final {
    *
    * Collects the Version's first-parent commits through
    * @ref FirstParentCommitsForHead and replays them through
-   * @ref ReplayPipelineDocumentFromRoot onto @p root_document.
+   * @ref ReplayPipelineDocumentFromRoot onto @p root_document. Use WholeGraph for inspection
+   * and full copies. The default keeps serial-only dialogs and presets unchanged.
    *
    * @return The read result, or nullopt with @p error on an unknown Version id,
    *         a missing commit, a replay failure, or an invalid replayed document.
@@ -163,8 +165,8 @@ class AdjustmentTransferCatalogService final {
    */
   [[nodiscard]] static auto ReadVersion(const CommitGraph&      graph,
                                         const PipelineDocument& root_document,
-                                        const version_ref_id_t& version_id,
-                                        std::string*            error)
+                                        const version_ref_id_t& version_id, std::string* error,
+                                        TransferScope scope = TransferScope::Serial)
       -> std::optional<AdjustmentTransferCatalogRead>;
 
   /**
@@ -172,7 +174,7 @@ class AdjustmentTransferCatalogService final {
    *
    * The Develop row comes first with RAW Decode, White Balance, Lens
    * Correction, and Crop and Rotate. Color Grade order follows
-   * @ref ColorGradesOnImageBackbone; item order
+   * @ref TransferGrades, including detached Grades only for WholeGraph. Item order
    * follows document and catalog order. Every Color Grade carries exactly one
    * Masks row, disabled when the Grade has no Masks. The DRT/Post row carries
    * the Display Transform item plus its owned adjustments.
@@ -182,7 +184,8 @@ class AdjustmentTransferCatalogService final {
    *         wrong-owner type.
    */
   [[nodiscard]] static auto BuildNodeDescriptors(const PipelineDocument& document,
-                                                 std::string*            error)
+                                                 std::string*            error,
+                                                 TransferScope scope = TransferScope::Serial)
       -> std::optional<std::vector<AdjustmentTransferNodeDescriptor>>;
 };
 

@@ -202,6 +202,17 @@ AppContextMenu {
         onTriggered: addMenu.fitRequested()
     }
     AppIconMenuItem {
+        objectName: "editorNodesDuplicateMenuItem"
+        visible: addMenu.editingGrade && addMenu.controller.selectedNodeCount === 1
+                 && addMenu.anchorId === addMenu.controller.selectedNodeId
+        height: visible ? implicitHeight : 0
+        text: qsTr("Duplicate Color Grade")
+        toolTipText: qsTr("Create a detached copy with independent adjustments and masks.")
+        enabled: !addMenu.editingTool && addMenu.controller?.canAddColorGrade === true
+                 && !addMenu.controller.incompleteDraft && addMenu.captured === addMenu.current
+        onTriggered: addMenu.controller.duplicateColorGrade(addMenu.anchorId)
+    }
+    AppIconMenuItem {
         objectName: "editorNodesRenameMenuItem"
         visible: addMenu.editingGrade
         height: visible ? implicitHeight : 0

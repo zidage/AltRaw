@@ -4,6 +4,7 @@
 #include "app/adjustment_transfer_package_builder.hpp"
 
 #include <map>
+#include <memory>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -16,6 +17,7 @@
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/graph/develop_node_model.hpp"
 #include "edit/graph/drt_node_model.hpp"
+#include "edit/graph/mixer_node_model.hpp"
 #include "edit/mask/mask_model.hpp"
 
 namespace altraw {
@@ -221,12 +223,8 @@ auto BuildDevelopEntry(const PipelineDocument& document, const DevelopNodeModel&
   return entry;
 }
 
-}  // namespace
-
-auto AdjustmentTransferPackageBuilder::Build(const PipelineDocument&            document,
-                                             const AdjustmentTransferSelection& selection)
-    -> AdjustmentTransferPackage {
-  RequireSerialTransferPath(document);
+auto BuildPackage(const PipelineDocument& document, const AdjustmentTransferSelection& selection,
+                  TransferScope scope) -> AdjustmentTransferPackage {
   if (selection.nodes.empty()) {
     Fail("transfer selection contains no nodes");
   }
@@ -257,7 +255,7 @@ auto AdjustmentTransferPackageBuilder::Build(const PipelineDocument&            
       package.develop_ = BuildDevelopEntry(document, *develop, *found->second);
     }
   }
-  for (const auto* grade : ColorGradesOnImageBackbone(document)) {
+  for (const auto* grade : TransferGrades(document, scope)) {
     const auto found = by_node.find(std::string{grade->Id().Value()});
     if (found == by_node.end()) {
       continue;
@@ -284,38 +282,26 @@ auto AdjustmentTransferPackageBuilder::Build(const PipelineDocument&            
   if (package.Empty()) {
     Fail("transfer selection contains no transferable items");
   }
+  if (scope == TransferScope::WholeGraph) {
+    auto& scene             = package.scene_.emplace();
+    scene.develop           = document.Develop()->Id();
+    scene.drt               = document.Drt()->Id();
+    scene.next_grade_number = document.NextColorGradeNameNumber();
+    for (const auto& node : document.Graph().Nodes()) {
+      scene.order.push_back(node->Id());
+      if (auto mixer = std::dynamic_pointer_cast<const MixerNodeModel>(node)) {
+        scene.mixers.push_back(std::move(mixer));
+      }
+    }
+    scene.edges = document.Graph().Edges();
+  }
   ValidateDocumentTransfer(package);
   package.fingerprint_ = DocumentTransferFingerprint(package);
   return package;
 }
 
-auto ListAiMasksExcludedFromTransfer(const PipelineDocument&            document,
-                                     const AdjustmentTransferSelection& selection)
-    -> std::vector<AiMaskTransferExclusion> {
-  std::set<std::string> grades_with_masks;
-  for (const auto& node : selection.nodes) {
-    for (const auto& item : node.items) {
-      if (item.kind == AdjustmentTransferItemKind::Masks) {
-        grades_with_masks.insert(std::string{node.node_id.Value()});
-      }
-    }
-  }
-  std::vector<AiMaskTransferExclusion> excluded;
-  for (const auto* grade : ColorGradesOnImageBackbone(document)) {
-    if (!grades_with_masks.contains(std::string{grade->Id().Value()})) {
-      continue;
-    }
-    for (const auto& mask : grade->Masks()) {
-      if (GetMaskSourceKind(mask.source) == MaskSourceKind::AiSegmentation) {
-        excluded.push_back({grade->Id(), mask.id, mask.display_name});
-      }
-    }
-  }
-  return excluded;
-}
-
-auto SelectAllTransferableItems(const PipelineDocument& document) -> AdjustmentTransferSelection {
-  RequireSerialTransferPath(document);
+auto SelectItems(const PipelineDocument& document, TransferScope scope)
+    -> AdjustmentTransferSelection {
   AdjustmentTransferSelection selection;
   if (const auto* develop = document.Develop(); develop != nullptr) {
     AdjustmentTransferNodeSelection node;
@@ -326,7 +312,7 @@ auto SelectAllTransferableItems(const PipelineDocument& document) -> AdjustmentT
     node.items.push_back({AdjustmentTransferItemKind::Geometry, std::nullopt});
     selection.nodes.push_back(std::move(node));
   }
-  for (const auto* grade : ColorGradesOnImageBackbone(document)) {
+  for (const auto* grade : TransferGrades(document, scope)) {
     AdjustmentTransferNodeSelection node;
     node.node_id = grade->Id();
     node.items.push_back({AdjustmentTransferItemKind::NodeEnabled, std::nullopt});
@@ -351,6 +337,95 @@ auto SelectAllTransferableItems(const PipelineDocument& document) -> AdjustmentT
     selection.nodes.push_back(std::move(node));
   }
   return selection;
+}
+
+}  // namespace
+
+auto AdjustmentTransferPackageBuilder::Build(const PipelineDocument&            document,
+                                             const AdjustmentTransferSelection& selection)
+    -> AdjustmentTransferPackage {
+  RequireSerialTransferPath(document);
+  return BuildPackage(document, selection, TransferScope::Serial);
+}
+
+auto AdjustmentTransferPackageBuilder::CopySupport(const PipelineDocument& document)
+    -> AdjustmentCopySupport {
+  AdjustmentCopySupport support;
+  const auto&           graph = document.Graph();
+  if (const auto errors = graph.Validate(); !errors.empty()) {
+    support.graph_error = errors.front().message;
+    return support;
+  }
+  if (const auto errors = graph.ValidateImageBackbone(); !errors.empty()) {
+    support.graph_error = errors.front().message;
+    return support;
+  }
+  const auto* develop = document.Develop();
+  const auto* drt     = document.Drt();
+  if (!develop || !drt) {
+    support.graph_error = "Expected Develop and DRT endpoints";
+    return support;
+  }
+  for (const auto& node : graph.Nodes()) {
+    if (node.get() == develop || node.get() == drt ||
+        dynamic_cast<const MixerNodeModel*>(node.get()))
+      continue;
+    if (!dynamic_cast<const ColorGradeNodeModel*>(node.get())) {
+      support.graph_error = "Unsupported scene node " + std::string{node->Id().Value()};
+      return support;
+    }
+  }
+  support.serial = !graph.ImageBackboneNodeIds().empty();
+  for (const auto* grade : TransferGrades(document, TransferScope::WholeGraph)) {
+    for (const auto& mask : grade->Masks()) {
+      if (GetMaskSourceKind(mask.source) != MaskSourceKind::AiSegmentation) continue;
+      support.excluded.push_back({grade->Id(), mask.id, mask.display_name});
+      if (!grade->Expression().empty() && support.graph_error.empty()) {
+        support.graph_error = "Color Grade '" + std::string{grade->Id().Value()} +
+                              "' requires AI mask '" + std::string{mask.id.Value()} +
+                              "' in its expression.";
+      }
+    }
+  }
+  return support;
+}
+
+auto AdjustmentTransferPackageBuilder::BuildGraph(const PipelineDocument& document)
+    -> AdjustmentTransferPackage {
+  const auto support = CopySupport(document);
+  if (!support.graph_error.empty()) Fail(support.graph_error);
+  constexpr auto scope = TransferScope::WholeGraph;
+  return BuildPackage(document, SelectItems(document, scope), scope);
+}
+
+auto SelectAllTransferableItems(const PipelineDocument& document) -> AdjustmentTransferSelection {
+  RequireSerialTransferPath(document);
+  return SelectItems(document, TransferScope::Serial);
+}
+
+auto ListAiMasksExcludedFromTransfer(const PipelineDocument&            document,
+                                     const AdjustmentTransferSelection& selection,
+                                     TransferScope scope) -> std::vector<AiMaskTransferExclusion> {
+  std::set<std::string> grades_with_masks;
+  for (const auto& node : selection.nodes) {
+    for (const auto& item : node.items) {
+      if (item.kind == AdjustmentTransferItemKind::Masks) {
+        grades_with_masks.insert(std::string{node.node_id.Value()});
+      }
+    }
+  }
+  std::vector<AiMaskTransferExclusion> excluded;
+  for (const auto* grade : TransferGrades(document, scope)) {
+    if (!grades_with_masks.contains(std::string{grade->Id().Value()})) {
+      continue;
+    }
+    for (const auto& mask : grade->Masks()) {
+      if (GetMaskSourceKind(mask.source) == MaskSourceKind::AiSegmentation) {
+        excluded.push_back({grade->Id(), mask.id, mask.display_name});
+      }
+    }
+  }
+  return excluded;
 }
 
 auto SelectPresetItems(const PipelineDocument& document) -> AdjustmentTransferSelection {

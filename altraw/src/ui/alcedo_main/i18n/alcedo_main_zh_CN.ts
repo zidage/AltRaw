@@ -10513,6 +10513,10 @@ CLIP / SigLIP 这类视觉语言模型会把图像和文字映射到同一语义
 </context>
 <context>
     <name>altraw::ui::EditorNodeController</name>
+    <message>
+        <source>Select one Color Grade in a complete graph</source>
+        <translation>请先完成连线并选中一个调色节点</translation>
+    </message>
     <message><source>Choose a single branch in Layers</source><translation>请在图层中选择同一分支内的调整</translation></message>
     <message><source>Move inputs within the same Layer Mixer</source><translation>只能在同一个图层混合器内移动输入</translation></message>
     <message>
@@ -12357,6 +12361,14 @@ The verified backup was restored and reopened.</source>
 </context>
 <context>
     <name>EditorNodeAddMenu</name>
+    <message>
+        <source>Duplicate Color Grade</source>
+        <translation>复制调色节点</translation>
+    </message>
+    <message>
+        <source>Create a detached copy with independent adjustments and masks.</source>
+        <translation>创建未连接的副本，可独立编辑调整参数和蒙版。</translation>
+    </message>
     <message><source>Expand All Masks</source><translation>全部展开蒙版</translation></message>
     <message><source>Collapse All Masks</source><translation>全部收起蒙版</translation></message>
     <message>

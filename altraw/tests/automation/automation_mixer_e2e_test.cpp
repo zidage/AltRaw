@@ -527,6 +527,63 @@ TEST_F(AutomationMixerE2ETest, LostReplyIsReconciledBeforeTheNextWrite) {
   Stop();
 }
 
+TEST_F(AutomationMixerE2ETest, DuplicateGradeRemapsMasksAndSurvivesUndoRedoAndRestart) {
+  const auto project = StartWithOnePhoto("duplicate");
+  ASSERT_FALSE(project.isEmpty());
+  OpenPhoto();
+  const auto grade = Edit("nodes.insert", {{"action", "parallel"}, {"edge", DisplayInput(Graph())}})
+                         .value("node_id");
+  const auto a = Edit("masks.add", Radial(grade, 0.32)).value("mask_id");
+  const auto b = Edit("masks.add", Radial(grade, 0.11)).value("mask_id");
+  Edit("masks.set_operation", {{"node_id", grade}, {"mask_id", b}, {"operation", "subtract"}});
+  Edit("nodes.set_mix", {{"node_id", grade}, {"mix", 0.5}});
+  Edit("editor.set", Exposure(grade, 0.75), grade, 0.75);
+  const auto before   = Graph();
+  const auto original = Masks(grade);
+  const auto pixels   = Preview("before-copy");
+  const auto id       = Edit("nodes.duplicate", {{"node_id", grade}}, {}, 0.75).value("node_id");
+  ASSERT_NE(id, grade);
+  const auto after = Graph();
+  const auto copy  = Find(after, "node_id", id);
+  EXPECT_TRUE(copy.value("detached").toBool());
+  EXPECT_EQ(copy.value("mix"), 0.5);
+  EXPECT_EQ(after.value("edges"), before.value("edges"));
+  EXPECT_EQ(Preview("after-copy"), pixels);
+  const auto masks = Masks(id);
+  const auto order = masks.value("operand_order").toArray();
+  ASSERT_EQ(order.size(), 2);
+  EXPECT_NE(order.at(0), order.at(1));
+  for (const auto& mask : order) {
+    EXPECT_NE(mask, a);
+    EXPECT_NE(mask, b);
+  }
+  const auto expression = masks.value("expression").toArray();
+  ASSERT_EQ(expression.size(), 3);
+  EXPECT_EQ(expression.at(2).toObject().value("op"), "subtract");
+  Result("editor.undo");
+  EXPECT_EQ(Graph(), before);
+  EXPECT_EQ(Masks(grade), original);
+  Result("editor.redo");
+  EXPECT_EQ(Graph(), after);
+  EXPECT_EQ(Masks(id), masks);
+  Edit("editor.set", Exposure(id, -0.25), id, -0.25);
+  Edit("masks.update", {{"node_id", id}, {"mask_id", order.at(0)}, {"opacity", 0.25}}, id, -0.25);
+  const auto saved       = Graph();
+  const auto saved_masks = Masks(id);
+  ASSERT_EQ(saved_masks.value("masks").toArray().at(0).toObject().value("opacity"), 0.25);
+  ASSERT_TRUE(Result("editor.close").value("closed").toBool());
+  Result("project.save");
+  Stop();
+  ASSERT_TRUE(StartWithProject(project));
+  OpenPhoto();
+  EXPECT_EQ(Graph(), saved);
+  EXPECT_EQ(Masks(id), saved_masks);
+  EXPECT_EQ(Masks(grade).value("masks"), original.value("masks"));
+  EXPECT_EQ(ReadExposure(grade).value("values").toObject().value("exposure"), 0.75);
+  EXPECT_EQ(ReadExposure(id).value("values").toObject().value("exposure"), -0.25);
+  Stop();
+}
+
 TEST_F(AutomationMixerE2ETest, MaskedGradeTransfersButAMixerIsNeverFlattened) {
   const auto files = test::CollectCiRawFiles();
   ASSERT_GE(files.size(), 2u);
@@ -586,10 +643,40 @@ TEST_F(AutomationMixerE2ETest, MaskedGradeTransfersButAMixerIsNeverFlattened) {
   ASSERT_EQ(commit.value("note"), "Portrait");
   Edit("nodes.insert", {{"action", "parallel"}, {"edge", DisplayInput(Graph())}});
   const auto branched = Graph();
+  const auto versions  = Result("versions.list");
+  const auto inspected = Result("adjustments.items", {{"element_id", other}});
+  const auto support   = inspected.value("support").toObject();
+  EXPECT_EQ(support.value("serial_items"), false);
+  EXPECT_EQ(support.value("whole_graph"), true);
+  EXPECT_EQ(support.value("whole_graph_paste"), false);
+  EXPECT_EQ(support.value("skipped_ai_masks"), QJsonArray{});
+  EXPECT_EQ(support.value("graph_error"), "");
+  EXPECT_EQ(Find(inspected, "node_id", target).value("kind"), "color_grade");
+  const auto partial =
+      Call("adjustments.copy", {{"element_id", other},
+                                {"whole_graph", true},
+                                {"items", QJsonArray{QJsonObject{{"node_id", target}}}}});
+  ASSERT_EQ(partial.exit_code, 1);
+  EXPECT_EQ(partial.json.value("error").toObject().value("data").toObject().value("pointer"),
+            "/items");
   const auto refused  = Call("adjustments.copy", {{"element_id", other}});
   ASSERT_EQ(refused.exit_code, 1) << refused.stderr_text.toStdString();
   ASSERT_TRUE(refused.json.value("error").toObject().value("message").toString().contains("serial"))
       << QJsonDocument(refused.json).toJson().toStdString();
+  const QJsonObject request{
+      {"element_id", other}, {"whole_graph", true}, {"version_id", branched.value("version_id")}};
+  const auto graph_copy = Result("adjustments.copy", request);
+  EXPECT_EQ(graph_copy.value("whole_graph"), true);
+  ASSERT_FALSE(graph_copy.value("package_id").toString().isEmpty());
+  ASSERT_FALSE(graph_copy.value("fingerprint").toString().isEmpty());
+  EXPECT_EQ(Result("adjustments.copy", request).value("fingerprint"),
+            graph_copy.value("fingerprint"));
+  const auto blocked = Call("adjustments.paste", {{"package_id", graph_copy.value("package_id")},
+                                                  {"element_ids", QJsonArray{other, element_}}});
+  ASSERT_EQ(blocked.exit_code, 1);
+  EXPECT_TRUE(
+      blocked.json.value("error").toObject().value("message").toString().contains("Whole-graph"));
+  EXPECT_EQ(Result("versions.list"), versions);
   EXPECT_EQ(Graph(), branched);
   EXPECT_EQ(Masks(target).value("masks").toArray(), rows);
   Stop();

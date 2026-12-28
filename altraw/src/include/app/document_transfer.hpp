@@ -19,7 +19,7 @@ namespace altraw {
  *
  * Omits the camera profile, as-shot white balance, history, Version ids, and UI state.
  *
- * @param document Source DAG. Must have at least one Color Grade on the backbone.
+ * @param document Source with a complete serial path from Develop to DRT.
  * @return Validated package with a computed fingerprint.
  * @throws std::runtime_error when the document, owners, or referenced assets fail.
  */
@@ -35,7 +35,7 @@ namespace altraw {
 [[nodiscard]] auto ImportDocumentTransfer(const nlohmann::json& json) -> AdjustmentTransferPackage;
 
 /**
- * @brief Canonical JSON for @p package. Key order is stable. Includes fingerprint.
+ * @brief Canonical JSON for @p package. Rejects session-only graph and Brush data.
  */
 [[nodiscard]] auto ExportDocumentTransfer(const AdjustmentTransferPackage& package)
     -> nlohmann::json;

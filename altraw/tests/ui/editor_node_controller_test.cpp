@@ -1303,6 +1303,43 @@ TEST(EditorNodeController, OnlyACompleteNamedConnectionPublishesLayers) {
   EXPECT_EQ(controller.snapshot().edges.size(), 5u);
 }
 
+TEST(EditorNodeController, DuplicateSelectsOnlyThePublishedGradeAndKeepsEveryConnection) {
+  for (bool success : {false, true}) {
+    DocumentSessionBackend backend;
+    auto&                  doc = backend.Document();
+    altraw::test::AddLandscapeLayers(doc);
+    EditorSessionController session(&backend);
+    EditorNodeController    controller;
+    controller.set_editor_session(&session);
+    controller.selectNode("Sky");
+    const auto before = doc.Freeze();
+    EXPECT_FALSE(controller.duplicateColorGrade("Lake"));
+    EXPECT_FALSE(controller.duplicateColorGrade("outer"));
+    EXPECT_EQ(backend.edit_node_graph_count(), 0);
+    backend.DeferGraphEdit();
+    ASSERT_TRUE(controller.duplicateColorGrade("Sky"));
+    ASSERT_TRUE(controller.command_active());
+    EXPECT_FALSE(controller.duplicateColorGrade("Sky"));
+    EXPECT_EQ(controller.selected_node_id(), NodeId{"Sky"});
+    EXPECT_EQ(doc.ToJson(), before->ToJson());
+    backend.FinishGraphEdit(success);
+    EXPECT_EQ(backend.edit_node_graph_count(), 1);
+    EXPECT_FALSE(controller.command_active());
+    EXPECT_EQ(doc.Graph().Edges(), before->Graph().Edges());
+    if (!success) {
+      EXPECT_EQ(controller.last_error(), "journal refused connection");
+      EXPECT_EQ(doc.ToJson(), before->ToJson());
+      EXPECT_EQ(controller.selected_node_id(), NodeId{"Sky"});
+      continue;
+    }
+    const auto added = controller.selected_node_id();
+    EXPECT_NE(added, NodeId{"Sky"});
+    EXPECT_TRUE(doc.Graph().IsDetachedColorGrade(added));
+    EXPECT_EQ(doc.Graph().NodeCount(), before->Graph().NodeCount() + 1);
+    EXPECT_EQ(doc.DefaultGradeId(), before->DefaultGradeId());
+  }
+}
+
 TEST(EditorNodeController, ConnectedSelectionWaitsForPublicationAndSurvivesRefusal) {
   for (bool success : {false, true}) {
     DocumentSessionBackend  backend;

@@ -124,6 +124,37 @@ TEST_F(AutomationAdjustmentCommandsTest, CopyIdsExpireWhenTheProjectChanges) {
   EXPECT_EQ(ErrorPointer(rejected), QStringLiteral("/package_id"));
 }
 
+TEST_F(AutomationAdjustmentCommandsTest,
+       SerialAndWholeCopiesHaveSeparatePackagesAndExpireTogether) {
+  InProcessAutomationSession session;
+  const auto                 photos = StartWithCiPhotos(session, "graph_packages");
+  ASSERT_GE(photos.size(), 2);
+  const auto        source = photos.first().toObject().value("element_id");
+  const QJsonObject photo{{"element_id", source}};
+  const auto        inspect = session.CallResult("adjustments.items", photo);
+  const auto        support = inspect.value("support").toObject();
+  EXPECT_EQ(support.value("serial_items"), true);
+  EXPECT_EQ(support.value("whole_graph"), true);
+  EXPECT_EQ(support.value("skipped_ai_masks"), QJsonArray{});
+  const auto serial = session.CallResult("adjustments.copy", photo);
+  const auto whole =
+      session.CallResult("adjustments.copy", {{"element_id", source}, {"whole_graph", true}});
+  EXPECT_EQ(serial.value("whole_graph"), false);
+  EXPECT_EQ(whole.value("whole_graph"), true);
+  EXPECT_EQ(serial.value("items"), whole.value("items"));
+  EXPECT_NE(serial.value("fingerprint"), whole.value("fingerprint"));
+  EXPECT_NE(serial.value("package_id"), whole.value("package_id"));
+  EXPECT_EQ(session.CallResult("adjustments.items", photo), inspect);
+  ASSERT_TRUE(session.CallResult("project.close", {{"persist", false}}).value("closed").toBool());
+  ASSERT_FALSE(StartWithCiPhotos(session, "next_project").isEmpty());
+  for (const auto& package : {serial, whole}) {
+    const auto result =
+        session.Call("adjustments.paste", {{"package_id", package.value("package_id")}});
+    EXPECT_EQ(ErrorCode(result), AutomationErrorCode::InvalidParams);
+    EXPECT_EQ(ErrorPointer(result), "/package_id");
+  }
+}
+
 TEST_F(AutomationAdjustmentCommandsTest, CopyAndPasteRejectUnknownIdsAndItems) {
   InProcessAutomationSession session;
   const QJsonArray           photos = StartWithCiPhotos(session, QStringLiteral("reject_project"));

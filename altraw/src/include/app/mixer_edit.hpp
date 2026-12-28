@@ -31,6 +31,8 @@ struct AddCleanMixerInput {};
 struct RewireScene {};
 /// Allocate one Grade with no input or output bindings.
 struct AddDetachedGrade {};
+/// Duplicate the named Grade on this photo without changing any existing connections.
+struct DuplicateGrade {};
 /// Move the Grade to the position of another Grade in the same serial run.
 struct MoveSerialGrade {
   NodeId target;
@@ -72,7 +74,7 @@ struct MixerEdit {
   NodeId id;
   std::variant<CreateMixer, RemoveMixer, AddMixerInput, RemoveMixerInput, ReconnectMixerInput,
                ReorderMixerInputs, ConvertMixer, SetLayerMode, InsertConnectedNode,
-               AddCleanMixerInput, RewireScene, AddDetachedGrade, MoveSerialGrade>
+               AddCleanMixerInput, RewireScene, AddDetachedGrade, DuplicateGrade, MoveSerialGrade>
                                  operation;
   std::vector<PipelineSceneEdge> disconnect;
   std::vector<PipelineSceneEdge> connect;

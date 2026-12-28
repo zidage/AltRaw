@@ -206,6 +206,8 @@ class EditorNodeController : public QObject {
    * Does not write PipelineDocument or history while the draft is incomplete.
    */
   Q_INVOKABLE bool addCleanColorGrade();
+  /// Duplicate the single selected Grade if the menu still names it. Select after publication.
+  Q_INVOKABLE bool         duplicateColorGrade(const QString& node_id);
   /**
    * @brief Mask Groups: insert one clean Color Grade at the top of the stack.
    *

@@ -296,7 +296,21 @@ auto CanonicalBody(const AdjustmentTransferPackage& package) -> nlohmann::json {
 }
 
 auto ComputeFingerprint(const AdjustmentTransferPackage& package) -> std::string {
-  const auto dumped = CanonicalBody(package).dump();
+  auto body = CanonicalBody(package);
+  if (package.scene_) {
+    const auto& scene          = *package.scene_;
+    auto&       graph          = body["scene"];
+    graph["develop"]           = scene.develop.Value();
+    graph["drt"]               = scene.drt.Value();
+    graph["next_grade_number"] = scene.next_grade_number;
+    for (const auto& id : scene.order) graph["nodes"].push_back(id.Value());
+    for (const auto& mixer : scene.mixers) graph["mixers"].push_back(mixer->ToJson());
+    for (const auto& edge : scene.edges) {
+      graph["edges"].push_back({edge.from_node.Value(), edge.from_port.Value(),
+                                edge.to_node.Value(), edge.to_port.Value()});
+    }
+  }
+  const auto dumped = body.dump();
   return Hash128::Compute(dumped.data(), dumped.size()).ToString();
 }
 
@@ -352,7 +366,8 @@ void ValidateDocumentTransfer(const AdjustmentTransferPackage& package) {
       claim(std::string{adjustment.source_id.Value()}, "AdjustmentInstanceId");
       RequireAdjustmentOwner(adjustment.type, AdjustmentParameterOwner::ColorGrade,
                              "transfer Color Grade");
-      if (!grade_types.insert(std::string{adjustment.type.Text()}).second) {
+      // Graph copies preserve instances in order. Serial Paste addresses one value per type.
+      if (!package.scene_ && !grade_types.insert(std::string{adjustment.type.Text()}).second) {
         Fail("transfer Color Grade has duplicate adjustment type '" +
              std::string{adjustment.type.Text()} + "'");
       }
@@ -406,6 +421,7 @@ auto CaptureDocumentTransfer(const PipelineDocument& document) -> AdjustmentTran
 }
 
 auto ExportDocumentTransfer(const AdjustmentTransferPackage& package) -> nlohmann::json {
+  if (package.scene_) Fail("A whole graph cannot be exported as a serial preset");
   CheckPortableMasks(package);
   auto json = CanonicalBody(package);
   json["fingerprint"] =

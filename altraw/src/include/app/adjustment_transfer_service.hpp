@@ -6,6 +6,7 @@
 #include <optional>
 #include <string>
 
+#include "app/adjustment_transfer_package_builder.hpp"
 #include "app/adjustment_transfer_types.hpp"
 #include "app/document_transfer_planner.hpp"
 #include "edit/graph/pipeline_document.hpp"
@@ -26,11 +27,19 @@ class AdjustmentTransferService final {
   AdjustmentTransferService() = delete;
 
   /**
-   * @brief Capture transferable DAG data from @p document.
+   * @brief Capture the transferable values on a serial path. Use CaptureGraph for Mixers.
    *
    * @param document Source pipeline DAG.
    */
   [[nodiscard]] static auto Capture(const PipelineDocument& document)
+      -> AdjustmentTransferPackage;
+
+  /// Inspect the source without copying values, allocating target IDs or accessing assets.
+  [[nodiscard]] static auto CopySupport(const PipelineDocument& document) -> AdjustmentCopySupport;
+
+  /// Capture every Grade and Mixer in one validated scene. Throws on an unsupported source.
+  /// The caller retains the immutable package in the open project only.
+  [[nodiscard]] static auto CaptureGraph(const PipelineDocument& document)
       -> AdjustmentTransferPackage;
 
   /**
@@ -39,7 +48,7 @@ class AdjustmentTransferService final {
   [[nodiscard]] static auto ImportPackage(const nlohmann::json& package_json)
       -> AdjustmentTransferPackage;
 
-  /** @brief Canonical JSON for clipboard or disk. Includes fingerprint. */
+  /// Export portable serial values. Reject whole graphs and project-local Brush references.
   [[nodiscard]] static auto ExportPackage(const AdjustmentTransferPackage& package)
       -> nlohmann::json;
 

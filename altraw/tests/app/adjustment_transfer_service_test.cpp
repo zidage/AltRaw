@@ -27,6 +27,7 @@
 #include "json.hpp"
 #include "support/document_transfer_test_support.hpp"
 #include "support/editor_mini_git_project_fixture.hpp"
+#include "support/mixer_edit_support.hpp"
 
 namespace altraw {
 namespace {
@@ -67,6 +68,69 @@ auto PrimaryGradeEntry(const AdjustmentTransferPackage& package, const PipelineD
     }
   }
   return nullptr;
+}
+
+TEST(AdjustmentTransferServiceTest, GraphCopyListsExcludedAiAndRefusesAnIncompleteExpression) {
+  auto doc = DocumentWithMasks(true, true);
+  test::EditGroup(doc, test::CreateGroup());
+  const auto* grade   = doc.PrimaryGrade();
+  const auto  ai      = grade->MaskAt(1).id;
+  const auto  radial  = grade->MaskAt(0).id;
+  auto        support = AdjustmentTransferService::CopySupport(doc);
+  EXPECT_TRUE(support.graph_error.empty());
+  ASSERT_EQ(support.excluded.size(), 1u);
+  EXPECT_EQ(support.excluded[0].node_id, grade->Id());
+  EXPECT_EQ(support.excluded[0].mask_id, ai);
+  const auto package = AdjustmentTransferService::CaptureGraph(doc);
+  ASSERT_EQ(package.color_grades_.size(), 1u);
+  const auto& masks = package.color_grades_.front().masks;
+  ASSERT_TRUE(masks);
+  ASSERT_EQ(masks->size(), 1u);
+  EXPECT_EQ(masks->front().id, radial);
+  doc.PrimaryGrade()->SetMaskExpression(
+      {{MaskOp::Leaf, radial}, {MaskOp::Leaf, ai}, {MaskOp::Subtract}});
+  const auto before = doc.ToJson();
+  support           = AdjustmentTransferService::CopySupport(doc);
+  EXPECT_NE(support.graph_error.find(ai.Value()), std::string::npos);
+  EXPECT_NE(support.graph_error.find(grade->Id().Value()), std::string::npos);
+  EXPECT_THROW((void)AdjustmentTransferService::CaptureGraph(doc), std::runtime_error);
+  EXPECT_EQ(doc.ToJson(), before);
+}
+
+TEST(AdjustmentTransferServiceTest, CapturedBranchRetainsGradeValuesAndGroupedMaskGeometry) {
+  auto doc = DocumentWithMasks(true, false);
+  grade_mask_test::AddLinearGradientMask(doc, MaskId{"gradient"});
+  auto* grade = doc.PrimaryGrade();
+  grade->SetMix(0.36f);
+  grade->SetEnabled(false);
+  grade->SetMaskExpression({{MaskOp::Leaf, grade->MaskAt(1).id},
+                            {MaskOp::Leaf, grade->MaskAt(0).id},
+                            {MaskOp::Group},
+                            {MaskOp::Subtract}});
+  test::EditGroup(doc, test::CreateGroup(MixerKind::Layer));
+  const auto before  = doc.Freeze();
+  const auto package = AdjustmentTransferService::CaptureGraph(doc);
+  doc.PrimaryGrade()->SetMix(0.7f);
+  doc.PrimaryGrade()->SetMaskOpacity(MaskId{"gradient"}, 0.25f);
+  const auto& original = *before->PrimaryGrade();
+  const auto* copy     = PrimaryGradeEntry(package, *before);
+  ASSERT_NE(copy, nullptr);
+  EXPECT_EQ(copy->enabled, false);
+  EXPECT_EQ(copy->mix, 0.36f);
+  EXPECT_EQ(copy->deletion_protected, original.DeletionProtected());
+  ASSERT_EQ(copy->adjustments.size(), original.AdjustmentCount());
+  for (std::size_t i = 0; i < original.AdjustmentCount(); ++i) {
+    EXPECT_EQ(copy->adjustments[i].source_id, original.AdjustmentIdAt(i));
+    EXPECT_EQ(copy->adjustments[i].params, original.AdjustmentAt(i).ToJson());
+  }
+  ASSERT_TRUE(copy->masks);
+  ASSERT_EQ(copy->masks->size(), 2u);
+  for (std::size_t i = 0; i < 2; ++i)
+    EXPECT_EQ(MaskModelToJson(copy->masks->at(i)), MaskModelToJson(original.MaskAt(i)));
+  EXPECT_EQ(copy->expression, original.Expression());
+  ASSERT_TRUE(package.develop_.raw_decode);
+  EXPECT_FALSE(package.develop_.raw_decode->contains("camera_profile"));
+  EXPECT_EQ(AdjustmentTransferService::PackageFingerprint(package), package.fingerprint_);
 }
 
 TEST(AdjustmentTransferServiceTest, PasteRemapsEachOperandOnce) {

@@ -483,6 +483,7 @@ auto DocumentTransferPlanner::Plan(const AdjustmentTransferPackage&    package,
                                    const PipelineDocument&             root_document,
                                    const DocumentTransferPasteOptions& options)
     -> PreparedDocumentPaste {
+  if (package.scene_) Fail("Whole-graph Paste is unavailable");
   ValidateDocumentTransfer(package);
   RequireSerialTransferPath(root_document);
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
