@@ -241,7 +241,7 @@ auto GraphCompiler::CompileStatic(const PipelineDocument&         document,
 auto compiler::CompilePlan(const PipelineDocument& document, const StaticPlanKey& key,
                            std::span<const SceneOperation> operations) -> ExecutionPlan {
   const auto& source = key.source_layout;
-  const auto order = compiler::SceneOrder(document);
+  const auto  scene  = compiler::SceneOrder(document);
   if (source.host_extent.Empty() || source.develop_output_extent.Empty() ||
       source.full_reference_extent.Empty()) {
     throw std::runtime_error("GraphCompiler: source extents must be positive");
@@ -266,7 +266,7 @@ auto compiler::CompilePlan(const PipelineDocument& document, const StaticPlanKey
 
   CompileDevelopPasses(plan, develop->Id(), plan.source);
 
-  compiler::LowerScene(document, plan, order, operations);
+  compiler::LowerScene(document, plan, scene, operations);
   ValidateExecutionPlan(plan);
   return plan;
 }

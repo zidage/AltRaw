@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "edit/graph/graph_ids.hpp"
+#include "edit/graph/mixer_node_model.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/input/prepared_raw_input.hpp"
 #include "edit/mask/mask_id.hpp"
@@ -209,6 +210,7 @@ class RuntimeInvalidationState {
   std::map<AdjustmentKey, ParameterRevision>        last_adjustment_revision_;
   std::map<NodeId, ParameterRevision>               last_expression_revision_;
   std::map<NodeId, ParameterRevision>               last_mix_revision_;
+  std::map<NodeId, LayerMode>                       last_layer_mode_;
   /// Resolved LUT content identity per Color Grade at the last propagate (0: no LUT).
   std::map<NodeId, std::uint64_t>                   last_lut_identity_;
   ParameterRevision                                 last_sensor_revision_ = kNoParameterRevision;

@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "app/pipeline_history_applier.hpp"
+#include "app/transfer_scene_path.hpp"
 #include "color/color_encoding_catalog.hpp"
 #include "edit/graph/adjustment_ownership.hpp"
 #include "edit/graph/color_grade_node_model.hpp"
@@ -22,7 +23,6 @@
 #include "edit/operators/models/builtin_type_ids.hpp"
 #include "edit/operators/models/lmt_model.hpp"
 #include "json.hpp"
-#include "transfer_scene_path.hpp"
 
 namespace altraw {
 namespace {

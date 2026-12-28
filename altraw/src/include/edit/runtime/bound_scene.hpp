@@ -4,8 +4,11 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
+#include <limits>
 #include <map>
 #include <optional>
 #include <stdexcept>
@@ -19,6 +22,7 @@
 #include "edit/runtime/frame_work.hpp"
 #include "edit/runtime/grade_schedule.hpp"
 #include "edit/runtime/graph_compiler.hpp"
+#include "edit/runtime/mask_coverage_probe.hpp"
 #include "edit/runtime/parameter_arena.hpp"
 
 namespace altraw {
@@ -37,20 +41,26 @@ class BoundScene {
     for (const auto& grade : plan.grade_nodes) {
       for (const auto& adjustment : grade.adjustments) {
         const auto behavior = TryResolveAdjustmentBehavior(adjustment.type);
-        bytes += (behavior ? GradeRuntimeParamBytes(*behavior) : kGradeRuntimeParamBytes) +
-                 ParameterArena<Backend>::kSlotAlignment;
+        const auto size = (behavior ? GradeRuntimeParamBytes(*behavior) : kGradeRuntimeParamBytes) +
+                          ParameterArena<Backend>::kSlotAlignment;
+        if (bytes > std::numeric_limits<std::uint32_t>::max() - size)
+          throw std::overflow_error("Grade parameters exceed 32-bit offsets");
+        bytes += size;
       }
     }
     // Bind only Grades that survived cache lookup. Reserve once before the first binding.
     const auto bind_grade = [&](const NodeId& id, bool needs_output) {
-      if (grades_.empty()) arena.Reserve(bytes);
+      if (grades_.empty()) arena.ReserveHost(bytes);
       const auto* grade = plan.FindGrade(id);
       const auto* model = dynamic_cast<const ColorGradeNodeModel*>(document.Graph().FindNode(id));
       if (!model || !grade) throw std::runtime_error("Missing compiled Grade");
+      if (grade->adjusted_output && !std::isfinite(model->Mix()))
+        throw std::runtime_error("Invalid Grade Mix on " + std::string{id.Value()});
       auto& schedule =
           grades_
               .emplace(id, BindAndScheduleGrade(arena, *model, *grade, plan.geometry, "BoundScene"))
               .first->second;
+      if (grade->adjusted_output) schedule.skip_final_mix = true;
       if (!needs_output && !schedule.alias_to_input) {
         // The sampling kernels apply Basic Tone and Curve themselves unless Local Laplacian
         // supplies the adjusted image. Stop at the last stage they actually read.
@@ -92,6 +102,7 @@ class BoundScene {
       if (kind == FrameReadKind::MaskCandidate && reads.roots[i].source != plan.geometry_output)
         candidate_ = work_.root_values[i];
     }
+    if (!grades_.empty()) arena.Reserve(bytes);
   }
 
   auto Work() const -> const FrameWork& { return work_; }
@@ -111,9 +122,32 @@ class BoundScene {
         work_.steps, [&](const WorkStep& step) { return plan.passes[step.pass].kind == kind; });
   }
 
-  /// Map only RGBA32F scene values. Textures stay with the graph image cache.
+  /// Resolve a materialized intermediate of the requested type. Never expose coverage as alpha.
+  auto Intermediate(std::size_t index, CompiledValueKind kind) const -> SceneWorkMember {
+    const auto& value = work_.values.at(index);
+    if ((kind != CompiledValueKind::AdjustedGrade && kind != CompiledValueKind::Contribution) ||
+        value.kind != kind || !value.slot || value.resource.storage != WorkStorage::Buffer)
+      throw std::runtime_error("Invalid Mixer intermediate binding");
+    return slots_.at(*value.slot);
+  }
+
+  /// Read U from its own buffer, or from the Grade input for an inactive adjustment.
+  auto AdjustedInput(const GpuPassDesc& pass, const WorkStep& step) const -> FrameSceneBinding {
+    for (const auto read : step.reads) {
+      if (pass.inputs.at(read.input).expected_kind != CompiledValueKind::AdjustedGrade) continue;
+      if (Aliased(pass.owner)) return Scene(read.value);
+      return FrameSceneBinding::WorkImage(
+          Intermediate(read.value, CompiledValueKind::AdjustedGrade));
+    }
+    throw std::runtime_error("Missing adjusted Grade input");
+  }
+
+  /// Map only ordinary RGBA32F images. Textures stay with the graph image cache.
   auto Scene(std::size_t index) const -> FrameSceneBinding {
     const auto& value = work_.values.at(index);
+    if (value.kind == CompiledValueKind::Contribution ||
+        value.kind == CompiledValueKind::AdjustedGrade)
+      throw std::runtime_error("Mixer intermediate used as a scene");
     if (value.resource.storage == WorkStorage::Image &&
         value.resource.format == WorkFormat::Rgba32f)
       return FrameSceneBinding::CachedImage(value.id);
@@ -134,7 +168,11 @@ class BoundScene {
   auto Destination(const WorkStep& step, const FrameSceneBinding& input) const
       -> FrameSceneBinding {
     if (step.writes.empty()) return input;
-    const auto dest = Scene(step.writes.at(0));
+    const auto index = step.writes.at(0);
+    const auto dest =
+        work_.values.at(index).kind == CompiledValueKind::AdjustedGrade
+            ? FrameSceneBinding::WorkImage(Intermediate(index, CompiledValueKind::AdjustedGrade))
+            : Scene(index);
     if (!dest.IsWorkImage() || dest == input) throw std::runtime_error("Invalid scene destination");
     return dest;
   }

@@ -28,6 +28,7 @@
 #include "grade_owned_mask_support.hpp"
 #include "json.hpp"
 #include "support/document_transfer_test_support.hpp"
+#include "support/mixer_edit_support.hpp"
 #include "support/test_temp_directory.hpp"
 #include "type/hash_type.hpp"
 
@@ -74,6 +75,32 @@ auto TextWithLmtParams(const nlohmann::json& params) -> std::string {
   auto json            = CanonicalJson(test::MakeLutTransferPackage("C:/luts/look.cube"));
   FirstLmtParams(json) = params;
   return WithMatchingFingerprint(std::move(json));
+}
+
+TEST(PresetFileTest, MixerCannotWriteAPresetOrReceiveOneFromDisk) {
+  test::TestTempDirectory directory;
+  const auto              source    = directory / "Source.alcpreset";
+  const auto              output    = directory / "Blocked.alcpreset";
+  const auto              serial    = CreateDefaultPipelineDocument();
+  const auto              selection = SelectPresetItems(serial);
+  ASSERT_TRUE(
+      WritePresetFile(AdjustmentTransferPackageBuilder::Build(serial, selection), source).Ok());
+  const auto read = ReadPresetFile(source);
+  ASSERT_TRUE(read.Ok()) << read.message;
+  for (const auto kind : {MixerKind::Parallel, MixerKind::Layer}) {
+    auto doc = CreateDefaultPipelineDocument();
+    test::EditGroup(doc, test::CreateGroup(kind));
+    const auto before = doc.ToJson();
+    EXPECT_THROW(
+        (void)WritePresetFile(AdjustmentTransferPackageBuilder::Build(doc, selection), output),
+        std::runtime_error);
+    EXPECT_FALSE(fs::exists(output));
+    CountingTransferIdentitySource ids, unused;
+    EXPECT_THROW((void)DocumentTransferPlanner::Plan(*read.package, doc, {.identity_source = &ids}),
+                 std::runtime_error);
+    EXPECT_EQ(ids.NextNodeId(), unused.NextNodeId());
+    EXPECT_EQ(doc.ToJson(), before);
+  }
 }
 
 TEST(PresetFileTest, WrittenPresetReadsBackWithEqualFingerprint) {

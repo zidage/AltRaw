@@ -68,7 +68,8 @@ struct VulkanPrimaryGradeResult {
     PipelinePointSampleRecord* point_sample = nullptr) -> VulkanPrimaryGradeResult;
 
 /**
- * @brief Encodes every compiled Color Grade in backbone order, from `develop.image`.
+ * @brief Encodes Grades and Mixers from the bound Develop image and masks.
+ * A Mixer completes its commands and checks arithmetic before returning the final scene.
  *
  * @param histogram When not null, the Grade with its `grade_id` records its curve input histogram.
  * @param point_sample When not null, the Grade with its `grade_id` records the point sample.

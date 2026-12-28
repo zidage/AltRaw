@@ -78,7 +78,7 @@ void compiler::ExpandRegion(const GpuPassDesc& pass, const ExecutionPlan& plan,
       AddAdjustmentReach(*model, compiled.type, geometry, margin, alignment);
     }
   };
-  if (pass.kind == GpuPassKind::PrimaryColorGrade) {
+  if (pass.kind == GpuPassKind::PrimaryColorGrade || pass.kind == GpuPassKind::GradeAdjust) {
     const auto* grade =
         dynamic_cast<const ColorGradeNodeModel*>(document.Graph().FindNode(pass.owner));
     const auto* compiled = plan.FindGrade(pass.owner);

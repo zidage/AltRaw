@@ -18,6 +18,7 @@
 #include "app/editor_pipeline_command_service.hpp"
 #include "app/pipeline_document_history.hpp"
 #include "app/pipeline_history_applier.hpp"
+#include "app/transfer_scene_path.hpp"
 #include "edit/graph/adjustment_ownership.hpp"
 #include "edit/graph/aldrt_params.hpp"
 #include "edit/graph/color_grade_node_model.hpp"
@@ -27,7 +28,6 @@
 #include "edit/mask/ai_mask_asset_references.hpp"
 #include "edit/mask/mask_model.hpp"
 #include "edit/operators/models/builtin_type_ids.hpp"
-#include "transfer_scene_path.hpp"
 #include "type/hash_type.hpp"
 
 namespace altraw {

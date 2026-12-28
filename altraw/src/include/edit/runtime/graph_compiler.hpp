@@ -40,8 +40,9 @@ struct SceneOperation {
  * @brief Compile the connected scene feeding DRT without allocating GPU memory.
  *
  * Validates the document graph and image backbone. Zero Color Grades omits
- * PrimaryColorGrade and feeds DRT from Develop. Each Color Grade is a distinct pass
- * with explicit scene (and optional mask) bindings; the node id need not be grade.primary.
+ * PrimaryColorGrade and feeds DRT from Develop. A serial Grade uses one pass. Mixer
+ * branches share one adjusted value across references. Each Grade binds the connected
+ * scene and its optional mask; the node id need not be grade.primary.
  * SensorDevelop, GeometryResample, and CameraToAp1 are separate compiled passes with
  * distinct GraphValueIds. DRT/Post neighborhood steps and the display transform are
  * recorded on the compiled DRT node.

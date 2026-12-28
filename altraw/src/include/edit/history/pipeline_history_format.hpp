@@ -45,7 +45,7 @@ namespace altraw {
  *
  * | Identity | Constant | Value |
  * | --- | --- | --- |
- * | Project metadata | @ref kProjectFileVersion | 0.17.0 or 0.18.0 with Brush objects |
+ * | Project metadata | @ref kProjectFileVersion | 0.17.0, 0.18.0 with Brush, 0.19.0 with Mixers |
  * | Packed project header | @ref kPackedProjectFormatVersion | 7 |
  * | Pipeline document JSON | @ref kPipelineDocumentFormatVersion | 7 |
  * | Image edit schema | @ref kImageEditSchemaVersion | 5 |
@@ -65,11 +65,9 @@ inline constexpr std::string_view kProjectFileVersion = "0.17.0";
 inline constexpr std::string_view kMinSupportedProjectFileVersion = "0.10.0";
 /// Files with project-owned Brush objects require a reader that preserves them.
 inline constexpr std::string_view kBrushProjectFileVersion        = "0.18.0";
-#ifdef ALCEDO_ENABLE_BRUSH_MASK
-inline constexpr std::string_view kMaxSupportedProjectFileVersion = kBrushProjectFileVersion;
-#else
-inline constexpr std::string_view kMaxSupportedProjectFileVersion = kProjectFileVersion;
-#endif
+/// Earlier readers isolate an unrecognized Mixer journal. Refuse them before recovery starts.
+inline constexpr std::string_view kMixerProjectFileVersion              = "0.19.0";
+inline constexpr std::string_view kMaxSupportedProjectFileVersion       = kMixerProjectFileVersion;
 /// Packed `.alcd` header version. Independent of the metadata string.
 inline constexpr std::uint32_t kPackedProjectFormatVersion = 7;
 

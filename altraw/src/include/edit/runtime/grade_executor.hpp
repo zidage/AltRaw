@@ -32,11 +32,10 @@
 namespace altraw {
 
 /**
- * @brief Shared Grade encode outcome used by CUDA, OpenCL, and Metal wrappers.
+ * @brief Result of one Grade recording.
  *
- * Backend result structs copy these fields. Dispatch counts are optional and stay 0
- * when a backend does not track them. @ref output_binding is the physical scene
- * location after this Grade; @ref output remains the compiled logical GraphValueId.
+ * @ref output_binding gives the physical location. @ref output names the adjusted value
+ * when a separate pass applies Mix. Otherwise it names the ordinary scene.
  */
 struct GradeExecutionResult {
   GraphValueId         output{NodeId{""}, PortId{"image"}};
@@ -116,7 +115,7 @@ class GradeExecutor {
     }
 
     GradeExecutionResult result;
-    result.output          = compiled_grade.scene_output;
+    result.output          = compiled_grade.adjusted_output.value_or(compiled_grade.scene_output);
     result.output_binding  = scene;
     auto& arena            = workspace.Parameters();
     if (!schedule.alias_to_input && (!dest_binding.IsWorkImage() || dest_binding == scene))
@@ -178,7 +177,7 @@ class GradeExecutor {
     const auto          width     = Ops::BindingWidth(device, scene);
     const auto          height    = Ops::BindingHeight(device, scene);
     // An observation can stop at Detail or Local Laplacian before the Grade mix.
-    const bool          needs_mix = !schedule.skip_final_mix;
+    const bool          needs_mix = !compiled_grade.adjusted_output && !schedule.skip_final_mix;
     const float         mix       = needs_mix ? grade->Mix() : 1.0f;
     const GraphValueId* mask_id =
         compiled_grade.mask_stack.has_value() ? &compiled_grade.mask_output : nullptr;

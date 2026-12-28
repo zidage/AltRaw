@@ -47,6 +47,8 @@ auto KindOf(const INodeModel& node) -> std::optional<EditorNodeKind> {
   if (node.Type() == type_ids::DrtNode()) {
     return EditorNodeKind::Drt;
   }
+  if (node.Type() == type_ids::ParallelMixerNode()) return EditorNodeKind::ParallelMixer;
+  if (node.Type() == type_ids::LayerMixerNode()) return EditorNodeKind::LayerMixer;
   return std::nullopt;
 }
 
@@ -201,6 +203,9 @@ auto FormatEditorImageExifLine(const EditorImageExifDisplay& display) -> std::st
 
 auto SupportedAdjustmentPanels(EditorNodeKind kind) -> std::span<const std::string_view> {
   switch (kind) {
+    case EditorNodeKind::ParallelMixer:
+    case EditorNodeKind::LayerMixer:
+      return {};
     case EditorNodeKind::Develop:
       return kDevelopPanels;
     case EditorNodeKind::ColorGrade:
@@ -213,6 +218,9 @@ auto SupportedAdjustmentPanels(EditorNodeKind kind) -> std::span<const std::stri
 
 auto DefaultAdjustmentPanel(EditorNodeKind kind) -> std::string_view {
   switch (kind) {
+    case EditorNodeKind::ParallelMixer:
+    case EditorNodeKind::LayerMixer:
+      return {};
     case EditorNodeKind::Develop:
       return kAdjustmentPanelRaw;
     case EditorNodeKind::ColorGrade:
@@ -234,6 +242,9 @@ auto AdjustmentPanelIsSupported(EditorNodeKind kind, std::string_view panel) -> 
 
 auto AdjustmentFieldIsSupported(EditorNodeKind kind, std::string_view field_key) -> bool {
   switch (kind) {
+    case EditorNodeKind::ParallelMixer:
+    case EditorNodeKind::LayerMixer:
+      return {};
     case EditorNodeKind::Develop:
       return IsDevelopField(field_key);
     case EditorNodeKind::ColorGrade:
@@ -264,6 +275,10 @@ auto FieldOwnerParameterTarget(const PipelineDocument& document, const NodeId& s
   if (!selected_node_id.Empty()) {
     if (const auto* node = document.Graph().FindNode(selected_node_id); node != nullptr) {
       const auto kind = KindOf(*node);
+      if (kind == EditorNodeKind::LayerMixer || kind == EditorNodeKind::ParallelMixer) {
+        SetError(error, "Mixer nodes do not own adjustment fields");
+        return std::nullopt;
+      }
       if (kind.has_value() && AdjustmentFieldIsSupported(*kind, field_key)) {
         return CompleteSelectedNodeParameterTarget(document, selected_node_id, std::move(field_key),
                                                    error);

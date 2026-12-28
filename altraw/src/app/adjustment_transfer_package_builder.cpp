@@ -12,11 +12,11 @@
 
 #include "app/document_transfer.hpp"
 #include "app/pipeline_history_applier.hpp"
+#include "app/transfer_scene_path.hpp"
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/graph/develop_node_model.hpp"
 #include "edit/graph/drt_node_model.hpp"
 #include "edit/mask/mask_model.hpp"
-#include "transfer_scene_path.hpp"
 
 namespace altraw {
 namespace {

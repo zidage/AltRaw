@@ -5,15 +5,18 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <set>
 #include <string>
 #include <string_view>
 #include <type_traits>
 
+#include "edit/graph/mixer_node_model.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/history/pipeline_edit_change.hpp"
 #include "edit/history/pipeline_edit_json.hpp"
 #include "edit/mask/mask_model.hpp"
+#include "edit/operators/models/builtin_type_ids.hpp"
 
 namespace altraw {
 namespace {
@@ -23,6 +26,7 @@ using pipeline_edit_json::CanonicalColorRangeJson;
 using pipeline_edit_json::CanonicalLuminanceRangeJson;
 using pipeline_edit_json::CanonicalMaskJson;
 using pipeline_edit_json::CanonicalMaskSourceJson;
+using pipeline_edit_json::CanonicalSceneNodeJson;
 using pipeline_edit_json::Fail;
 using pipeline_edit_json::RequireEdgeEndpoints;
 using pipeline_edit_json::RequireModelObject;
@@ -156,13 +160,12 @@ void ValidateNodeGraphTopology(const NodeGraphTopologyChange& change) {
     Fail("NodeGraphTopologyChange: net delta must not be empty");
   }
 
-  std::set<std::string>   inserted_ids;
+  std::map<std::string, const NodeGraphInsertedNode*> inserted_ids;
   std::set<std::uint32_t> inserted_indexes;
   for (const auto& item : change.inserted_nodes) {
-    const auto node =
-        CanonicalColorGradeNodeJson(item.node, "NodeGraphTopologyChange inserted node");
+    const auto node = CanonicalSceneNodeJson(item.node, "NodeGraphTopologyChange inserted node");
     const auto id = node.at("id").get<std::string>();
-    if (!inserted_ids.insert(id).second) {
+    if (!inserted_ids.emplace(id, &item).second) {
       Fail("NodeGraphTopologyChange: duplicate inserted NodeId");
     }
     if (!inserted_indexes.insert(item.final_node_index).second) {
@@ -172,14 +175,23 @@ void ValidateNodeGraphTopology(const NodeGraphTopologyChange& change) {
   std::set<std::string>   removed_ids;
   std::set<std::uint32_t> removed_indexes;
   for (const auto& item : change.removed_nodes) {
-    const auto node =
-        CanonicalColorGradeNodeJson(item.node, "NodeGraphTopologyChange removed node");
+    const auto node = CanonicalSceneNodeJson(item.node, "NodeGraphTopologyChange removed node");
     const auto id = node.at("id").get<std::string>();
+    if (id == change.removed_default_grade_id.Value() &&
+        node.at("type").get_ref<const std::string&>() != type_ids::ColorGradeNode().Text()) {
+      Fail("NodeGraphTopologyChange: removed default identity must name a removed Grade");
+    }
     if (!removed_ids.insert(id).second) {
       Fail("NodeGraphTopologyChange: duplicate removed NodeId");
     }
-    if (inserted_ids.contains(id)) {
-      Fail("NodeGraphTopologyChange: NodeId is both inserted and removed");
+    if (const auto it = inserted_ids.find(id); it != inserted_ids.end()) {
+      const auto& replacement = *it->second;
+      if (!MixerNodeModel::IsMixer(node.at("type").get_ref<const std::string&>()) ||
+          !MixerNodeModel::IsMixer(replacement.node.at("type").get_ref<const std::string&>()) ||
+          replacement.final_node_index != item.original_node_index || replacement.node == node) {
+        Fail("NodeGraphTopologyChange: only a changed Mixer can replace " + id +
+             " at its original index");
+      }
     }
     if (!removed_indexes.insert(item.original_node_index).second) {
       Fail("NodeGraphTopologyChange: duplicate removed node index");

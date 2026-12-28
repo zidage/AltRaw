@@ -11,8 +11,10 @@
 
 #include "edit/graph/adjustment_ownership.hpp"
 #include "edit/graph/drt_node_model.hpp"
+#include "edit/graph/mixer_node_model.hpp"
 #include "edit/graph/scene_topology.hpp"
 #include "edit/operators/models/builtin_type_ids.hpp"
+#include "mixer_lowering.hpp"
 
 namespace altraw::compiler {
 auto ImageInput(const GpuPassDesc& pass) -> const GraphValueId& {
@@ -118,6 +120,7 @@ auto OperationFor(const INodeModel& node, std::span<const SceneOperation> operat
     -> GpuPassKind {
   if (node.Type() == type_ids::ColorGradeNode()) return GpuPassKind::PrimaryColorGrade;
   if (node.Type() == type_ids::DrtNode()) return GpuPassKind::Drt;
+  if (MixerNodeModel::IsMixer(node.Type().Text())) return GpuPassKind::MixerScene;
   for (const auto& operation : operations) {
     if (operation.type == node.Type() && operation.kind == GpuPassKind::SceneJoin) {
       return operation.kind;
@@ -130,10 +133,10 @@ auto OperationFor(const INodeModel& node, std::span<const SceneOperation> operat
 
 }  // namespace
 
-auto SceneOrder(const PipelineDocument& document) -> std::vector<NodeId> {
+auto SceneOrder(const PipelineDocument& document) -> SceneTraversal {
   const auto& graph = document.Graph();
-  auto        order = ConnectedSceneNodeIds(graph);
-  if (order.empty()) {
+  auto        scene = TraverseScene(graph);
+  if (scene.order.empty()) {
     // Only the failed path needs the detailed graph diagnostic.
     auto errors = graph.Validate();
     if (errors.empty()) errors = ValidateSceneTopology(graph);
@@ -143,18 +146,28 @@ auto SceneOrder(const PipelineDocument& document) -> std::vector<NodeId> {
   if (!document.Develop() || !document.Drt()) {
     throw std::runtime_error("GraphCompiler: missing Develop or DRT endpoint");
   }
-  return order;
+  return scene;
 }
 
-void LowerScene(const PipelineDocument& document, ExecutionPlan& plan,
-                std::span<const NodeId> order, std::span<const SceneOperation> operations) {
+void LowerScene(const PipelineDocument& document, ExecutionPlan& plan, const SceneTraversal& scene,
+                std::span<const SceneOperation> operations) {
   const auto&                          graph = document.Graph();
   std::map<GraphValueId, GraphValueId> resolved{{plan.develop_output, plan.develop_output}};
-  for (const auto& id : order) {
+  MixerLowering                        mixers(graph, scene, resolved, plan);
+  for (const auto& id : scene.order) {
     if (id == plan.develop_output.producer) continue;
     const auto& node   = *graph.FindNode(id);
     const auto  kind   = OperationFor(node, operations);
-    auto        inputs = ResolveInputs(graph, node, resolved);
+    if (kind == GpuPassKind::MixerScene) {
+      const auto* mixer = dynamic_cast<const MixerNodeModel*>(&node);
+      if (!mixer)
+        throw std::runtime_error("GraphCompiler: invalid Mixer " + std::string{id.Value()});
+      mixers.LowerMixer(*mixer);
+      const GraphValueId output{id, mixer->OutputPorts().front().id};
+      resolved.emplace(output, output);
+      continue;
+    }
+    auto inputs = ResolveInputs(graph, node, resolved);
     if (kind == GpuPassKind::Drt) {
       plan.drt            = CompileDrt(*document.Drt(), inputs.at(0).source, plan);
       plan.display_output = plan.drt.display_output;
@@ -175,10 +188,12 @@ void LowerScene(const PipelineDocument& document, ExecutionPlan& plan,
         throw std::runtime_error("GraphCompiler: invalid Grade " + std::string{id.Value()});
       const auto& input = inputs.at(0).source;
       if (!grade->Enabled()) {
+        mixers.SkipGrade(id);
         resolved.emplace(output, input);
         continue;
       }
-      plan.grade_nodes.push_back(LowerGrade(*grade, input, plan));
+      plan.grade_nodes.push_back(LowerGrade(*grade, input, plan, mixers.Participates(id)));
+      mixers.MixGrade(plan.grade_nodes.back());
     } else {
       PushPass(plan, kind, id, std::move(inputs), {{output, CompiledValueKind::SceneImage}});
     }

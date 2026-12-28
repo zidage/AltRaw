@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <set>
 
 #include "compiler/scene_lowering.hpp"
 #include "edit/graph/adjustment_ownership.hpp"
@@ -50,7 +51,7 @@ auto AdjustmentChangeOrigin(const CompiledGradeNode& compiled, const AdjustmentI
       return LocalToneResultId(compiled.node_id);
     }
     if (ColorGradeCompileGroupOf(adjustment.type) == ColorGradeCompileGroup::Color) {
-      return compiled.scene_output;
+      return compiled.adjusted_output.value_or(compiled.scene_output);
     }
     return LocalToneSourceId(compiled.node_id);
   }
@@ -89,7 +90,7 @@ void RuntimeInvalidationState::BindCompiledPlan(const ExecutionPlan& plan) {
       for (const auto& output : pass.outputs) AddEdge(input.source, output.value);
     }
     // The encoder owns these intermediate results. Each reads the same input as its pass.
-    if (pass.kind == GpuPassKind::PrimaryColorGrade) {
+    if (pass.kind == GpuPassKind::PrimaryColorGrade || pass.kind == GpuPassKind::GradeAdjust) {
       const auto source = LocalToneSourceId(pass.owner);
       const auto result = LocalToneResultId(pass.owner);
       AddEdge(compiler::ImageInput(pass), source);
@@ -155,6 +156,7 @@ void RuntimeInvalidationState::CollectGradeChanges(const ExecutionPlan&       pl
                                                    const PipelineDocument&    document,
                                                    const LutResourceResolver& lut_resources,
                                                    std::vector<GraphValueId>& origins) {
+  std::set<NodeId> changed_mix;
   for (const auto& compiled : plan.grade_nodes) {
     const auto* grade =
         dynamic_cast<const ColorGradeNodeModel*>(document.Graph().FindNode(compiled.node_id));
@@ -163,12 +165,13 @@ void RuntimeInvalidationState::CollectGradeChanges(const ExecutionPlan&       pl
     }
     if (ObserveRevision(last_mix_revision_, compiled.node_id, grade->MixRevision())) {
       origins.push_back(compiled.scene_output);
+      if (compiled.adjusted_output) changed_mix.insert(compiled.node_id);
     }
     // The LMT is a Color adjustment after the Local Laplacian stage, so a changed LUT
     // resource invalidates the Grade output and keeps the LLF maps.
     const auto lut_identity = GradeLutResourceIdentity(*grade, lut_resources);
     if (ObserveRevision(last_lut_identity_, compiled.node_id, lut_identity)) {
-      origins.push_back(compiled.scene_output);
+      origins.push_back(compiled.adjusted_output.value_or(compiled.scene_output));
     }
     for (std::size_t index = 0; index < grade->AdjustmentCount(); ++index) {
       const AdjustmentKey key{compiled.node_id, grade->AdjustmentIdAt(index)};
@@ -194,6 +197,19 @@ void RuntimeInvalidationState::CollectGradeChanges(const ExecutionPlan&       pl
         last = revision;
       }
     }
+  }
+  // Mix affects every reference of a Grade, but never its pre-Mix adjustment.
+  // The first reduction feeds every later step, including nested consumers.
+  for (const auto& pass : plan.passes) {
+    if ((pass.kind == GpuPassKind::GradeMix || pass.kind == GpuPassKind::GradeContribution) &&
+        changed_mix.contains(pass.owner))
+      origins.push_back(pass.outputs.back().value);
+    if (pass.kind != GpuPassKind::LayerMix || pass.inputs.at(1).port.Value() == "accumulator")
+      continue;
+    const auto mode           = compiler::ActiveLayerMode(document, pass.owner);
+    const auto [it, inserted] = last_layer_mode_.try_emplace(pass.owner, mode);
+    if (inserted || std::exchange(it->second, mode) != mode)
+      origins.push_back(pass.outputs.front().value);
   }
 }
 
@@ -282,7 +298,7 @@ void RuntimeInvalidationState::CollectStructureChanges(const ExecutionPlan& plan
         origins.push_back(DiffusionScatterId(pass.owner));
       }
     }
-    if (pass.kind == GpuPassKind::PrimaryColorGrade) {
+    if (pass.kind == GpuPassKind::PrimaryColorGrade || pass.kind == GpuPassKind::GradeAdjust) {
       // A mask enters only the final Mix. Its membership cannot change the LLF input.
       const auto& scene = compiler::ImageInput(pass);
       changed(LocalToneSourceId(pass.owner), ContentHash{}
@@ -294,6 +310,11 @@ void RuntimeInvalidationState::CollectStructureChanges(const ExecutionPlan& plan
   }
   // Only a changed topology can remove a parameter slot. Ordinary frames update stamps in place.
   const auto absent = [&](const auto& entry) { return !plan.FindGrade(entry.first); };
+  std::erase_if(last_layer_mode_, [&](const auto& entry) {
+    return std::ranges::none_of(plan.passes, [&](const auto& pass) {
+      return pass.kind == GpuPassKind::LayerMix && pass.owner == entry.first;
+    });
+  });
   std::erase_if(last_mix_revision_, absent);
   std::erase_if(last_lut_identity_, absent);
   std::erase_if(last_expression_revision_, absent);
@@ -368,6 +389,7 @@ void RuntimeInvalidationState::ClearLastSeenRevisions() {
   last_mask_revision_.clear();
   last_adjustment_revision_.clear();
   last_mix_revision_.clear();
+  last_layer_mode_.clear();
   last_lut_identity_.clear();
   last_sensor_revision_        = kNoParameterRevision;
   last_white_balance_revision_ = kNoParameterRevision;

@@ -4,11 +4,13 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "edit/graph/graph_ids.hpp"
 #include "edit/graph/i_node_model.hpp"
+#include "edit/graph/mixer_node_model.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/mask/mask_expression.hpp"
 #include "edit/mask/mask_model.hpp"
@@ -20,6 +22,8 @@ enum class EditorNodeKind : std::uint8_t {
   Develop = 0,
   ColorGrade,
   Drt,
+  ParallelMixer,
+  LayerMixer,
 };
 
 /**
@@ -51,6 +55,9 @@ struct EditorNodeProjection {
   bool                                  hidden             = false;
   bool                                  detached           = false;
   std::vector<EditorNodeMaskProjection> masks;
+  /// Mixer input IDs in saved order, independent of edge storage. Only Layer has a mode.
+  std::vector<PortId>                   mixer_inputs;
+  std::optional<LayerMode>              layer_mode;
 
   auto operator==(const EditorNodeProjection&) const -> bool = default;
 };
@@ -147,7 +154,7 @@ struct EditorMaskGroupSnapshot {
 /**
  * @brief Build the immutable Nodes-page projection for one document state.
  *
- * Nodes follow the unique Develop-to-DRT image backbone, then the detached
+ * Nodes follow connected scene order across branches, then the detached
  * Color Grades in node storage order. Color Grade Masks follow their document
  * display order. Parameter values, mix, and Mask presentation metadata are
  * deliberately not part of this snapshot.
@@ -155,13 +162,13 @@ struct EditorMaskGroupSnapshot {
 class EditorNodeGraphProjection {
  public:
   /**
-   * @brief Map a live node model to Develop, Color Grade, or DRT/Post.
+   * @brief Map a live model to Develop, Color Grade, a Mixer kind or DRT/Post.
    * @throws std::invalid_argument when @p node is not a supported Nodes-page type.
    */
   [[nodiscard]] static auto KindOf(const INodeModel& node) -> EditorNodeKind;
 
   /**
-   * @brief Copy node identity, kind, display name, and Mask rows in stored order.
+   * @brief Project identity, kind, name, ordered Mixer inputs and mode or Grade Mask rows.
    *
    * Mask rows keep document display order. The hidden flag is copied from the
    * Color Grade enabled bit. Parameter values, mix, and Mask presentation

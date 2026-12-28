@@ -13,6 +13,7 @@
 #include <string_view>
 #include <utility>
 
+#include "edit/history/mixer_persistence.hpp"
 #include "edit/history/pipeline_history_format.hpp"
 
 namespace altraw {
@@ -195,6 +196,8 @@ auto MiniGitJournal::AppendUnlocked(const MiniGitJournalRecord& record, std::str
     MiniGitJournalRecord stored = record;
     stored.sequence             = next_sequence_;
     if (!path_.empty()) {
+      if (stored.edit_commit)
+        ProtectMixerEdit(stored.edit_commit->GetPayloadJSON(), require_mixer_version_);
       const auto           payload  = RecordToJSON(stored);
       const auto           checksum = ChecksumFor(payload);
       const nlohmann::json frame{{"record", payload}, {"checksum", checksum.ToString()}};

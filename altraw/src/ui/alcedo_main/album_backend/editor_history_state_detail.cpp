@@ -8,6 +8,7 @@
 #include <exception>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -122,7 +123,12 @@ auto EditorHistoryState::AcquireWorkingState(sl_element_id_t element_id, std::st
     if (error) *error = "Failed to resolve Mini-Git journal path";
     return nullptr;
   }
-  auto journal = std::make_shared<altraw::MiniGitJournal>(std::move(path));
+  auto journal = std::make_shared<altraw::MiniGitJournal>(
+      std::move(path), [service = std::weak_ptr<altraw::PipelineMgmtService>{PipelineMapper()}] {
+        auto project = service.lock();
+        if (!project) throw std::runtime_error("Missing project for Mixer history");
+        project->RequireMixerVersion();
+      });
   if (!journal->Load(error)) return nullptr;
   state->journal             = journal;
 

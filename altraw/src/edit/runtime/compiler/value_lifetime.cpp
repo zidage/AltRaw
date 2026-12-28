@@ -78,6 +78,10 @@ class Definitions {
       const auto  layout   = Layout(plan, *entry.output, !writer);
       const auto  it       = resources.find(id);
       const auto& resource = it == resources.end() ? layout : it->second;
+      if (IsMixerPass(entry.pass->kind) &&
+          (resource.storage != layout.storage ||
+           (!writer && entry.output->kind != CompiledValueKind::SceneImage)))
+        throw std::runtime_error("Invalid Mixer storage " + Name(id));
       if (resource.extent != layout.extent || resource.format != layout.format ||
           (resource.storage == WorkStorage::EncoderPrivate) !=
               (layout.storage == WorkStorage::EncoderPrivate) ||
@@ -86,7 +90,8 @@ class Definitions {
         throw std::runtime_error("Incompatible work binding " + Name(id));
       const auto index = bound.work.values.size();
       entry.owner      = index;
-      auto& value      = bound.work.values.emplace_back(id, resource, Capacity(resource), !writer);
+      auto& value      = bound.work.values.emplace_back(id, resource, entry.output->kind,
+                                                        Capacity(resource), !writer);
       bound.uses.push_back({writer, {}});
       if (writer) {
         bound.work.steps[*writer].writes.push_back(index);
@@ -98,7 +103,8 @@ class Definitions {
     for (const auto& id : reads.held) define(id, {});
     std::vector<bool> observed(plan.passes.size());
     for (auto index : reads.observation_only) {
-      if (plan.passes.at(index).kind != GpuPassKind::PrimaryColorGrade)
+      const auto kind = plan.passes.at(index).kind;
+      if (kind != GpuPassKind::PrimaryColorGrade && kind != GpuPassKind::GradeAdjust)
         throw std::runtime_error("Invalid observation pass");
       observed[index] = true;
     }
@@ -106,6 +112,8 @@ class Definitions {
     bound.work.steps.reserve(reads.required_passes.size());
     for (auto index : reads.required_passes) {
       const auto& pass = plan.passes.at(index);
+      if (IsMixerPass(pass.kind) && pass.in_place_input)
+        throw std::runtime_error("Unsafe Mixer overwrite on " + std::string{pass.owner.Value()});
       if (selected[index] || pass.outputs.empty())
         throw std::runtime_error("Invalid required pass " + std::string{pass.owner.Value()});
       selected[index] = true;
@@ -121,7 +129,13 @@ class Definitions {
     for (const auto& [id, source] : reads.aliases) {
       auto& alias = Lookup(id);
       auto& input = Lookup(source);
-      if (alias.output->kind != input.output->kind ||
+      // Only an inactive adjustment can use an ordinary scene for U. Its mix still
+      // writes coverage, even for an identity Grade with no color change.
+      const bool adjustment = alias.pass->kind == GpuPassKind::GradeAdjust &&
+                              alias.output->kind == CompiledValueKind::AdjustedGrade &&
+                              input.output->kind == CompiledValueKind::SceneImage;
+      if ((!adjustment &&
+           (IsMixerPass(alias.pass->kind) || alias.output->kind != input.output->kind)) ||
           std::ranges::find(alias.pass->inputs, source, &CompiledPassInput::source) ==
               alias.pass->inputs.end())
         throw std::runtime_error("Incompatible alias " + Name(id));
@@ -157,8 +171,9 @@ class Definitions {
       }
       const bool scheduled = std::ranges::any_of(work.steps, [&](const WorkStep& step) {
         const auto& pass = plan.passes[step.pass];
-        return pass.kind == GpuPassKind::PrimaryColorGrade && pass.owner == root.owner &&
-               std::ranges::any_of(pass.inputs, [&](const auto& input) {
+        return (pass.kind == GpuPassKind::PrimaryColorGrade ||
+                pass.kind == GpuPassKind::GradeAdjust) &&
+               pass.owner == root.owner && std::ranges::any_of(pass.inputs, [&](const auto& input) {
                  return input.port.Value() == "image" && input.source == root.source;
                });
       });

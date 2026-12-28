@@ -307,7 +307,7 @@ add_executable(EditorNodeGraphProjectionTest
     ${ALCEDO_TEST_ROOT}/app/editor_node_graph_projection_test.cpp)
 target_include_directories(EditorNodeGraphProjectionTest PUBLIC ${ALCEDO_INCLUDE_DIR})
 target_link_libraries(EditorNodeGraphProjectionTest
-    PRIVATE GTest::gtest_main EditorNodeGraphProjection EditGraph)
+    PRIVATE GTest::gtest_main EditorNodeGraphProjection EditorPanelProjection PipelineHistoryApplier EditGraph)
 gtest_discover_tests(EditorNodeGraphProjectionTest
     TEST_PREFIX "EditorNodeGraphProjectionTest."
     PROPERTIES LABELS "ci_core_flow;edit;nodes")
@@ -324,6 +324,7 @@ gtest_discover_tests(EditorNodeGraphDraftTest
 alcedo_register_test_target(EditorNodeGraphDraftTest app)
 
 add_executable(PipelineGraphTopologyDeltaTest
+    ${ALCEDO_TEST_ROOT}/app/mixer_edit_test.cpp
     ${ALCEDO_TEST_ROOT}/edit/graph/pipeline_graph_topology_delta_test.cpp)
 target_include_directories(PipelineGraphTopologyDeltaTest
     PUBLIC ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR})
@@ -1219,9 +1220,13 @@ target_link_libraries(ThumbnailCommittedRenderTest ThumbnailService SemanticInpu
 gtest_discover_tests(ThumbnailCommittedRenderTest TEST_PREFIX "ThumbnailCommittedRenderTest.")
 alcedo_register_test_target(ThumbnailCommittedRenderTest app)
 
-add_executable(ExecutorSnapshotRenderTest ${ALCEDO_TEST_ROOT}/app/executor_snapshot_render_test.cpp)
+add_executable(ExecutorSnapshotRenderTest
+  ${ALCEDO_TEST_ROOT}/app/executor_snapshot_render_test.cpp
+  ${ALCEDO_TEST_ROOT}/app/mixer_clients_test.cpp
+  ${CMAKE_SOURCE_DIR}/altraw/src/ui/alcedo_main/automation/headless_frame_sink.cpp)
 target_include_directories(ExecutorSnapshotRenderTest PUBLIC ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR})
 target_link_libraries(ExecutorSnapshotRenderTest ExportService ProjectService ImportService
+  ThumbnailService PipelineHistoryApplier EditRuntimeVulkanPasses OpenImageIO::OpenImageIO
   GTest::gtest_main ${ALCEDO_TEST_OPENCV_MIN_DEPS})
 gtest_discover_tests(ExecutorSnapshotRenderTest TEST_PREFIX "ExecutorSnapshotRenderTest.")
 alcedo_register_test_target(ExecutorSnapshotRenderTest app)

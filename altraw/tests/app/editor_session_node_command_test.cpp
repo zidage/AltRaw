@@ -15,6 +15,7 @@
 #include "edit/operators/models/builtin_type_ids.hpp"
 #include "edit/operators/models/scalar_operator_model.hpp"
 #include "support/editor_session_command_queue_test_support.hpp"
+#include "support/mixer_edit_support.hpp"
 
 namespace altraw {
 namespace {
@@ -287,6 +288,42 @@ TEST_F(EditorSessionNodeCommandTest, VisibilityRejectsANonInteractiveSession) {
             EditorSessionResultKind::Rejected);
   EXPECT_EQ(service_->history_revision(), revision_before);
   EXPECT_EQ(scheduler_->requests.size(), renders_before);
+}
+
+TEST_F(EditorSessionNodeCommandTest, MixerCommandPublishesOneChangeAndNoRenderOnFailure) {
+  pipeline_->working_document = std::make_shared<EditorWorkingDocument>(
+      10, std::make_shared<PipelineDocument>(CreateDefaultPipelineDocument()));
+  const auto renders       = scheduler_->requests.size();
+  const auto revision      = service_->history_revision();
+  int        notifications = 0;
+  service_->SetResultObserver([&](const EditorSessionResult& result) {
+    if (result.kind == EditorSessionResultKind::RenderRouted) ++notifications;
+  });
+  EXPECT_EQ(service_->EditMixer({NodeId{"mix"}, RemoveMixer{}}).kind,
+            EditorSessionResultKind::Rejected);
+  EXPECT_EQ(history_->edit_node_graph_count, 0);
+  history_->fail_node_command = true;
+  EXPECT_EQ(service_->EditMixer(test::CreateGroup()).kind, EditorSessionResultKind::Rejected);
+  EXPECT_EQ(service_->history_revision(), revision);
+  EXPECT_EQ(scheduler_->requests.size(), renders);
+  EXPECT_EQ(notifications, 0);
+  history_->fail_node_command = false;
+  int changes                 = 0;
+  service_->SetChangeNotifier([&] { ++changes; });
+  const auto result = service_->EditMixer(test::CreateGroup());
+  service_->SetChangeNotifier({});
+  service_->SetResultObserver({});
+  EXPECT_EQ(changes, 1);
+  EXPECT_EQ(result.kind, EditorSessionResultKind::RenderRouted) << result.message;
+  EXPECT_EQ(history_->edit_node_graph_count, 2);
+  const auto& change = history_->last_topology_change;
+  ASSERT_EQ(change.inserted_nodes.size(), 1u);
+  EXPECT_EQ(change.inserted_nodes.front().node.at("type"), "alcedo.node.parallel_mixer");
+  EXPECT_EQ(change.connected_edges.size(), 3u);
+  EXPECT_EQ(service_->history_revision(), revision + 1);
+  EXPECT_EQ(notifications, 1);
+  ASSERT_EQ(scheduler_->requests.size(), renders + 1);
+  EXPECT_EQ(scheduler_->requests.back().intent.reason, EditorRenderReason::GraphTopologyChanged);
 }
 
 TEST_F(EditorSessionNodeCommandTest,

@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "edit/graph/copy_on_write.hpp"
+#include "edit/graph/mixer_node_model.hpp"
 #include "edit/graph/scene_topology.hpp"
 #include "edit/operators/models/builtin_type_ids.hpp"
 
@@ -141,6 +142,15 @@ auto PipelineGraph::ApplyBackboneEdit(const std::vector<GraphEdge>& disconnected
   }
 }
 
+auto PipelineGraph::CheckTopologyDelta(const std::vector<TopologyNodeRemoval>&   removed,
+                                       std::vector<TopologyNodeInsertion>        inserted,
+                                       const std::vector<TopologyEdgeRemoval>&   disconnected,
+                                       const std::vector<TopologyEdgeInsertion>& connected) const
+    -> std::vector<GraphValidationError> {
+  PipelineGraph candidate(*this);
+  return candidate.ApplyTopologyDelta(removed, std::move(inserted), disconnected, connected);
+}
+
 auto PipelineGraph::ApplyTopologyDelta(const std::vector<TopologyNodeRemoval>&   removed_nodes,
                                        std::vector<TopologyNodeInsertion>        inserted_nodes,
                                        const std::vector<TopologyEdgeRemoval>&   disconnected_edges,
@@ -188,6 +198,13 @@ auto PipelineGraph::ApplyTopologyDelta(const std::vector<TopologyNodeRemoval>&  
     bool        replacing_removed = false;
     for (const auto& removal : removed_nodes) {
       if (removal.id == id) {
+        const auto* before =
+            dynamic_cast<const MixerNodeModel*>(nodes_[removal.original_index].get());
+        const auto* after = dynamic_cast<const MixerNodeModel*>(insertion.node.get());
+        if (!before || !after || removal.original_index != insertion.final_index ||
+            before->ToJson() == after->ToJson()) {
+          return error("Only a changed Mixer can replace a node at its original index");
+        }
         replacing_removed = true;
         break;
       }
@@ -420,7 +437,9 @@ auto PipelineGraph::Validate() const -> std::vector<GraphValidationError> {
     if (from_port == nullptr) {
       errors.push_back({GraphValidationCode::UnknownPort,
                         "Unknown output port: " + std::string{edge.from_node.Value()} + "." +
-                            std::string{edge.from_port.Value()},
+                            std::string{edge.from_port.Value()} + " for " +
+                            std::string{edge.to_node.Value()} + "/" +
+                            std::string{edge.to_port.Value()},
                         edge.from_node});
       continue;
     }
@@ -456,8 +475,18 @@ auto PipelineGraph::Validate() const -> std::vector<GraphValidationError> {
     }
   }
 
-  if (SortNodes(*this).size() != nodes_.size()) {
-    errors.push_back({GraphValidationCode::Cycle, "PipelineGraph contains a cycle"});
+  const auto order = SortNodes(*this);
+  if (order.size() != nodes_.size()) {
+    // Readers downstream of the cycle can also remain unsorted. Report blocked inputs.
+    const std::set<NodeId> sorted(order.begin(), order.end());
+    std::string            message = "PipelineGraph contains a cycle blocking";
+    for (const auto& edge : edges_) {
+      if (!sorted.contains(edge.from_node) && !sorted.contains(edge.to_node)) {
+        message +=
+            " " + std::string{edge.to_node.Value()} + "/" + std::string{edge.to_port.Value()};
+      }
+    }
+    errors.push_back({GraphValidationCode::Cycle, std::move(message)});
   }
   return errors;
 }

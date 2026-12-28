@@ -15,9 +15,61 @@
 #include "app/pipeline_history_applier.hpp"
 #include "edit/graph/pipeline_graph_commands.hpp"
 #include "edit/history/commit_graph.hpp"
+#include "edit/history/edit_commit.hpp"
+#include "support/mixer_edit_support.hpp"
 #include "support/scene_join.hpp"
 
 namespace altraw {
+
+TEST(DocumentTransferTest, MixerTransferFailsBeforeAssetWrites) {
+  const auto serial    = CreateDefaultPipelineDocument();
+  const auto package   = CaptureDocumentTransfer(serial);
+  const auto selection = SelectAllTransferableItems(serial);
+  for (auto kind : {MixerKind::Layer, MixerKind::Parallel}) {
+    auto       doc     = CreateDefaultPipelineDocument();
+    auto       graph   = CommitGraph::CreateEmpty(42);
+    const auto version = graph.GetActiveVersionId();
+    const auto append  = [&](const MixerEdit& edit) {
+      auto        batch = MakeMixerEdit(doc, edit);
+      std::string error;
+      ASSERT_TRUE(ApplyPipelineEditBatch(doc, batch, PipelineEditApplyDirection::Forward, &error))
+          << error;
+      auto commit = EditCommit::MakePipelineEdit(
+          graph.GetRootId(), graph.GetActiveVersionRef().head_commit_hash, std::move(batch));
+      ASSERT_TRUE(graph.InsertCommit(commit));
+      graph.MoveWorkingHead(version, commit.GetCommitHash());
+    };
+    append(test::CreateGroup(kind));
+    append({NodeId{"mix"},
+            ConvertMixer{kind == MixerKind::Layer ? MixerKind::Parallel : MixerKind::Layer}});
+    const auto before = doc.Freeze();
+    const auto head   = graph.GetActiveVersionRef().head_commit_hash;
+    EXPECT_THROW((void)CaptureDocumentTransfer(doc), std::runtime_error);
+    EXPECT_THROW((void)AdjustmentTransferPackageBuilder::Build(doc, selection), std::runtime_error);
+    EXPECT_THROW((void)SelectPresetItems(doc), std::runtime_error);
+    CountingTransferIdentitySource ids;
+    EXPECT_THROW((void)DocumentTransferPlanner::Plan(package, doc, {.identity_source = &ids}),
+                 std::runtime_error);
+    const auto rejected = AdjustmentTransferService::PasteAsRootRelativeVersion(
+        graph, serial, package, "Paste", {.identity_source = &ids});
+    EXPECT_FALSE(rejected.pasted);
+    EXPECT_NE(rejected.error.find("serial path"), std::string::npos) << rejected.error;
+    EXPECT_EQ(graph.GetActiveVersionId(), version);
+    EXPECT_EQ(graph.GetActiveVersionRef().head_commit_hash, head);
+    EXPECT_EQ(graph.GetAllVersionRefs().size(), 1u);
+    EXPECT_EQ(graph.CommitCount(), 2u);
+    EXPECT_EQ(doc.Graph().Nodes(), before->Graph().Nodes());
+    EXPECT_EQ(doc.ToJson(), before->ToJson());
+    CountingTransferIdentitySource unused;
+    EXPECT_EQ(ids.NextNodeId(), unused.NextNodeId());
+    EXPECT_EQ(ids.NextMaskId(), unused.NextMaskId());
+    append({NodeId{"mix"}, RemoveMixer{}, {}, {test::ImageEdge("grade.primary", "drt")}});
+    EXPECT_EQ(doc.ToJson(), serial.ToJson());
+    const auto accepted =
+        AdjustmentTransferService::PasteAsRootRelativeVersion(graph, serial, package, "Paste");
+    EXPECT_TRUE(accepted.pasted) << accepted.error;
+  }
+}
 
 TEST(DocumentTransferTest, IncompleteTransferLeavesDestinationUnchanged) {
   auto                           source      = CreateDefaultPipelineDocument();

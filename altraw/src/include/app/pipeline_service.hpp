@@ -160,6 +160,9 @@ class PipelineMgmtService final {
   void WriteElementPipelineJson(const PipelineGraphSnapshot& snapshot);
 
  public:
+  /// Prevent an older editor from isolating the new journal on recovery.
+  void RequireMixerVersion() const { storage_->RequireMixerVersion(); }
+
   PipelineMgmtService() = delete;
   /**
    * @param storage_service Project storage; shared with the other project services.

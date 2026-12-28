@@ -1073,7 +1073,8 @@ TEST_F(ProjectSchemaBoundaryTests, CurrentProjectFileVersionIsSupported) {
 #else
   EXPECT_FALSE(project_pack::ProjectVersionIsSupported("0.18.0"));
 #endif
-  EXPECT_FALSE(project_pack::ProjectVersionIsSupported("0.19.0"));
+  EXPECT_TRUE(project_pack::ProjectVersionIsSupported("0.19.0"));
+  EXPECT_FALSE(project_pack::ProjectVersionIsSupported("0.20.0"));
   EXPECT_FALSE(project_pack::ProjectVersionIsSupported("0.9.0"));
   EXPECT_FALSE(project_pack::ProjectVersionIsSupported("0.8.0"));
   EXPECT_FALSE(project_pack::ProjectVersionIsSupported("0.7.0"));

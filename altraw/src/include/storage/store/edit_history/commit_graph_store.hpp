@@ -90,7 +90,8 @@ struct EncodedRootPipeline {
  */
 class CommitGraphStore {
  public:
-  explicit CommitGraphStore(duckorm::Connection& conn);
+  explicit CommitGraphStore(duckorm::Connection&  conn,
+                            std::function<void()> require_mixer_version = {});
 
   auto GetCommit(const commit_hash_t& commit_hash) -> std::optional<EditCommit>;
   auto CountCommits() -> std::uint64_t;
@@ -233,6 +234,7 @@ class CommitGraphStore {
                            const std::function<void()>&         write_rows = {});
 
  private:
+  std::function<void()> require_mixer_version_;
   duckorm::Connection& conn_;
   EditCommitMapper     commit_mapper_;
   VersionRefMapper     version_ref_mapper_;

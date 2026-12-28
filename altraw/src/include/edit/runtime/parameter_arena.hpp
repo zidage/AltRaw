@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <span>
 #include <stdexcept>
@@ -39,17 +40,28 @@ class ParameterArena {
   ParameterArena(const ParameterArena&)                    = delete;
   auto operator=(const ParameterArena&) -> ParameterArena& = delete;
 
+  /// Stage slot bindings on the host while checking frame storage. Call Reserve before
+  /// device use. A rejected frame can reuse the packed slots on its next valid request.
+  void ReserveHost(std::size_t bytes) {
+    if (bytes > std::numeric_limits<std::uint32_t>::max())
+      throw std::overflow_error("Parameter slots exceed 32-bit offsets");
+    if (bytes <= host_.size()) return;
+    ThrowIfBusy();
+    host_.resize(bytes, std::byte{0});
+  }
+
   /**
    * @brief Pre-size host mirror and device buffer. No-op if @p bytes <= capacity.
    * @throws std::runtime_error if a GPU submission is still in flight.
    */
   void Reserve(std::size_t bytes) {
+    if (bytes < used_) bytes = used_;
     if (bytes <= capacity_) {
       return;
     }
     ThrowIfBusy();
+    ReserveHost(bytes);
     auto new_device = backend_->CreateBuffer(bytes);
-    host_.resize(bytes, std::byte{0});
     device_   = std::move(new_device);
     capacity_ = bytes;
     if (used_ > 0) {
@@ -63,9 +75,12 @@ class ParameterArena {
    */
   auto BindSlot(ParameterSlotKey key, std::uint32_t size,
                 std::span<const ParameterFieldBinding> fields) -> ParameterBinding {
-    const auto offset = static_cast<std::uint32_t>(AlignUp(used_, kSlotAlignment));
-    const auto end    = static_cast<std::size_t>(offset) + size;
-    if (end > capacity_) {
+    const auto aligned = AlignUp(used_, kSlotAlignment);
+    if (aligned > std::numeric_limits<std::uint32_t>::max() - size)
+      throw std::overflow_error("Parameter slot offset overflow");
+    const auto offset = static_cast<std::uint32_t>(aligned);
+    const auto end    = aligned + size;
+    if (end > host_.size()) {
       Reserve(end);
     }
     ParameterBinding binding;
@@ -162,6 +177,7 @@ class ParameterArena {
    * @brief Merge queued dirty ranges and upload them. No copy when nothing is dirty.
    */
   void UploadDirty(typename Backend::CommandContext& command_context) {
+    Reserve(used_);
     backend_->NoteHostToDeviceBegin();
     if (pending_.empty()) {
       return;

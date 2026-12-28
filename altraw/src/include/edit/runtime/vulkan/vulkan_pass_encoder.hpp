@@ -12,6 +12,7 @@
 #include "edit/runtime/vulkan/vulkan_drt_pass.hpp"
 #include "edit/runtime/vulkan/vulkan_geometry_camera_pass.hpp"
 #include "edit/runtime/vulkan/vulkan_mask_pass.hpp"
+#include "edit/runtime/vulkan/vulkan_mixer_pass.hpp"
 #include "edit/runtime/vulkan/vulkan_primary_grade_pass.hpp"
 
 namespace altraw {
@@ -97,6 +98,10 @@ struct PassEncoder<VulkanBackend, GpuPassKind::PrimaryColorGrade> {
         .output_binding;
   }
 };
+
+template <>
+struct PassEncoder<VulkanBackend, GpuPassKind::GradeAdjust>
+    : PassEncoder<VulkanBackend, GpuPassKind::PrimaryColorGrade> {};
 
 template <>
 struct PassEncoder<VulkanBackend, GpuPassKind::DiffusionFilter> {

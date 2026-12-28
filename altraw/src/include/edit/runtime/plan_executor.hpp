@@ -26,6 +26,7 @@
 #include "edit/runtime/gpu_node_pass_stats.hpp"
 #include "edit/runtime/gpu_work_sample.hpp"
 #include "edit/runtime/mask_coverage_probe_record.hpp"
+#include "edit/runtime/mixer_dispatch.hpp"
 #include "edit/runtime/pass_encoder.hpp"
 #include "edit/runtime/pass_kind.hpp"
 #include "edit/runtime/pipeline_point_sample.hpp"
@@ -319,7 +320,8 @@ class PlanExecutor {
         if (value.leased && value.resource.format == WorkFormat::R8) held.insert(value.id);
       for (const auto& step : steps) {
         const auto& pass = plan.passes[step.pass];
-        if (pass.kind == GpuPassKind::PrimaryColorGrade) scheduled.insert(pass.owner);
+        if (pass.kind == GpuPassKind::PrimaryColorGrade || pass.kind == GpuPassKind::GradeAdjust)
+          scheduled.insert(pass.owner);
       }
       for (const auto& grade : plan.grade_nodes) {
         if (!scheduled.contains(grade.node_id)) {
@@ -346,12 +348,13 @@ class PlanExecutor {
         }
       }
       if (!grade_count) ++stats.primary_grade_skip;
+      MixerDispatch<Backend> mixers;
       for (std::size_t position = 0; position < steps.size(); ++position) {
         const auto& step  = steps[position];
         const auto& pass  = plan.passes[step.pass];
         const auto* grade = plan.FindGrade(pass.owner);
         if (!grade &&
-            (pass.kind == GpuPassKind::PrimaryColorGrade ||
+            (pass.kind == GpuPassKind::PrimaryColorGrade || pass.kind == GpuPassKind::GradeAdjust ||
              pass.kind == GpuPassKind::MaskEvaluate || pass.kind == GpuPassKind::MaskUnion))
           throw std::runtime_error("Missing Grade for " + std::string{pass.owner.Value()});
         const bool requested = probe && probe->probe.grade_id == pass.owner;
@@ -396,6 +399,7 @@ class PlanExecutor {
             if (!exact_release) workspace.TransientBuffers().Reset();
             break;
           }
+          case GpuPassKind::GradeAdjust:
           case GpuPassKind::PrimaryColorGrade: {
             if (grade_index < grade_count) report_grade();
             diag::PreviewPassInterval interval(pass.owner.Value(),
@@ -403,13 +407,16 @@ class PlanExecutor {
             GpuWorkSample<Device>     gpu(device);
             const auto                scene = bound.Input(pass, step);
             const auto                dest  = bound.Destination(step, scene);
-            const auto output = PassEncoder<Backend, GpuPassKind::PrimaryColorGrade>::Encode(
-                device, plan, input, document, *grade, scene, dest, bound.Grade(pass.owner),
-                histogram && histogram->grade_id == pass.owner ? histogram : nullptr,
-                point_sample && point_sample->stage == PipelineSampleStage::GradeHlsInput &&
-                        point_sample->ReadsGrade(pass.owner)
-                    ? point_sample
-                    : nullptr);
+            const auto                encode = pass.kind == GpuPassKind::GradeAdjust
+                                                   ? PassEncoder<Backend, GpuPassKind::GradeAdjust>::Encode
+                                                   : PassEncoder<Backend, GpuPassKind::PrimaryColorGrade>::Encode;
+            const auto                output =
+                encode(device, plan, input, document, *grade, scene, dest, bound.Grade(pass.owner),
+                       histogram && histogram->grade_id == pass.owner ? histogram : nullptr,
+                       point_sample && point_sample->stage == PipelineSampleStage::GradeHlsInput &&
+                               point_sample->ReadsGrade(pass.owner)
+                           ? point_sample
+                           : nullptr);
             if (output != dest) throw std::runtime_error("Unexpected Grade output binding");
             ++stats.primary_grade_execute;
             break;
@@ -439,7 +446,8 @@ class PlanExecutor {
           case GpuPassKind::Drt: {
             report_display();
             if (exact_release) {
-              workspace.Device().SynchronizeRecordedWork(device.CommandContext());
+              if (!mixers.Complete(device, plan))
+                workspace.Device().SynchronizeRecordedWork(device.CommandContext());
               workspace.Textures().ReleaseUnleased();
               workspace.TransientBuffers().Reset();
             }
@@ -452,8 +460,12 @@ class PlanExecutor {
             ++stats.drt_execute;
             break;
           }
-          default:
-            continue;  // Develop owns the steps through CameraToAp1 or DisplayToAp1.
+          default: {
+            if (!IsMixerPass(pass.kind)) continue;  // Develop owns earlier steps.
+            GpuWorkSample<Device> gpu(device);
+            mixers.Encode(device, plan, document, bound, step);
+            break;
+          }
         }
         // Returning an unpublished texture lease does not destroy its storage. The next
         // dispatch on this queue waits for all earlier accesses before it can reuse it.
@@ -493,8 +505,9 @@ class PlanExecutor {
           }
         }
       }
+      const bool mixers_completed = mixers.Complete(device, plan);
       if (exact_release) {
-        workspace.Device().SynchronizeRecordedWork(device.CommandContext());
+        if (!mixers_completed) workspace.Device().SynchronizeRecordedWork(device.CommandContext());
         workspace.TransientBuffers().Reset();
         // Observed roots remain live past the last scheduled step.
         workspace.ReleaseConsumedImage(plan.develop_output);

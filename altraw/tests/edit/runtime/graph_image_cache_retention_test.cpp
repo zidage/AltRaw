@@ -20,6 +20,7 @@
 #include "edit/input/raw_input_loader.hpp"
 #include "edit/operators/models/scalar_operator_model.hpp"
 #include "edit/runtime/execution_plan.hpp"
+#include "edit/runtime/frame_work.hpp"
 #include "edit/runtime/graph_compiler.hpp"
 #include "edit/runtime/graph_image_cache.hpp"
 #include "edit/runtime/result_persistence.hpp"
@@ -28,6 +29,7 @@
 #include "edit/runtime/runtime_revision.hpp"
 #include "edit/runtime/texture_format.hpp"
 #include "edit/runtime/texture_pool.hpp"
+#include "mixer_test_support.hpp"
 
 namespace altraw {
 namespace {
@@ -110,6 +112,36 @@ struct HostRetentionHarness {
     cache.PublishSuccessfulSubmission(1, ResultPersistenceScope::AllCurrentResults, Sensor());
   }
 };
+
+TEST(GraphImageCacheRetention, RejectedMixerKeepsPublishedInputWithoutAnExtraLease) {
+  HostRetentionHarness h;
+  auto                 doc  = mixer_test::Pair(LayerMode::Normal);
+  auto                 plan = GraphCompiler::Compile(doc, h.prepared.CompileSource(), {});
+  h.invalidation.CollectAndPropagate(plan, doc, h.prepared);
+  const auto               split = mixer_test::Image("grade.primary");
+  constexpr TextureRequest request{16, 12, TextureFormat::Rgba32f};
+  h.Publish(split, request);
+  const auto handle = h.cache.Find(split)->Handle();
+  const auto reads  = GraphCompiler::BindFrameReads(plan, doc, {}, [&](const auto& output) {
+    return output.value == split &&
+           h.cache.BindValidResult(split, h.invalidation.RequiredRevision(split),
+                                    MakeExtentRepresentation({16, 12}, request.format),
+                                    1) != nullptr;
+  });
+  ASSERT_EQ(reads.held, std::vector<GraphValueId>{split});
+  const auto&         step = plan.passes.at(plan.IndexOf(GpuPassKind::LayerMix));
+  const WorkResources bad{{step.outputs.front().value, {.extent = {1, 1}}}};
+  EXPECT_THROW((void)ScheduleFrameWork(plan, reads, bad), std::runtime_error);
+  EXPECT_EQ(h.cache.Find(split)->Handle(), handle);
+  EXPECT_EQ(h.cache.UnpublishedCount(), 0U);
+  EXPECT_FALSE(h.pool.HasReusable(request));
+  const auto work = ScheduleFrameWork(plan, reads);
+  EXPECT_EQ(work.lease_bytes, 16U * 12U * 16U);
+  EXPECT_EQ(h.pool.AllocationCount(), 1U);
+  h.cache.Clear();
+  EXPECT_TRUE(h.pool.HasReusable(request));
+  EXPECT_EQ(h.pool.Acquire(request).Handle(), handle);
+}
 
 TEST(GraphImageCacheRetention, FreeMatchingAllocationPreservesAllValidPipelineResults) {
   HostRetentionHarness     harness;

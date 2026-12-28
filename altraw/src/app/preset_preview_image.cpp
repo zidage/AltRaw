@@ -14,6 +14,7 @@
 
 #include "app/document_transfer_planner.hpp"
 #include "app/pipeline_history_applier.hpp"
+#include "app/transfer_scene_path.hpp"
 #include "edit/graph/develop_node_model.hpp"
 #include "json.hpp"
 
@@ -43,6 +44,7 @@ auto BuildPresetPreviewDocument(const CommitGraph& graph, const LoadedRootState&
   if (package.Empty()) {
     throw std::invalid_argument("The preset holds no adjustment");
   }
+  RequireSerialTransferPath(current->Document());
   std::string replay_error;
   auto        document = BuildDocumentFromRoot(graph, root, std::nullopt, &replay_error);
   if (!document) {

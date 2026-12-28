@@ -94,6 +94,7 @@ set(EDIT_GRAPH_SRCS
     ${ALCEDO_SRC_ROOT}/edit/graph/develop_raster_input.cpp
     ${ALCEDO_SRC_ROOT}/edit/graph/aldrt_params.cpp
     ${ALCEDO_SRC_ROOT}/edit/graph/drt_node_model.cpp
+    ${ALCEDO_SRC_ROOT}/edit/graph/mixer_node_model.cpp
     ${ALCEDO_SRC_ROOT}/edit/graph/pipeline_document.cpp
     ${ALCEDO_SRC_ROOT}/edit/graph/pipeline_graph.cpp
     ${ALCEDO_SRC_ROOT}/edit/graph/scene_topology.cpp
@@ -158,6 +159,7 @@ set(EDIT_RUNTIME_SRCS
     ${ALCEDO_SRC_ROOT}/edit/runtime/graph_compiler.cpp
     ${ALCEDO_SRC_ROOT}/edit/runtime/compiler/grade_lowering.cpp
     ${ALCEDO_SRC_ROOT}/edit/runtime/compiler/scene_lowering.cpp
+    ${ALCEDO_SRC_ROOT}/edit/runtime/compiler/mixer_lowering.cpp
     ${ALCEDO_SRC_ROOT}/edit/runtime/compiler/frame_reads.cpp
     ${ALCEDO_SRC_ROOT}/edit/runtime/compiler/region_requirements.cpp
     ${ALCEDO_SRC_ROOT}/edit/runtime/compiler/pass_schedule.cpp
@@ -308,6 +310,7 @@ if(ALCEDO_VULKAN_ENABLED)
                 ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_local_tone_pass.cpp
                 ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_mask_pass.cpp
                 ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_neighbor_dispatch.cpp
+                ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_mixer_pass.cpp
                 ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_primary_grade_pass.cpp
         PUBLIC_DEPS EditRuntimeVulkan EditInput
         PRIVATE_DEPS RawProcessorOpVulkan EditRuntimeLensVulkan EditRuntimeLens PreviewPerformance

@@ -408,6 +408,13 @@ void GradeKeys(const GpuPassDesc& pass, const ColorGradeNodeModel& grade,
   keys.values[LocalToneSourceId(pass.owner)] = detail.Key();
   const auto result                          = tone.MixKey(detail.Key()).Key();
   keys.values[LocalToneResultId(pass.owner)] = result;
+  if (pass.kind == GpuPassKind::GradeAdjust) {
+    keys.values[pass.outputs.front().value] = color.MixText("grade.adjusted")
+                                                  .MixKey(result)
+                                                  .MixU32(kPrimaryGradeImplementationVersion)
+                                                  .Key();
+    return;
+  }
   keys.values[pass.outputs.at(0).value] =
       grade.Mix() == 0.0f ? scene
                           : color.MixKey(result)
@@ -415,6 +422,34 @@ void GradeKeys(const GpuPassDesc& pass, const ColorGradeNodeModel& grade,
                                 .MixF32(grade.Mix())
                                 .MixU32(kPrimaryGradeImplementationVersion)
                                 .Key();
+}
+
+/// Lowering orders Parallel inputs by stable port ID and Layer inputs by saved position.
+/// Keep that order even for two otherwise identical inputs. Include the original split
+/// identity because a hidden split can forward the same image as its predecessor.
+void MixerKeys(const GpuPassDesc& pass, const PipelineDocument& document,
+               FrameResultContentKeys& keys) {
+  ContentHash hash;
+  hash.MixText(GpuPassKindName(pass.kind)).MixText(pass.owner.Value());
+  if (pass.kind == GpuPassKind::LayerMix)
+    hash.MixU32(static_cast<std::uint32_t>(compiler::ActiveLayerMode(document, pass.owner)));
+  const bool grade_mix =
+      pass.kind == GpuPassKind::GradeMix || pass.kind == GpuPassKind::GradeContribution;
+  if (grade_mix) {
+    const auto* grade =
+        dynamic_cast<const ColorGradeNodeModel*>(document.Graph().FindNode(pass.owner));
+    if (!grade) throw std::runtime_error("Missing Mixer Grade " + std::string{pass.owner.Value()});
+    hash.MixF32(grade->Mix());
+  }
+  for (const auto& input : pass.inputs) {
+    hash.MixText(input.port.Value())
+        .MixText(input.source.producer.Value())
+        .MixText(input.source.output_port.Value())
+        .MixKey(keys.values.at(input.source));
+  }
+  for (const auto& output : pass.outputs)
+    keys.values[output.value] =
+        ContentHash{}.MixKey(hash.Key()).MixText(output.value.output_port.Value()).Key();
 }
 
 /// MaskEvaluate binds the geometry and its own Grade input. Union inputs are compiled by MaskId.
@@ -511,12 +546,13 @@ auto CanonicalKeys(const ExecutionPlan& plan, const PreparedRawInput& input,
         break;
       case GpuPassKind::MaskEvaluate:
       case GpuPassKind::MaskUnion:
+      case GpuPassKind::GradeAdjust:
       case GpuPassKind::PrimaryColorGrade: {
         const auto* grade =
             dynamic_cast<const ColorGradeNodeModel*>(document.Graph().FindNode(pass.owner));
         if (!grade)
           throw std::runtime_error("Missing Color Grade " + std::string{pass.owner.Value()});
-        if (pass.kind != GpuPassKind::PrimaryColorGrade) {
+        if (pass.kind == GpuPassKind::MaskEvaluate || pass.kind == GpuPassKind::MaskUnion) {
           MaskKeys(pass, *grade, keys);
         } else {
           GradeKeys(pass, *grade, keys);
@@ -524,6 +560,16 @@ auto CanonicalKeys(const ExecutionPlan& plan, const PreparedRawInput& input,
         }
         break;
       }
+      case GpuPassKind::GradeMix:
+      case GpuPassKind::GradeContribution:
+      case GpuPassKind::EmptyContribution:
+      case GpuPassKind::DirectContribution:
+      case GpuPassKind::RebaseContribution:
+      case GpuPassKind::ParallelMix:
+      case GpuPassKind::LayerMix:
+      case GpuPassKind::MixerScene:
+        MixerKeys(pass, document, keys);
+        break;
       case GpuPassKind::SceneJoin: {
         ContentHash join;
         join.MixText("scene.join").MixKey(HashBoundInputs(pass.inputs, keys.values));

@@ -9,7 +9,9 @@
 #include <string>
 #include <utility>
 
+#include "../support/mixer_edit_support.hpp"
 #include "../support/scene_join.hpp"
+#include "app/editor_adjustment_context.hpp"
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/graph/pipeline_graph_commands.hpp"
@@ -28,6 +30,47 @@ auto MakeMask(MaskId id, MaskSource source) -> MaskModel {
 }
 
 }  // namespace
+
+TEST(EditorNodeGraphProjection, MixerProjectionKeepsPortOrderWithoutGradeControls) {
+  auto doc = CreateDefaultPipelineDocument();
+  test::EditGroup(doc, test::CreateGroup());
+  const NodeId id{"mix"};
+  auto         order = test::MixerPorts(doc);
+  ASSERT_EQ(order.size(), 2u);
+  std::swap(order[0], order[1]);
+  test::EditGroup(doc, {id, ReorderMixerInputs{order}});
+  for (const auto kind : {EditorNodeKind::ParallelMixer, EditorNodeKind::LayerMixer}) {
+    if (kind == EditorNodeKind::LayerMixer) {
+      test::EditGroup(doc, {id, ConvertMixer{MixerKind::Layer}});
+      test::EditGroup(doc, {id, SetLayerMode{LayerMode::Screen}});
+    }
+    const auto projection = EditorNodeGraphProjection::Build(doc, 91);
+    ASSERT_EQ(projection.nodes.size(), 4u);
+    const auto& row = projection.nodes.at(2);
+    EXPECT_EQ(row.node_id, id);
+    EXPECT_EQ(row.node_kind, kind);
+    EXPECT_EQ(row.mixer_inputs, order);
+    EXPECT_TRUE(row.masks.empty());
+    if (kind == EditorNodeKind::LayerMixer) {
+      EXPECT_EQ(row.layer_mode, LayerMode::Screen);
+      EXPECT_EQ(row.display_name, "Layer Mixer");
+    } else {
+      EXPECT_FALSE(row.layer_mode);
+      EXPECT_EQ(row.display_name, "Parallel Mixer");
+    }
+    const auto groups = EditorNodeGraphProjection::BuildMaskGroups(doc);
+    ASSERT_EQ(groups.groups.size(), 1u);
+    EXPECT_EQ(groups.groups.front().node_id, doc.DefaultGradeId());
+    std::string error;
+    EXPECT_TRUE(SupportedAdjustmentPanels(kind).empty());
+    EXPECT_TRUE(DefaultAdjustmentPanel(kind).empty());
+    EXPECT_FALSE(FieldOwnerParameterTarget(doc, id, "exposure", &error));
+    EXPECT_FALSE(CompleteSelectedNodeParameterTarget(doc, id, "contrast", &error));
+    EXPECT_THROW((void)MakeMaskRowEdit(doc, id, MaskId{"test"}, MaskOp::Leaf),
+                 std::invalid_argument);
+    EXPECT_FALSE(doc.ValidateUserDeletion(id, MaskId{"test"}).empty());
+  }
+}
 
 TEST(EditorNodeGraphProjection, MaskGroupsIncludeBothReadersAndShowTheirProducerOnce) {
   auto document = test::JoinedDocument();

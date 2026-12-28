@@ -198,7 +198,7 @@ struct ReconnectColorGradeChange {
   auto              operator==(const ReconnectColorGradeChange&) const -> bool = default;
 };
 
-/// One Color Grade inserted by a net topology delta.
+/// One Color Grade or Mixer inserted by a net topology delta.
 struct NodeGraphInsertedNode {
   nlohmann::json node                                                   = nlohmann::json::object();
   std::uint32_t  final_node_index                                       = 0;
@@ -206,7 +206,7 @@ struct NodeGraphInsertedNode {
   auto           operator==(const NodeGraphInsertedNode&) const -> bool = default;
 };
 
-/// One Color Grade removed by a net topology delta.
+/// One Color Grade or Mixer removed by a net topology delta.
 struct NodeGraphRemovedNode {
   nlohmann::json node                                                  = nlohmann::json::object();
   std::uint32_t  original_node_index                                   = 0;

@@ -36,7 +36,21 @@ enum class GpuPassKind : std::uint8_t {
   /// Takes the slot of CameraToAp1 and writes develop_output.
   DisplayToAp1      = 16,
   SceneJoin         = 17,
+  GradeAdjust,
+  GradeMix,
+  GradeContribution,
+  EmptyContribution,
+  DirectContribution,
+  RebaseContribution,
+  ParallelMix,
+  LayerMix,
+  MixerScene,
 };
+
+/// Operations that require typed intermediate bindings and distinct destinations.
+[[nodiscard]] constexpr bool IsMixerPass(GpuPassKind kind) {
+  return kind >= GpuPassKind::GradeAdjust && kind <= GpuPassKind::MixerScene;
+}
 
 [[nodiscard]] inline auto GpuPassKindName(GpuPassKind kind) -> const char* {
   switch (kind) {
@@ -72,6 +86,24 @@ enum class GpuPassKind : std::uint8_t {
       return "DiffusionFilter";
     case GpuPassKind::SceneJoin:
       return "SceneJoin";
+    case GpuPassKind::GradeAdjust:
+      return "GradeAdjust";
+    case GpuPassKind::GradeMix:
+      return "GradeMix";
+    case GpuPassKind::GradeContribution:
+      return "GradeContribution";
+    case GpuPassKind::EmptyContribution:
+      return "EmptyContribution";
+    case GpuPassKind::DirectContribution:
+      return "DirectContribution";
+    case GpuPassKind::RebaseContribution:
+      return "RebaseContribution";
+    case GpuPassKind::ParallelMix:
+      return "ParallelMix";
+    case GpuPassKind::LayerMix:
+      return "LayerMix";
+    case GpuPassKind::MixerScene:
+      return "MixerScene";
     case GpuPassKind::DisplayToAp1:
       return "DisplayToAp1";
   }

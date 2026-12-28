@@ -271,8 +271,10 @@ if(ALCEDO_VULKAN_ENABLED)
     OUTPUT_DIR "${_join_kernels}"
     KERNELS select_scene_channels)
   add_executable(VulkanPrimaryGradeTest
+    ${ALCEDO_TEST_ROOT}/edit/runtime/mixer_cost_test.cpp
     ${ALCEDO_TEST_ROOT}/edit/runtime/serial_scene_cost_test.cpp
     ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_scene_schedule_test.cpp
+    ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_mixer_test.cpp
     ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_primary_grade_test.cpp)
   target_include_directories(VulkanPrimaryGradeTest PUBLIC ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR})
   target_link_libraries(VulkanPrimaryGradeTest PRIVATE
@@ -575,11 +577,14 @@ alcedo_register_test_target(CommitGraphTest edit)
 
 # Document root/checkpoint serialized pipeline state, format table, and open-boundary rejection.
 add_executable(PipelineDocumentCheckpointTest
+  ${ALCEDO_TEST_ROOT}/edit/history/mixer_project_test.cpp
+  ${ALCEDO_TEST_ROOT}/edit/history/mixer_checkpoint_test.cpp
   ${ALCEDO_TEST_ROOT}/edit/history/pipeline_document_checkpoint_test.cpp)
 target_include_directories(PipelineDocumentCheckpointTest
   PUBLIC ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_ROOT}/edit/graph)
 target_link_libraries(PipelineDocumentCheckpointTest
-  PipelineHistoryApplier PipelineHistory EditGraph ProjectService GTest::gtest_main)
+  PipelineHistoryApplier PipelineHistory EditGraph ProjectService PipelineMgmtService
+  EditorMiniGitJournalRecovery GTest::gtest_main)
 target_compile_definitions(PipelineDocumentCheckpointTest PRIVATE
   PIPELINE_HISTORY_FORMAT_EXPECTED_SERIALIZED_DIR="${ALCEDO_TEST_ROOT}/edit/history/expected_serialized"
   ALCEDO_EXPECTED_JSON_DIR="${ALCEDO_TEST_ROOT}/resources/expected_json")
@@ -600,7 +605,9 @@ gtest_discover_tests(PipelineDocumentDefaultNameTest
 alcedo_register_test_target(PipelineDocumentDefaultNameTest edit)
 
 # Typed pipeline-edit batch schema, canonical JSON, and commit identity.
-add_executable(PipelineEditBatchTest ${ALCEDO_TEST_ROOT}/edit/history/pipeline_edit_batch_test.cpp)
+add_executable(PipelineEditBatchTest
+  ${ALCEDO_TEST_ROOT}/edit/history/mixer_batch_test.cpp
+  ${ALCEDO_TEST_ROOT}/edit/history/pipeline_edit_batch_test.cpp)
 target_include_directories(PipelineEditBatchTest PUBLIC ${ALCEDO_INCLUDE_DIR}
   ${ALCEDO_TEST_ROOT}/edit/graph)
 target_link_libraries(PipelineEditBatchTest PipelineHistory GTest::gtest_main)
@@ -612,6 +619,8 @@ alcedo_register_test_target(PipelineEditBatchTest edit)
 
 # GPU DAG Phase G1: Model, DTO, PipelineGraph, format v2 JSON; DRT runtime resolution and ACES math.
 add_executable(GpuDagModelGraphTest
+  ${ALCEDO_TEST_ROOT}/edit/graph/mixer_node_model_test.cpp
+  ${ALCEDO_TEST_ROOT}/edit/runtime/mixer_math_test.cpp
   ${ALCEDO_TEST_ROOT}/edit/graph/default_pipeline_test.cpp
   ${ALCEDO_TEST_ROOT}/edit/graph/adjustment_ownership_test.cpp
   ${ALCEDO_TEST_ROOT}/edit/graph/graph_validation_test.cpp
@@ -843,6 +852,8 @@ add_executable(GpuDagRawInputTest
   ${ALCEDO_TEST_ROOT}/edit/runtime/runtime_invalidation_test.cpp
   ${ALCEDO_TEST_ROOT}/edit/runtime/cached_versus_fresh_pixel_fixture_test.cpp
   ${ALCEDO_TEST_ROOT}/edit/runtime/branch_join_plan_test.cpp
+  ${ALCEDO_TEST_ROOT}/edit/runtime/mixer_plan_test.cpp
+  ${ALCEDO_TEST_ROOT}/edit/runtime/mixer_frame_test.cpp
   ${ALCEDO_TEST_ROOT}/edit/runtime/frame_work_test.cpp
   ${ALCEDO_TEST_ROOT}/edit/runtime/grade_lut_cache_test.cpp
   ${ALCEDO_TEST_ROOT}/edit/runtime/static_execution_plan_cache_test.cpp

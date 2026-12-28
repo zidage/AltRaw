@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -42,7 +43,7 @@ class StorageSession {
  public:
   /// Opens a connection of @p database and takes its lock. Throws std::runtime_error when the
   /// connection cannot be opened.
-  explicit StorageSession(Database& database);
+  explicit StorageSession(Database& database, std::function<void()> require_mixer_version = {});
   StorageSession(const StorageSession&)                    = delete;
   StorageSession(StorageSession&&)                         = delete;
   auto operator=(const StorageSession&) -> StorageSession& = delete;

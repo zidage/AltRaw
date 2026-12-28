@@ -3,11 +3,13 @@
 
 #pragma once
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <type_traits>
 
 #include "edit/operators/models/i_operator_model.hpp"
@@ -22,9 +24,11 @@ namespace altraw {
  *
  * Packs @ref MakeGradeRuntimeParams (@ref MakeCurveGradeRuntimeParams for Curve, four records)
  * only when the slot is missing or holds values from another Model revision than @p model's.
- * Writes the packed GPU layout into the existing ParameterArena and records the revision there. Reads the Model only; the caller uploads with
+ * Writes the packed GPU layout into the existing ParameterArena and records the revision there.
+ * Reads the Model only; the caller uploads with
  * @ref ParameterArena::UploadDirty.
  *
+ * @throws std::runtime_error if a new record contains a nonfinite parameter.
  * @return true when the slot was packed in this call.
  */
 template <class Backend>
@@ -46,10 +50,23 @@ auto BindOrRefreshGradeRuntimeSlot(ParameterArena<Backend>& arena, const Paramet
     }
     arena.WritePackedSlot(key, packed, revision);
   };
+  // Reject invalid parameters before they reach an adjustment or its Mixer. Only new
+  // revisions pay for this check. A failed pack must not mark a slot current.
+  const auto validate = [&](const GradeAdjustmentParams& record) {
+    for (float value : record.values)
+      if (!std::isfinite(value))
+        throw std::runtime_error("Nonfinite Grade parameter on " +
+                                 std::string{key.node_id.Value()} + " in " +
+                                 std::string{model.Type().Text()});
+  };
   if (behavior == AdjustmentBehavior::Curve) {
-    bind_and_write(MakeCurveGradeRuntimeParams(model));
+    const auto curve = MakeCurveGradeRuntimeParams(model);
+    for (const auto& record : curve) validate(record);
+    bind_and_write(curve);
   } else {
-    bind_and_write(MakeGradeRuntimeParams(model, behavior));
+    const auto record = MakeGradeRuntimeParams(model, behavior);
+    validate(record);
+    bind_and_write(record);
   }
   return true;
 }

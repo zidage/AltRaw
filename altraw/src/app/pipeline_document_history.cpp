@@ -436,10 +436,13 @@ auto MakePasteBatch(std::vector<PipelineEditChange> changes) -> PipelineEditBatc
 
 auto MakeEditNodeGraphBatch(NodeGraphTopologyChange change) -> PipelineEditBatch {
   nlohmann::json args = nlohmann::json::object();
-  if (!change.inserted_nodes.empty()) {
-    args["node_display_name"] = change.inserted_nodes.front().node.value("display_name", "");
-  } else if (!change.removed_nodes.empty()) {
-    args["node_display_name"] = change.removed_nodes.front().node.value("display_name", "");
+  if (!change.inserted_nodes.empty() || !change.removed_nodes.empty()) {
+    const auto& node = change.inserted_nodes.empty() ? change.removed_nodes.front().node
+                                                     : change.inserted_nodes.front().node;
+    args["node_display_name"] =
+        node.contains("display_name")
+            ? node.at("display_name")
+            : nlohmann::json(std::string{ReadSceneNode(node)->DisplayName()});
   }
   return PipelineEditBatch::Make(
       PipelineEditOperationKind::EditNodeGraph, {std::move(change)},
@@ -521,7 +524,7 @@ auto InsertedFromStored(const std::vector<NodeGraphInsertedNode>& nodes)
   inserted.reserve(nodes.size());
   for (const auto& item : nodes) {
     TopologyNodeInsertion insertion;
-    insertion.node        = ColorGradeNodeModel::FromJson(item.node);
+    insertion.node        = ReadSceneNode(item.node);
     insertion.final_index = item.final_node_index;
     inserted.push_back(std::move(insertion));
   }
@@ -534,7 +537,7 @@ auto InsertedFromStored(const std::vector<NodeGraphRemovedNode>& nodes)
   inserted.reserve(nodes.size());
   for (const auto& item : nodes) {
     TopologyNodeInsertion insertion;
-    insertion.node        = ColorGradeNodeModel::FromJson(item.node);
+    insertion.node        = ReadSceneNode(item.node);
     insertion.final_index = item.original_node_index;
     inserted.push_back(std::move(insertion));
   }
