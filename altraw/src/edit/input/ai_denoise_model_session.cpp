@@ -124,7 +124,7 @@ auto DenoiseModelSession::Denoise(const PreparedRawInput& cfa, std::string_view 
   std::array<double, 3> weights{};
   try {
     mosaic = PackBayerForAiDenoise(cfa);
-    ApplyAiDenoiseInputCurve(mosaic, AiDenoiseInputCurveFor(mosaic.input_means));
+    ApplyAiDenoiseInputCurve(mosaic, AiDenoiseInputCurveFor(mosaic));
     weights = AiDenoiseGainWeights(xyz_to_camera);
   } catch (const std::exception& error) {
     throw AiDenoiseError(AiDenoiseErrorKind::RunFailed, error.what());

@@ -14,6 +14,7 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <thread>
@@ -142,7 +143,7 @@ TEST(AiDenoiseModelSessionTest, DenoiseOfADarkPhotoReturnsItsExposureAfterTheInp
   // (the R, G1, and B sample of each cell) has the means of the input.
   const auto            input   = ai_denoise_test::MakeDarkBayerInput(600, 204);
   const auto            mosaic  = PackBayerForAiDenoise(input);
-  const auto            curve   = AiDenoiseInputCurveFor(mosaic.input_means);
+  const auto            curve   = AiDenoiseInputCurveFor(mosaic);
   ASSERT_GT(curve.gain, 4.0);
   const auto denoised = session->Denoise(input, version, kTestXyzToCamera);
   EXPECT_EQ(session->Stats().last_input_gain, curve.gain);
@@ -178,6 +179,23 @@ TEST(AiDenoiseModelSessionTest, DenoiseOfADarkPhotoReturnsItsExposureAfterTheInp
   // A photo at the training level runs without the curve.
   (void)session->Denoise(MakeBayerInput(64, 48, BayerPattern("RGGB")), version, kTestXyzToCamera);
   EXPECT_EQ(session->Stats().last_input_gain, 1.0);
+}
+
+TEST(AiDenoiseModelSessionTest, BrightSubjectOnDarkBackgroundStaysBelowTheInputCurveKnee) {
+  const TestModelFolder folder("bright_subject");
+  auto session = MakeTestModelSession(std::make_shared<TestPlatformRecord>(), folder);
+  // Four bright blocks among 1000. The mean alone would put the subject on the shoulder (#1723).
+  auto input   = MakeBayerInput(320, 200, BayerPattern("RGGB"), std::nullopt, [](int y, int x) {
+    if (x >= 16 || y >= 16) return 512 + 32;
+    if (y % 2 != x % 2) return 512 + 2880;
+    return 512 + (y % 2 == 0 ? 2240 : 960);
+  });
+  for (auto& black : input.linearization.black_level) black = 512.0f;
+  input.linearization.libraw_maximum = 16512.0f;
+  (void)session->Denoise(input, session->InstalledModelVersion(), kTestXyzToCamera);
+  const double gain = session->Stats().last_input_gain;
+  EXPECT_NEAR(gain, 2.5, 1e-5);
+  EXPECT_LT(gain * 0.18, kAiDenoiseCurveKnee);
 }
 
 // DN14: the editor shows tile k of n of the run.
