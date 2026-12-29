@@ -216,9 +216,19 @@ jobs:
         run: touch "${RUNNER_TEMP}/alcedo-test-start"
 
       - name: Test
+        id: test
         env:
           ALCEDO_TRACE_HOST_MEMORY: "1"
+          ALTRAW_EXPORT_MEMORY_CSV: ${{ runner.temp }}/export-memory.csv
         run: ctest --preset macos_arm_vulkan_ci --output-on-failure
+
+      - name: Upload simulated export memory results
+        if: ${{ !cancelled() && steps.test.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: export-memory
+          path: ${{ runner.temp }}/export-memory.csv
+          if-no-files-found: error
 
       # The file management fuzz (#1188, #1193): 20 minutes over the watcher-off and watcher-on
       # modes and one hdiutil volume sequence, with the build tree of this job. Only the
