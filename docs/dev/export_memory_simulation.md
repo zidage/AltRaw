@@ -25,8 +25,11 @@ within both budgets. No test starts a device, loads a model or allocates a full 
 ## Inputs
 
 - Use a full-area RGGB Bayer sensor. Basic uses the default edit with LMMSE and ALDRT.
-  Mixer adds two nested Mixers, exposure, a radial mask and sharpening. FilmMixer also
-  selects Film Print (5207 and 2383) and output sharpening.
+  Serial adds eight exposure Grades in sequence. SerialSharp also applies output sharpening.
+  Parallel combines two exposure branches. Mixer uses two nested Mixers, exposure, a radial
+  mask and sharpening on one branch. FilmMixer also selects Film Print and output sharpening.
+  Film and FilmSharp isolate Film Print without Mixers, with output sharpening only in
+  FilmSharp. All Film Print cases use 5207 and 2383.
 - Compare Rec. 709 with gamma 2.2, Display P3 with the sRGB transfer function and
   Rec. 2020 with PQ at 1000 nits. Film Print accepts only Rec. 709 SDR.
   Each export requests a full-size host image. ExportService resizes after rendering.
@@ -88,18 +91,22 @@ residency, other applications and changes during execution can differ from this 
 
 ## Results with automatic swap
 
-For the 840 AI Denoise cases, the following counts include both `Fits` and `UsesSwap`.
+For the 1,400 AI Denoise cases, the following counts include both `Fits` and `UsesSwap`.
 Each configuration has equal weight. The counts do not estimate a user success rate.
 
 | Budget | Retained | Adaptive |
 | --- | ---: | ---: |
-| Normal | 429 | 516 |
-| Reduced | 362 | 444 |
+| Normal | 715 | 892 |
+| Reduced | 608 | 756 |
 
-With reduced budgets, 307 cases kept the model. Of the 82 additional feasible cases,
-61 needed no swap and 21 used swap. Seven other cases no longer needed swap.
-All previously feasible cases remained feasible. Of the remaining 396 cases, 135
-exceeded the device budget and 261 exceeded the host budget.
+With reduced budgets, 553 cases kept the model. Of the 148 additional feasible cases,
+127 needed no swap and 21 used swap. Seven other cases no longer needed swap.
+All previously feasible cases remained feasible. Of the remaining 644 cases, 203
+exceeded the device budget and 441 exceeded the host budget.
+
+The tutorial uses the 3,920 `off` and `adaptive` rows from the 6,440-row CSV. Keep the
+two controls out of the compatibility table. The reported peak and stage belong to
+`reduced_result`, which can differ from either automatic swap result.
 
 ## Examples with reduced budgets
 

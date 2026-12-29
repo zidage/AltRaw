@@ -71,16 +71,34 @@ class DirectMlEstimate final : public AiDenoisePlatform {
   }
 };
 
+enum class Branching { None, ParallelPair, NestedMixers };
+
 struct Recipe {
   std::string_view name;
-  bool             mixer;
-  bool             film;
-  int              tile;
+  int              tile           = 0;
+  int              serial         = 0;
+  Branching        branches       = Branching::None;
+  bool             film           = false;
+  bool             output_sharpen = false;
 };
+
+constexpr auto FilmMixer(int tile) -> Recipe {
+  return {.name           = "FilmMixer",
+          .tile           = tile,
+          .branches       = Branching::NestedMixers,
+          .film           = true,
+          .output_sharpen = true};
+}
 
 auto Document(const Recipe& recipe, const std::string& version) -> PipelineDocument {
   PipelineDocument doc;
-  if (recipe.mixer) {
+  if (recipe.branches == Branching::ParallelPair) {
+    doc = mixer_test::Pair({}, false);
+    multi_grade_test::GradeAdjustment<ExposureModel>(doc, NodeId{"a"}, type_ids::Exposure())
+        .SetValue(0.5f);
+    multi_grade_test::GradeAdjustment<ExposureModel>(doc, NodeId{"b"}, type_ids::Exposure())
+        .SetValue(-0.25f);
+  } else if (recipe.branches == Branching::NestedMixers) {
     mixer_test::Branches b;
     b.Grade("light").SetMix(0.6f);
     auto& detail = b.Grade("detail");
@@ -96,6 +114,12 @@ auto Document(const Recipe& recipe, const std::string& version) -> PipelineDocum
     doc = std::move(b.doc);
   } else {
     doc = CreateDefaultPipelineDocument();
+    for (int i = 0; i < recipe.serial; ++i) {
+      const auto id = "serial" + std::to_string(i);
+      multi_grade_test::AddCleanGradesBeforeDrt(doc, {id.c_str()});
+      multi_grade_test::GradeAdjustment<ExposureModel>(doc, NodeId{id}, type_ids::Exposure())
+          .SetValue(i % 2 ? -0.2f : 0.25f);
+    }
   }
   gpu_dag_test::EnsureTestCameraProfile(doc);
   doc.Develop()->Params().ApplyRawDecodeUpdate({.demosaic_method = "lmmse"});
@@ -107,6 +131,8 @@ auto Document(const Recipe& recipe, const std::string& version) -> PipelineDocum
     film.film_print_material = "kodak_2383";
     film.film_scene_light    = "reference";
     doc.Drt()->Params().ApplyUpdate(film);
+  }
+  if (recipe.output_sharpen) {
     dynamic_cast<SharpenModel&>(*doc.Drt()->FindAdjustmentByType(type_ids::Sharpen()))
         .SetAmount(60.f);
   }
@@ -335,10 +361,21 @@ TEST(ExportMemory, SimulatedExportsRespectDeviceRamAndSwapLimits) {
            "reduced_auto,reduced_result,device_MiB,host_including_swap_MiB,swap_MiB,"
            "suggested_cap_MiB,peak_or_blocked_stage,deficit_MiB,reduced_auto_session\n";
   }
-  constexpr Recipe recipes[] = {{"Basic", false, false, 0},      {"Mixer", true, false, 0},
-                                {"FilmMixer", true, true, 0},    {"Basic", false, false, 1536},
-                                {"FilmMixer", true, true, 1536}, {"FilmMixer", true, true, 1024},
-                                {"FilmMixer", true, true, 768}};
+  constexpr Recipe recipes[] = {
+      {.name = "Basic"},
+      {.name = "Basic", .tile = 1536},
+      {.name = "Serial", .serial = 8},
+      {.name = "SerialSharp", .serial = 8, .output_sharpen = true},
+      {.name = "SerialSharp", .tile = 1536, .serial = 8, .output_sharpen = true},
+      {.name = "Film", .film = true},
+      {.name = "Film", .tile = 1536, .film = true},
+      {.name = "FilmSharp", .film = true, .output_sharpen = true},
+      {.name = "Parallel", .branches = Branching::ParallelPair},
+      {.name = "Mixer", .branches = Branching::NestedMixers},
+      FilmMixer(0),
+      FilmMixer(1536),
+      FilmMixer(1024),
+      FilmMixer(768)};
   for (const auto size :
        {Extent2D{6000, 4000}, Extent2D{8256, 5504}, Extent2D{9504, 6336}, Extent2D{11648, 8736}}) {
     for (const auto& recipe : recipes) {
@@ -383,8 +420,32 @@ TEST(ExportMemory, SimulatedExportsRespectDeviceRamAndSwapLimits) {
   }
 }
 
+TEST(ExportMemory, LongerExposureChainsReuseTwoSceneBuffers) {
+  constexpr Extent2D size{9504, 6336};
+  for (int count : {2, 8, 16}) {
+    SCOPED_TRACE(count);
+    const auto  trace   = ExportTrace(size, {.name = "Serial", .serial = count}, {});
+    std::size_t members = 0;
+    for (const auto& event : trace.events) members = std::max(members, event.scene_members);
+    EXPECT_EQ(members, 2u);
+    EXPECT_EQ(Simulate(trace, {8, 32}, true).status, Fits);
+  }
+}
+
+TEST(ExportMemory, SixtyMegapixelsFitEightGiBWithFilmOrDenoisedSerialGradesAndSharpening) {
+  constexpr Extent2D size{9504, 6336};
+  constexpr Machine  pc{8, 32};
+  const auto         film = ExportTrace(size, {.name = "Film", .film = true}, {});
+  EXPECT_EQ(Simulate(film, pc, true).status, Fits);
+  auto serial = ExportTrace(
+      size, {.name = "SerialSharp", .tile = 1536, .serial = 8, .output_sharpen = true}, {});
+  ExportCache cache{[&] { ReleaseAfterInference(serial); }};
+  const auto  plan = PlanWithKeptMemory(cache, [&] { return Simulate(serial, pc, true); });
+  EXPECT_EQ(plan.status, Fits) << plan.reason;
+}
+
 TEST(ExportMemory, ReleasingTheCompletedModelLeavesRoomForTheMaskedMixer) {
-  auto              trace = ExportTrace({8256, 5504}, {"FilmMixer", true, true, 1536}, {});
+  auto              trace = ExportTrace({8256, 5504}, FilmMixer(1536), {});
   constexpr Machine pc{8, 16};
   const auto        held = Simulate(trace, pc, true, 4 * kGiB);
   EXPECT_EQ(held.status, DeviceLimit);
@@ -429,8 +490,8 @@ TEST(ExportMemory, FirstExportRechecksTheHeapAfterReturningOnlyTheModel) {
 }
 
 TEST(ExportMemory, RoomForTheNextPhotoKeepsTheSessionUntilTheBudgetDrops) {
-  const auto  trace       = ExportTrace({8256, 5504}, {"FilmMixer", true, true, 1536}, {});
-  auto        large       = ExportTrace({11648, 8736}, {"FilmMixer", true, true, 1536}, {});
+  const auto  trace       = ExportTrace({8256, 5504}, FilmMixer(1536), {});
+  auto        large       = ExportTrace({11648, 8736}, FilmMixer(1536), {});
   int         releases    = 0;
   int         inspections = 0;
   ExportCache cache{[&] {
@@ -460,7 +521,7 @@ TEST(ExportMemory, RoomForTheNextPhotoKeepsTheSessionUntilTheBudgetDrops) {
 }
 
 TEST(ExportMemory, APlanThatWouldSwapCanFitAfterTheModelIsReleased) {
-  auto              trace = ExportTrace({9504, 6336}, {"FilmMixer", true, true, 1536}, {});
+  auto              trace = ExportTrace({9504, 6336}, FilmMixer(1536), {});
   constexpr Machine pc{12, 32};
   ASSERT_EQ(Simulate(trace, pc, true).status, UsesSwap);
   ExportCache cache{[&] { ReleaseAfterInference(trace); }};
@@ -500,17 +561,19 @@ TEST(ExportMemory, MissingMemoryRequirementsDoNotEvictTheModel) {
 }
 
 TEST(ExportMemory, RaisingTheSwapCapHelpsOnlyWhenNormalHostAllocationsFit) {
-  const auto        mixer = ExportTrace({8256, 5504}, {"Mixer", true, false, 0}, {});
+  const auto mixer =
+      ExportTrace({8256, 5504}, {.name = "Mixer", .branches = Branching::NestedMixers}, {});
   constexpr Machine pc{8, 8};
   EXPECT_EQ(Simulate(mixer, pc, true).status, SwapLimit);
   EXPECT_EQ(Simulate(mixer, pc, true, 1792 * kMiB).status, UsesSwap);
-  auto denoised = ExportTrace({8256, 5504}, {"FilmMixer", true, true, 1536}, {});
+  auto denoised = ExportTrace({8256, 5504}, FilmMixer(1536), {});
   ReleaseAfterInference(denoised);
   EXPECT_EQ(Simulate(denoised, pc, true, 4 * kGiB).status, HostLimit);
 }
 
 TEST(ExportMemory, UnifiedMemoryDoesNotGainCapacityByMovingPixelsToRam) {
-  const auto trace = ExportTrace({8256, 5504}, {"Mixer", true, false, 0}, {});
+  const auto trace =
+      ExportTrace({8256, 5504}, {.name = "Mixer", .branches = Branching::NestedMixers}, {});
   for (Machine pc : {Machine{4, 8}, Machine{16, 32}}) {
     const auto disabled = Simulate(trace, pc, true, 0, true);
     const auto enabled  = Simulate(trace, pc, true, 8 * kGiB, true);
