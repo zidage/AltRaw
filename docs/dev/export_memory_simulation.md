@@ -33,11 +33,29 @@ within both budgets. No test starts a device, loads a model or allocates a full 
   The estimate ends at readback. It excludes file decoding, resizing and encoding allocations.
 - A nonzero tile selects the DirectML model in place of LMMSE. The test fixes the tile
   size to compare the same session across devices. The planner must fit the full provider
-  allocation during inference. The released case changes only its lifetime after assembly.
-  It models the potential benefit of releasing the session. It does not change the application.
+  allocation during inference. Only the session lifetime after assembly changes.
 - Simulate separate device and mapped heaps. Align images to 64 KiB, buffers to 256 bytes
   and mask rows to four bytes for transfer. Only movable scene buffers and R8 masks can
   move to host memory. A separate test checks that unified memory gains no capacity from swap.
+
+## Compare session lifetimes
+
+Filter `session` to `adaptive` for AI Denoise or `off` for other exports. Compare rows with
+the same sensor, document, output, tile, VRAM and RAM. The other rows are controls.
+
+- `retained` includes the model in the budget for the entire render. This reproduces
+  the previous placement decision for a first export with no idle Vulkan blocks.
+  The old path could release the model after reservation, too late to change that decision.
+- `released` always returns the model after assembly. This control uses 1536 tiles.
+- `adaptive` uses the same release decision as the renderer. Keep the session if the
+  frame fits without returning idle blocks or moving pixels. Under pressure, return
+  the session and idle blocks, inspect the heaps again and plan once more before
+  reserving the frame. Missing allocation requirements still stop the render.
+  `reduced_auto_session` records the decision for automatic swap under reduced budgets.
+
+The simulation replays the whole export to include the inference peak. The renderer
+only replans the work after inference. It uses the new heap readings, so a delay in
+driver accounting can leave less room than the simulation predicts.
 
 ## Read a row
 
@@ -68,20 +86,38 @@ Keep automatic swap when it already covers the suggested cap. Check available RA
 the actual adapter budget on the target machine. Driver allocation sizes, provider
 residency, other applications and changes during execution can differ from this model.
 
+## Results with automatic swap
+
+For the 840 AI Denoise cases, the following counts include both `Fits` and `UsesSwap`.
+Each configuration has equal weight. The counts do not estimate a user success rate.
+
+| Budget | Retained | Adaptive |
+| --- | ---: | ---: |
+| Normal | 429 | 516 |
+| Reduced | 362 | 444 |
+
+With reduced budgets, 307 cases kept the model. Of the 82 additional feasible cases,
+61 needed no swap and 21 used swap. Seven other cases no longer needed swap.
+All previously feasible cases remained feasible. Of the remaining 396 cases, 135
+exceeded the device budget and 261 exceeded the host budget.
+
 ## Examples with reduced budgets
 
 These rows use FilmMixer and Rec. 709. Each number is a verified cap in MiB with
 the extra margin. A dash means that the planner reported a device limit. The
-released column keeps the 1536 tile for inference and releases the session after it.
+adaptive column keeps the 1536 tile for inference. The last column shows whether
+the renderer would keep its session under automatic swap.
 
-| Sensor | VRAM / RAM (GiB) | AI off | 1536 retained | 1024 retained | 1536 released |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 6000 × 4000 | 4 / 16 | — | — | — | 1024 |
-| 6000 × 4000 | 6 / 16 | 0 | — | 0 | 0 |
-| 8256 × 5504 | 8 / 16 | 1792 | — | 1792 | 1024 |
-| 9504 × 6336 | 10 / 24 | 2304 | — | 2304 | 1280 |
-| 9504 × 6336 | 12 / 32 | 0 | 2304 | 0 | 0 |
-| 11648 × 8736 | 16 / 32 | — | — | 4096 | 4096 |
+| Sensor | VRAM / RAM (GiB) | AI off | 1536 retained | 1024 retained | 1536 adaptive | Session |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 6000 × 4000 | 4 / 16 | — | — | — | 1024 | released |
+| 6000 × 4000 | 6 / 16 | 0 | — | 0 | 0 | released |
+| 8256 × 5504 | 8 / 16 | 1792 | — | 1792 | 1024 | released |
+| 8256 × 5504 | 16 / 32 | 0 | 0 | 0 | 0 | retained |
+| 9504 × 6336 | 10 / 24 | 2304 | — | 2304 | 1280 | released |
+| 9504 × 6336 | 12 / 32 | 0 | 2304 | 0 | 0 | released |
+| 11648 × 8736 | 8 / 32 | — | — | — | — | released |
+| 11648 × 8736 | 16 / 32 | — | — | 4096 | 4096 | released |
 
 At 8256 × 5504 with 8 GiB VRAM and 8 GiB RAM, automatic swap allows 1024 MiB.
 With AI off, 1792 MiB works. With AI on, normal host allocations exceed the reduced

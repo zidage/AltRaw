@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <ostream>
@@ -39,6 +40,7 @@
 #include "edit/runtime/lut_resource_resolver.hpp"
 #include "edit/runtime/pipeline_apply_request.hpp"
 #include "edit/runtime/render_memory_plan.hpp"
+#include "edit/runtime/vulkan/vulkan_memory_transfer.hpp"
 #include "io/image/export_color_profile_config.hpp"
 #include "mixer_test_support.hpp"
 #include "multi_grade_runtime_test_support.hpp"
@@ -169,6 +171,19 @@ struct Machine {
   unsigned ram;
 };
 
+// A first export owns a completed provider session before Vulkan has any idle blocks.
+struct ExportCache {
+  std::function<void()> release;
+  Bytes                 blocks = 0;
+
+  auto                  KeptMemoryBytes() const -> Bytes { return blocks; }
+  auto KeepsMemoryOutsideTheDevice() const -> bool { return static_cast<bool>(release); }
+  void ReleaseKeptMemory() {
+    blocks = 0;
+    if (auto callback = std::exchange(release, {})) callback();
+  }
+};
+
 // Model a discrete heap with a separate mapped heap, or a single UMA heap. Reserve
 // 1/8 of VRAM for external use and assume half the RAM is available. The production
 // manager still applies its own reserves and the automatic or explicit swap limit.
@@ -245,28 +260,46 @@ auto MiB(Bytes bytes) -> Bytes { return RoundUp(bytes, kMiB) / kMiB; }
 
 // Size the cap from a feasible placement, never from the deficit at one failed event.
 // Confirm that the proposed setting still works with both budgets reduced.
-void CheckMachine(const InputMemoryPlan& trace, Machine pc, std::ostream* report) {
+void CheckMachine(const InputMemoryPlan& trace, Machine pc, std::ostream* report,
+                  const InputMemoryPlan* released = nullptr) {
   SCOPED_TRACE(::testing::Message() << pc.vram << " GiB GPU, " << pc.ram << " GiB RAM");
-  const auto normal    = Simulate(trace, pc, false);
-  auto       stressed  = Simulate(trace, pc, true);
+  // The first plan includes inference. Only the release callback may select the
+  // shorter session lifetime. Each budget and cap starts with a fresh session.
+  std::string_view reduced_session;
+  const auto       run = [&](bool pressure, std::optional<Bytes> cap = {}) {
+    if (!released) return Simulate(trace, pc, pressure, cap);
+    const auto* current = &trace;
+    ExportCache cache{[&] { current = released; }};
+    bool        originally_fit = false;
+    auto        plan           = PlanWithKeptMemory(cache, [&] {
+      auto result = Simulate(*current, pc, pressure, cap);
+      if (current == &trace) originally_fit = result.status == Fits || result.status == UsesSwap;
+      return result;
+    });
+    if (originally_fit) EXPECT_TRUE(plan.status == Fits || plan.status == UsesSwap);
+    if (pressure && !cap) reduced_session = current == released ? "released" : "retained";
+    return plan;
+  };
+  const auto normal    = run(false);
+  auto       stressed  = run(true);
   const auto automatic = stressed.status;
   Bytes      cap       = 0;
   if (automatic == UsesSwap || automatic == SwapLimit) {
     // A generous cap can favor fewer transfers over a smaller peak. At zero the
     // planner reports a candidate transfer size. Verify it with real RAM limits.
-    const auto disabled = Simulate(trace, pc, true, 0);
+    const auto disabled = run(true, 0);
     ASSERT_EQ(disabled.status, SwapLimit);
     ASSERT_TRUE(disabled.swap_witness);
     const auto candidate = *disabled.swap_witness;
     ASSERT_GT(candidate, 0u);
-    auto exact = Simulate(trace, pc, true, candidate);
+    auto exact = run(true, candidate);
     // A candidate can compete with other host allocations. In that case check
     // whether a different transfer order fits with all available RAM.
-    if (exact.status == SwapLimit) exact = Simulate(trace, pc, true, pc.ram * kGiB / 2);
+    if (exact.status == SwapLimit) exact = run(true, pc.ram * kGiB / 2);
     if (exact.status == UsesSwap) {
       const auto bytes = exact.peak.swap.bytes;
       cap              = RoundUp(bytes + (bytes + 3) / 4, 256 * kMiB);
-      stressed         = Simulate(trace, pc, true, cap);
+      stressed         = run(true, cap);
       ASSERT_EQ(stressed.status, UsesSwap) << stressed.reason;
       EXPECT_LE(stressed.peak.swap.bytes * 5, cap * 4);
     } else {
@@ -285,10 +318,11 @@ void CheckMachine(const InputMemoryPlan& trace, Machine pc, std::ostream* report
           << ',' << Status(stressed.status) << ',';
   if (success) {
     *report << MiB(peak.planned.bytes) << ',' << MiB(peak.host.bytes) << ',' << MiB(peak.swap.bytes)
-            << ',' << MiB(cap) << ',' << trace.events.at(peak.planned.event).stage << ",\n";
+            << ',' << MiB(cap) << ',' << trace.events.at(peak.planned.event).stage << ',';
   } else {
-    *report << ",,,," << stressed.stage << ',' << MiB(stressed.deficit) << '\n';
+    *report << ",,,," << stressed.stage << ',' << MiB(stressed.deficit);
   }
+  *report << ',' << reduced_session << '\n';
 }
 
 TEST(ExportMemory, SimulatedExportsRespectDeviceRamAndSwapLimits) {
@@ -299,7 +333,7 @@ TEST(ExportMemory, SimulatedExportsRespectDeviceRamAndSwapLimits) {
     ASSERT_TRUE(csv.is_open()) << path;
     csv << "width,height,document,output,tile,session,vram_GiB,ram_GiB,normal_auto,"
            "reduced_auto,reduced_result,device_MiB,host_including_swap_MiB,swap_MiB,"
-           "suggested_cap_MiB,peak_or_blocked_stage,deficit_MiB\n";
+           "suggested_cap_MiB,peak_or_blocked_stage,deficit_MiB,reduced_auto_session\n";
   }
   constexpr Recipe recipes[] = {{"Basic", false, false, 0},      {"Mixer", true, false, 0},
                                 {"FilmMixer", true, true, 0},    {"Basic", false, false, 1536},
@@ -318,22 +352,28 @@ TEST(ExportMemory, SimulatedExportsRespectDeviceRamAndSwapLimits) {
           color = {ColorUtils::ColorSpace::P3_D65, ColorUtils::EOTF::SRGB_PIECEWISE};
         if (output == "Rec2020-PQ")
           color = {ColorUtils::ColorSpace::REC2020, ColorUtils::EOTF::ST2084, 1000.f};
-        auto trace = ExportTrace(size, recipe, color);
-        for (bool release : {false, true}) {
-          if (release && recipe.tile != 1536) continue;
-          if (release) ReleaseAfterInference(trace);
-          const auto session = release ? "released" : recipe.tile ? "retained" : "off";
+        const auto trace = ExportTrace(size, recipe, color);
+        const auto sweep = [&](std::string_view session, const InputMemoryPlan& initial,
+                               const InputMemoryPlan* released = nullptr) {
           SCOPED_TRACE(session);
           for (unsigned vram : {4, 6, 8, 10, 12, 16, 24}) {
             for (unsigned ram : {8, 16, 24, 32, 64}) {
               if (path)
                 csv << size.width << ',' << size.height << ',' << recipe.name << ',' << output
                     << ',' << recipe.tile << ',' << session << ',';
-              CheckMachine(trace, {vram, ram}, path ? &csv : nullptr);
+              CheckMachine(initial, {vram, ram}, path ? &csv : nullptr, released);
               if (HasFailure()) return;
             }
           }
+        };
+        sweep(recipe.tile ? "retained" : "off", trace);
+        if (recipe.tile) {
+          auto released = ExportTrace(size, recipe, color);
+          ReleaseAfterInference(released);
+          if (recipe.tile == 1536) sweep("released", released);
+          sweep("adaptive", trace, &released);
         }
+        if (HasFailure()) return;
       }
     }
   }
@@ -358,6 +398,105 @@ TEST(ExportMemory, ReleasingTheCompletedModelLeavesRoomForTheMaskedMixer) {
   const auto small = Simulate(trace, {3, 16}, true);
   EXPECT_EQ(small.status, DeviceLimit);
   EXPECT_EQ(small.stage, "AI Denoise");
+}
+
+TEST(ExportMemory, FirstExportRechecksTheHeapAfterReturningOnlyTheModel) {
+  vulkan::test::SimulatedAdapter gpu;
+  gpu.limits.heaps[0]         = {8 * kGiB, 7 * kGiB, 0};
+  const auto      model_bytes = nn::UtNet2Spec::kDirectMlTileMemory.front().device_bytes;
+  auto            model       = gpu.Grow(model_bytes);
+  ExportCache     cache{[&] { model.reset(); }};
+  InputMemoryPlan trace;
+  constexpr auto  image = 5 * kGiB;
+  trace.ranges.push_back({"Frame", {InputStorage::Buffer, image}, {image, 256, 1}, image, 0});
+  trace.events.push_back({.stage = "Develop", .action = InputAction::Acquire, .range = 0});
+  int        inspections = 0;
+  const auto inspect     = [&] {
+    ++inspections;
+    const std::array heaps{gpu.manager.Inspect(0)};
+    return PlanRenderMemory({.trace = trace, .heaps = heaps, .resolve = [](const InputRange& r) {
+                               return RenderBacking{.heap = 0, .growth = r.capacity};
+                             }});
+  };
+  ASSERT_EQ(inspect().status, DeviceLimit);
+  inspections = 0;
+  ASSERT_EQ(cache.KeptMemoryBytes(), 0u);
+  const auto plan = PlanWithKeptMemory(cache, inspect);
+  EXPECT_EQ(plan.status, Fits) << plan.reason;
+  EXPECT_EQ(inspections, 2);
+  EXPECT_FALSE(cache.KeepsMemoryOutsideTheDevice());
+  EXPECT_EQ(gpu.manager.Inspect(0).committed, 0u);
+}
+
+TEST(ExportMemory, RoomForTheNextPhotoKeepsTheSessionUntilTheBudgetDrops) {
+  const auto  trace       = ExportTrace({8256, 5504}, {"FilmMixer", true, true, 1536}, {});
+  auto        large       = ExportTrace({11648, 8736}, {"FilmMixer", true, true, 1536}, {});
+  int         releases    = 0;
+  int         inspections = 0;
+  ExportCache cache{[&] {
+    ++releases;
+    ReleaseAfterInference(large);
+  }};
+  const auto  plan = PlanWithKeptMemory(cache, [&] {
+    ++inspections;
+    return Simulate(trace, {16, 32}, true);
+  });
+  EXPECT_EQ(plan.status, Fits);
+  EXPECT_EQ(inspections, 1);
+  EXPECT_TRUE(cache.KeepsMemoryOutsideTheDevice());
+  EXPECT_EQ(releases, 0);
+
+  // Even after the model is gone the mandatory set for this photo is too large.
+  inspections        = 0;
+  const auto blocked = PlanWithKeptMemory(cache, [&] {
+    ++inspections;
+    return Simulate(large, {8, 32}, true);
+  });
+  EXPECT_EQ(blocked.status, DeviceLimit);
+  EXPECT_GT(blocked.deficit, 0u);
+  EXPECT_EQ(inspections, 2);
+  EXPECT_EQ(releases, 1);
+  EXPECT_FALSE(cache.KeepsMemoryOutsideTheDevice());
+}
+
+TEST(ExportMemory, APlanThatWouldSwapCanFitAfterTheModelIsReleased) {
+  auto              trace = ExportTrace({9504, 6336}, {"FilmMixer", true, true, 1536}, {});
+  constexpr Machine pc{12, 32};
+  ASSERT_EQ(Simulate(trace, pc, true).status, UsesSwap);
+  ExportCache cache{[&] { ReleaseAfterInference(trace); }};
+  const auto  plan = PlanWithKeptMemory(cache, [&] { return Simulate(trace, pc, true); });
+  EXPECT_EQ(plan.status, Fits);
+  EXPECT_EQ(plan.peak.swap.bytes, 0u);
+  EXPECT_FALSE(cache.KeepsMemoryOutsideTheDevice());
+}
+
+TEST(ExportMemory, ReleasingIdleBlocksInvalidatesThePreviousReusePlan) {
+  ExportCache cache{{}, 2 * kMiB};
+  int         inspections = 0;
+  const auto  plan        = PlanWithKeptMemory(cache, [&] {
+    ++inspections;
+    RenderMemoryPlan result;
+    result.status = Fits;
+    if (cache.KeptMemoryBytes()) result.actions.push_back({0, 0, RenderMove::ReleaseIdle, {}});
+    return result;
+  });
+  EXPECT_EQ(inspections, 2);
+  EXPECT_EQ(cache.KeptMemoryBytes(), 0u);
+  EXPECT_TRUE(plan.actions.empty());
+}
+
+TEST(ExportMemory, MissingMemoryRequirementsDoNotEvictTheModel) {
+  ExportCache cache{[] {}};
+  int         inspections = 0;
+  const auto  plan        = PlanWithKeptMemory(cache, [&] {
+    ++inspections;
+    RenderMemoryPlan result;
+    result.status = Unresolved;
+    return result;
+  });
+  EXPECT_EQ(plan.status, Unresolved);
+  EXPECT_EQ(inspections, 1);
+  EXPECT_TRUE(cache.KeepsMemoryOutsideTheDevice());
 }
 
 TEST(ExportMemory, RaisingTheSwapCapHelpsOnlyWhenNormalHostAllocationsFit) {

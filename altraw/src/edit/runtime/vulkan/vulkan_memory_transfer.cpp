@@ -171,11 +171,9 @@ VulkanMemoryTransfer::VulkanMemoryTransfer(Workspace& workspace, VulkanCommandCo
       trace_(std::move(trace)),
       cancelled_(request.cancel_requested),
       usage_(request.memory_usage),
-      placement_(PlanVulkanScene(trace_, workspace.Device().GrowthLimit(), &workspace.Device())) {
-  if (workspace.Device().KeptMemoryBytes() && placement_.status != RenderPlacement::Fits) {
-    workspace.Device().ReleaseKeptMemory();
-    placement_ = PlanVulkanScene(trace_, workspace.Device().GrowthLimit());
-  }
+      placement_(PlanWithKeptMemory(workspace.Device(), [&] {
+        return PlanVulkanScene(trace_, workspace.Device().GrowthLimit(), &workspace.Device());
+      })) {
   if (placement_.status != RenderPlacement::UsesSwap &&
       placement_.status != RenderPlacement::Fits) {
     using enum RenderPlacement;
@@ -212,7 +210,6 @@ VulkanMemoryTransfer::VulkanMemoryTransfer(Workspace& workspace, VulkanCommandCo
                       value.resource.extent != allocation.extent))
       throw std::runtime_error("Incompatible scene transfer binding");
   }
-  workspace_.Device().ReleaseKeptMemory();
   workspace_.Device().SetManagedAllocations(true);
 }
 
