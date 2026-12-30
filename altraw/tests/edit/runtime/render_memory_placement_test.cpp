@@ -410,6 +410,39 @@ TEST(RenderPlacementTest, RetainedBlocksAndExistingLeasesNeverCreateFreeHeapByte
   EXPECT_EQ(PlanRenderMemory(request).status, Unresolved);
 }
 
+TEST(RenderPlacementTest, CompletedScratchHasNoLaterReader) {
+  Order      order;
+  const auto scratch = order.Add(24);
+  order.Event(Alias, scratch);
+  order.Event(Bind, scratch);
+  order.Event(Read, scratch);
+  order.Event(LastUse, scratch);
+  order.trace.events.push_back({"Mixer", Complete, {}, {}, order.step});
+  order.Event(Release, scratch);
+  ++order.step;
+  order.Scratch(32);
+  const auto valid = order.Plan(32, 0);
+  ASSERT_EQ(valid.status, Fits) << valid.reason;
+  EXPECT_EQ(valid.peak.planned.bytes, 32);
+  EXPECT_TRUE(valid.actions.empty());
+
+  vulkan::test::SimulatedAdapter adapter;
+  const std::array               heaps{adapter.manager.Inspect(0)};
+  const RenderMemoryRequest      request{
+      order.trace, heaps, [](const InputRange& range) { return RenderBacking{0, range.capacity}; }};
+  for (auto action : {Alias, Read, Write, Bind, Reuse}) {
+    SCOPED_TRACE(static_cast<int>(action));
+    order.Event(action, scratch);
+    for (const auto& rejected : {PlanRenderMemory(request), ReplayRenderMemory(request, {})}) {
+      EXPECT_EQ(rejected.status, Unresolved);
+      EXPECT_EQ(rejected.event, order.trace.events.size() - 1);
+      EXPECT_EQ(rejected.reason, "Inactive allocation");
+      EXPECT_TRUE(rejected.actions.empty());
+    }
+    order.trace.events.pop_back();
+  }
+}
+
 TEST(RenderPlacementTest, PendingReadCannotReleaseItsStorageToTheNextOperation) {
   Order o;
   auto  a = o.Produce(7);

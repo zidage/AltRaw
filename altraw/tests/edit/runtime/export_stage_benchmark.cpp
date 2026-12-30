@@ -25,6 +25,7 @@
 //   [--film-print]: the display transform is the film print (Kodak Portra 400 on Kodak 2383).
 //   [--grade-sharpen]: each Color Grade has Sharpen on.   [--post-sharpen]: DRT/Post Sharpen on.
 //   [--grades <n>]: the document has n Color Grades (default 1).
+//   [--serial-sharpen]: use the SerialSharp edits from the export memory simulation.
 //   [--hash]: prints the FNV-1a hash of the host pixels of each export, to compare two builds.
 // A photo whose render fails writes its error and the run goes on (#1615). The memory columns are
 // the largest live bytes of the pipeline backend in the export render, with and without the kept
@@ -45,6 +46,7 @@
 #include <memory>
 #include <mutex>
 #include <numeric>
+#include <opencv2/core.hpp>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -63,8 +65,10 @@
 #include "edit/runtime/executor_role.hpp"
 #include "edit/runtime/pipeline_apply_request.hpp"
 #include "edit/runtime/render_progress.hpp"
+#include "export_serial_recipe.hpp"
 #include "image/image_buffer.hpp"
 #include "image/metadata_extractor.hpp"
+#include "io/image/export_color_profile_config.hpp"
 #include "io/image/export_recipe.hpp"
 #include "io/image/image_writer.hpp"
 #include "utils/logging/log.hpp"
@@ -95,6 +99,7 @@ std::string g_ai_denoise_version;
 bool        g_film_print    = false;
 bool        g_grade_sharpen = false;
 bool        g_post_sharpen  = false;
+bool        g_serial_sharpen = false;
 int         g_grades        = 1;
 bool        g_hash          = false;
 
@@ -123,6 +128,15 @@ auto        MakeDocument(const std::vector<std::uint8_t>& bytes, const std::file
   MetadataExtractor::PopulateRuntimeContextFromOpenLibRaw(*raw, imported);
   auto document = std::make_shared<PipelineDocument>(CreateDefaultPipelineDocument());
   BindImportedCameraProfile(*document, imported);
+  if (!g_ai_denoise_version.empty()) {
+    document->Develop()->Params().ApplyAiDenoiseUpdate(DevelopAiDenoise{g_ai_denoise_version});
+  }
+  if (g_serial_sharpen) {
+    document->Develop()->Params().ApplyRawDecodeUpdate({.demosaic_method = "lmmse"});
+    export_test::AddSerialExposures(*document, 8);
+    export_test::SetOutputSharpen(*document);
+    return document;
+  }
   auto* grade = document->PrimaryGrade();
   if (grade == nullptr) {
     throw std::runtime_error("the Default document has no Color Grade");
@@ -139,9 +153,6 @@ auto        MakeDocument(const std::vector<std::uint8_t>& bytes, const std::file
   set(type_ids::Shadows(), "shadows", 40.0);
   set(type_ids::Highlights(), "highlights", -30.0);
   set(type_ids::Saturation(), "saturation", 15.0);
-  if (!g_ai_denoise_version.empty()) {
-    document->Develop()->Params().ApplyAiDenoiseUpdate(DevelopAiDenoise{g_ai_denoise_version});
-  }
   const nlohmann::json sharpen{{"amount", 40.0}, {"radius", 3.0}};
   const auto           sharpen_grade = [&](ColorGradeNodeModel& node) {
     auto* adjustment = node.FindAdjustmentByType(type_ids::GradeSharpen());
@@ -238,7 +249,9 @@ auto MakeRequest(const PipelineDocument& document, bool host_output, RenderTimes
   request.geometry.resolution.max_edge = 0;
   request.geometry.resolution.quality  = RenderQuality::Export;
   request.require_host_output          = host_output;
-  if (const auto* drt = document.Drt()) {
+  if (g_serial_sharpen) {
+    request.output_color = ExportColorProfileConfig{};
+  } else if (const auto* drt = document.Drt()) {
     request.output_color = ExportColorProfileFromDrt(drt->Params().Params());
   }
   request.progress = [&times](const RenderProgress& progress) {
@@ -325,6 +338,15 @@ auto RenderOnce(PipelineExecutor& executor, const PipelineGraphSnapshot& snapsho
     }
     times.width  = pixels->GetCPUData().cols;
     times.height = pixels->GetCPUData().rows;
+    if (g_serial_sharpen) {
+      const auto& rgba = pixels->GetCPUData();
+      if (rgba.empty() || rgba.type() != CV_32FC4 || !cv::checkRange(rgba, true))
+        throw std::runtime_error("Expected finite RGBA float output");
+      double low, high;
+      cv::minMaxLoc(rgba.reshape(1), &low, &high);
+      std::printf("[bench] SerialSharp %dx%d RGBA range %.6f to %.6f\n", times.width, times.height,
+                  low, high);
+    }
     if (g_hash) {
       std::printf("[bench] hash %016llx\n",
                   static_cast<unsigned long long>(PixelHash(pixels->GetCPUData())));
@@ -409,6 +431,8 @@ auto ParseOptions(int argc, char** argv) -> Options {
       g_grade_sharpen = true;
     } else if (word == "--post-sharpen") {
       g_post_sharpen = true;
+    } else if (word == "--serial-sharpen") {
+      g_serial_sharpen = true;
     } else if (word == "--hash") {
       g_hash = true;
     } else if (word == "--grades") {
@@ -417,6 +441,8 @@ auto ParseOptions(int argc, char** argv) -> Options {
       throw std::invalid_argument("unknown argument " + word);
     }
   }
+  if (g_serial_sharpen && (g_film_print || g_grade_sharpen || g_post_sharpen || g_grades != 1))
+    throw std::invalid_argument("--serial-sharpen specifies all grades and the display edits");
   if (options.list.empty() || options.out.empty()) {
     throw std::invalid_argument("--list and --out are required");
   }
@@ -529,7 +555,9 @@ auto Run(const Options& options) -> int {
       double jpeg_ms = -1.0;
       double tiff_ms = -1.0;
       if (options.encode) {
-        const auto color = ExportColorProfileFromDrt(document->Drt()->Params().Params());
+        const auto color = g_serial_sharpen
+                               ? ExportColorProfileConfig{}
+                               : ExportColorProfileFromDrt(document->Drt()->Params().Params());
         jpeg_ms          = Encode(photo.path, pixels, color, options.encode_dir / "bench.jpg",
                                   ImageFormatType::JPEG);
         tiff_ms          = Encode(photo.path, pixels, color, options.encode_dir / "bench.tif",

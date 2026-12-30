@@ -10,9 +10,11 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iostream>
 #include <memory>
 #include <optional>
 #include <ostream>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -41,6 +43,7 @@
 #include "edit/runtime/pipeline_apply_request.hpp"
 #include "edit/runtime/render_memory_plan.hpp"
 #include "edit/runtime/vulkan/vulkan_memory_transfer.hpp"
+#include "export_serial_recipe.hpp"
 #include "io/image/export_color_profile_config.hpp"
 #include "mixer_test_support.hpp"
 #include "multi_grade_runtime_test_support.hpp"
@@ -114,12 +117,7 @@ auto Document(const Recipe& recipe, const std::string& version) -> PipelineDocum
     doc = std::move(b.doc);
   } else {
     doc = CreateDefaultPipelineDocument();
-    for (int i = 0; i < recipe.serial; ++i) {
-      const auto id = "serial" + std::to_string(i);
-      multi_grade_test::AddCleanGradesBeforeDrt(doc, {id.c_str()});
-      multi_grade_test::GradeAdjustment<ExposureModel>(doc, NodeId{id}, type_ids::Exposure())
-          .SetValue(i % 2 ? -0.2f : 0.25f);
-    }
+    export_test::AddSerialExposures(doc, recipe.serial);
   }
   gpu_dag_test::EnsureTestCameraProfile(doc);
   doc.Develop()->Params().ApplyRawDecodeUpdate({.demosaic_method = "lmmse"});
@@ -132,10 +130,7 @@ auto Document(const Recipe& recipe, const std::string& version) -> PipelineDocum
     film.film_scene_light    = "reference";
     doc.Drt()->Params().ApplyUpdate(film);
   }
-  if (recipe.output_sharpen) {
-    dynamic_cast<SharpenModel&>(*doc.Drt()->FindAdjustmentByType(type_ids::Sharpen()))
-        .SetAmount(60.f);
-  }
+  if (recipe.output_sharpen) export_test::SetOutputSharpen(doc);
   return doc;
 }
 
@@ -192,6 +187,43 @@ void ReleaseAfterInference(InputMemoryPlan& trace) {
   ASSERT_TRUE(released);
 }
 
+/// Diagnostic only. Reprice the device requests of a fresh cold trace independently.
+/// A queue handoff becomes a new acquisition. Repeated writes to the same work member,
+/// banded staging and the provider's lifetime are unchanged. Placement checks every use.
+void UseIndependentStorage(InputMemoryPlan& trace) {
+  using enum InputAction;
+  using enum InputStorage;
+  Bytes device      = 0;
+  trace.device_peak = 0;
+  for (std::size_t i = 0; i < trace.events.size(); ++i) {
+    auto& e = trace.events[i];
+    if (e.range) {
+      auto&      r    = trace.ranges.at(*e.range);
+      const auto kind = r.allocation.storage;
+      if (kind != Upload && kind != Download && kind != Host && kind != Provider) {
+        if (e.action == Reuse && r.backing != *e.range) e.action = Acquire;
+        if (e.action == Acquire) {
+          r.backing  = *e.range;
+          r.capacity = r.requirements.bytes;
+          device += r.capacity;
+        }
+        if (e.discardable) {
+          ASSERT_EQ(e.action, Retain);
+          e.action      = Release;
+          e.discardable = false;
+        }
+        if (e.action == Release) {
+          ASSERT_GE(device, r.capacity);
+          device -= r.capacity;
+        }
+      }
+    }
+    e.held.device   = device;
+    e.held.retained = 0;
+    if (device > trace.events[trace.device_peak].held.device) trace.device_peak = i;
+  }
+}
+
 struct Machine {
   unsigned vram;
   unsigned ram;
@@ -214,7 +246,8 @@ struct ExportCache {
 // 1/8 of VRAM for external use and assume half the RAM is available. The production
 // manager still applies its own reserves and the automatic or explicit swap limit.
 auto Simulate(const InputMemoryPlan& trace, Machine pc, bool pressure,
-              std::optional<Bytes> cap = {}, bool unified = false) -> RenderMemoryPlan {
+              std::optional<Bytes> cap = {}, bool unified = false, bool collect = false)
+    -> RenderMemoryPlan {
   vulkan::test::SimulatedAdapter gpu(vulkan::RenderMemoryManager::CreateHost(cap));
   const auto                     ram    = pc.ram * kGiB;
   const auto                     device = pc.vram * kGiB;
@@ -229,21 +262,27 @@ auto Simulate(const InputMemoryPlan& trace, Machine pc, bool pressure,
   for (const auto& e : trace.events)
     if (e.movable && e.range) movable.at(*e.range) = true;
   const RenderMemoryRequest request{
-      .trace = trace, .heaps = heaps, .resolve = [&](const InputRange& r) {
-        const auto& a = r.allocation;
-        const bool  staging =
-            a.storage == InputStorage::Upload || a.storage == InputStorage::Download;
-        RenderBacking backing{
-            staging && !unified ? 1u : 0u, r.capacity, movable.at(&r - trace.ranges.data()), {}};
-        if (backing.releasable && !unified &&
-            (a.storage == InputStorage::Buffer || a.storage == InputStorage::R8)) {
-          const auto bytes = a.storage == InputStorage::R8
-                                 ? RoundUp(a.extent.width, 4) * a.extent.height
-                                 : a.bytes;
-          backing.copy     = RenderCopyLayout{RoundUp(bytes, 256), 0, 1, {}};
-        }
-        return backing;
-      }};
+      .trace = trace,
+      .heaps = heaps,
+      .resolve =
+          [&](const InputRange& r) {
+            const auto& a = r.allocation;
+            const bool  staging =
+                a.storage == InputStorage::Upload || a.storage == InputStorage::Download;
+            RenderBacking backing{staging && !unified ? 1u : 0u,
+                                  r.capacity,
+                                  movable.at(&r - trace.ranges.data()),
+                                  {}};
+            if (backing.releasable && !unified &&
+                (a.storage == InputStorage::Buffer || a.storage == InputStorage::R8)) {
+              const auto bytes = a.storage == InputStorage::R8
+                                     ? RoundUp(a.extent.width, 4) * a.extent.height
+                                     : a.bytes;
+              backing.copy     = RenderCopyLayout{RoundUp(bytes, 256), 0, 1, {}};
+            }
+            return backing;
+          },
+      .collect_stage_ranges = collect};
   auto plan = PlanRenderMemory(request);
   if (plan.status == Fits || plan.status == UsesSwap) {
     const auto replay = ReplayRenderMemory(request, plan.actions);
@@ -284,10 +323,45 @@ auto Status(RenderPlacement status) -> std::string_view {
 
 auto MiB(Bytes bytes) -> Bytes { return RoundUp(bytes, kMiB) / kMiB; }
 
+/// Compare only the automatic decisions. Keep the CSV and cap probes on the original policy.
+struct PolicyComparison {
+  std::size_t rows = 0, retained = 0, fits = 0, swapped = 0;
+
+  void Check(const RenderMemoryPlan& original, const InputMemoryPlan& independent, Machine pc,
+             bool pressure) {
+    ++rows;
+    const bool feasible = original.status == Fits || original.status == UsesSwap;
+    retained += feasible;
+    if (original.status == Fits && original.actions.empty()) {
+      ++fits;
+      return;
+    }
+    const auto candidate = Simulate(independent, pc, pressure);
+    fits += candidate.status == Fits;
+    swapped += candidate.status == UsesSwap;
+    if (feasible)
+      EXPECT_TRUE(candidate.status == Fits || candidate.status == UsesSwap)
+          << candidate.reason << " at " << candidate.stage;
+  }
+
+  void Report(std::string_view budget) const {
+    std::cout << budget << " rows " << rows << " originally feasible " << retained
+              << " with independent storage under pressure: Fits " << fits << " UsesSwap "
+              << swapped << '\n';
+    EXPECT_EQ(rows, 3920u);
+    EXPECT_GT(fits + swapped, retained);
+  }
+};
+
+struct BudgetComparisons {
+  PolicyComparison normal, reduced;
+};
+
 // Size the cap from a feasible placement, never from the deficit at one failed event.
 // Confirm that the proposed setting still works with both budgets reduced.
 void CheckMachine(const InputMemoryPlan& trace, Machine pc, std::ostream* report,
-                  const InputMemoryPlan* released = nullptr) {
+                  const InputMemoryPlan* released, const InputMemoryPlan* independent,
+                  BudgetComparisons& comparisons) {
   SCOPED_TRACE(::testing::Message() << pc.vram << " GiB GPU, " << pc.ram << " GiB RAM");
   // The first plan includes inference. Only the release callback may select the
   // shorter session lifetime. Each budget and cap starts with a fresh session.
@@ -309,6 +383,10 @@ void CheckMachine(const InputMemoryPlan& trace, Machine pc, std::ostream* report
   const auto normal    = run(false);
   auto       stressed  = run(true);
   const auto automatic = stressed.status;
+  if (independent) {
+    comparisons.normal.Check(normal, *independent, pc, false);
+    comparisons.reduced.Check(stressed, *independent, pc, true);
+  }
   Bytes      cap       = 0;
   if (automatic == UsesSwap || automatic == SwapLimit) {
     // A generous cap can favor fewer transfers over a smaller peak. At zero the
@@ -352,6 +430,7 @@ void CheckMachine(const InputMemoryPlan& trace, Machine pc, std::ostream* report
 }
 
 TEST(ExportMemory, SimulatedExportsRespectDeviceRamAndSwapLimits) {
+  BudgetComparisons comparisons;
   std::ofstream csv;
   const auto*   path = std::getenv("ALTRAW_EXPORT_MEMORY_CSV");
   if (path) {
@@ -390,6 +469,9 @@ TEST(ExportMemory, SimulatedExportsRespectDeviceRamAndSwapLimits) {
         if (output == "Rec2020-PQ")
           color = {ColorUtils::ColorSpace::REC2020, ColorUtils::EOTF::ST2084, 1000.f};
         const auto trace = ExportTrace(size, recipe, color);
+        auto       independent = ExportTrace(size, recipe, color);
+        if (recipe.tile) ReleaseAfterInference(independent);
+        UseIndependentStorage(independent);
         const auto sweep = [&](std::string_view session, const InputMemoryPlan& initial,
                                const InputMemoryPlan* released = nullptr) {
           SCOPED_TRACE(session);
@@ -398,7 +480,8 @@ TEST(ExportMemory, SimulatedExportsRespectDeviceRamAndSwapLimits) {
               if (path)
                 csv << size.width << ',' << size.height << ',' << recipe.name << ',' << output
                     << ',' << recipe.tile << ',' << session << ',';
-              CheckMachine(initial, {vram, ram}, path ? &csv : nullptr, released);
+              CheckMachine(initial, {vram, ram}, path ? &csv : nullptr, released,
+                           !recipe.tile || released ? &independent : nullptr, comparisons);
               if (HasFailure()) return;
             }
           }
@@ -414,20 +497,160 @@ TEST(ExportMemory, SimulatedExportsRespectDeviceRamAndSwapLimits) {
       }
     }
   }
+  comparisons.normal.Report("Normal");
+  comparisons.reduced.Report("Reduced");
   if (path) {
     csv.close();
     EXPECT_TRUE(csv.good());
   }
 }
 
+constexpr Extent2D kLargeSensor{11648, 8736};
+constexpr Machine  kLaptop{8, 32};
+
+/// Report unique physical contributors at the full peak, independently of the first refusal.
+auto               PeakOwners(const InputMemoryPlan& trace, const RenderMemoryPlan& plan)
+    -> std::multiset<std::string_view> {
+  const auto peak  = plan.status == Fits ? plan.peak.planned : plan.peak.without_swap;
+  const auto stage = trace.events.at(peak.event).stage;
+  std::cout << Status(plan.status);
+  if (plan.status != Fits)
+    std::cout << " event " << plan.event << " " << plan.stage << " " << plan.owner << " deficit "
+              << plan.deficit;
+  std::cout << " peak " << peak.bytes << " at " << peak.event << " " << stage << '\n';
+  const auto row = std::ranges::find(plan.stages, stage, &RenderStageMemory::stage);
+  if (row == plan.stages.end()) throw std::logic_error("Missing peak stage");
+  std::set<std::size_t>           backings;
+  std::multiset<std::string_view> owners;
+  Bytes                           total = 0;
+  for (auto id : row->peak_ranges) {
+    const auto& range = trace.ranges.at(id);
+    EXPECT_TRUE(backings.insert(range.backing).second);
+    total += range.capacity;
+    owners.insert(range.owner);
+    std::cout << "  " << id << " " << range.owner << " " << range.capacity << '\n';
+  }
+  EXPECT_EQ(total, peak.bytes);
+  return owners;
+}
+
+/// Start after the completed provider has returned its allocation under pressure.
+auto SerialSharp(int tile) -> InputMemoryPlan {
+  auto trace = ExportTrace(
+      kLargeSensor, {.name = "SerialSharp", .tile = tile, .serial = 8, .output_sharpen = true}, {});
+  if (tile) ReleaseAfterInference(trace);
+  return trace;
+}
+
+TEST(ExportMemory, RetainedScratchBlocksSerialSharpenAfterTheProviderReturns) {
+  for (int tile : {0, 1536}) {
+    SCOPED_TRACE(tile);
+    const auto trace = SerialSharp(tile);
+    const auto plan  = Simulate(trace, kLaptop, true, {}, false, true);
+    ASSERT_EQ(plan.status, DeviceLimit);
+    EXPECT_EQ(plan.evidence, PlacementEvidence::MandatorySet);
+    EXPECT_EQ(plan.stage, tile ? "Sharpen" : "PrimaryColorGrade");
+    EXPECT_EQ(plan.owner, tile ? "Sharpen rows" : "Scene member");
+    EXPECT_GT(plan.deficit, 0u);
+    const auto peak = plan.peak.without_swap;
+    EXPECT_EQ(trace.events.at(peak.event).stage, "Sharpen");
+    EXPECT_EQ(plan.event == peak.event, tile != 0);
+    EXPECT_LE(plan.event, peak.event);
+    const auto owners = PeakOwners(trace, plan);
+    for (auto name :
+         {"Scene member", "Post work", "Display", "Sharpen rows", "Highlight reconstruction"})
+      EXPECT_EQ(owners.count(name), 1u) << name;
+    for (auto name : {"Bayer codes", "LMMSE differences", "Red", "Green", "Blue"})
+      EXPECT_EQ(owners.count(name), tile ? 0u : 1u) << name;
+    EXPECT_FALSE(owners.contains("UtNet2 session"));
+  }
+}
+
+TEST(ExportMemory, SerialSharpenFitsReducedEightGiBWithAndWithoutDenoise) {
+  for (int tile : {0, 1536}) {
+    SCOPED_TRACE(tile);
+    auto trace = SerialSharp(tile);
+    UseIndependentStorage(trace);
+    const auto plan = Simulate(trace, kLaptop, true, {}, false, true);
+    ASSERT_EQ(plan.status, Fits) << plan.reason;
+    EXPECT_EQ(plan.evidence, PlacementEvidence::Replayed);
+    EXPECT_TRUE(plan.actions.empty());
+    EXPECT_EQ(plan.peak.bytes_out, 0u);
+    EXPECT_EQ(plan.peak.planned.bytes, trace.events.at(trace.device_peak).held.device);
+    EXPECT_TRUE(trace.banded_upload_bound && trace.banded_download_bound);
+    const auto owners = PeakOwners(trace, plan);
+    EXPECT_FALSE(owners.contains("Highlight reconstruction"));
+    for (auto name : {"Scene member", "Post work", "Display", "Sharpen rows"})
+      EXPECT_EQ(owners.count(name), 1u) << name;
+  }
+}
+
+TEST(ExportMemory, ParallelMixKeepsEveryInputUntilItsFinalRead) {
+  auto trace =
+      ExportTrace(kLargeSensor, {.name = "Parallel", .branches = Branching::ParallelPair}, {});
+  UseIndependentStorage(trace);
+  const auto plan = Simulate(trace, kLaptop, true, {}, false, true);
+  ASSERT_EQ(plan.status, DeviceLimit);
+  EXPECT_EQ(plan.evidence, PlacementEvidence::MandatorySet);
+  EXPECT_EQ(plan.stage, "GradeMix");
+  EXPECT_EQ(plan.owner, "Scene member");
+  EXPECT_GT(plan.deficit, 0u);
+  const auto& blocked = trace.events.at(plan.event);
+  ASSERT_TRUE(blocked.step && blocked.range);
+  std::set<std::size_t> inputs;
+  for (const auto& e : trace.events) {
+    if (e.step == blocked.step && e.action == InputAction::Read && e.value)
+      inputs.insert(trace.ranges.at(e.range.value()).backing);
+  }
+  EXPECT_EQ(inputs.size(), 3u);
+  EXPECT_FALSE(inputs.contains(trace.ranges.at(*blocked.range).backing));
+  const auto owners = PeakOwners(trace, plan);
+  EXPECT_EQ(owners.count("Adjusted Grade"), 2u);
+  EXPECT_EQ(owners.count("Contribution"), 2u);
+
+  // The refusal precedes the final merge. Check both contributions and the base
+  // through the merge, including the allocation of the distinct destination.
+  std::set<std::size_t> readers;
+  std::set<std::size_t> live;
+  bool                  wrote = false;
+  for (const auto& e : trace.events) {
+    if (!e.range) continue;
+    const auto backing = trace.ranges.at(*e.range).backing;
+    if (e.action == InputAction::Acquire) live.insert(backing);
+    if (e.action == InputAction::Release) live.erase(backing);
+    if (e.stage != "ParallelMix") continue;
+    if (e.action == InputAction::Read && e.value) {
+      EXPECT_TRUE(live.contains(backing));
+      EXPECT_TRUE(readers.insert(backing).second);
+    }
+    if (e.action == InputAction::Bind && e.member) {
+      ASSERT_EQ(readers.size(), 3u);
+      EXPECT_FALSE(readers.contains(backing));
+      for (auto id : readers) EXPECT_TRUE(live.contains(id));
+      wrote = true;
+    }
+  }
+  EXPECT_TRUE(wrote);
+  const auto roomy = Simulate(trace, {16, 32}, true);
+  EXPECT_EQ(roomy.status, Fits);
+  EXPECT_TRUE(roomy.actions.empty());
+}
+
 TEST(ExportMemory, LongerExposureChainsReuseTwoSceneBuffers) {
   constexpr Extent2D size{9504, 6336};
   for (int count : {2, 8, 16}) {
     SCOPED_TRACE(count);
-    const auto  trace   = ExportTrace(size, {.name = "Serial", .serial = count}, {});
+    auto        trace   = ExportTrace(size, {.name = "Serial", .serial = count}, {});
     std::size_t members = 0;
     for (const auto& event : trace.events) members = std::max(members, event.scene_members);
     EXPECT_EQ(members, 2u);
+    EXPECT_EQ(Simulate(trace, {8, 32}, true).status, Fits);
+    UseIndependentStorage(trace);
+    std::set<std::size_t> slots;
+    for (const auto& e : trace.events)
+      if (e.action == InputAction::Bind && e.member)
+        slots.insert(trace.ranges.at(e.range.value()).backing);
+    EXPECT_EQ(slots.size(), 2u);
     EXPECT_EQ(Simulate(trace, {8, 32}, true).status, Fits);
   }
 }
@@ -547,17 +770,26 @@ TEST(ExportMemory, ReleasingIdleBlocksInvalidatesThePreviousReusePlan) {
 }
 
 TEST(ExportMemory, MissingMemoryRequirementsDoNotEvictTheModel) {
-  ExportCache cache{[] {}};
+  auto  trace                  = SerialSharp(0);
+  auto& first                  = trace.ranges.at(trace.ap1);
+  first.requirements.alignment = 0;
+  vulkan::test::SimulatedAdapter gpu;
+  const std::array               heaps{gpu.manager.Inspect(0)};
+  const RenderMemoryRequest      request{
+      trace, heaps, [](const InputRange& r) { return RenderBacking{0, r.capacity}; }};
+  ExportCache cache{[] { FAIL() << "Inspection evicted the provider"; }, 2 * kMiB};
   int         inspections = 0;
   const auto  plan        = PlanWithKeptMemory(cache, [&] {
     ++inspections;
-    RenderMemoryPlan result;
-    result.status = Unresolved;
-    return result;
+    return PlanRenderMemory(request);
   });
   EXPECT_EQ(plan.status, Unresolved);
+  EXPECT_EQ(plan.owner, first.owner);
+  EXPECT_EQ(plan.reason, "Missing allocation size or alignment");
+  EXPECT_TRUE(plan.actions.empty());
   EXPECT_EQ(inspections, 1);
   EXPECT_TRUE(cache.KeepsMemoryOutsideTheDevice());
+  EXPECT_EQ(cache.KeptMemoryBytes(), 2 * kMiB);
 }
 
 TEST(ExportMemory, RaisingTheSwapCapHelpsOnlyWhenNormalHostAllocationsFit) {
