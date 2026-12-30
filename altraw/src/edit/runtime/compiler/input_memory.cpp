@@ -40,8 +40,8 @@ using namespace memory;
 
 /// Account for the session once, including a larger previously resident arena.
 auto Denoise(InputTrace& t, const PreparedRawInput& cfa, const DenoiseModelSession* session,
-             std::string_view version, bool keep, Bytes kept_bytes, Id raw, bool interactive)
-    -> PreparedRawInput {
+             std::string_view version, bool keep, Bytes kept_bytes, Id raw, bool interactive,
+             bool release_session) -> PreparedRawInput {
   t.stage = "AI Denoise";
   t.owner = "UtNet2 session";
   if (!session) throw std::runtime_error("Missing AI Denoise provider");
@@ -78,7 +78,7 @@ auto Denoise(InputTrace& t, const PreparedRawInput& cfa, const DenoiseModelSessi
   t.Drop(input);
   t.Allocate("Denoised RGBA", output.pixels.ByteCount(), Host);
   t.Drop(planes);
-  if (keep)
+  if (keep && !release_session)
     t.Event(Retain, model);
   else
     t.Drop(model);
@@ -402,10 +402,11 @@ auto DescribePreparedFrame(const ExecutionPlan& plan, const PipelineDocument& do
                            const PreparedRawInput& input, const PipelineApplyRequest& request,
                            const InputRequirementQuery& query, bool weights_loaded, bool keep,
                            const LutResourceResolver& resources,
-                           const SceneMemoryBindings& bindings) -> InputMemoryResult {
-  InputTrace trace(query, keep,
-                   request.role == ExecutorRole::Batch &&
-                       request.geometry.resolution.quality == RenderQuality::Export);
+                           const SceneMemoryBindings& bindings, RenderAllocationMode mode)
+    -> InputMemoryResult {
+  const bool banded = request.role == ExecutorRole::Batch &&
+                      request.geometry.resolution.quality == RenderQuality::Export;
+  InputTrace trace(query, keep && (!banded || mode == RenderAllocationMode::QueueReuse), banded);
   try {
     trace.plan.sensor = input.host_extent;
     // Preparation and any denoise run have finished. Their current memory is already in usage.
@@ -421,10 +422,11 @@ auto DescribeInputMemory(const PipelineDocument& doc, const PreparedRawInput& in
                          const DenoiseModelSession* denoise, std::string_view version,
                          Bytes kept_bytes, bool weights_loaded,
                          const LutResourceResolver* through_scene, const MaskAssetReader* masks,
-                         std::optional<DraftRasterExtent> draft) -> InputMemoryResult {
+                         std::optional<DraftRasterExtent> draft, ExportMemoryOptions options)
+    -> InputMemoryResult {
   const bool interactive = request.role == ExecutorRole::Interactive;
   const bool keep = !interactive && request.geometry.resolution.quality == RenderQuality::Export;
-  InputTrace t(query, keep);
+  InputTrace t(query, keep && options.mode == RenderAllocationMode::QueueReuse, keep);
   try {
     if (!doc.Develop()) throw std::runtime_error("Missing Develop");
     const auto extent = input.host_extent;
@@ -450,7 +452,8 @@ auto DescribeInputMemory(const PipelineDocument& doc, const PreparedRawInput& in
         [](const DevelopPayload& params) { return params.ai_denoise.has_value(); });
     if (enabled && request.decode_res == DecodeRes::FULL && !request.prepared_input &&
         input.CompileSource().kind == DevelopInputKind::BayerCfa) {
-      const auto output = Denoise(t, input, denoise, version, keep, kept_bytes, raw, interactive);
+      const auto output = Denoise(t, input, denoise, version, keep, kept_bytes, raw, interactive,
+                                  options.release_completed_session);
       Develop(t, doc, output, request, false, through_scene, masks, draft);
     } else {
       Develop(t, doc, input, request, weights_loaded, through_scene, masks, draft);

@@ -81,6 +81,7 @@ struct RenderStageMemory {
 };
 
 struct RenderMemoryPlan {
+  RenderAllocationMode            mode     = RenderAllocationMode::Default;
   PlacementEvidence               evidence = PlacementEvidence::None;
   RenderPlacement                 status   = RenderPlacement::Unresolved;
   RenderStageMemory               peak;

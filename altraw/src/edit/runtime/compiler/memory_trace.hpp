@@ -40,9 +40,11 @@ inline auto Align(Bytes value, Bytes alignment) -> Bytes {
 /// permits destruction are separate events. No command context or live binding is touched.
 class InputTrace {
  public:
-  InputTrace(const InputRequirementQuery& query, bool keep) : InputTrace(query, keep, keep) {}
   InputTrace(const InputRequirementQuery& query, bool keep, bool banded)
-      : query_(query), keep_(keep), banded_(banded) {}
+      : query_(query), keep_(keep), banded_(banded) {
+    if (banded)
+      plan.mode = keep ? RenderAllocationMode::QueueReuse : RenderAllocationMode::Independent;
+  }
   InputMemoryPlan   plan;
   std::vector<Id>   activations;
   std::string_view  stage = "Input";
@@ -70,9 +72,9 @@ class InputTrace {
     const auto r         = host_only ? InputRequirements{size, 1, 0} : query_(allocation);
     if (r.bytes < size || !r.alignment || (!host_only && !r.memory_types))
       throw std::runtime_error("Missing allocation requirements");
-    const bool keepable = keep_ && IsDevice(kind);
+    const bool keepable = keep_ && IsDevice(kind) && !r.dedicated;
     // Only use capacity with proven compatibility. The eventual VMA offset is unknown.
-    if (keepable && !r.dedicated && !existing) {
+    if (keepable && !existing) {
       auto best = free_.end();
       for (auto it = free_.begin(); it != free_.end(); ++it) {
         const auto& range = plan.ranges[*it];
@@ -121,8 +123,8 @@ class InputTrace {
   void Drop(Id id) {
     const auto& range = plan.ranges[id];
     const auto  kind  = range.allocation.storage;
-    if (keep_ && IsDevice(kind)) {
-      if (!range.requirements.dedicated) free_.push_back(id);
+    if (keep_ && IsDevice(kind) && !range.requirements.dedicated) {
+      free_.push_back(id);
       held_.retained = Add(held_.retained, range.capacity);
       Event(Retain, id);
       plan.events.back().discardable = true;

@@ -44,8 +44,9 @@ auto SwapLayout(const InputAllocation& a) -> std::optional<VulkanSwapLayout> {
 /// Reuse the executor's cache decisions. No lookup here can change the active binding.
 auto InspectScene(VulkanMemoryTransfer::Workspace& workspace, const BoundScene& bound,
                   const ExecutionPlan& plan, const PipelineDocument& document,
-                  const PipelineApplyRequest& request, const PreparedRawInput& input)
-    -> InputMemoryPlan {
+                  const PipelineApplyRequest& request, const PreparedRawInput& input,
+                  RenderAllocationMode mode = RenderAllocationMode::QueueReuse)
+    -> InputMemoryResult {
   SceneMemoryBindings bindings;
   bindings.masks = &workspace.MaskAssets();
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
@@ -70,29 +71,82 @@ auto InspectScene(VulkanMemoryTransfer::Workspace& workspace, const BoundScene& 
   };
   // Cold frames include all Develop scratch and the upload. A warm render uses the
   // actual compiled leases, including the unpublished brush raster.
-  const auto inspect = [&]() {
-    if (bound.Writes(plan.sensor_linear_output) &&
-        std::ranges::none_of(bound.Work().values, [](const auto& v) { return v.leased; })) {
-      const auto* models = static_cast<const VulkanDemosaicNetModels*>(
-          workspace.Device().GetAttachment(VulkanBackend::AttachmentSlot::NeuralDemosaicModels));
-      const auto variant = input.cfa_pattern.kind == RawCfaKind::XTrans6x6
-                               ? VulkanDemosaicNetVariant::XTrans
-                               : VulkanDemosaicNetVariant::Bayer;
-      return DescribePreparedFrame(plan, document, input, request, VulkanInputRequirements,
-                                   models && models->IsLoaded(variant),
-                                   workspace.Device().KeepsFreedMemory(), workspace.LutResources(),
-                                   bindings);
-    }
-    return DescribeSceneMemory(plan, document, request, VulkanInputRequirements, bindings,
-                               workspace.LutResources());
-  };
-  auto result = inspect();
+  if (bound.Writes(plan.sensor_linear_output) &&
+      std::ranges::none_of(bound.Work().values, [](const auto& v) { return v.leased; })) {
+    const auto* models = static_cast<const VulkanDemosaicNetModels*>(
+        workspace.Device().GetAttachment(VulkanBackend::AttachmentSlot::NeuralDemosaicModels));
+    const auto variant = input.cfa_pattern.kind == RawCfaKind::XTrans6x6
+                             ? VulkanDemosaicNetVariant::XTrans
+                             : VulkanDemosaicNetVariant::Bayer;
+    return DescribePreparedFrame(plan, document, input, request, VulkanInputRequirements,
+                                 models && models->IsLoaded(variant),
+                                 workspace.Device().KeepsFreedMemory(), workspace.LutResources(),
+                                 bindings, mode);
+  }
+  return DescribeSceneMemory(plan, document, request, VulkanInputRequirements, bindings,
+                             workspace.LutResources(), mode);
+}
+
+/// The transfer constructor reports incomplete requirements before any frame reservation.
+auto RequireTrace(InputMemoryResult result) -> InputMemoryPlan {
   if (!result.plan)
     throw std::runtime_error("Render placement refused at " + std::string(result.stage) + " / " +
                              std::string(result.owner) + ": Unresolved, " + result.reason);
   return std::move(*result.plan);
 }
+/// Advance can only act on unpublished members of this recording, before a step or observations.
+void ValidateBindings(const InputMemoryPlan& trace, const RenderMemoryPlan& placement,
+                      const BoundScene& bound) {
+  for (const auto& a : placement.actions) {
+    const auto& event = trace.events.at(a.before);
+    if (!event.step || *event.step > bound.Work().steps.size())
+      throw std::runtime_error("Transfer outside the bound scene");
+    if (!a.value || *a.value >= bound.Work().values.size())
+      throw std::runtime_error("Missing transfer binding");
+    const auto& value      = bound.Work().values[*a.value];
+    const auto& allocation = trace.ranges.at(a.range).allocation;
+    const bool  buffer     = allocation.storage == InputStorage::Buffer;
+    if (value.leased || value.bytes != allocation.bytes ||
+        (buffer
+             ? value.resource.storage != WorkStorage::Buffer || !value.slot
+             : allocation.storage != InputStorage::R8 || value.resource.format != WorkFormat::R8 ||
+                   value.resource.extent != allocation.extent))
+      throw std::runtime_error("Incompatible scene transfer binding");
+    if (buffer) {
+      const auto member = static_cast<std::size_t>(bound.Member(*a.value));
+      if (a.move == Reacquire && event.member != member)
+        throw std::runtime_error("Different scene member at lazy write");
+    }
+  }
+}
 }  // namespace
+
+auto SelectVulkanExport(BasicRenderWorkspace<VulkanBackend>& workspace, const BoundScene& bound,
+                        const ExecutionPlan& plan, const PipelineDocument& document,
+                        const PipelineApplyRequest& request, const PreparedRawInput& input)
+    -> VulkanExportPlacement {
+  auto& device = workspace.Device();
+  if (request.role != ExecutorRole::Batch ||
+      request.geometry.resolution.quality != RenderQuality::Export || !device.KeepsFreedMemory())
+    throw std::invalid_argument("Expected a batch export with queue retention");
+  VulkanExportPlacement selected;
+  selected.placement = SelectExportMemory(device, [&](RenderAllocationMode mode) {
+    auto result = InspectScene(workspace, bound, plan, document, request, input, mode);
+    if (!result.plan) {
+      selected.trace      = {};
+      selected.trace.mode = mode;
+      return RenderMemoryPlan{.mode   = mode,
+                              .stage  = result.stage,
+                              .owner  = result.owner,
+                              .reason = std::move(result.reason)};
+    }
+    selected.trace = std::move(*result.plan);
+    auto placement = PlanVulkanScene(selected.trace, device.GrowthLimit(), &device);
+    ValidateBindings(selected.trace, placement, bound);
+    return placement;
+  });
+  return selected;
+}
 
 auto PlanVulkanScene(const InputMemoryPlan& trace, std::optional<std::uint64_t> growth,
                      const VulkanBackend* device) -> RenderMemoryPlan {
@@ -115,14 +169,14 @@ auto PlanVulkanSceneAtLimits(const InputMemoryPlan&                     trace,
     if (e.movable && e.range) movable.at(*e.range) = true;
   std::unordered_set<VmaAllocation> used;
   std::vector<bool>                 reused(trace.ranges.size());
-  if (device && device->KeptMemoryBytes()) {
+  if (trace.mode != RenderAllocationMode::Independent && device && device->KeptMemoryBytes()) {
     for (const auto& e : trace.events) {
       if (e.action != InputAction::Acquire || !e.range) continue;
       const auto& r    = trace.ranges[*e.range];
       const auto& req  = r.requirements;
       const auto  kind = r.allocation.storage;
-      if (!req.memory_types || req.dedicated || kind == InputStorage::Upload ||
-          kind == InputStorage::Download)
+      if (!req.bytes || !req.alignment || !req.memory_types || req.dedicated ||
+          kind == InputStorage::Upload || kind == InputStorage::Download)
         continue;
       reused[r.backing] =
           device->MatchKept({req.bytes, req.alignment, req.memory_types},
@@ -158,9 +212,9 @@ VulkanMemoryTransfer::VulkanMemoryTransfer(Workspace& workspace, VulkanCommandCo
                                            const PipelineDocument&     document,
                                            const PipelineApplyRequest& request,
                                            const PreparedRawInput&     input)
-    : VulkanMemoryTransfer(workspace, command, bound,
-                           InspectScene(workspace, bound, plan, document, request, input),
-                           request) {}
+    : VulkanMemoryTransfer(
+          workspace, command, bound,
+          RequireTrace(InspectScene(workspace, bound, plan, document, request, input)), request) {}
 
 VulkanMemoryTransfer::VulkanMemoryTransfer(Workspace& workspace, VulkanCommandContext& command,
                                            const BoundScene& bound, InputMemoryPlan trace,
@@ -189,28 +243,11 @@ VulkanMemoryTransfer::VulkanMemoryTransfer(Workspace& workspace, VulkanCommandCo
                              " bytes" +
                              (placement_.holder.empty() ? "" : " held by " + placement_.holder));
   }
+  ValidateBindings(trace_, placement_, bound_);
   const auto& peak = placement_.peak;
   workspace.Device().SetFrameSwapPeak(peak.swap.bytes);
   vulkan::VulkanBlockRequest::ReserveFrame(peak.additional.bytes, peak.host.bytes, peak.swap.bytes);
-  if (placement_.actions.empty()) return;
-  for (const auto& a : placement_.actions) {
-    const auto step = trace_.events.at(a.before).step;
-    if (!step || *step > bound_.Work().steps.size())
-      throw std::runtime_error("Transfer outside the bound scene");
-    if (!a.value) {
-      if (a.move == ReleaseIdle || a.move == Reacquire) continue;
-      throw std::runtime_error("Missing transfer binding");
-    }
-    const auto& value      = bound_.Work().values.at(*a.value);
-    const auto& allocation = trace_.ranges.at(a.range).allocation;
-    const bool  buffer     = allocation.storage == InputStorage::Buffer;
-    if (value.leased || value.bytes != allocation.bytes ||
-        (buffer ? value.resource.storage != WorkStorage::Buffer
-                : value.resource.format != WorkFormat::R8 ||
-                      value.resource.extent != allocation.extent))
-      throw std::runtime_error("Incompatible scene transfer binding");
-  }
-  workspace_.Device().SetManagedAllocations(true);
+  if (!placement_.actions.empty()) workspace_.Device().SetManagedAllocations(true);
 }
 
 VulkanMemoryTransfer::~VulkanMemoryTransfer() {

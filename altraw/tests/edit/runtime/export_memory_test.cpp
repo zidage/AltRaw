@@ -134,8 +134,8 @@ auto Document(const Recipe& recipe, const std::string& version) -> PipelineDocum
   return doc;
 }
 
-auto ExportTrace(Extent2D size, const Recipe& recipe, ExportColorProfileConfig color)
-    -> InputMemoryPlan {
+auto ExportTrace(Extent2D size, const Recipe& recipe, ExportColorProfileConfig color,
+                 ExportMemoryOptions options = {}) -> InputMemoryPlan {
   const std::string version(64, 'a');
   const auto        doc = Document(recipe, version);
   PreparedRawInput  raw;
@@ -161,7 +161,7 @@ auto ExportTrace(Extent2D size, const Recipe& recipe, ExportColorProfileConfig c
         const Bytes alignment = image ? 65536 : 256;
         return InputRequirements{RoundUp(a.bytes, alignment), alignment, 1};
       },
-      &model, version, 0, false, DefaultLutResourceResolver().get());
+      &model, version, 0, false, DefaultLutResourceResolver().get(), nullptr, {}, options);
   if (!result.plan) throw std::runtime_error(std::string(result.owner) + ": " + result.reason);
   auto& trace = *result.plan;
   EXPECT_EQ(trace.output, size);
@@ -171,58 +171,8 @@ auto ExportTrace(Extent2D size, const Recipe& recipe, ExportColorProfileConfig c
   return std::move(trace);
 }
 
-// Model a different lifetime at the existing completion boundary. Keep inference, host
-// assembly and the denoised input in the same trace. Replay rejects any later model read.
-void ReleaseAfterInference(InputMemoryPlan& trace) {
-  bool released = false;
-  for (auto& e : trace.events) {
-    if (e.range && trace.ranges[*e.range].allocation.storage == InputStorage::Provider &&
-        e.action == InputAction::Retain) {
-      ASSERT_FALSE(released);
-      e.action = InputAction::Release;
-      released = true;
-    }
-    if (released) e.held.provider = 0;
-  }
-  ASSERT_TRUE(released);
-}
-
-/// Diagnostic only. Reprice the device requests of a fresh cold trace independently.
-/// A queue handoff becomes a new acquisition. Repeated writes to the same work member,
-/// banded staging and the provider's lifetime are unchanged. Placement checks every use.
-void UseIndependentStorage(InputMemoryPlan& trace) {
-  using enum InputAction;
-  using enum InputStorage;
-  Bytes device      = 0;
-  trace.device_peak = 0;
-  for (std::size_t i = 0; i < trace.events.size(); ++i) {
-    auto& e = trace.events[i];
-    if (e.range) {
-      auto&      r    = trace.ranges.at(*e.range);
-      const auto kind = r.allocation.storage;
-      if (kind != Upload && kind != Download && kind != Host && kind != Provider) {
-        if (e.action == Reuse && r.backing != *e.range) e.action = Acquire;
-        if (e.action == Acquire) {
-          r.backing  = *e.range;
-          r.capacity = r.requirements.bytes;
-          device += r.capacity;
-        }
-        if (e.discardable) {
-          ASSERT_EQ(e.action, Retain);
-          e.action      = Release;
-          e.discardable = false;
-        }
-        if (e.action == Release) {
-          ASSERT_GE(device, r.capacity);
-          device -= r.capacity;
-        }
-      }
-    }
-    e.held.device   = device;
-    e.held.retained = 0;
-    if (device > trace.events[trace.device_peak].held.device) trace.device_peak = i;
-  }
-}
+constexpr ExportMemoryOptions kReleased{.release_completed_session = true};
+constexpr ExportMemoryOptions kIndependent{RenderAllocationMode::Independent, true};
 
 struct Machine {
   unsigned vram;
@@ -285,6 +235,14 @@ auto Simulate(const InputMemoryPlan& trace, Machine pc, bool pressure,
       .collect_stage_ranges = collect};
   auto plan = PlanRenderMemory(request);
   if (plan.status == Fits || plan.status == UsesSwap) {
+    EXPECT_EQ(plan.mode, trace.mode);
+    for (const auto& action : plan.actions) {
+      const auto& event = trace.events.at(action.before);
+      EXPECT_TRUE(event.step);
+      EXPECT_TRUE(action.value);
+      if (action.move != RenderMove::Reacquire && action.before)
+        EXPECT_NE(event.step, trace.events[action.before - 1].step);
+    }
     const auto replay = ReplayRenderMemory(request, plan.actions);
     EXPECT_EQ(replay.status, plan.status) << replay.reason;
     EXPECT_EQ(replay.peak.planned.bytes, plan.peak.planned.bytes);
@@ -327,16 +285,19 @@ auto MiB(Bytes bytes) -> Bytes { return RoundUp(bytes, kMiB) / kMiB; }
 struct PolicyComparison {
   std::size_t rows = 0, retained = 0, fits = 0, swapped = 0;
 
-  void Check(const RenderMemoryPlan& original, const InputMemoryPlan& independent, Machine pc,
-             bool pressure) {
+  void        Check(const RenderMemoryPlan& original, const InputMemoryPlan& queue,
+                    const InputMemoryPlan& independent, Machine pc, bool pressure) {
     ++rows;
     const bool feasible = original.status == Fits || original.status == UsesSwap;
     retained += feasible;
-    if (original.status == Fits && original.actions.empty()) {
-      ++fits;
-      return;
-    }
-    const auto candidate = Simulate(independent, pc, pressure);
+    // The control has already applied the completed-session policy for this budget.
+    ExportCache cache;
+    const auto  candidate = SelectExportMemory(cache, [&](RenderAllocationMode mode) {
+      return Simulate(mode == RenderAllocationMode::QueueReuse ? queue : independent, pc, pressure);
+    });
+    EXPECT_EQ(candidate.mode, original.status == Fits && original.actions.empty()
+                                         ? RenderAllocationMode::QueueReuse
+                                         : RenderAllocationMode::Independent);
     fits += candidate.status == Fits;
     swapped += candidate.status == UsesSwap;
     if (feasible)
@@ -366,9 +327,10 @@ void CheckMachine(const InputMemoryPlan& trace, Machine pc, std::ostream* report
   // The first plan includes inference. Only the release callback may select the
   // shorter session lifetime. Each budget and cap starts with a fresh session.
   std::string_view reduced_session;
+  const auto*      current = &trace;
   const auto       run = [&](bool pressure, std::optional<Bytes> cap = {}) {
     if (!released) return Simulate(trace, pc, pressure, cap);
-    const auto* current = &trace;
+    current = &trace;
     ExportCache cache{[&] { current = released; }};
     bool        originally_fit = false;
     auto        plan           = PlanWithKeptMemory(cache, [&] {
@@ -381,11 +343,12 @@ void CheckMachine(const InputMemoryPlan& trace, Machine pc, std::ostream* report
     return plan;
   };
   const auto normal    = run(false);
+  const auto& normal_session = *current;
   auto       stressed  = run(true);
   const auto automatic = stressed.status;
   if (independent) {
-    comparisons.normal.Check(normal, *independent, pc, false);
-    comparisons.reduced.Check(stressed, *independent, pc, true);
+    comparisons.normal.Check(normal, normal_session, *independent, pc, false);
+    comparisons.reduced.Check(stressed, *current, *independent, pc, true);
   }
   Bytes      cap       = 0;
   if (automatic == UsesSwap || automatic == SwapLimit) {
@@ -469,9 +432,7 @@ TEST(ExportMemory, SimulatedExportsRespectDeviceRamAndSwapLimits) {
         if (output == "Rec2020-PQ")
           color = {ColorUtils::ColorSpace::REC2020, ColorUtils::EOTF::ST2084, 1000.f};
         const auto trace = ExportTrace(size, recipe, color);
-        auto       independent = ExportTrace(size, recipe, color);
-        if (recipe.tile) ReleaseAfterInference(independent);
-        UseIndependentStorage(independent);
+        const auto independent = ExportTrace(size, recipe, color, kIndependent);
         const auto sweep = [&](std::string_view session, const InputMemoryPlan& initial,
                                const InputMemoryPlan* released = nullptr) {
           SCOPED_TRACE(session);
@@ -488,8 +449,7 @@ TEST(ExportMemory, SimulatedExportsRespectDeviceRamAndSwapLimits) {
         };
         sweep(recipe.tile ? "retained" : "off", trace);
         if (recipe.tile) {
-          auto released = ExportTrace(size, recipe, color);
-          ReleaseAfterInference(released);
+          const auto released = ExportTrace(size, recipe, color, kReleased);
           if (recipe.tile == 1536) sweep("released", released);
           sweep("adaptive", trace, &released);
         }
@@ -535,11 +495,93 @@ auto               PeakOwners(const InputMemoryPlan& trace, const RenderMemoryPl
 }
 
 /// Start after the completed provider has returned its allocation under pressure.
-auto SerialSharp(int tile) -> InputMemoryPlan {
-  auto trace = ExportTrace(
-      kLargeSensor, {.name = "SerialSharp", .tile = tile, .serial = 8, .output_sharpen = true}, {});
-  if (tile) ReleaseAfterInference(trace);
-  return trace;
+auto SerialSharp(int tile, ExportMemoryOptions options = kReleased) -> InputMemoryPlan {
+  return ExportTrace(kLargeSensor,
+                     {.name = "SerialSharp", .tile = tile, .serial = 8, .output_sharpen = true}, {},
+                     options);
+}
+
+TEST(ExportMemory, IndependentExportKeepsBandedTransfersWithoutQueuePadding) {
+  const auto queue       = SerialSharp(1536, {});
+  const auto independent = SerialSharp(1536, {.mode = RenderAllocationMode::Independent});
+  ASSERT_EQ(queue.mode, RenderAllocationMode::QueueReuse);
+  ASSERT_EQ(independent.mode, RenderAllocationMode::Independent);
+  EXPECT_TRUE(independent.banded_upload_bound && independent.banded_download_bound);
+  EXPECT_EQ(queue.events.back().held.provider, independent.events.back().held.provider);
+  EXPECT_GT(independent.events.back().held.provider, 0u);
+  EXPECT_EQ(queue.events.back().held.staging, independent.events.back().held.staging);
+  EXPECT_GT(queue.events.back().held.retained, 0u);
+  EXPECT_TRUE(std::ranges::any_of(queue.ranges, [](const InputRange& r) {
+    return r.capacity > r.requirements.bytes * r.count;
+  }));
+  for (const auto& e : independent.events) {
+    EXPECT_EQ(e.held.retained, 0u);
+    EXPECT_FALSE(e.discardable);
+  }
+  for (const auto& r : independent.ranges)
+    EXPECT_EQ(r.capacity, r.requirements.bytes * r.count) << r.owner;
+}
+
+TEST(ExportMemory, ReleasingABackingRebuildsItsLaterBinding) {
+  const auto queue       = SerialSharp(0);
+  const auto independent = SerialSharp(0, kIndependent);
+  ASSERT_EQ(queue.ranges.size(), independent.ranges.size());
+  std::size_t rebuilt = 0;
+  bool        saved   = false;
+  for (std::size_t id = 0; id < queue.ranges.size(); ++id) {
+    const auto& kept = queue.ranges[id];
+    if (kept.backing == id) continue;
+    const auto& fresh = independent.ranges[id];
+    EXPECT_EQ(fresh.owner, kept.owner);
+    EXPECT_EQ(fresh.backing, id);
+    EXPECT_EQ(fresh.capacity, RoundUp(fresh.allocation.bytes, fresh.requirements.alignment));
+    EXPECT_LE(fresh.capacity, kept.capacity);
+    saved |= fresh.capacity < kept.capacity;
+    const auto start = std::ranges::find(independent.events, id, &InputMemoryEvent::range);
+    ASSERT_NE(start, independent.events.end());
+    EXPECT_EQ(start->action, InputAction::Acquire);
+    ASSERT_NE(start, independent.events.begin());
+    EXPECT_EQ(start->held.device - (start - 1)->held.device, fresh.capacity);
+    EXPECT_TRUE(std::any_of(independent.events.begin(), start, [&](const InputMemoryEvent& e) {
+      return e.range == kept.backing && e.action == InputAction::Release;
+    }));
+    ++rebuilt;
+  }
+  EXPECT_GT(rebuilt, 0u);
+  EXPECT_TRUE(saved);
+}
+
+TEST(ExportMemory, SameStepRestoreCanPrecedeLazyDestinationAllocation) {
+  const Recipe    recipe{.name = "Parallel", .branches = Branching::ParallelPair};
+  InputMemoryPlan trace;
+  ExportCache     cache;
+  const auto      plan = SelectExportMemory(cache, [&](RenderAllocationMode mode) {
+    trace = ExportTrace({8256, 5504}, recipe, {}, {.mode = mode});
+    return Simulate(trace, {6, 8}, true);
+  });
+  ASSERT_EQ(plan.mode, RenderAllocationMode::Independent);
+  ASSERT_EQ(plan.status, UsesSwap) << plan.reason;
+  EXPECT_LT(plan.peak.swap.bytes, kGiB);
+  EXPECT_EQ(plan.peak.bytes_out, plan.peak.bytes_in);
+  EXPECT_EQ(plan.peak.swap.bytes, RoundUp(8256ULL * 5504 * 16, 256));
+  bool ordered = false;
+  for (const auto& a : plan.actions) {
+    const auto& e = trace.events.at(a.before);
+    std::cout << "move " << static_cast<int>(a.move) << " range " << a.range << " event "
+              << a.before << " step " << e.step.value() << " " << e.stage << '\n';
+    if (a.move != RenderMove::Reacquire) continue;
+    EXPECT_EQ(e.action, InputAction::Reuse);
+    const auto release = std::ranges::find_if(plan.actions, [&](const auto& b) {
+      return b.move == RenderMove::ReleaseIdle && b.range == a.range && b.before < a.before &&
+             trace.events.at(b.before).step == e.step;
+    });
+    if (release == plan.actions.end()) continue;
+    for (const auto& b : plan.actions) {
+      if (b.before == release->before && b.move == RenderMove::Restore && b.range != a.range)
+        ordered = true;
+    }
+  }
+  EXPECT_TRUE(ordered);
 }
 
 TEST(ExportMemory, RetainedScratchBlocksSerialSharpenAfterTheProviderReturns) {
@@ -569,9 +611,16 @@ TEST(ExportMemory, RetainedScratchBlocksSerialSharpenAfterTheProviderReturns) {
 TEST(ExportMemory, SerialSharpenFitsReducedEightGiBWithAndWithoutDenoise) {
   for (int tile : {0, 1536}) {
     SCOPED_TRACE(tile);
-    auto trace = SerialSharp(tile);
-    UseIndependentStorage(trace);
-    const auto plan = Simulate(trace, kLaptop, true, {}, false, true);
+    InputMemoryPlan trace;
+    bool            released = false;
+    ExportCache     cache;
+    if (tile) cache.release = [&] { released = true; };
+    const auto plan = SelectExportMemory(cache, [&](RenderAllocationMode mode) {
+      trace = SerialSharp(tile, {mode, released});
+      return Simulate(trace, kLaptop, true, {}, false, true);
+    });
+    EXPECT_EQ(released, tile != 0);
+    ASSERT_EQ(plan.mode, RenderAllocationMode::Independent);
     ASSERT_EQ(plan.status, Fits) << plan.reason;
     EXPECT_EQ(plan.evidence, PlacementEvidence::Replayed);
     EXPECT_TRUE(plan.actions.empty());
@@ -586,9 +635,8 @@ TEST(ExportMemory, SerialSharpenFitsReducedEightGiBWithAndWithoutDenoise) {
 }
 
 TEST(ExportMemory, ParallelMixKeepsEveryInputUntilItsFinalRead) {
-  auto trace =
-      ExportTrace(kLargeSensor, {.name = "Parallel", .branches = Branching::ParallelPair}, {});
-  UseIndependentStorage(trace);
+  auto trace = ExportTrace(kLargeSensor, {.name = "Parallel", .branches = Branching::ParallelPair},
+                           {}, kIndependent);
   const auto plan = Simulate(trace, kLaptop, true, {}, false, true);
   ASSERT_EQ(plan.status, DeviceLimit);
   EXPECT_EQ(plan.evidence, PlacementEvidence::MandatorySet);
@@ -644,14 +692,18 @@ TEST(ExportMemory, LongerExposureChainsReuseTwoSceneBuffers) {
     std::size_t members = 0;
     for (const auto& event : trace.events) members = std::max(members, event.scene_members);
     EXPECT_EQ(members, 2u);
-    EXPECT_EQ(Simulate(trace, {8, 32}, true).status, Fits);
-    UseIndependentStorage(trace);
+    const auto queued = Simulate(trace, {8, 32}, true);
+    EXPECT_EQ(queued.status, Fits);
+    EXPECT_TRUE(queued.actions.empty());
+    trace = ExportTrace(size, {.name = "Serial", .serial = count}, {}, kIndependent);
     std::set<std::size_t> slots;
     for (const auto& e : trace.events)
       if (e.action == InputAction::Bind && e.member)
         slots.insert(trace.ranges.at(e.range.value()).backing);
     EXPECT_EQ(slots.size(), 2u);
-    EXPECT_EQ(Simulate(trace, {8, 32}, true).status, Fits);
+    const auto independent = Simulate(trace, {8, 32}, true);
+    EXPECT_EQ(independent.status, Fits);
+    EXPECT_TRUE(independent.actions.empty());
   }
 }
 
@@ -662,7 +714,11 @@ TEST(ExportMemory, SixtyMegapixelsFitEightGiBWithFilmOrDenoisedSerialGradesAndSh
   EXPECT_EQ(Simulate(film, pc, true).status, Fits);
   auto serial = ExportTrace(
       size, {.name = "SerialSharp", .tile = 1536, .serial = 8, .output_sharpen = true}, {});
-  ExportCache cache{[&] { ReleaseAfterInference(serial); }};
+  ExportCache cache{[&] {
+    serial = ExportTrace(size,
+                         {.name = "SerialSharp", .tile = 1536, .serial = 8, .output_sharpen = true},
+                         {}, kReleased);
+  }};
   const auto  plan = PlanWithKeptMemory(cache, [&] { return Simulate(serial, pc, true); });
   EXPECT_EQ(plan.status, Fits) << plan.reason;
 }
@@ -673,7 +729,7 @@ TEST(ExportMemory, ReleasingTheCompletedModelLeavesRoomForTheMaskedMixer) {
   const auto        held = Simulate(trace, pc, true, 4 * kGiB);
   EXPECT_EQ(held.status, DeviceLimit);
   EXPECT_GT(held.deficit, 0u);
-  ReleaseAfterInference(trace);
+  trace               = ExportTrace({8256, 5504}, FilmMixer(1536), {}, kReleased);
   const auto released = Simulate(trace, pc, true, kGiB);
   ASSERT_EQ(released.status, UsesSwap) << released.reason;
   EXPECT_GT(released.peak.bytes_out, 0u);
@@ -719,7 +775,7 @@ TEST(ExportMemory, RoomForTheNextPhotoKeepsTheSessionUntilTheBudgetDrops) {
   int         inspections = 0;
   ExportCache cache{[&] {
     ++releases;
-    ReleaseAfterInference(large);
+    large = ExportTrace(kLargeSensor, FilmMixer(1536), {}, kReleased);
   }};
   const auto  plan = PlanWithKeptMemory(cache, [&] {
     ++inspections;
@@ -747,7 +803,7 @@ TEST(ExportMemory, APlanThatWouldSwapCanFitAfterTheModelIsReleased) {
   auto              trace = ExportTrace({9504, 6336}, FilmMixer(1536), {});
   constexpr Machine pc{12, 32};
   ASSERT_EQ(Simulate(trace, pc, true).status, UsesSwap);
-  ExportCache cache{[&] { ReleaseAfterInference(trace); }};
+  ExportCache cache{[&] { trace = ExportTrace({9504, 6336}, FilmMixer(1536), {}, kReleased); }};
   const auto  plan = PlanWithKeptMemory(cache, [&] { return Simulate(trace, pc, true); });
   EXPECT_EQ(plan.status, Fits);
   EXPECT_EQ(plan.peak.swap.bytes, 0u);
@@ -779,8 +835,9 @@ TEST(ExportMemory, MissingMemoryRequirementsDoNotEvictTheModel) {
       trace, heaps, [](const InputRange& r) { return RenderBacking{0, r.capacity}; }};
   ExportCache cache{[] { FAIL() << "Inspection evicted the provider"; }, 2 * kMiB};
   int         inspections = 0;
-  const auto  plan        = PlanWithKeptMemory(cache, [&] {
+  const auto  plan        = SelectExportMemory(cache, [&](RenderAllocationMode mode) {
     ++inspections;
+    EXPECT_EQ(mode, RenderAllocationMode::QueueReuse);
     return PlanRenderMemory(request);
   });
   EXPECT_EQ(plan.status, Unresolved);
@@ -798,8 +855,7 @@ TEST(ExportMemory, RaisingTheSwapCapHelpsOnlyWhenNormalHostAllocationsFit) {
   constexpr Machine pc{8, 8};
   EXPECT_EQ(Simulate(mixer, pc, true).status, SwapLimit);
   EXPECT_EQ(Simulate(mixer, pc, true, 1792 * kMiB).status, UsesSwap);
-  auto denoised = ExportTrace({8256, 5504}, FilmMixer(1536), {});
-  ReleaseAfterInference(denoised);
+  const auto denoised = ExportTrace({8256, 5504}, FilmMixer(1536), {}, kReleased);
   EXPECT_EQ(Simulate(denoised, pc, true, 4 * kGiB).status, HostLimit);
 }
 

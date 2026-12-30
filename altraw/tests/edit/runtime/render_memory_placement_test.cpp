@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <limits>
 #include <string>
@@ -458,6 +459,90 @@ TEST(RenderPlacementTest, PendingReadCannotReleaseItsStorageToTheNextOperation) 
   EXPECT_EQ(p.actions.front().before, 4);
   o.trace.events.erase(o.trace.events.begin() + 5);
   EXPECT_EQ(o.Plan(16, 0).status, Unresolved);
+}
+
+TEST(RenderPlacementTest, ReplayingWithoutRedundantIdleReturnsKeepsTheOnlyRequiredSplit) {
+  Order      o;
+  const auto large = o.Produce(8);
+  const auto small = o.Produce(2);
+  o.Event(LastUse, large);
+  o.Event(LastUse, small);
+  ++o.step;
+  o.Scratch(8);
+  ++o.step;
+  for (auto id : {large, small}) {
+    o.Event(Reuse, id);
+    o.Event(Bind, id);
+  }
+  const auto p = o.Plan(10, 0);
+  ASSERT_EQ(p.status, Fits) << p.reason;
+  ASSERT_EQ(p.actions.size(), 2u);
+  EXPECT_EQ(p.actions.front().move, RenderMove::ReleaseIdle);
+  EXPECT_EQ(p.actions.back().move, RenderMove::Reacquire);
+  for (const auto& action : p.actions) EXPECT_EQ(action.range, large);
+  EXPECT_EQ(p.peak.planned.bytes, 10u);
+  const auto grade = std::ranges::find(p.stages, "Grade", &RenderStageMemory::stage);
+  ASSERT_NE(grade, p.stages.end());
+  EXPECT_EQ(grade->planned.bytes, 10u);
+  EXPECT_EQ(grade->peak_ranges, (std::vector<Id>{small, 2}));
+}
+
+TEST(RenderPlacementTest, DisplayEntryCannotMoveAnInputPastAnEarlierReadInTheSameStep) {
+  Order      o;
+  const auto input = o.Produce(8);
+  ++o.step;
+  o.Event(Read, input);
+  o.trace.events.push_back({"Display", DisplayEntry, {}, {}, o.step});
+  o.Scratch(10);
+  ++o.step;
+  o.Event(Read, input);
+  const auto blocked = o.Plan(12, 8);
+  ASSERT_EQ(blocked.status, DeviceLimit);
+  EXPECT_EQ(blocked.evidence, PlacementEvidence::MandatorySet);
+  EXPECT_TRUE(blocked.actions.empty());
+  EXPECT_EQ(blocked.deficit, 6u);
+  // Moving the read to the previous step makes the copy legal only at step entry.
+  o.trace.events[2].step = 0;
+  const auto p           = o.Plan(12, 8);
+  ASSERT_EQ(p.status, UsesSwap) << p.reason;
+  ASSERT_EQ(p.actions.size(), 2u);
+  EXPECT_EQ(p.actions.front().before, 3u);
+}
+
+TEST(RenderPlacementTest, UnboundOrPrematureTransfersCannotAuthorizeExecution) {
+  auto                           o = Branch();
+  vulkan::test::SimulatedAdapter adapter(vulkan::RenderMemoryManager::CreateHost(2 * 1024 * mib));
+  adapter.limits.heaps[0] = {6144 * mib, 6144 * mib, 0, 0};
+  adapter.limits.host     = {4096 * mib, 4096 * mib, 0};
+  const std::array          heaps{adapter.manager.Inspect(0)};
+  const RenderMemoryRequest request{o.trace, heaps, [](const InputRange& r) {
+                                      return RenderBacking{0, r.capacity, true,
+                                                           RenderCopyLayout{r.capacity}};
+                                    }};
+  const auto                valid = PlanRenderMemory(request);
+  ASSERT_EQ(valid.status, UsesSwap);
+  auto actions = valid.actions;
+  actions.front().value.reset();
+  auto rejected = ReplayRenderMemory(request, actions);
+  EXPECT_EQ(rejected.status, Unresolved);
+  EXPECT_TRUE(rejected.actions.empty());
+  actions               = valid.actions;
+  actions.back().before = actions.front().before + 1;
+  rejected              = ReplayRenderMemory(request, actions);
+  EXPECT_EQ(rejected.status, Unresolved);
+  EXPECT_TRUE(rejected.actions.empty());
+  for (bool missing_step : {false, true}) {
+    auto& binding = o.trace.events.at(1);
+    binding.value = 0;
+    if (missing_step)
+      binding.step.reset();
+    else
+      binding.value.reset();
+    const auto invalid = PlanRenderMemory(request);
+    EXPECT_EQ(invalid.status, Unresolved);
+    EXPECT_EQ(invalid.event, 1u);
+    EXPECT_TRUE(invalid.actions.empty());
+  }
 }
 
 TEST(RenderPlacementTest, BusyIdentifiesTheHolderOnTheTransferHeap) {

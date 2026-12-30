@@ -169,6 +169,7 @@ class SceneTrace {
       storage_.textures.ReleaseIdle();
     }
     if (request_.require_host_output) {
+      t_.step.reset();
       t_.stage = "Download";
       t_.owner = "Display";
       if (!display_) throw std::runtime_error("No display image for download");
@@ -561,11 +562,11 @@ void TraceScene(InputTrace& trace, const ExecutionPlan& plan, const BoundScene& 
 namespace altraw {
 auto DescribeSceneMemory(const ExecutionPlan& plan, const PipelineDocument& document,
                          const PipelineApplyRequest& request, const InputRequirementQuery& query,
-                         const SceneMemoryBindings& bindings, const LutResourceResolver& resources)
-    -> InputMemoryResult {
+                         const SceneMemoryBindings& bindings, const LutResourceResolver& resources,
+                         RenderAllocationMode mode) -> InputMemoryResult {
   const bool         exact = request.role == ExecutorRole::Batch;
-  memory::InputTrace trace(query,
-                           exact && request.geometry.resolution.quality == RenderQuality::Export);
+  const bool         banded = exact && request.geometry.resolution.quality == RenderQuality::Export;
+  memory::InputTrace trace(query, banded && mode == RenderAllocationMode::QueueReuse, banded);
   trace.stage = "Scene input";
   trace.owner = "Scene bindings";
   try {

@@ -55,11 +55,13 @@
 #include "edit/runtime/pipeline_apply_request.hpp"
 #include "edit/runtime/render_memory_plan.hpp"
 #include "edit/runtime/scene_memory.hpp"
+#include "edit/runtime/vulkan/vulkan_drt_pass.hpp"
 #include "edit/runtime/vulkan/vulkan_memory_events.hpp"
 #include "edit/runtime/vulkan/vulkan_memory_transfer.hpp"
 #include "edit/runtime/vulkan/vulkan_pass_encoder.hpp"
 #include "edit/runtime/vulkan/vulkan_renderer.hpp"
 #include "edit/runtime/vulkan/vulkan_submission_split.hpp"
+#include "export_serial_recipe.hpp"
 #include "image/image_buffer.hpp"
 #include "image/metadata_extractor.hpp"
 #include "mixer_test_support.hpp"
@@ -521,6 +523,58 @@ TEST_F(VulkanExportTest, UnreleasedBrushChangesTheRawPhotoWithoutTintAndCancelRe
   EXPECT_EQ(photo->Document().PrimaryGrade()->MaskCount(), 0u);
 }
 #endif
+
+/// Use camera margins and native Vulkan heap readings. DenoisedLayout describes the prepared
+/// plane only. This inspection does not run inference or allocate full-size device images.
+TEST_F(VulkanExportTest, LargeCameraExportReportsTheBoundPeakOrTheLiveLimit) {
+  const auto path = "raw/camera/fuji/gfx100s/DSCF0224.RAF";
+  if (!std::filesystem::exists(std::filesystem::path(TEST_IMG_PATH) / path))
+    GTEST_SKIP() << "Missing GFX 100S sample";
+  auto  photo = LoadExportInput(path);
+  auto& doc   = *photo.document;
+  SetDemosaicMethod(doc, "lmmse");
+  export_test::AddSerialExposures(doc, 8);
+  export_test::SetOutputSharpen(doc);
+  const auto raw = RawInputLoader::LoadEncoded(std::as_bytes(std::span(photo.encoded->GetBuffer())),
+                                               DecodeRes::FULL);
+  const auto denoised = RawInputLoader::DenoisedLayout(raw);
+  const auto request  = MakeExportRequest();
+  for (const auto* input : {&raw, &denoised}) {
+    if (input == &denoised)
+      doc.Develop()->Params().ApplyAiDenoiseUpdate(DevelopAiDenoise{std::string(64, 'c')});
+    VulkanRenderDevice device;
+    auto&              ws = device.Workspace();
+    ws.Device().SetKeepFreedMemory(true);
+    const auto       plan = GraphCompiler::Compile(doc, input->CompileSource(), request.geometry);
+    const BoundScene bound(ws.Parameters(), plan, doc, nullptr, nullptr, nullptr, false,
+                           VulkanDrtSceneEncoding(doc) == SceneEncoding::AcesccAp1,
+                           [](const auto&) { return false; });
+    const auto       selected = SelectVulkanExport(ws, bound, plan, doc, request, *input);
+    const auto&      p        = selected.placement;
+    const auto&      trace    = selected.trace;
+    EXPECT_EQ(p.mode, trace.mode);
+    EXPECT_EQ(trace.output, plan.output_geometry.render_extent);
+    EXPECT_GE(trace.output.width * trace.output.height, 100000000u);
+    EXPECT_TRUE(p.actions.empty());
+    const auto peak = trace.events.at(trace.device_peak).held.device;
+    if (p.status == RenderPlacement::Fits) {
+      EXPECT_EQ(p.peak.planned.bytes, peak);
+      EXPECT_EQ(p.evidence, PlacementEvidence::Replayed);
+    } else {
+      EXPECT_TRUE(p.status == RenderPlacement::DeviceLimit ||
+                  p.status == RenderPlacement::HostLimit)
+          << p.reason;
+      EXPECT_GT(p.deficit, 0u);
+      EXPECT_FALSE(p.owner.empty());
+    }
+    std::cout << "GFX " << (input == &raw ? "LMMSE" : "denoised layout") << " "
+              << trace.output.width << "x" << trace.output.height
+              << " independent=" << (p.mode == RenderAllocationMode::Independent)
+              << " peak=" << peak << " deficit=" << p.deficit << " " << p.stage << " " << p.reason
+              << '\n';
+    EXPECT_EQ(ws.Device().SubmitCount(), 0u);
+  }
+}
 
 TEST_F(VulkanExportTest, ManagedPeakStaysWithinTheEstimate) {
   ASSERT_NO_FATAL_FAILURE(MeasureKeptQueue());

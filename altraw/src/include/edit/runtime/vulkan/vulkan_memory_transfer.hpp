@@ -49,6 +49,32 @@ template <class Device, class Inspect>
   return inspect();
 }
 
+/// Inspect one batch export synchronously. The callback rebuilds the bound trace and reads the
+/// current heaps on each call. It must keep only the trace of its last inspection. Never submit
+/// work or reserve a frame here. Missing evidence stops selection without a second policy.
+template <class Device, class Inspect>
+[[nodiscard]] auto SelectExportMemory(Device& device, Inspect inspect) -> RenderMemoryPlan {
+  auto plan = PlanWithKeptMemory(device, [&] { return inspect(RenderAllocationMode::QueueReuse); });
+  if (plan.status == RenderPlacement::Unresolved ||
+      (plan.status == RenderPlacement::Fits && plan.actions.empty()))
+    return plan;
+  return inspect(RenderAllocationMode::Independent);
+}
+
+/// The action indices and peak contributors refer only to this bound request's selected trace.
+struct VulkanExportPlacement {
+  InputMemoryPlan  trace;
+  RenderMemoryPlan placement;
+};
+
+/// Select and validate a prepared export on the render thread before reservation. May return
+/// completed queue storage through its owner. A refusal contains no executable actions.
+[[nodiscard]] auto SelectVulkanExport(BasicRenderWorkspace<VulkanBackend>& workspace,
+                                      const BoundScene& bound, const ExecutionPlan& plan,
+                                      const PipelineDocument&     document,
+                                      const PipelineApplyRequest& request,
+                                      const PreparedRawInput&     input) -> VulkanExportPlacement;
+
 /// Single render-thread execution of a replayed placement. The workspace, recording, bound
 /// scene and cancellation callback outlive the moves. Advance before each encoder and once
 /// before observations. On error the caller cancels the render without publishing its writes.
