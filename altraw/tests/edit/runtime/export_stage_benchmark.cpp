@@ -26,6 +26,7 @@
 //   [--grade-sharpen]: each Color Grade has Sharpen on.   [--post-sharpen]: DRT/Post Sharpen on.
 //   [--grades <n>]: the document has n Color Grades (default 1).
 //   [--serial-sharpen]: use the SerialSharp edits from the export memory simulation.
+//   [--device-limit-mib <n>]: cap backend allocations before placement. Zero removes the cap.
 //   [--hash]: prints the FNV-1a hash of the host pixels of each export, to compare two builds.
 // A photo whose render fails writes its error and the run goes on (#1615). The memory columns are
 // the largest live bytes of the pipeline backend in the export render, with and without the kept
@@ -95,6 +96,8 @@ auto ReadBytes(const std::filesystem::path& path) -> std::vector<std::uint8_t> {
 /// (Exposure, Contrast, Shadows, Highlights, Saturation).
 /// The installed model version of AI Denoise for the documents; empty: AI Denoise off.
 std::string g_ai_denoise_version;
+/// Optional live allocation limit on the Vulkan backend, in bytes.
+std::size_t g_device_limit   = 0;
 /// The edits of --film-print, --grade-sharpen, --post-sharpen, and --grades.
 bool        g_film_print    = false;
 bool        g_grade_sharpen = false;
@@ -195,8 +198,17 @@ auto        MakeDocument(const std::vector<std::uint8_t>& bytes, const std::file
   return document;
 }
 
-/// The host times of one render: its start, the progress events, and its end.
+/// Cumulative backend counters at a group boundary. Read the samples after the timed render.
+struct GroupMemory {
+  int           group;
+  bool          independent;
+  std::size_t   live, kept;
+  std::uint64_t allocations, reuses, waits;
+};
+
+/// The host times of one render, from the first progress event through completion.
 struct RenderTimes {
+  std::vector<GroupMemory>         groups;
   Clock::time_point                start;
   std::optional<Clock::time_point> read_raw;
   std::optional<Clock::time_point> sensor;
@@ -241,8 +253,8 @@ void ResetPeak(PipelineExecutor& executor, RenderTimes& times) {
 #endif
 }
 
-auto MakeRequest(const PipelineDocument& document, bool host_output, RenderTimes& times)
-    -> PipelineApplyRequest {
+auto MakeRequest(PipelineExecutor& executor, const PipelineDocument& document, bool host_output,
+                 RenderTimes& times) -> PipelineApplyRequest {
   PipelineApplyRequest request;
   request.role                         = ExecutorRole::Batch;
   request.decode_res                   = DecodeRes::FULL;
@@ -254,15 +266,27 @@ auto MakeRequest(const PipelineDocument& document, bool host_output, RenderTimes
   } else if (const auto* drt = document.Drt()) {
     request.output_color = ExportColorProfileFromDrt(drt->Params().Params());
   }
-  request.progress = [&times](const RenderProgress& progress) {
+  request.progress = [&executor, &times](const RenderProgress& progress) {
     const auto now = Clock::now();
     switch (progress.step) {
       case RenderStep::ReadRaw:
         times.read_raw = now;
+        if (g_device_limit) {
+          auto* renderer = executor.DebugVulkanBatchRenderer();
+          if (!renderer) throw std::runtime_error("Missing export renderer");
+          renderer->Device().Workspace().Device().SetMemoryLimitBytes(g_device_limit);
+        }
         break;
       case RenderStep::AiDenoise:
         break;
       case RenderStep::Develop:
+        if (auto* renderer = executor.DebugVulkanBatchRenderer()) {
+          const auto& backend = renderer->Device().Workspace().Device();
+          times.groups.push_back({static_cast<int>(progress.group), backend.ManagedAllocations(),
+                                  backend.AllocationTotals().live_bytes, backend.KeptMemoryBytes(),
+                                  backend.MallocCount(), backend.KeptMemoryReuseCount(),
+                                  backend.WaitCount()});
+        }
         switch (progress.group) {
           case DevelopGroup::Sensor:
             times.sensor = now;
@@ -307,6 +331,19 @@ void ReadSplit(PipelineExecutor& executor, RenderTimes& times) {
     times.arena_peak_mib =
         static_cast<double>(renderer->Device().Workspace().TransientBuffers().peak_capacity_bytes()) /
         kMiB;
+    times.groups.push_back({-1, backend.ManagedAllocations(), backend.AllocationTotals().live_bytes,
+                            backend.KeptMemoryBytes(), backend.MallocCount(),
+                            backend.KeptMemoryReuseCount(), backend.WaitCount()});
+    for (const auto& sample : times.groups) {
+      std::printf(
+          "[memory] group=%d independent=%d live=%zu kept=%zu allocations=%llu reuses=%llu "
+          "waits=%llu\n",
+          sample.group, sample.independent, sample.live, sample.kept,
+          static_cast<unsigned long long>(sample.allocations),
+          static_cast<unsigned long long>(sample.reuses),
+          static_cast<unsigned long long>(sample.waits));
+    }
+    times.groups.clear();
     times.mallocs     = backend.MallocCount() - times.mallocs_start;
     times.kept_reuses = backend.KeptMemoryReuseCount() - times.reuses_start;
   }
@@ -319,9 +356,10 @@ void ReadSplit(PipelineExecutor& executor, RenderTimes& times) {
 auto RenderOnce(PipelineExecutor& executor, const PipelineGraphSnapshot& snapshot,
                 const std::shared_ptr<ImageBuffer>& encoded, const PipelineDocument& document,
                 bool host_output, RenderTimes& times) -> std::shared_ptr<ImageBuffer> {
-  auto             request = MakeRequest(document, host_output, times);
+  auto             request = MakeRequest(executor, document, host_output, times);
   std::unique_lock lock(executor.GetRenderLock());
   ResetPeak(executor, times);
+  times.groups.reserve(32);
   times.start = Clock::now();
   std::shared_ptr<ImageBuffer> pixels;
   if (host_output) {
@@ -425,6 +463,10 @@ auto ParseOptions(int argc, char** argv) -> Options {
       options.gpu_debug_log = true;
     } else if (word == "--pipeline-cache-folder") {
       options.pipeline_cache_folder = next();
+    } else if (word == "--device-limit-mib") {
+      const auto mib = std::stoll(next());
+      if (mib < 0 || mib > 1048576) throw std::invalid_argument("Invalid device limit");
+      g_device_limit = static_cast<std::size_t>(mib) << 20;
     } else if (word == "--film-print") {
       g_film_print = true;
     } else if (word == "--grade-sharpen") {

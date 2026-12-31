@@ -13,6 +13,7 @@
 
 #include "edit/runtime/basic_render_workspace.hpp"
 #include "edit/runtime/bound_scene.hpp"
+#include "edit/runtime/frame_allocations.hpp"
 #include "edit/runtime/frame_memory_usage.hpp"
 #include "edit/runtime/render_memory_plan.hpp"
 #include "edit/runtime/vulkan/vulkan_backend.hpp"
@@ -83,11 +84,11 @@ class VulkanMemoryTransfer {
   using Workspace = BasicRenderWorkspace<VulkanBackend>;
   VulkanMemoryTransfer(Workspace& workspace, VulkanCommandContext& command, const BoundScene& bound,
                        const ExecutionPlan& plan, const PipelineDocument& document,
-                       const PipelineApplyRequest& request, const PreparedRawInput& input);
+                       const PipelineApplyRequest& request, const PreparedRawInput& input,
+                       FrameAllocations<VulkanBackend>& allocations);
   /// Take ownership of an inspected trace for this binding. Plan against current limits.
   VulkanMemoryTransfer(Workspace& workspace, VulkanCommandContext& command, const BoundScene& bound,
                        InputMemoryPlan trace, const PipelineApplyRequest& request);
-  ~VulkanMemoryTransfer();
   VulkanMemoryTransfer(const VulkanMemoryTransfer&)                                  = delete;
   auto               operator=(const VulkanMemoryTransfer&) -> VulkanMemoryTransfer& = delete;
 
@@ -97,6 +98,9 @@ class VulkanMemoryTransfer {
   [[nodiscard]] auto Placement() const -> const RenderMemoryPlan& { return placement_; }
 
  private:
+  /// Validate the selected plan and reserve it once, before changing the allocation policy.
+  void                            Reserve(FrameAllocations<VulkanBackend>& allocations);
+  FrameAllocations<VulkanBackend> local_allocations_;
   struct Saved {
     std::shared_ptr<VulkanSwapRange> ram;
     std::uint64_t                    handle = 0;

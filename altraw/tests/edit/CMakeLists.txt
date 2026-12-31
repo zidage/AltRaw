@@ -471,6 +471,7 @@ if(ALCEDO_VULKAN_ENABLED)
   # queue (#1287, a test platform).
   add_executable(VulkanExportTest
     ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_export_test.cpp
+    ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_export_storage_test.cpp
     ${ALCEDO_TEST_ROOT}/edit/runtime/export_output_memory_test.cpp)
   target_include_directories(VulkanExportTest PUBLIC ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR})
   target_compile_definitions(VulkanExportTest PRIVATE

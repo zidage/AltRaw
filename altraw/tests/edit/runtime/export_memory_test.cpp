@@ -634,6 +634,50 @@ TEST(ExportMemory, SerialSharpenFitsReducedEightGiBWithAndWithoutDenoise) {
   }
 }
 
+/// Vary one physical limit at a time. A larger swap cap cannot replace the mandatory
+/// device set or the ordinary RAM required for upload, inference and readback.
+TEST(ExportMemory, SmallerAdaptersDistinguishSerialDeviceAndHostLimits) {
+  const auto run = [](Extent2D size, Machine pc, int tile, RenderPlacement expected) {
+    SCOPED_TRACE(::testing::Message()
+                 << size.width << " " << pc.vram << "/" << pc.ram << " tile " << tile);
+    const Recipe recipe{.name = "SerialSharp", .tile = tile, .serial = 8, .output_sharpen = true};
+    for (const auto cap : {Bytes{0}, 4 * kGiB}) {
+      bool        released = false;
+      ExportCache cache;
+      if (tile) cache.release = [&] { released = true; };
+      const auto plan = SelectExportMemory(cache, [&](RenderAllocationMode mode) {
+        return Simulate(ExportTrace(size, recipe, {}, {mode, released}), pc, true, cap);
+      });
+      EXPECT_EQ(plan.status, expected) << plan.stage << " " << plan.reason;
+      EXPECT_TRUE(plan.actions.empty());
+      if (expected == Fits) {
+        EXPECT_EQ(plan.evidence, PlacementEvidence::Replayed);
+        EXPECT_EQ(plan.peak.swap.bytes, 0u);
+      } else {
+        EXPECT_GT(plan.deficit, 0u);
+        EXPECT_FALSE(plan.owner.empty());
+        if (expected == HostLimit) {
+          EXPECT_EQ(plan.stage, pc.ram == 8 ? "Download" : "Sensor upload");
+          if (pc.ram == 8) EXPECT_LT(plan.deficit, 16 * kMiB);
+        }
+      }
+      std::cout << "SerialSharp " << size.width << " " << pc.vram << "/" << pc.ram
+                << " tile=" << tile << " cap=" << MiB(cap) << " " << Status(plan.status)
+                << " device=" << MiB(plan.peak.planned.bytes)
+                << " host=" << MiB(plan.peak.host.bytes) << " stage=" << plan.stage
+                << " deficit=" << MiB(plan.deficit) << '\n';
+    }
+  };
+  for (int tile : {0, 1536}) {
+    run(kLargeSensor, {6, 32}, tile, DeviceLimit);
+    run({9504, 6336}, {6, 32}, tile, Fits);
+    run({9504, 6336}, {4, 32}, tile, DeviceLimit);
+    run({6000, 4000}, {4, 8}, tile, tile ? HostLimit : Fits);
+  }
+  run({6000, 4000}, {4, 16}, 1536, Fits);
+  run(kLargeSensor, {8, 16}, 1536, HostLimit);
+}
+
 TEST(ExportMemory, ParallelMixKeepsEveryInputUntilItsFinalRead) {
   auto trace = ExportTrace(kLargeSensor, {.name = "Parallel", .branches = Branching::ParallelPair},
                            {}, kIndependent);

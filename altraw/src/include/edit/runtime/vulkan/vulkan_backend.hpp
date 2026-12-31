@@ -516,7 +516,11 @@ class VulkanBackend {
   /// Keep a spare only if the next frame image fits both current limits.
   [[nodiscard]] auto CanKeepSceneSpare(std::size_t bytes) const -> bool;
   /// Render thread only. A placement that releases capacity needs independently freeable blocks.
-  void               SetManagedAllocations(bool enabled) { managed_ = enabled; }
+  /// Return the previous setting for restoration at the end of the frame.
+  auto               SetManagedAllocations(bool enabled) noexcept -> bool {
+    return std::exchange(managed_, enabled);
+  }
+  [[nodiscard]] auto ManagedAllocations() const noexcept -> bool { return managed_; }
   /// Remaining application allowance, excluding idle capacity that can be returned.
   [[nodiscard]] auto GrowthLimit() const -> std::optional<std::size_t> {
     if (!memory_limit_bytes_) return {};
@@ -686,7 +690,7 @@ class VulkanBackend {
   /// Records the live bytes in @ref PeakLiveBytes and @ref PeakUsedBytes.
   void               NotePeakBytes() noexcept;
   /// Counts a successful allocation of @p bytes; the first one writes gpu.alloc.first.
-  void               NoteAllocation(std::size_t bytes);
+  void               NoteAllocation(VmaAllocation allocation, std::size_t bytes);
   [[noreturn]] void  ThrowAllocationFailure(const char* operation, std::size_t bytes,
                                             const std::string& message) const;
   [[nodiscard]] auto ConsumeInjectedFailure(std::optional<std::uint32_t>& calls_to_pass) -> bool;

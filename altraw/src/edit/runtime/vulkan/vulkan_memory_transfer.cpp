@@ -209,12 +209,30 @@ auto PlanVulkanSceneAtLimits(const InputMemoryPlan&                     trace,
 
 VulkanMemoryTransfer::VulkanMemoryTransfer(Workspace& workspace, VulkanCommandContext& command,
                                            const BoundScene& bound, const ExecutionPlan& plan,
-                                           const PipelineDocument&     document,
-                                           const PipelineApplyRequest& request,
-                                           const PreparedRawInput&     input)
-    : VulkanMemoryTransfer(
-          workspace, command, bound,
-          RequireTrace(InspectScene(workspace, bound, plan, document, request, input)), request) {}
+                                           const PipelineDocument&          document,
+                                           const PipelineApplyRequest&      request,
+                                           const PreparedRawInput&          input,
+                                           FrameAllocations<VulkanBackend>& allocations)
+    : workspace_(workspace),
+      command_(command),
+      bound_(bound),
+      cancelled_(request.cancel_requested),
+      usage_(request.memory_usage) {
+  auto& device = workspace.Device();
+  if (request.role == ExecutorRole::Batch &&
+      request.geometry.resolution.quality == RenderQuality::Export && device.KeepsFreedMemory()) {
+    auto selected = SelectVulkanExport(workspace, bound, plan, document, request, input);
+    trace_        = std::move(selected.trace);
+    placement_    = std::move(selected.placement);
+    Reserve(allocations);
+  } else {
+    trace_     = RequireTrace(InspectScene(workspace, bound, plan, document, request, input));
+    placement_ = PlanWithKeptMemory(
+        device, [&] { return PlanVulkanScene(trace_, device.GrowthLimit(), &device); });
+    ValidateBindings(trace_, placement_, bound_);
+    Reserve(local_allocations_);
+  }
+}
 
 VulkanMemoryTransfer::VulkanMemoryTransfer(Workspace& workspace, VulkanCommandContext& command,
                                            const BoundScene& bound, InputMemoryPlan trace,
@@ -228,6 +246,11 @@ VulkanMemoryTransfer::VulkanMemoryTransfer(Workspace& workspace, VulkanCommandCo
       placement_(PlanWithKeptMemory(workspace.Device(), [&] {
         return PlanVulkanScene(trace_, workspace.Device().GrowthLimit(), &workspace.Device());
       })) {
+  ValidateBindings(trace_, placement_, bound_);
+  Reserve(local_allocations_);
+}
+
+void VulkanMemoryTransfer::Reserve(FrameAllocations<VulkanBackend>& allocations) {
   if (placement_.status != RenderPlacement::UsesSwap &&
       placement_.status != RenderPlacement::Fits) {
     using enum RenderPlacement;
@@ -243,15 +266,11 @@ VulkanMemoryTransfer::VulkanMemoryTransfer(Workspace& workspace, VulkanCommandCo
                              " bytes" +
                              (placement_.holder.empty() ? "" : " held by " + placement_.holder));
   }
-  ValidateBindings(trace_, placement_, bound_);
   const auto& peak = placement_.peak;
-  workspace.Device().SetFrameSwapPeak(peak.swap.bytes);
+  workspace_.Device().SetFrameSwapPeak(peak.swap.bytes);
   vulkan::VulkanBlockRequest::ReserveFrame(peak.additional.bytes, peak.host.bytes, peak.swap.bytes);
-  if (!placement_.actions.empty()) workspace_.Device().SetManagedAllocations(true);
-}
-
-VulkanMemoryTransfer::~VulkanMemoryTransfer() {
-  if (!placement_.actions.empty()) workspace_.Device().SetManagedAllocations(false);
+  if (placement_.mode == RenderAllocationMode::Independent || !placement_.actions.empty())
+    allocations.UseIndependent(workspace_.Device());
 }
 
 auto VulkanMemoryTransfer::Due(std::size_t position) const -> bool {

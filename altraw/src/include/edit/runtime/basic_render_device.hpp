@@ -13,6 +13,7 @@
 #include "edit/runtime/basic_render_workspace.hpp"
 #include "edit/runtime/curve_input_histogram.hpp"
 #include "edit/runtime/execution_plan.hpp"
+#include "edit/runtime/frame_allocations.hpp"
 #include "edit/runtime/gpu_node_pass_stats.hpp"
 #include "edit/runtime/pipeline_apply_request.hpp"
 #include "edit/runtime/pipeline_point_sample.hpp"
@@ -146,6 +147,7 @@ class BasicRenderDevice {
   /**
    * @brief Run the compiled DAG. Skips published content keys. No image-processing substitute.
    *
+   * @param allocations Optional render-thread scope that extends through host readback.
    * @param histogram When not null, the Grade with its `grade_id` also records the histogram of
    *        its curve input (PlanExecutor::Execute).
    * @param progress When not null, receives each Develop group (PlanExecutor::Execute).
@@ -160,14 +162,15 @@ class BasicRenderDevice {
       MaskCoverageProbeRecord<Backend>* probe       = nullptr,
       CurveInputHistogramRecord* histogram = nullptr, RenderProgressReporter* progress = nullptr,
       PipelinePointSampleRecord*  point_sample = nullptr,
-      const PipelineApplyRequest* request      = nullptr) -> GraphValueId {
+      const PipelineApplyRequest* request      = nullptr,
+      FrameAllocations<Backend>*  allocations  = nullptr) -> GraphValueId {
     // Backends with an isolated submission stream (OpenCL dedicated queue)
     // bind it to this thread for the encode so shared helpers that resolve a
     // queue through the global context land on the render-local stream.
     auto queue_scope = EnterThreadQueueScope();
     return PlanExecutor<Backend>::Execute(*this, plan, input, document, publish_on_success,
                                           transient_policy, persistence, probe, histogram, progress,
-                                          point_sample, {}, request);
+                                          point_sample, {}, request, allocations);
   }
 
  private:

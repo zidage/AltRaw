@@ -22,6 +22,7 @@
 #include "edit/runtime/develop_demosaic.hpp"
 #include "edit/runtime/develop_transient.hpp"
 #include "edit/runtime/execution_plan.hpp"
+#include "edit/runtime/frame_allocations.hpp"
 #include "edit/runtime/frame_scene_binding.hpp"
 #include "edit/runtime/gpu_node_pass_stats.hpp"
 #include "edit/runtime/gpu_work_sample.hpp"
@@ -61,6 +62,8 @@ class PlanExecutor {
   /**
    * @brief Execute compiled passes that miss the result cache.
    *
+   * @param allocations Optional frame scope. Without it the mode lasts through execution and
+   * cancellation.
    * @param device Interactive or batch device that owns workspace and stats.
    * @param publish_on_success When true, publishes unpublished writes after EndRender.
    *        Product present paths pass false and publish after the sink succeeds.
@@ -101,7 +104,9 @@ class PlanExecutor {
       PipelinePointSampleRecord*                           point_sample = nullptr,
       const std::function<void(Device&, const GpuPassDesc&, std::span<const FrameSceneBinding>,
                                const FrameSceneBinding&)>& join         = {},
-      const PipelineApplyRequest*                          request      = nullptr) -> GraphValueId {
+      const PipelineApplyRequest*                          request      = nullptr,
+      FrameAllocations<Backend>*                           allocations  = nullptr) -> GraphValueId {
+    FrameAllocations<Backend> recording;
     try {
       const int  grade_count = static_cast<int>(plan.grade_nodes.size());
       const int  group_count = DevelopGroupCount(grade_count);
@@ -160,6 +165,11 @@ class PlanExecutor {
           !exact_release && persistence == ResultPersistenceScope::AllCurrentResults;
       const bool decode_in_drt =
           PassEncoder<Backend, GpuPassKind::DiffusionFilter>::DecodeInDrt(document);
+      // The export trace includes the parameter buffer. Creating it here would spend the
+      // queue budget before placement and charge the same bytes a second time.
+      const bool defer_parameters = request && request->role == ExecutorRole::Batch &&
+                                    request->geometry.resolution.quality == RenderQuality::Export;
+      std::size_t      parameter_bytes = 0;
       const BoundScene bound(
           workspace.Parameters(), plan, document, histogram, point_sample,
           probe ? &probe->probe : nullptr, retain_masks, decode_in_drt,
@@ -170,16 +180,19 @@ class PlanExecutor {
             return BindOrMiss(workspace, invalidation, id,
                               id == plan.sensor_linear_output ? sensor_extent : geometry_extent,
                               completed, stats, mask ? TextureFormat::R8 : kResultFormat);
-          });
+          },
+          defer_parameters ? &parameter_bytes : nullptr);
       if (!join && bound.Runs(plan, GpuPassKind::SceneJoin))
         throw std::runtime_error("Missing scene join encoder");
 #ifdef HAVE_VULKAN
       std::optional<VulkanMemoryTransfer> moves;
       if constexpr (std::is_same_v<Backend, VulkanBackend>) {
         if (request)
-          moves.emplace(workspace, device.CommandContext(), bound, plan, document, *request, input);
+          moves.emplace(workspace, device.CommandContext(), bound, plan, document, *request, input,
+                        allocations ? *allocations : recording);
       }
 #endif
+      if (parameter_bytes) workspace.Parameters().Reserve(parameter_bytes);
       report_group(DevelopGroup::Sensor, 0);
       bool sensor_developed = false;
       {
