@@ -85,12 +85,9 @@ class GradeExecutor {
    * @param schedule Parameter bindings and stages used to assign the work slot.
    * @param histogram When not null, also record the curve input histogram of this Grade
    *        (RecordCurveInputHistogram), also for a zero-mix Grade. Null records nothing.
-   *        When the Local Laplacian stage runs, the histogram reads its output before the
-   *        mix; otherwise, when the Detail stage (Grade Clarity, Grade Sharpen) runs, it evaluates
-   *        the Basic Tone adjustments on the Detail output before the mix; otherwise on the Grade
-   *        input.
-   *        A zero-mix Grade runs neither stage, so its histogram leaves out the Detail stage,
-   *        Shadows, and Highlights.
+   *        The histogram reads the Local Laplacian output before the mix when available.
+   *        Otherwise it evaluates Basic Tone on the last Detail output or the Grade input.
+   *        Zero Mix skips Detail, Shadows and Highlights.
    * @param point_sample When not null, also record the pipeline point sample of this Grade
    *        (Ops::RecordPointSample, issue #1457), also for an aliased Grade. The caller passes
    *        it only to the Grade that it names. GradeInput reads @p scene with no adjustment.
@@ -138,7 +135,7 @@ class GradeExecutor {
     const bool sample_after_local_tone = hls_sample && local_tone_feeds_curve;
     const bool reads_local_tone_output_before_mix =
         histogram_after_local_tone || sample_after_local_tone;
-    // The Detail stage (Grade Clarity, #1493, then Grade Sharpen, #1492) runs first and feeds Basic
+    // The Detail stage (Skin Retouch, Clarity, Sharpen) runs first and feeds Basic
     // Tone, so without the Local Laplacian stage the histogram and the HLS input sample read its
     // output before the mix.
     const std::size_t detail_op_count =
@@ -199,12 +196,15 @@ class GradeExecutor {
         // mix. When that op is the last write and mixes, it writes the unmixed output, and a pass
         // without commands mixes.
         const bool last_detail = index + 1 == detail_op_count;
+        // Skin Retouch has no mask binding. A following operation can still fuse the mix.
+        const bool retouch     = static_cast<AdjustmentBehavior>(op.neighbor.behavior) ==
+                             AdjustmentBehavior::SkinRetouch;
         const bool separate_mix =
-            reads_detail_output_before_mix && last_detail && last && needs_mix;
+            last && needs_mix && (retouch || (reads_detail_output_before_mix && last_detail));
         const float         stage_mix  = last && !separate_mix ? mix : 1.0f;
         const GraphValueId* stage_mask = last && needs_mix && !separate_mix ? mask_id : nullptr;
-        NeighborExecutor<Ops>::Execute(device, src, dest_binding, scene, lut, work, stage_mix,
-                                       stage_mask, width, height);
+        NeighborExecutor<Ops>::ExecuteGrade(device, src, dest_binding, scene, lut, work, stage_mix,
+                                            stage_mask, width, height);
         ++result.detail_pass_count;
         wrote_dest = true;
         if (last_detail && histogram_after_detail) {
@@ -283,8 +283,8 @@ class GradeExecutor {
   }
 
  private:
-  /// Number of neighborhood ops at the front of @p schedule: the Detail stage (Grade Clarity and
-  /// Grade Sharpen), which compiles before Basic Tone (ColorGradeCompileOrder).
+  /// Number of neighborhood ops at the front of @p schedule: the Detail stage (Skin Retouch,
+  /// Clarity and Sharpen), which compiles before Basic Tone (ColorGradeCompileOrder).
   static auto LeadingDetailOpCount(const GradeSchedule& schedule) -> std::size_t {
     std::size_t count = 0;
     while (count < schedule.ops.size() &&

@@ -32,6 +32,7 @@
 #include "vulkan/vulkan_raw_pack_kernels.hpp"
 #include "vulkan/vulkan_scope_kernels.hpp"
 #include "vulkan/vulkan_sharpen_kernels.hpp"
+#include "vulkan/vulkan_skin_retouch_kernels.hpp"
 #include "vulkan/vulkan_test_fill_kernels.hpp"
 #include "vulkan/vulkan_xtrans_kernels.hpp"
 
@@ -66,6 +67,10 @@ auto VulkanKernelCatalog() -> std::vector<VulkanKernelDescriptor> {
       primary_grade_neighbor_kernels::BlurDescriptor(),
       primary_grade_neighbor_kernels::ApplyDescriptor(),
   };
+  for (const auto pass :
+       {skin_retouch::Pass::Horizontal, skin_retouch::Pass::Vertical, skin_retouch::Pass::Apply}) {
+    catalog.push_back(skin_retouch::Descriptor(pass));
+  }
   for (auto& kernel : sharpen_kernels::AllDescriptors()) {
     catalog.push_back(std::move(kernel));
   }

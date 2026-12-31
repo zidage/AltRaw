@@ -86,6 +86,9 @@ enum class DetailSignal : std::uint32_t {
  * filtered neighborhood to a scratch image. The vertical pass reads that scratch image while
  * retaining the unfiltered source image for the final operator formula.
  *
+ * Skin Retouch uses sigma_x for the scaled small radius and radius for the full support.
+ * The grade parameter slot holds the mode and strengths.
+ *
  * Sharpen (#1492) uses radius (its Gaussian support), amount (-1 to 1), threshold, sigma_x (the
  * coarse sigma in render pixels; the fine band uses half of it), detail, edge_masking, and signal.
  * Its kernels compute their own Gaussian weights; `weights` and `tap_count` are unused.

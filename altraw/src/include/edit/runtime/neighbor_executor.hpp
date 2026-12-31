@@ -14,7 +14,7 @@ namespace altraw {
 /**
  * @brief One separable neighborhood launch: packed kernel parameters plus command identity.
  *
- * CUDA, OpenCL, and Metal start kernels from @ref params.
+ * The Vulkan kernels use @ref params and the bound adjustment slot.
  */
 struct NeighborWork {
   GradeNeighborParams params{};
@@ -34,6 +34,18 @@ class NeighborExecutor {
  public:
   using Device     = typename Ops::Device;
   using LutBinding = typename Ops::LutBinding;
+
+  /// Run a Grade operation. Skin Retouch always leaves the mask and Mix to the Grade.
+  static void ExecuteGrade(Device& device, const FrameSceneBinding& src,
+                           const FrameSceneBinding& dst, const FrameSceneBinding& original,
+                           const LutBinding& lut, const NeighborWork& work, float mix,
+                           const GraphValueId* mask_id, std::uint32_t width, std::uint32_t height) {
+    if (static_cast<AdjustmentBehavior>(work.params.behavior) == AdjustmentBehavior::SkinRetouch) {
+      Ops::ExecuteSkinRetouch(device, src, dst, work, width, height);
+      return;
+    }
+    Execute(device, src, dst, original, lut, work, mix, mask_id, width, height);
+  }
 
   /**
    * @brief Start the horizontal kernel, then the vertical apply kernel, then release scratch.

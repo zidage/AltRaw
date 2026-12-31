@@ -282,7 +282,10 @@ License text file: third_party_licenses/ExifTool-Artistic-License.txt
 Usage note: scripts/build_nikon_lens_id_map.py converts the %nikonLensIDs table and the Z-mount
 LensID values of Nikon.pm into the lens names of id_map.json. No ExifTool code is used.
 
-36) OpenSkinRetouch (reference for the portrait model conversion tool)
+36) OpenSkinRetouch (portrait model conversion and Skin Retouch)
+Shaders: https://github.com/alfred8huang/OpenSkinRetouch/tree/2dcebc41cc372f5a36db6771536753bc9ed47db0/shaders/glsl
+AltRaw adapts skin_filter_h.comp, skin_filter_v.comp and skin_retouch.comp to Slang. It uses
+linear AP1, local color references, packed RGB buffers and the existing Color Grade blend.
 Upstream: https://github.com/alfred8huang/OpenSkinRetouch/blob/2dcebc41cc372f5a36db6771536753bc9ed47db0/scripts/convert_mediapipe_skin_seg.py
 License: Apache-2.0 (see LICENSE)
 Changes: AltRaw pins the Google source, uses normalized NHWC float tensors for both formats,

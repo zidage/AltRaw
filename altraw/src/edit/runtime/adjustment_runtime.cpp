@@ -344,8 +344,8 @@ auto MakeGradeNeighborParams(const IOperatorModel& model, AdjustmentBehavior beh
     RequireModel<GradeSkinRetouchModel>(model).Read([&](const SkinRetouchPayload& p) {
       result.enabled     = p.Active() ? 1U : 0U;
       result.signal      = static_cast<std::uint32_t>(DetailSignal::SceneAcescc);
-      const float radius = std::max(1.5f, p.radius * render_scale);
-      result.radius      = static_cast<std::uint32_t>(std::ceil(2.15f * radius)) + 2U;
+      result.sigma_x     = std::max(1.5f, p.radius * render_scale);
+      result.radius      = static_cast<std::uint32_t>(std::ceil(2.15f * result.sigma_x)) + 2U;
     });
     return result;
   }

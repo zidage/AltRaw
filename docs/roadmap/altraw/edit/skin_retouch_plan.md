@@ -3,7 +3,7 @@
 # Portrait masks and Skin Retouch in Color Grade
 
 Planned on 2026-12-31 for [Feature #1584](https://github.com/zidage/AltRaw/issues/1584).
-This standalone plan uses AltRaw revision `6cf9d0cc6`. SR1 through SR4 are complete. SR5–SR7 are planned.
+This standalone plan uses AltRaw revision `6cf9d0cc6`. SR1 through SR5 are complete. SR6 and SR7 are planned.
 
 ## Product decisions
 
@@ -177,7 +177,7 @@ Split work within the plan if a phase risks 2,000 lines. Observe the repository 
 | SR2 | One cached inference and its provider tests before client changes | SR1 | 1,100–1,500 | Complete |
 | SR3 | Task requests, accounting and stored masks before UI exposure | SR2 | 900–1,300 | Complete |
 | SR4 | Grade parameters and document compatibility before dispatch | Source audit | 800–1,150 | Complete |
-| SR5 | Color filtering, scheduling and memory as one render change | SR4 | 1,300–1,750 | Planned |
+| SR5 | Color filtering, scheduling and memory as one render change | SR4 | 1,300–1,750 | Complete |
 | SR6 | Editor controls and history after both owners work | SR3, SR5 | 900–1,300 | Planned |
 | SR7 | End-to-end portrait, export and failure evidence | SR6 | 450–850 | Planned |
 
@@ -605,13 +605,133 @@ adds controls. No full suite, UI input, portrait review, Linux or macOS run was 
 **Failure** — Propagate allocation or Vulkan errors through the renderer. Keep the last valid frame.
 Follow the existing single out-of-device-memory retry rule. Never reduce resolution or substitute a Gaussian pass.
 
-- [ ] Run V. `RetouchReducesMiddleBandAndKeepsFineDetail` measures bands on synthetic skin with Texture at 100.
-- [ ] `RetouchMaskAndMixApplyOnce` checks a fractional mask with Exposure and a separate observation pass.
-- [ ] `RetouchRegionMatchesFullFrame` checks corners, odd extents, maximum radius and adjacent regions.
-- [ ] `RetouchScratchMatchesPlacement` checks forecast, actual lifetime, aliasing and zero work when inactive.
-- [ ] Record finite output, alpha, HDR, hue wrap and edge behavior for both modes.
+- [x] Run V. `RetouchReducesMiddleBandAndKeepsFineDetail` measures bands on synthetic skin with Texture at 100.
+- [x] `RetouchMaskAndMixApplyOnce` checks a fractional mask with Exposure and a separate observation pass.
+- [x] `RetouchRegionMatchesFullFrame` checks corners, odd extents, maximum radius and adjacent regions.
+- [x] `RetouchScratchMatchesPlacement` checks forecast, actual lifetime, aliasing and zero work when inactive.
+- [x] Record finite output, alpha, HDR, hue wrap and edge behavior for both modes.
 
-**Completion record** — _Pending._
+##### SR5 completion record (2026-12-31)
+
+**Complete** on `docs/skin-retouch` after `2f86c5c58`. The three Slang kernels adapt
+OpenSkinRetouch revision `2dcebc41cc372f5a36db6771536753bc9ed47db0`. See the upstream
+links in [Color Grade processing](#color-grade-processing) and notice 36.
+
+**Call paths**
+
+```text
+BindAndScheduleGrade -> active Detail operations -> DescribeSceneMemory -> frame placement
+GradeExecutor -> NeighborExecutor::ExecuteGrade -> VulkanNeighborOps::ExecuteSkinRetouch
+  -> skin_filter_h -> skin_filter_v -> skin_retouch -> Clarity -> Sharpen -> tone and color
+  -> one Grade blend, after any observations of the unmixed output
+Device allocation error -> cancel unpublished work -> release GPU caches -> repeat the same request once
+  -> second device memory error reaches the caller -> previous host pixels remain valid
+```
+
+The existing region planner adds the two-scale support. The kernels split each offset into
+an integer displacement and a fraction before adding the pixel position. This keeps the tap
+weights independent of the crop origin. Both filters measure Oklab differences on the original
+scene. They sum linear AP1 differences from the center, which preserves a constant field.
+The apply pass reads only its own input pixel. It reads the existing Grade slot and has no
+mask input. When retouch ends the grade, the existing point pass applies any required blend.
+
+**Executed checks**
+
+| Test | Observed result |
+| --- | --- |
+| `RetouchReducesMiddleBandAndKeepsFineDetail` | On the RTX 3080, Neutral Gray at Smoothing 100, Texture 100 and Radius 6.5 retained 97.13%, 55.32% and 94.86% of the 144, 18 and 2 pixel amplitudes. Halving Smoothing gave one quarter of the middle-band change. Frequency Separation at Texture 100 preserved RGB exactly. |
+| `BothModesPreserveSceneRangeAlphaAndEdgesInPlace` | The separate and in-place outputs agreed exactly. Fractional alpha survived. The negative red channel remained negative and HDR blue stayed above one. The maximum linear change as a fraction of the channel step was 0.4192% and 0.9696% on NVIDIA. Both were below 1%. |
+| `HueUsesTheShortArcAndColorControlsWorkWithoutSmoothing` | Both modes moved 172° toward 188° across the signed hue boundary. Gray was unchanged. Chroma, shadow, rosiness and negative brightness each worked alone. |
+| `RetouchMaskAndMixApplyOnce` | R8 ramp × 0.4 Mix agreed within 0.000002 with and without Exposure. Zero coverage preserved the input. The curve histogram and HLS sample read unmixed pixels. |
+| `RetouchFeedsClarityThenSharpenAcrossGradeBoundaries` | One grade matched the three ordered grades. A second retouch changed the image and repeated exactly. |
+| `RetouchRegionMatchesFullFrame` | Both modes used Radius 64 on a 1024 × 768 frame. All four corners and three adjacent odd regions matched the full frame on NVIDIA with zero maximum absolute error. |
+| `RetouchScratchMatchesPlacement` | Four packed RGB32F planes at 97 × 65 requested 302,640 bytes. Packed storage used 348 bytes of padding in one 16 MiB slab. Exact storage peaked at 303,104 bytes across four aligned slabs. Both ended with zero used bytes. Radius alone and zero Mix allocated nothing. |
+| `InactiveRetouchPreservesLegacyPixelsAndBrightnessAddsOnePass` | The old grade retained all channels with inactive settings. Brightness added one operation. A hidden grade compiled no pass. |
+| `RetouchRenderRetriesOnceAndKeepsThePreviousHostFrameOnFailure` | One injected allocation failure recovered. Two consumed both faults and returned the device memory error. The previous host frame stayed unchanged. A new request rendered the changed edit. |
+
+The forecast and recorder use the same allocation order. They reserve the vertical pair first.
+The dispatch barrier protects the two horizontal results through their final read.
+A packed arena rewinds to the inner mark. Exact release waits and returns the two horizontal
+slabs. The final pass then releases the vertical pair. The next grade can reuse the space.
+
+**Windows verification**
+
+MSVC x64 Debug with Vulkan validation. Configure, nine target builds, discovery, the final
+run and both device repeats exited 0. The NVIDIA GeForce RTX 3080 Laptop GPU used Vulkan
+1.4.341. The Intel Iris Xe used Vulkan 1.4.323.
+
+| Selection | Discovered | Passed | Failed | Skipped | Disabled | Time |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| V on NVIDIA | 194 | 191 | 0 | 1 | 2 | Included below |
+| Pipeline cache, point sample, neighborhood and selected DAG cases | 74 | 74 | 0 | 0 | 0 | Included below |
+| Combined NVIDIA run | 268 | 265 | 0 | 1 | 2 | 172.36 s |
+| Grade Detail repeat on NVIDIA | 18 | 18 | 0 | 0 | 0 | 10.44 s |
+| Grade Detail repeat on Intel | 18 | 18 | 0 | 0 | 0 | 18.87 s |
+
+Intel also reported zero region error in both modes and the same storage counts.
+`MixerBranchCountsReportPeakStorage` requires Release. CTest disabled
+`ThreeGradesKeepTwoWorkBuffersDuringExposureChanges` and
+`ExposureChangesRenderFullSizeAndInspectionRegions`. The vendor check found no issues
+in the three modules and exited 0.
+
+Use the [Windows setup](#verification-commands) above the example build loop, then run the following.
+
+```powershell
+$env:LINK = '/CGTHREADS:2'
+$targets = 'VulkanGradeDetailTest VulkanPrimaryGradeTest VulkanMaskTest RenderMemoryPlanTest ExportMemoryTest VulkanComputePipelineCacheTest VulkanPipelinePointSampleTest VulkanNeighborhoodTest GpuDagRawInputTest'
+foreach ($target in $targets.Split(' ')) {
+  cmd /c scripts\msvc_env.cmd --build --preset win_debug --parallel 4 --target $target
+  if ($LASTEXITCODE) { throw $target }
+}
+$env:ALCEDO_VULKAN_DEVICE = 'RTX 3080'
+$tests = '^(VulkanGradeDetailTest|VulkanPrimaryGradeTest|VulkanMaskTest|RenderMemoryPlanTest|ExportMemoryTest|VulkanComputePipelineCacheTest|VulkanPipelinePointSampleTest|VulkanNeighborhoodTest)\.|^GpuDagRawInputTest\.(GradeSchedule\.|NeighborExecutor\.|DrtPostSchedule\.|GpuDagAdjustmentRuntime\..*Retouch|GpuDagGraphCompiler\..*Grade.*Order|GpuDagResultContentKey\..*Retouch)'
+ctest --test-dir build/debug -N -R $tests
+ctest --test-dir build/debug -j 1 --no-tests=error --output-on-failure -V -R $tests
+$tests = '^VulkanGradeDetailTest\.'
+foreach ($device in 'RTX 3080', 'Iris') {
+  $env:ALCEDO_VULKAN_DEVICE = $device
+  ctest --test-dir build/debug -N -R $tests
+  ctest --test-dir build/debug -j 1 --no-tests=error --output-on-failure -V -R $tests
+}
+python scripts/vulkan/spirv_vendor_lint.py build/debug/shaders/vulkan/skin_filter_h.spv build/debug/shaders/vulkan/skin_filter_v.spv build/debug/shaders/vulkan/skin_retouch.spv
+```
+
+**Kernel checks on two other systems**
+
+A temporary Vulkan test program dispatched the three compiled modules on a 192 × 51 work
+buffer with the synthetic bands above. It checked range, finite values, alpha and retained
+amplitudes in both modes. Both runs exited 0. The permanent test in
+`vulkan_skin_retouch_test.cpp` exercises the same signals through the Windows runtime.
+
+| Device | Neutral Gray broad / middle / fine | Frequency Separation fine at Texture 0 |
+| --- | --- | ---: |
+| Apple M4, MoltenVK 1.4.2, Vulkan 1.4.357 | 0.971341 / 0.553191 / 0.948568 | 0.0747372 |
+| Ubuntu 22.04 on WSL, llvmpipe LLVM 15.0.7, Vulkan 1.3.255 | 0.971341 / 0.553192 / 0.948569 | 0.0747378 |
+
+```sh
+# macOS
+clang++ -std=c++20 -I/opt/homebrew/include -L/opt/homebrew/lib -Wl,-rpath,/opt/homebrew/lib check.cpp -lvulkan -o check && ./check
+# Linux
+g++ -std=c++20 -I/mnt/d/misc/VulkanSDK/Include check.cpp -l:libvulkan.so.1 -o check && ./check
+```
+
+**Corrections and limits**
+
+- MSVC reported C2628 because a Windows macro used the name `small`. Renaming the member
+  to `small_scale` fixed the build.
+- The first edge test assumed a constant result even where fractional taps cross the step.
+  The observed ACEScc change was 0.0000754 against a limit of 0.00001. The test now limits
+  each linear channel change to 1% of its step and checks constant areas away from the edge.
+- The first retry test supplied decoded pixels to Interactive, which requires encoded bytes.
+  Batch accepts these pixels and bypasses the static plan cache. An assertion on cache use
+  then failed in the combined run (CTest exit 8). The corrected test checks consumed faults,
+  the returned error, the retained frame and recovery. It injects allocation failures.
+- Only Windows ran the AltRaw runtime tests. Linux exposed only a software Vulkan device.
+  The full suite and offscreen QML input tests did not run. SR6 covers controls.
+  Portrait review and real photo export belong to SR7.
+
+The change spans 19 files (+1009/−46). The implementation, notices, build and tests
+account for 18 files (+881/−38). The remaining file is this plan.
 
 ### SR6 Expose both features in the editor
 

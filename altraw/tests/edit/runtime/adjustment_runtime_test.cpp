@@ -70,6 +70,7 @@ TEST(GpuDagAdjustmentRuntime, RetouchMapsAllFieldsAndScalesSupportFromSourcePixe
     model.ApplyUpdate(single);
     const auto params = MakeGradeNeighborParams(model, behavior, preview);
     EXPECT_EQ(params.enabled, 1U);
+    EXPECT_FLOAT_EQ(params.sigma_x, 1.5f);
     EXPECT_EQ(NeighborhoodSupportRadius(params), 6U);
   }
   model.ApplyUpdate({SkinRetouchMode::FrequencySeparation, 25, 85, 16, 10, 20, 30, 40, -50});
@@ -80,6 +81,8 @@ TEST(GpuDagAdjustmentRuntime, RetouchMapsAllFieldsAndScalesSupportFromSourcePixe
   }
   const auto params = MakeGradeNeighborParams(model, behavior, full);
   EXPECT_EQ(params.signal, static_cast<std::uint32_t>(DetailSignal::SceneAcescc));
+  EXPECT_FLOAT_EQ(params.sigma_x, 16.0f);
+  EXPECT_FLOAT_EQ(MakeGradeNeighborParams(model, behavior, preview).sigma_x, 8.0f);
   EXPECT_EQ(NeighborhoodSupportRadius(params), 37U);
   EXPECT_EQ(NeighborhoodSupportRadius(MakeGradeNeighborParams(model, behavior, preview)), 20U);
   EXPECT_EQ(OperatorModelFullDtoCopyCount::Peek(), 0);

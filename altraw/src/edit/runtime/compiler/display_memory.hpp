@@ -4,6 +4,8 @@
 #pragma once
 
 #include <map>
+#include <span>
+#include <vector>
 
 #include "edit/runtime/clarity_pyramid_plan.hpp"
 #include "edit/runtime/execution_plan.hpp"
@@ -109,15 +111,23 @@ class TransientStorage {
   }
 
   /// Post rewinds to the mark after Film Print. Packed film planes stay occupied.
-  void Mark() {
-    mark_.clear();
-    for (auto [id, used] : slabs_) mark_.push_back(used);
+  void Mark() { mark_ = CaptureMark(); }
+
+  /// Preserve earlier allocations when a pass releases only its horizontal results.
+  auto CaptureMark() const -> std::vector<Bytes> {
+    std::vector<Bytes> offsets;
+    offsets.reserve(slabs_.size());
+    for (auto [id, used] : slabs_) offsets.push_back(used);
+    return offsets;
   }
 
-  void Rewind() {
+  void Rewind() { RewindToMark(mark_); }
+
+  /// Exact allocations each own a slab. Packed allocations return only their suffix.
+  void RewindToMark(std::span<const Bytes> mark) {
     for (Id i = 0; i < slabs_.size(); ++i) {
       auto& [id, used]   = slabs_[i];
-      const Bytes before = i < mark_.size() ? mark_[i] : 0;
+      const Bytes before = i < mark.size() ? mark[i] : 0;
       if (used == before) continue;
       if (exact_)
         t_.Retire(id);
@@ -129,7 +139,7 @@ class TransientStorage {
     }
     if (exact_) {
       t_.Finish();
-      slabs_.clear();
+      slabs_.resize(mark.size());
     }
   }
 

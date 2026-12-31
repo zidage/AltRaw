@@ -116,9 +116,6 @@ auto MakeGradeSchedule(std::span<const CompiledGradeStage> stages,
           if (bound[index].neighbor.enabled == 0U) {
             continue;
           }
-          if (bound[index].behavior == AdjustmentBehavior::SkinRetouch) {
-            throw std::runtime_error("Skin Retouch: Vulkan execution is not available");
-          }
           GradeScheduledOp detail;
           detail.kind          = CompiledGradeStageKind::Neighborhood;
           detail.fused_offsets = {bound[index].fused_offset};

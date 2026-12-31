@@ -23,6 +23,7 @@
 #include "vulkan/vulkan_local_tone_kernels.hpp"
 #include "vulkan/vulkan_primary_grade_neighbor_kernels.hpp"
 #include "vulkan/vulkan_sharpen_kernels.hpp"
+#include "vulkan/vulkan_skin_retouch_kernels.hpp"
 
 namespace altraw {
 namespace {
@@ -283,6 +284,46 @@ void VulkanNeighborOps::DispatchVerticalApply(
   RecordKernelDispatch(
       backend, device.CommandContext(), kernels::ApplyDescriptor(), images, PushConstantBytes(push),
       WorkgroupsCovering(width, height, kernels::kGroupAcross, kernels::kGroupAlong));
+}
+
+void VulkanNeighborOps::ExecuteSkinRetouch(VulkanRenderDevice& device, const FrameSceneBinding& src,
+                                           const FrameSceneBinding& dst, const NeighborWork& work,
+                                           std::uint32_t width, std::uint32_t height) {
+  namespace skin = vulkan::skin_retouch;
+  if (static_cast<AdjustmentBehavior>(work.params.behavior) != AdjustmentBehavior::SkinRetouch ||
+      !std::isfinite(work.params.sigma_x) || work.params.sigma_x < 1.5F || !dst.IsWorkImage()) {
+    throw std::invalid_argument("Skin Retouch requires a scaled radius and a Grade work buffer");
+  }
+  auto&      workspace   = device.Workspace();
+  auto&      backend     = workspace.Device();
+  const auto source      = VulkanBindScene(device, src);
+  const auto destination = VulkanBindScene(device, dst);
+  RequireSize(source, width, height, "source");
+  RequireSize(destination, width, height, "destination");
+  const auto& parameters = workspace.Parameters().DeviceBuffer();
+  if (static_cast<std::size_t>(work.fused_offset) + sizeof(GradeAdjustmentParams) >
+      parameters.Bytes()) {
+    Fail("Skin Retouch parameter slot is outside the buffer");
+  }
+  const auto values =
+      parameters.DeviceAddress() + work.fused_offset + offsetof(GradeAdjustmentParams, values);
+  const std::array images{VulkanImageBinding{0, VulkanSceneImageBinding(backend, source)}};
+  const auto       groups   = WorkgroupsCovering(width, height, skin::kTile, skin::kTile);
+  auto&            arena    = workspace.TransientBuffers();
+  const auto       bytes    = static_cast<std::size_t>(width) * height * skin::kPixelBytes;
+  const auto       allocate = [&](const char* name) -> VkDeviceAddress {
+    auto* plane = arena.Allocate(bytes);
+    if (!plane) Fail(std::string(name) + " allocation failed");
+    return reinterpret_cast<std::uintptr_t>(plane);
+  };
+  const auto dispatch = [&](skin::Pass pass, skin::Scales rows, skin::Scales filtered) {
+    const skin::Push push{source.buffer, destination.buffer, values, rows, filtered, width,
+                          height,        work.params.sigma_x};
+    RecordKernelDispatch(backend, device.CommandContext(), skin::Descriptor(pass), images,
+                         PushConstantBytes(push), groups);
+  };
+  skin::Run(arena, allocate, dispatch,
+            [&](const auto& mark) { ReleaseTransientsAfterMark(device, mark); });
 }
 
 void VulkanNeighborOps::ExecuteSharpen(VulkanRenderDevice& device, const FrameSceneBinding& src,
