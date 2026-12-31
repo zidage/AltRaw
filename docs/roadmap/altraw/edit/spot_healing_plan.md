@@ -5,7 +5,7 @@
 
 Planned on 2026-12-31. Revised on 2027-01-01. [Feature #1768](https://github.com/zidage/AltRaw/issues/1768) owns SH1 through SH9.
 This standalone plan uses [AltRaw 0aafb8d8d](https://github.com/zidage/AltRaw/tree/0aafb8d8d60efd381079e6db51b1ba88a374f20d).
-All phases are planned. The estimates below describe future work.
+SH1 is complete. SH2 through SH9 are planned.
 
 ## What photographers need
 
@@ -130,9 +130,8 @@ Viewport                    source O -------- (target)
 | [BrushEditSession and BrushEditHistory](../../../../altraw/src/include/app/brush_edit_session.hpp) | Follow owner-thread ordering, local shortcuts, failure handling and Finish behavior. | These classes bind a Grade, MaskId, coverage roots and tile storage. Give repairs their own session on the photo. |
 | [Brush session tests](../../../../altraw/tests/app/brush_session_test.cpp) | Reuse the scenarios for branch-after-undo, failed Finish and photo changes. | Assert source coordinates, operation order and the number of photo edits instead of mask coverage. |
 
-[EditMaskBrush](../../../../altraw/src/edit/CMakeLists.txt) currently depends on the Brush Mask build option.
-Move the shared sampler and its required sample helpers to a common target in SH1.
-Compile them once. Keep repair documents readable independently of the Mask UI build option.
+[EditBrushSampling](../../../../altraw/src/edit/CMakeLists.txt) compiles the sampler and dab encoding once.
+EditGraph uses it in every build. EditMaskBrush uses it when the Brush Mask option is on.
 
 The editor owner holds one proposed `RepairEditSession` for the active photo and Version.
 Keep reversible changes for affected operations only. Use the working document for previews.
@@ -295,7 +294,7 @@ Keep each phase under 2,000 changed lines. Check the combined PR against the rep
 
 | Phase | Result and reason for separate review | Requires | Lines | Status |
 | --- | --- | --- | ---: | --- |
-| SH1 | Document values and compatibility before mutations | Audit | 550–800 | Planned |
+| SH1 | Document values and compatibility before mutations | Audit | 550–800 | Complete |
 | SH2 | Local Undo and atomic session publication | SH1 | 800–1,050 | Planned |
 | SH3 | Region planning and independent reads before solving | SH2 | 900–1,200 | Planned |
 | SH4 | Numerical behavior independent of scheduling | SH3 | 850–1,150 | Planned |
@@ -327,9 +326,71 @@ Failure — Invalid source or duplicate ID → reject the input. Leave the open 
 Run **D** and **B**. Check that a click emits one point and a resumed path retains its radius. Add `AbsentRepairsKeepRootIdentity`, `StrokeOrderAndSourceSurviveCheckpoint`
 and `DuplicateRepairIdRejectsDocument`. Check both RAW and raster documents.
 
-- [ ] Old documents retain their bytes. The new list round-trips with all fields in order.
+- [x] Old documents retain their bytes. The new list round-trips with all fields in order.
 
-**Completion record** — Pending.
+##### SH1 completion record (2027-01-01)
+
+**Complete** on `feature/spot-healing`, based on `99683250a`. The phase adds 668 lines and removes 31.
+The largest touched file is the edit test registration file (938 lines).
+The repair value and codec have a separate module and separate document and checkpoint tests.
+
+- [RepairOperation](../../../../altraw/src/include/edit/graph/repair_operation.hpp) stores
+  `id`, `target` (ordered pairs of reference coordinates), `radius`, `source` (one pair),
+  `mode` (`heal` or `clone`) and `enabled`. The reader preserves sample order.
+  The source corresponds to the first point. A resumed stroke keeps both segment ends.
+- [The reader](../../../../altraw/src/edit/graph/repair_operation.cpp) limits each document to
+  65,536 repairs and 1,048,576 points (8 MiB of positions). It checks the remaining count
+  before allocating each path. Both bounds must fit `RectI` with a one-pixel boundary.
+  The RGBA float byte count must fit `size_t`. Only SH3 has the resolved grid for clipping
+  and for checking physical source support.
+- `PipelineDocument::Repairs()` returns a read-only view. Freeze shares the immutable list.
+  Clone reads the canonical values. A standalone empty array normalizes to an absent field.
+  Checkpoints require canonical bytes. The document format stays at 7.
+  SH2 owns project compatibility and journal writes. SH1 exposes no editor write action.
+
+```text
+BrushCanonicalSampler -> RepairOperation::FromSamples -> reference path and one radius
+PipelineDocument::FromJson -> ReadRepairs -> immutable ordered list -> ToJson
+  -> EncodePipelineDocumentCheckpoint -> DecodePipelineDocumentCheckpoint -> same bytes
+Invalid source, repeated ID or malformed path -> ReadRepairs throws
+  -> no document replacement -> open photo retains its previous values
+```
+
+**Windows Debug verification** on 2027-01-01. All commands returned 0.
+
+| Configuration and target | Discovered | Passed | Evidence |
+| --- | ---: | ---: | --- |
+| Brush Mask off, BrushCanonicalSamplerTest | 5 | 5 | Press, spacing, parameter changes, draft and cancel |
+| Brush Mask on, GpuDagModelGraphTest | 299 | 299 | Document values, graph structure, model serialization and repair validation |
+| Brush Mask on, PipelineDocumentCheckpointTest | 38 | 38 | Historical formats, root identities and checkpoint recovery |
+| Brush Mask on, BrushCanonicalSamplerTest | 10 | 10 | Spacing, endpoints, cancellation and Brush state |
+| Brush Mask on, BrushHistoryTest | 10 | 10 | Brush history, journal failures and recovery |
+| Brush Mask on, BrushSessionTest | 22 | 22 | Brush input, local undo, session publication and photo changes |
+| Brush Mask on, PipelineDocumentCopyCostTest | 5 | 5 | Sharing and the cost of document copies and slider edits |
+| Brush Mask on, PipelineEditBatchTest | 30 | 30 | Edit serialization, validation and replay |
+
+`AbsentRepairsKeepRootIdentity` compares a saved RAW root with the original bytes and checkpoint ID.
+`StrokeOrderAndSourceSurviveCheckpoint` checks RAW and raster round trips, including disabled Clone.
+`DuplicateRepairIdRejectsDocument` checks that the existing photo survives a failed replacement.
+The tests also check geometry edits, malformed values and point limits.
+
+```powershell
+$env:LINK = '/CGTHREADS:2'
+$env:PATH = "$PWD\build\debug\vcpkg_installed\x64-windows\debug\bin;$env:PATH"
+cmd /c scripts\msvc_env.cmd --preset win_debug -DALCEDO_BUILD_TESTS=ON -DALCEDO_ENABLE_BRUSH_MASK=OFF
+cmd /c scripts\msvc_env.cmd --build build\debug --target BrushCanonicalSamplerTest --parallel 4
+ctest --test-dir build/debug -R '^BrushCanonicalSamplerTest\.' -j 1 --no-tests=error --output-on-failure
+cmd /c scripts\msvc_env.cmd --build build\debug --target EditGraph --parallel 4
+cmd /c scripts\msvc_env.cmd --preset win_debug -DALCEDO_BUILD_TESTS=ON -DALCEDO_ENABLE_BRUSH_MASK=ON
+cmd /c scripts\msvc_env.cmd --build build\debug --target GpuDagModelGraphTest PipelineDocumentCheckpointTest BrushCanonicalSamplerTest BrushHistoryTest BrushSessionTest PipelineDocumentCopyCostTest PipelineEditBatchTest --parallel 4
+foreach ($pattern in @('^(GpuDagModelGraphTest\.RepairDocument|PipelineDocumentCheckpointTest\.RepairCheckpoint)\.', '^(GpuDagModelGraphTest|PipelineDocumentCheckpointTest|BrushCanonicalSamplerTest|BrushHistoryTest|BrushSessionTest|PipelineDocumentCopyCostTest|PipelineEditBatchTest)\.')) {
+  ctest --test-dir build/debug -N -R $pattern
+  ctest --test-dir build/debug -R $pattern -j 1 --no-tests=error --output-on-failure
+}
+```
+
+With Brush Mask on, all 414 tests passed in 55.27 s, including the 11 tests from the focused run. The table counts each test once per configuration.
+No failures or skips. These runs exclude the full suite, Linux, macOS, manual input, photo review and repair rendering.
 
 ### SH2 Replay repair edits
 

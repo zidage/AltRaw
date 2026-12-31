@@ -3,7 +3,6 @@
 
 #include "edit/mask/brush_canonical_sampler.hpp"
 #include "edit/mask/brush_raster_encoding.hpp"
-#include "edit/mask/brush_stroke.hpp"
 
 #include <gtest/gtest.h>
 

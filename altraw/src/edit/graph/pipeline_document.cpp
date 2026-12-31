@@ -18,6 +18,7 @@
 #include "color/color_encoding_catalog.hpp"
 #include "color/color_encoding_math.h"
 #include "edit/graph/mixer_node_model.hpp"
+#include "edit/graph/repair_operation.hpp"
 #include "edit/graph/scene_topology.hpp"
 #include "edit/operators/models/builtin_type_ids.hpp"
 #include "edit/operators/models/curve_model.hpp"
@@ -183,7 +184,10 @@ void ValidateDocumentShape(const nlohmann::json& json) {
     }
   }
 
-  ValidateFiniteNumbers(json, "document");
+  // The repair reader checks counts before visiting points and validates each number.
+  for (const auto& [key, value] : json.items()) {
+    if (key != "repairs") ValidateFiniteNumbers(value, "document." + key);
+  }
 }
 
 void ApplyRawImportLook(ColorGradeNodeModel& grade, const RawImportLook& look) {
@@ -366,13 +370,21 @@ auto PipelineDocument::ToJson() const -> nlohmann::json {
                      {"to", nlohmann::json::array({std::string{edge.to_node.Value()},
                                                    std::string{edge.to_port.Value()}})}});
   }
-  return {{"format_version", format_version_},
-          {"geometry", geometry_.ToJson()},
-          {"next_color_grade_name_number", next_color_grade_name_number_},
-          {"default_grade_id", default_grade_id_.Empty() ? nlohmann::json(nullptr)
-                                                        : nlohmann::json(default_grade_id_.Value())},
-          {"nodes", std::move(nodes)},
-          {"edges", std::move(edges)}};
+  nlohmann::json document{
+      {"format_version", format_version_},
+      {"geometry", geometry_.ToJson()},
+      {"next_color_grade_name_number", next_color_grade_name_number_},
+      {"default_grade_id", default_grade_id_.Empty() ? nlohmann::json(nullptr)
+                                                     : nlohmann::json(default_grade_id_.Value())},
+      {"nodes", std::move(nodes)},
+      {"edges", std::move(edges)}};
+  if (!Repairs().empty()) {
+    auto& repairs = document["repairs"] = nlohmann::json::array();
+    for (const auto& repair : Repairs()) {
+      repairs.push_back(repair.ToJson());
+    }
+  }
+  return document;
 }
 
 auto PipelineDocument::FromJson(const nlohmann::json& json) -> PipelineDocument {
@@ -381,6 +393,9 @@ auto PipelineDocument::FromJson(const nlohmann::json& json) -> PipelineDocument 
   document.format_version_ = kPipelineDocumentFormatVersion;
   document.SetNextColorGradeNameNumber(json["next_color_grade_name_number"].get<std::uint64_t>());
   document.geometry_ = ImageGeometryModel::FromJson(json["geometry"]);
+  if (json.contains("repairs")) {
+    document.repairs_ = ReadRepairs(json.at("repairs"));
+  }
   for (const auto& node_json : json["nodes"]) {
     document.graph_.AddNode(NodeFromJson(node_json));
   }

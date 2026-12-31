@@ -54,19 +54,23 @@ def_library(EditMaskRaster
     PRIVATE_DEPS opencv_core opencv_imgproc
 )
 
-# Detached Brush module: model types, canonical sampling, and spatial/feather
-# algorithms only. No rasterization, history, storage, or UI glue. Not shipped.
+# Reference-pixel sampling and dab encoding shared by repairs and Brush masks.
+def_library(EditBrushSampling
+    SOURCES
+        ${ALCEDO_SRC_ROOT}/edit/mask/brush_canonical_sampler.cpp
+        ${ALCEDO_SRC_ROOT}/edit/mask/brush_raster_encoding.cpp
+    PUBLIC_DEPS EditGeometry EditMaskCore
+)
+
 if(ALCEDO_ENABLE_BRUSH_MASK)
     def_library(EditMaskBrush
         SOURCES
             ${ALCEDO_SRC_ROOT}/edit/mask/brush_stroke.cpp
             ${ALCEDO_SRC_ROOT}/edit/mask/brush_state.cpp
-            ${ALCEDO_SRC_ROOT}/edit/mask/brush_raster_encoding.cpp
-            ${ALCEDO_SRC_ROOT}/edit/mask/brush_canonical_sampler.cpp
             ${ALCEDO_SRC_ROOT}/edit/mask/brush_source_geometry.cpp
             ${ALCEDO_SRC_ROOT}/edit/mask/brush_spatial_index.cpp
             ${ALCEDO_SRC_ROOT}/edit/mask/brush_signed_distance.cpp
-        PUBLIC_DEPS EditMaskCore EditGeometry JSON
+        PUBLIC_DEPS EditBrushSampling EditMaskCore EditGeometry JSON
         PRIVATE_DEPS xxHash
     )
 endif()
@@ -97,6 +101,7 @@ set(EDIT_GRAPH_SRCS
     ${ALCEDO_SRC_ROOT}/edit/graph/drt_node_model.cpp
     ${ALCEDO_SRC_ROOT}/edit/graph/mixer_node_model.cpp
     ${ALCEDO_SRC_ROOT}/edit/graph/pipeline_document.cpp
+    ${ALCEDO_SRC_ROOT}/edit/graph/repair_operation.cpp
     ${ALCEDO_SRC_ROOT}/edit/graph/pipeline_graph.cpp
     ${ALCEDO_SRC_ROOT}/edit/graph/scene_topology.cpp
     ${ALCEDO_SRC_ROOT}/edit/graph/pipeline_graph_commands.cpp
@@ -106,7 +111,7 @@ set(EDIT_GRAPH_SRCS
 # xxHash: PipelineGraphSnapshot carries commit hashes (type/hash_type.hpp).
 def_library(EditGraph
     SOURCES ${EDIT_GRAPH_SRCS}
-    PUBLIC_DEPS JSON EditGeometry EditMaskCore xxHash RasterColorModel
+    PUBLIC_DEPS JSON EditGeometry EditMaskCore EditBrushSampling xxHash RasterColorModel
     PRIVATE_DEPS ColorEncodingCatalog ${ALCEDO_OPENCV_CORE_DEPS}
 )
 if(ALCEDO_ENABLE_BRUSH_MASK)
