@@ -1,0 +1,415 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# Portrait masks and Skin Retouch in Color Grade
+
+Planned on 2026-12-31 for [Feature #1584](https://github.com/zidage/AltRaw/issues/1584).
+This standalone plan uses AltRaw revision `6cf9d0cc6`. No phase has implementation evidence.
+
+## Product decisions
+
+Let a photographer select skin once and use that selection with any Color Grade adjustment.
+Let the photographer reduce uneven skin color and shading while keeping pores and facial shape.
+Adapt [OpenSkinRetouch](https://github.com/alfred8huang/OpenSkinRetouch/tree/2dcebc41cc372f5a36db6771536753bc9ed47db0)
+for the existing AI Mask and Detail controls.
+
+1. Add Skin, Face Skin, Body Skin, Hair and Clothes to AI Mask. Share one MediaPipe inference.
+2. Use the existing image-guided upsampling, Feather and Expand. Omit the six upstream mask passes.
+3. Add Skin Retouch before Clarity and Sharpen in each Color Grade. Keep DRT/Post unchanged.
+4. Keep mask selection independent of retouching. A Brush selection alone must work without the model.
+5. Adapt the upstream two-scale color filter and retouch equations. Keep one Vulkan implementation in Slang.
+
+For example, select Face Skin. Subtract a Brush stroke over the lips. Confirm the mask.
+Reduce uneven shading with Smoothing. Adjust Exposure in the same grade.
+Both adjustments must respect the same exclusion. Another grade can change Hair with Exposure alone.
+
+The model has no separate classes for eyes, lips or eyebrows. Keep manual corrections available.
+This work excludes face reshaping, single-spot healing and face identification.
+It adds no second mask editor, private mask texture format or filter controls for mask refinement.
+
+## Current implementation
+
+The following links describe the source at the audit revision. Check them again before implementation.
+
+| Owner | Existing behavior and limit |
+| --- | --- |
+| [Model set](../../../../rust/puerh_mind/src/service/segmentation/model_set.rs) and [installer](../../../../altraw/src/include/app/ai_model_package_install.hpp) | Both accept model set v1 only. The package has no MediaPipe role. |
+| [ImageEntry](../../../../rust/puerh_mind/src/service/segmentation/image_entry.rs) | Each image owns its pixels and cached results. Subject already uses the pixels without the SAM encoder. |
+| [Segmentation service](../../../../altraw/src/app/ai_mask_segmentation_service.cpp) and [SidecarMemory](../../../../altraw/src/include/app/sidecar_memory.hpp) | The service assumes every task except Sky needs Subject. Memory accounting has five model slots. |
+| [AI Mask recipe](../../../../altraw/src/edit/mask/ai_mask_recipe.cpp) and [output store](../../../../altraw/src/app/ai_mask_model_output_store.cpp) | Four named tasks exist. Only People permits person toggles. Sky keeps fractional coverage with unit gain. |
+| [Coverage composition](../../../../altraw/src/app/ai_mask_coverage_composition.cpp) | Joint bilateral upsampling uses the analysis image to refine a probability grid. Feather is a separate Gaussian blur. |
+| [Grade order](../../../../altraw/src/edit/graph/adjustment_ownership.cpp) and [Sharpen](../../../../altraw/src/edit/runtime/vulkan/shader/sharpen.slang) | Clarity precedes Sharpen. Negative Sharpen with Detail at zero can attenuate the middle band. Both operators change luminance only. |
+| [GradeExecutor](../../../../altraw/src/include/edit/runtime/grade_executor.hpp) and [NeighborExecutor](../../../../altraw/src/include/edit/runtime/neighbor_executor.hpp) | The grade owns the final blend. A detail pass can share source and destination storage. |
+| [Scene memory](../../../../altraw/src/edit/runtime/compiler/scene_memory.cpp) | The forecast distinguishes Sharpen and Clarity. A generic horizontal blur allocation cannot describe the two color scales. |
+
+Extend the [AI Mask plan](ai_segmentation_mask_master_plan.md) and the
+[Detail plan](node_detail_and_inspection_plan.md). Use the existing
+[mask operations](mask_algebra_and_range_exclusion_plan.md) without changing their order or meanings.
+The current source supports these paths. Portrait quality and cost still need measurement.
+
+## Selection and data flow
+
+The [Google model](https://huggingface.co/litert-community/MediaPipe-ImageSegmenter-Selfie-Multiclass)
+takes a 256 by 256 RGB image. Its six classes are background, hair, body skin, face skin, clothes and other.
+Use the [upstream conversion script](https://github.com/alfred8huang/OpenSkinRetouch/blob/2dcebc41cc372f5a36db6771536753bc9ed47db0/scripts/convert_mediapipe_skin_seg.py)
+as a reference. Record the exact source digest and tensor metadata before conversion.
+
+Let `p[i]` denote a class probability. Let `k = clamp(1 - 0.85 * p[1], 0, 1)`.
+Compute each task on the native grid. Add the two skin probabilities before quantization.
+
+| Task | Recipe key | Alpha per cell |
+| --- | --- | --- |
+| Skin | `skin` | `clamp((p[2] + p[3]) * k, 0, 1)` |
+| Face Skin | `face_skin` | `p[3] * k` |
+| Body Skin | `body_skin` | `p[2] * k` |
+| Hair | `hair` | `p[1]` |
+| Clothes | `clothes` | `p[4]` |
+
+Use full-image normalized bounds. Resize each axis to 256 with the same pixel centers on both platforms.
+Map the grid back along those axes. Verify portrait and landscape orientation with an asymmetric image.
+Use the input normalization from the pinned model metadata. Record channel layout and output semantics per artifact.
+Apply stable softmax once to logits. Read probability outputs directly. Reject unexpected dimensions and nonfinite results.
+For the initial presence rule, require one cell with task probability at least 0.5.
+Keep the complete continuous grid for a found task. Check false selections on empty scenes in SR7.
+
+```text
+EditorAiMaskTool.addTask -> worker -> AiMaskEditSession -> AiMaskModelOutputStore
+  -> AiMaskSegmentationService -> SegmentationClient -> Rust task -> ImageEntry
+  -> one selected alpha grid -> ConvertModelOutputToCoverage -> session preview
+  -> Confirm -> existing recipe and R8 asset -> grade mask stack
+```
+
+The Rust image entry owns the six probabilities until eviction or model unload.
+Keep the existing per-result lock. Publish only a complete result. Leave the slot empty after an error.
+The C++ session keeps requested task grids for editing. Send only one grid per reply.
+Retain the current worker queue and UI publication rules. Close discards unconfirmed edits.
+Confirm commits through the current mask operation. Reopen, render and export use the stored coverage.
+No slider change or render can start inference. Do not store class tensors in a project.
+
+## Color Grade processing
+
+Use the same scene input, render scale and work storage as the other Detail operators.
+The [shared color functions](../../../../altraw/src/edit/runtime/vulkan/shader/oklab.slangh)
+decode ACEScc to linear AP1 and convert linear AP1 to and from Oklab.
+Keep 32-bit floats. Preserve alpha, legal negative intermediates and HDR values above one.
+
+1. Adapt the upstream [horizontal](https://github.com/alfred8huang/OpenSkinRetouch/blob/2dcebc41cc372f5a36db6771536753bc9ed47db0/shaders/glsl/skin_filter_h.comp)
+   and [vertical](https://github.com/alfred8huang/OpenSkinRetouch/blob/2dcebc41cc372f5a36db6771536753bc9ed47db0/shaders/glsl/skin_filter_v.comp) passes.
+   Calculate both scales together. Accumulate linear AP1 colors. Derive both passes' Oklab weights from the original image.
+   Retain the upstream spatial weights, chroma factor 1.96, fractional taps and normalized sums.
+2. Set `r = max(1.5, radius * NeighborhoodRenderScale(geometry))`. Set the larger radius to `2.15 * r`.
+   Include `ceil(2.15 * r) + 2` pixels per side in the region support.
+   Clamp taps only at the image boundary. Use full-image coordinates for crops and strips.
+3. Adapt the [retouch pass](https://github.com/alfred8huang/OpenSkinRetouch/blob/2dcebc41cc372f5a36db6771536753bc9ed47db0/shaders/glsl/skin_retouch.comp).
+   Let `I` be the original linear RGB value. Let `B` and `M` be the small and large filtered values.
+   The fine detail is `I - B`. The middle band is `B - M`. The broad shading is `M`.
+4. Use the upstream adaptive color weight with the local Oklch value of `M` as the reference.
+   Use the same rule for face, body and manual selections. The upstream strict body rule returns zero without a face reference.
+   A local reference works without a face detector or a private second mask channel.
+   Use encoded sRGB only for the upstream YCbCr test. Never clamp the scene image for that test.
+5. Let `a` equal normalized Smoothing times the color weight. Let `t` equal normalized Texture.
+   For Neutral Gray, use `M + (B - M) * (1 - 0.82 * a) + (I - B) * (0.62 + 0.38 * t)`.
+   For Frequency Separation, use `B + (I - B) * t`. Blend from `I` to the selected result by `a`.
+   Keep both upstream strength factors in Neutral Gray.
+6. Apply hue, chroma, shadow, rosiness and brightness in upstream order. Weight each adjustment independently.
+   Use the shortest hue distance. Use local hue and chroma from `M` for uniformity.
+   Retain the upstream shadow reference of 0.68 without a face anchor. Protect achromatic pixels from undefined hue.
+7. Encode the result to ACEScc. Skip the color round trip for unchanged pixels.
+   Leave the grade mask and Mix to the existing final blend. Apply each once, including the separate blend for observations.
+
+A Gaussian pair can separate frequencies but cannot reproduce the upstream color weights.
+Keep these three passes together. Avoid a second generic blur system.
+The last pass may write in place only after all neighbor reads of the original have finished.
+
+## Controls and editing
+
+Use the current AI Mask task buttons and the Grade Detail section.
+The layout below specifies placement. Confirm the visual mock before product UI edits.
+
+```text
+AI Mask                         Color Grade / Detail
+  Subject Background Sky People   Skin Retouch
+  Skin  Face Skin  Body Skin        Mode
+  Hair  Clothes                     Smoothing
+  [existing prompt tools]           Texture
+  Feather                           Radius
+  Expand                            Hue Uniformity
+  Confirm                           Saturation Uniformity
+                                    Shadow Softening
+                                    Rosiness
+                                    Brightness
+                                  Clarity
+                                  Sharpen
+```
+
+Keep the original four actions in their current order. Wrap actions as the panel narrows.
+Use compact icons with translated tooltips and accessible names. Use the shared sliders in a single scroll column.
+Follow [DESIGN.md](../../../../altraw/src/ui/alcedo_main/DESIGN.md) and `appTheme`.
+Retain the focus order, keyboard activation, numeric entry and reset behavior of adjacent controls.
+Disable tasks while the worker runs. Keep the existing progress, error and retry displays.
+A missing class keeps the previous selection. A missing package offers the existing model update action.
+
+| Proposed field | Range | Default |
+| --- | --- | --- |
+| Mode | Neutral Gray or Frequency Separation | Neutral Gray |
+| Smoothing | 0 to 100 | 0 |
+| Texture | 0 to 100 | 72 |
+| Radius | 1.5 to 64 source pixels | 8 |
+| Hue Uniformity, Saturation Uniformity, Shadow Softening, Rosiness | 0 to 100 each | 0 |
+| Brightness | -100 to 100 | 0 |
+
+Texture controls detail retention only when smoothing runs. Radius also affects the local color reference.
+A grade without a mask uses full coverage. A hidden grade, zero Mix or zero effect strengths schedules no retouch work.
+Changing Mode, Radius or Texture alone must preserve this identity.
+Keep the existing history, reset, version, copy and paste rules. A grade change restores controls without submitting edits.
+## Implementation phases
+
+Read [AGENTS.md](../../../../AGENTS.md) and all applicable skills again before implementation.
+Use one feature issue and one implementation branch and PR across phases. Commit each phase separately.
+Keep #1584 open when the documentation merges. Only the completed implementation closes it.
+
+Estimates count changed lines in source, tests, resources, build files and documentation.
+Exclude generated output and temporary evidence. Recheck the totals before each phase.
+Split work within the plan if a phase risks 2,000 lines. Observe the repository PR limit.
+
+| Phase | Result and reason for the boundary | Requires | Lines | Status |
+| --- | --- | --- | ---: | --- |
+| SR1 | Reproducible model artifacts and package checks before inference | Source audit | 650–950 | Planned |
+| SR2 | One cached inference and its provider tests before client changes | SR1 | 1,100–1,500 | Planned |
+| SR3 | Task requests, accounting and stored masks before UI exposure | SR2 | 900–1,300 | Planned |
+| SR4 | Grade parameters and document compatibility before dispatch | Source audit | 800–1,150 | Planned |
+| SR5 | Color filtering, scheduling and memory as one render change | SR4 | 1,300–1,750 | Planned |
+| SR6 | Editor controls and history after both owners work | SR3, SR5 | 900–1,300 | Planned |
+| SR7 | End-to-end portrait, export and failure evidence | SR6 | 450–850 | Planned |
+
+Each phase uses the named command groups in [Verification commands](#verification-commands).
+Each empty record uses the [completion template](#completion-template).
+
+### SR1 Package the model
+
+1. Pin the Google source, digest, license, converter versions and input normalization under `scripts/ai_models/`.
+   Record OpenSkinRetouch attribution and changes to adapted sources in `THIRD_PARTY_NOTICE.txt`.
+2. Convert the same artifact to ONNX for Windows and compiled Core ML for macOS.
+   Add a reproducible conversion command and tensor checks to the package tools. Keep weights outside Git.
+3. Add a proposed `ai_mask_model_set_v2.json` beside `ai_mask_model_set_v1.json`.
+   Preserve all existing roles. Add `selfie_multiclass`, platform digests and notices.
+   Keep both versions in local feed tests. Leave live publication to the model release process.
+4. Check the physical input and output axes against the reference model on fixed asymmetric inputs.
+   Record per-class probability errors for each conversion. Reject a class swap or normalization mismatch.
+
+**Success** — Source digest → conversion → package preparation → verified local archives.
+**Failure** — A digest, shape or notice error stops preparation. Preserve the previous package and feed.
+
+- [ ] Run P. Add `PortraitPackagePreservesExistingRoles` and `ChangedPortraitWeightsRejectArchive` to the package tests.
+- [ ] Record reproducible artifact identities, probability checks and both platform results.
+
+**Completion record** — _Pending._
+
+### SR2 Run one inference per cached image
+
+1. Extend `rust/puerh_mind/proto/segmentation.proto` with five task values after Person.
+   Preserve existing numbers and the alpha reply. Add the role to model status.
+2. In `rust/puerh_mind/src/service/segmentation/`, extend `model_set.rs`, `backend.rs`,
+   `ort_backend.rs` and `coreml_backend.rs`. Accept v1 and v2. Reject unsupported versions.
+   Load only the requested role through the current provider. Keep Windows DirectML and macOS Core ML.
+3. Add a result slot to `image_entry.rs`. In `engine.rs`, read the image pixels directly.
+   In `task_masks.rs`, implement the five projections above. Reject person indices for these tasks.
+4. Map requests in `src/server/segmentation.rs` under the Rust crate. Return the full box and native grid dimensions.
+   Check that model unload and image eviction release the corresponding results.
+
+**Success** — Request → image result slot → lazy inference on a miss → task projection → alpha reply.
+**Failure** — Missing role or failed inference → task error → no cached partial result. A new explicit request can retry.
+A v1 installation must still run the original tasks.
+
+- [ ] Run R. `five_portrait_tasks_share_one_run` counts one call and no SAM, S3OD or head calls.
+- [ ] `failed_portrait_run_leaves_slot_empty` checks recovery. `skin_sums_before_quantization` checks fractional probabilities.
+- [ ] Record real provider runs with the pinned artifacts. Separate model tests from tests with a fake provider.
+
+**Completion record** — _Pending._
+
+### SR3 Reuse the AI Mask session
+
+1. Extend the supported range in `ai_model_package_install.hpp` to include v2.
+   Keep v1 selectable. Offer the model update when a new task needs v2.
+2. Extend the segmentation DTO and `segmentation_client.cpp`. Make model needs explicit in
+   `ai_mask_segmentation_service.cpp` and `sidecar_memory.cpp`. Include the new role, workspace and per-image result.
+   Account for 1,572,864 bytes for six 256 by 256 float planes, plus measured provider allocations.
+3. Extend `AiMaskTaskKind`, recipe parsing and writing. Keep current keys stable.
+   Reject unknown tasks and invalid toggles before mutation. Use `AiMaskAlphaGain::kOne` for the five new grids.
+4. Use the existing session guide, joint bilateral upsampling and R8 asset path.
+   Keep Add, Subtract, Feather, Expand, temporary history and final confirmation in their existing owners.
+
+**Success** — Task → memory admission → sidecar → output store → session coverage → confirmed mask asset.
+**Failure** — Refused admission prevents dispatch. An invalid reply or empty selection preserves the previous preview.
+A failed commit preserves the last document and permits another confirmation.
+
+- [ ] Run M and P. `PortraitTasksChargeOneRole` checks cold, warm, refused and failed calls.
+- [ ] `PortraitGridPreservesSoftEdges` checks non-square guides and partial alpha.
+- [ ] `PortraitRecipeReopensWithoutInference` checks all five keys, asset bounds, Undo, Redo and reopen.
+
+**Completion record** — _Pending._
+
+### SR4 Add a grade-owned adjustment
+
+1. Add the proposed `GradeSkinRetouch` model under `edit/operators/models/` and register it in `adjustment_catalog.cpp`.
+   Use one payload for the fields above. Validate mode, ranges and finite values before a write.
+2. Follow the existing supplied adjustment rules in `adjustment_ownership.cpp`.
+   Give old grades a neutral model when the field is absent. Reject invalid explicit values.
+   Keep legacy render results and unrelated serialized fields unchanged.
+3. Update the checkpoint, adjustment transfer, history and render cache keys. Keep parameters on each grade.
+   Preserve existing mask asset transfer rules. Never copy the inference cache with the grade.
+4. Define the neighborhood behavior and parameter mapping in `adjustment_runtime.cpp`.
+   Keep the controls unavailable until the render path exists. Reject unsupported active execution explicitly.
+
+**Success** — Validated update → grade model → save → restore identical values on the same grade.
+**Failure** — Invalid mode or nonfinite input → validation error before commit → unchanged document and history.
+
+- [ ] Run D. `LegacyGradeKeepsNeutralRetouch` checks old checkpoints and independent grades.
+- [ ] `InvalidRetouchPayloadLeavesGradeUnchanged` checks rejection. `RetouchTransfersOnlyWithSelectedGrade` checks paste.
+
+**Completion record** — _Pending._
+
+### SR5 Render Skin Retouch on Vulkan
+
+1. Add the three entries in proposed `edit/runtime/vulkan/shader/skin_retouch.slang`.
+   Register them in `altraw/src/vulkan/CMakeLists.txt`. Preserve upstream notices and identify adaptations.
+2. Update `grade_schedule.cpp`, `NeighborExecutor` and `vulkan_neighbor_dispatch.cpp`.
+   Schedule one Detail operation before Clarity. Skip inactive work before reserving scratch.
+   Preserve the histogram and HLS sample after the last Detail operation.
+3. Reserve two horizontal and two vertical RGB results through the existing scratch owner.
+   Finish vertical reads before the apply pass writes. Use the same allocation description in
+   `compiler/scene_memory.cpp` and execution. Include actual packing, alignment and simultaneous lifetimes.
+   Release horizontal storage after its last reader. Check aliasing and barriers for consecutive grades.
+4. Supply the scaled support to the region planner. Use the same algorithm for preview, Inspect and export.
+   Keep original scene reads valid until the final grade blend. Never bind the AI mask inside the filter.
+
+**Success** — Grade schedule → memory admission → horizontal → vertical → retouch → remaining grade operations → one blend.
+**Failure** — Propagate allocation or Vulkan errors through the renderer. Keep the last valid frame.
+Follow the existing single out-of-device-memory retry rule. Never reduce resolution or substitute a Gaussian pass.
+
+- [ ] Run V. `RetouchReducesMiddleBandAndKeepsFineDetail` measures bands on synthetic skin with Texture at 100.
+- [ ] `RetouchMaskAndMixApplyOnce` checks a fractional mask with Exposure and a separate observation pass.
+- [ ] `RetouchRegionMatchesFullFrame` checks corners, odd extents, maximum radius and adjacent regions.
+- [ ] `RetouchScratchMatchesPlacement` checks forecast, actual lifetime, aliasing and zero work when inactive.
+- [ ] Record finite output, alpha, HDR, hue wrap and edge behavior for both modes.
+
+**Completion record** — _Pending._
+
+### SR6 Expose both features in the editor
+
+1. Confirm the mock against the controls above. Extend `EditorAiMaskPanel.qml` and
+   `EditorAiMaskTool` with five actions. Register icons and translated names through the existing resources.
+2. Extend `editor_detail_fields.hpp`, `editor_adjustment_pipeline.cpp` and `EditorDetailControls.qml`.
+   Show Skin Retouch only for a Color Grade. Update the transfer catalog, history labels and translations.
+3. Reuse the existing load-only control updates and edit transactions.
+   Check node changes, workspace return, version switches, reset and copy across photos.
+4. Test initial model setup, missing permissions and failed tasks on the existing worker path.
+   Retain the user's active grade, mask and unsaved edits on a failed action.
+
+**Success** — Task button → confirmed mask → grade slider → preview → one history edit per committed change.
+**Failure** — Task or field error → existing error display → previous values and selection remain visible.
+
+- [ ] Run M, D, V and U. `RetouchFieldsFollowSelectedGrade` checks selection changes without new history.
+- [ ] `PortraitTaskFailureKeepsSelection` checks task failure and explicit retry.
+- [ ] Check keyboard use, accessible names, narrow layouts and both languages in the running application.
+
+**Completion record** — _Pending._
+
+### SR7 Verify portraits and export
+
+1. Use rights-cleared photos outside Git. Include varied skin tones, backlight, mixed light, multiple people,
+   a body without a visible face, small faces, colored clothes and a scene without people.
+2. Inspect all five overlays before and after corrections. Check hairlines, eyes, brows, lips and clothing.
+   Record unwanted selection separately from color or texture defects. Check the 256-pixel grid on small subjects.
+3. Test manual-only retouch without the model. Reopen a confirmed AI mask with the sidecar unavailable.
+   Check the full frame, 100% Inspect, a cropped region and a full-resolution export at the same settings.
+4. Record cold and warm inference counts, adjustment time, peak scratch and export placement on the tested GPU.
+   Check a constrained budget with the current simulator. Record the real error when admission fails.
+
+**Success** — Saved edit → reopen → render and export with the same selection and grade.
+**Failure** — Missing stored asset or refused export → report the specific error. Keep the saved edit intact.
+
+- [ ] Run P, R, M, D, V and U. Add `BodyOnlyRetouchChangesSkinWithoutFace` and
+      `ManualRetouchNeedsNoModel` to the relevant owner tests.
+- [ ] Complete the matrix below. Record the portrait review separately from automated tests.
+
+**Completion record** — _Pending._
+
+## Acceptance matrix
+
+| Case | Required observation |
+| --- | --- |
+| Five tasks on one cached photo | One inference. Hair and Clothes work with ordinary adjustments. |
+| Old package or failed conversion | Original tasks still work. A new task reports the missing or invalid model. |
+| Soft edges and exclusions | Fractional coverage survives. Excluded pixels stay unchanged after retouch and Exposure. |
+| Body only and manual Brush | Both change selected skin without any face anchor. No hidden model request occurs. |
+| Neutral controls or zero coverage | Original pixels and alpha remain unchanged. Inactive controls allocate no retouch scratch. |
+| Pores, blotches and shadows | Middle-band variation falls. Texture at 100 retains fine detail. Broad shading remains with shadow adjustment off. |
+| Multiple people | Local references keep different skin tones distinct. Check skin next to high-contrast colors for bleeding. |
+| Undo, Redo, versions, paste and reopen | The intended grade and saved mask return. No model result leaks across images. |
+| Inspect, region and export | Same-scale regions agree at their borders. No seams, nonfinite pixels or unintended SDR clipping appear. |
+| Failure and recovery | An explicit retry can succeed. The previous edit survives missing assets, model failure and memory refusal. |
+
+## Verification commands
+
+Run from the repository root. The phase letters below select command groups.
+Use the existing Windows debug preset with tests and Vulkan enabled. Configure again after build changes.
+Run one build at a time. Limit build jobs to four and link large targets separately.
+Use the current repository linker limits. Check test discovery before each targeted run.
+
+```powershell
+# P includes the package tests below and the P group in Windows setup.
+python -m unittest discover -s scripts/ai_models/tests -p test_ai_model_packages.py
+# R runs the Rust segmentation tests.
+cargo test --manifest-path rust/puerh_mind/Cargo.toml segmentation
+
+# Windows setup
+cmd /c scripts\msvc_env.cmd --preset win_debug -DALCEDO_BUILD_TESTS=ON -DALCEDO_ENABLE_VULKAN=ON
+$env:PATH = "$PWD\build\debug\vcpkg_installed\x64-windows\debug\bin;$env:PATH"
+$groups = @{
+  P = 'AiModelPackageManifestTest AiModelPackageServiceTest'
+  M = 'SegmentationClientTest AiMaskSegmentationServiceTest AiMaskEditSessionTest AiMaskCoverageTextureTest MaskAssetStoreTest'
+  D = 'PipelineDocumentCheckpointTest EditorDetailFieldsTest EditorAdjustmentPipelineTest DocumentTransferTest AdjustmentTransferCatalogTest'
+  V = 'VulkanGradeDetailTest VulkanPrimaryGradeTest VulkanMaskTest RenderMemoryPlanTest ExportMemoryTest'
+  U = 'alcedo_main'
+}
+# Select the C++ groups for the phase. This example runs SR5.
+foreach ($target in $groups.V.Split(' ')) {
+  cmd /c scripts\msvc_env.cmd --build --preset win_debug --parallel 4 --target $target
+  if ($LASTEXITCODE) { throw "Build failed for $target" }
+  if ($target -eq 'alcedo_main') { continue }
+  ctest --test-dir build/debug -N -R "^$target\."
+  ctest --test-dir build/debug -j 1 --no-tests=error --output-on-failure -R "^$target\."
+  if ($LASTEXITCODE) { throw "Tests failed for $target" }
+}
+```
+
+For U, launch the built application and check the real panel. Record skipped offscreen input checks.
+For macOS, use `cmake --preset macos_debug -DALCEDO_BUILD_TESTS=ON` and
+`cmake --build --preset macos_debug --parallel 4 --target VulkanGradeDetailTest`.
+Run the same selected groups with `ctest --test-dir build/macos-debug -j 1 -R '^VulkanGradeDetailTest\.' --output-on-failure`
+for that target. Adapt the target name for each group.
+Record Windows DirectML and macOS Core ML model runs separately from Vulkan renders.
+Check Vulkan rendering on Windows, Linux and macOS. Use MoltenVK on macOS.
+Use operation invariants and same-render region checks. Do not compare Vulkan with another backend or stored pixel values.
+
+## Risks and completion rules
+
+- If a source owner or package format changes, update the affected steps before coding.
+- If small faces lose boundaries, record overlays and false selections in #1584. Do not hide the error with more Feather.
+- If scratch exceeds the forecast, correct the allocation description before accepting the phase.
+- If the visual review finds color shifts, record the affected setting and reproduction in #1584.
+- Store temporary evidence in `build/tmp/skin_retouch/`. Record durable measurements in this document before cleanup.
+  Keep private portraits outside the repository. Distinguish failed, skipped and unavailable checks.
+
+### Completion template
+
+Copy this table into each phase when work starts. Keep prior failures and their resolution.
+
+| Record | Evidence |
+| --- | --- |
+| Phase, date, status, branch and revision | |
+| Modules, actual diff size, behavior and omissions | |
+| Success path, error path and retained state | |
+| Commands, exit codes and discovered, passed, failed and skipped counts | |
+| Hardware, provider, timings, memory and evidence location | |
+| Manual review, unavailable platforms and remaining defects | |
