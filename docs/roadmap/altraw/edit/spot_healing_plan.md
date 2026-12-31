@@ -3,7 +3,7 @@
 
 # Spot healing for dust and blemishes
 
-Planned on 2026-12-31. [Feature #1768](https://github.com/zidage/AltRaw/issues/1768) owns SH1 through SH9.
+Planned on 2026-12-31. Revised on 2027-01-01. [Feature #1768](https://github.com/zidage/AltRaw/issues/1768) owns SH1 through SH9.
 This standalone plan uses [AltRaw 0aafb8d8d](https://github.com/zidage/AltRaw/tree/0aafb8d8d60efd381079e6db51b1ba88a374f20d).
 All phases are planned. The estimates below describe future work.
 
@@ -27,11 +27,19 @@ Only the repair belongs to the photo edit. Keep the original file intact.
 ## Product decisions
 
 1. Give each photo Version its own ordered repairs. Keep them in the pipeline document beside Geometry.
-2. Run Retouch once after Develop and before the scene branches. Keep it fixed outside Color Grade.
+2. Run Spot Healing inside Develop, after Lens and before Geometry and Camera Color.
+   Apply the same order before raster color conversion. Keep this stage fixed outside Color Grade.
 3. Use Poisson blending for Spot Heal and Heal. Offer Clone as an explicit choice.
 4. Keep both positions in full-image ReferenceSpace, the image coordinates before the user's rotation and crop.
 5. Keep the source after selection. Only creation, explicit search and dust sync can start a search.
-6. Let the user correct any source. Keep ordinary copy, paste and presets independent of repairs.
+6. Click the Spot Healing brush in Develop to open a temporary panel. Radius is the only brush parameter.
+7. Undo individual actions inside the session. Finish writes one photo edit. Cancel restores the opening state.
+8. Let the user correct any source. Keep ordinary copy, paste and presets independent of repairs.
+
+A photographer often adjusts white balance or straightens a horizon after removing dust.
+Neither action changes the original texture at a given reference position.
+Solve on the post-Lens grid so a slider drag can reuse the same patches across frames.
+Putting the solve between Geometry and Camera Color would still tie it to the resampled grid.
 
 A repair determines the content that every downstream branch sees.
 A Grade mask or a Mixer weight could otherwise bring the dust back.
@@ -51,12 +59,19 @@ Paths in this table refer to the audited revision.
 | --- | --- | --- |
 | [PipelineDocument](../../../../altraw/src/edit/graph/pipeline_document.cpp) | Serializes Geometry, nodes and edges. It restricts node types. | Add an ordered photo property. Keep node types and ports intact. |
 | [History formats](../../../../altraw/src/include/edit/history/pipeline_history_format.hpp) and [checkpoints](../../../../altraw/src/edit/history/pipeline_document_checkpoint.cpp) | Document format 7 contributes to root identity. Mixer projects require a compatible reader. | Preserve existing roots. Protect new repair records before an older reader can recover them. |
-| [GraphCompiler](../../../../altraw/src/edit/runtime/graph_compiler.cpp) and [scene lowering](../../../../altraw/src/edit/runtime/compiler/scene_lowering.cpp) | Lens produces sensor_linear_output. Geometry resamples that image. CameraToAp1 or DisplayToAp1 produces develop_output. Scene resolution starts with this value. | Keep the original Develop result. Resolve its scene consumers to one repaired value. |
+| [GraphCompiler](../../../../altraw/src/edit/runtime/graph_compiler.cpp) and [scene lowering](../../../../altraw/src/edit/runtime/compiler/scene_lowering.cpp) | Lens produces sensor_linear_output. Geometry resamples that image. CameraToAp1 or DisplayToAp1 produces develop_output. Scene resolution starts with this value. | Insert repair reads before Geometry. Preserve the public Develop output and existing scene connections. |
 | [Region requirements](../../../../altraw/src/edit/runtime/compiler/region_requirements.cpp) | Neighborhood operators expand a contiguous view by a margin. | Request separate source and target patches. Keep the margin independent of source distance. |
-| [Geometry and camera color](../../../../altraw/src/edit/runtime/vulkan/shader/geometry_camera.slang) and [raster color](../../../../altraw/src/edit/runtime/vulkan/shader/display_to_ap1.slang) | Both paths produce ACEScc AP1. The RAW path can combine resampling and color conversion. | Share these transforms with patch reads. Preserve fusion for unaffected frames. |
+| [Geometry and camera color](../../../../altraw/src/edit/runtime/vulkan/shader/geometry_camera.slang) and [raster color](../../../../altraw/src/edit/runtime/vulkan/shader/display_to_ap1.slang) | Both paths produce ACEScc AP1. The RAW path can combine resampling and color conversion. | Resolve repaired input texels before interpolation. Preserve fusion for unaffected frames. |
 | [Grade lowering](../../../../altraw/src/edit/runtime/compiler/grade_lowering.cpp) | Mask evaluation reads geometry_output and a separate scene input for range selection. | Keep camera reads intact. Let range selection see the repaired scene through its Grade input. |
 | [Brush samples](../../../../altraw/src/include/edit/mask/brush_raster_encoding.hpp) and [overlay](../../../../altraw/src/ui/editor_rhi/editor_overlay_item.cpp) | Brush uses reference pixels. The viewport draws controls above the photo. | Reuse mapping and tip coverage. Keep repair selection separate from Brush history and mask assets. |
 | [Transfer planner](../../../../altraw/src/app/document_transfer_planner.cpp) | Plans changes against the destination document. | Retain destination repairs during ordinary transfers. Add an explicit dust action. |
+
+[Content keys](../../../../altraw/src/edit/runtime/result_content_key.cpp) separate lens and decode settings from white balance and profile parameters.
+[Runtime invalidation](../../../../altraw/src/edit/runtime/runtime_invalidation.cpp) starts a white balance change at develop_output.
+A change to Lens starts at sensor_linear_output.
+[Frame reads](../../../../altraw/src/edit/runtime/compiler/frame_reads.cpp) can alias geometry_output to sensor_linear_output.
+The [Vulkan encoder](../../../../altraw/src/edit/runtime/vulkan/vulkan_geometry_camera_pass.cpp) can read sensor_linear_output directly.
+Both shortcuts need explicit repair coverage tests.
 
 Use the [scene graph plan](scene_graph_compilation_plan.md) for value lifetime and branch execution.
 Reuse the [Brush plan](brush_mask_architecture_master_plan.md) for coordinate and input conventions.
@@ -66,61 +81,86 @@ Keep the [Vulkan backend](vulkan_only_backend_plan.md) and the existing render f
 [Compiler tests](../../../../altraw/tests/edit/runtime/graph_compiler_test.cpp) check the current pass order.
 [Checkpoint tests](../../../../altraw/tests/edit/history/pipeline_document_checkpoint_test.cpp) check serialized identity.
 [Export tests](../../../../altraw/tests/edit/runtime/vulkan_export_test.cpp) cover full-size rendering and memory.
-Extend those checks where Retouch changes a caller.
+Extend those checks where Spot Healing changes a caller.
 
 ## Interaction
 
-The layout below proposes the controls for SH7. Confirm the mock with the maintainer before changing the UI.
+The Spot Healing brush belongs to Develop. The panel stays hidden until the user clicks the brush.
+Use the temporary Mask page pattern. Confirm the SH7 mock before product edits.
 
 ```text
-Photo tools    [Retouch]
+Develop                     During a Spot Healing session
+[Spot Healing brush]        [Cancel]      Spot Healing      [Done]
+                            Radius     [-----------]       24 px
 
-Viewport                                  Retouch
-                                          Spot Heal | Heal | Clone
-    source O ------- (target)             Diameter     [--------]
-                                          Feather      [--------]
-                                          Opacity      [--------]
-                                          Find source   Enable   Delete
-                                          Previous      Next     Sync spots
+Viewport                    source O -------- (target)
 ```
 
-- Open Retouch without selecting a Grade. Keep zoom and pan available.
-  Give one tool ownership of pointer input. Follow the current rules to finish or cancel a pending mask or crop.
-- Start in Spot Heal. Click for a disc. Drag for a stroke with one source offset.
-  Use the Brush diameter convention in photo pixels. Start with 25% feather and 100% opacity.
-- For Heal or Clone, Alt-click to set the source first. Use Option on macOS.
-  Provide a focusable **Set source** action for the same operation.
-  A manual source stays fixed until the user changes it.
-- On release, show the pending target while the worker finds or reads the source.
-  Publish the result after validation. Keep the tool ready for the next click.
-  Do not create a second edit while the first action awaits a result.
-- Select a repair by its target or with Previous and Next. Show both outlines only for the selection.
-  Drag the source independently. Move the target without moving the source.
-  Let the user resize, change feather or opacity, disable, delete, or choose another mode.
-  **Find source** explicitly replaces the source for Heal. Keep the prior source on failure.
-- Escape discards the current draft. With no draft, Escape or Done exits the tool.
-  Keep completed edits. Restore focus to the previous tool. Hide all repair guides outside Retouch.
-  Limit Delete, arrow nudges and bracket diameter changes to the focused tool.
-  Leave text input and graph shortcuts intact elsewhere.
-- Disable selection actions when the list is empty. Show a short, localized error at the failed action.
-  If search finds no valid source, keep the draft for manual selection or cancel.
-  Allow another attempt only on request. Do not change the mode or the saved image.
+- Clicking the brush opens one session for the active photo and Version. Arm automatic Heal immediately.
+  No Grade selection or mask is necessary. Retain zoom and pan. Restore the previous page and focus on exit.
+  Finish the active mask or crop under its own rules before taking pointer ownership.
+- Radius is in reference pixels. Show its value beside the slider. Brackets adjust the same value.
+  The displayed 24 px is an example. Remember the last radius separately from Mask Brush preferences.
+  Capture the radius at press for the whole stroke. A slider change alone creates no photo edit.
+  Do not expose diameter, feather, opacity, hardness, strength or a list of repairs in this panel.
+- Click for a disc. Drag for a continuous stroke with one source offset.
+  Draw the cursor immediately. On release, keep the target visible while the worker prepares a preview.
+  Accept consecutive releases in order. A failed release must not let later work use an incorrect image.
+- Show guides only for the selected repair. Drag the source or target independently.
+  Alt-click (Option-click on macOS) sets a manual source. Give keyboard users the same action in the viewport menu.
+  Keep Find source, explicit Clone, Enable, Delete and selection navigation in that menu.
+  Offer Sync spots on completed edits outside the live session. Keep all these actions off the radius panel.
+- Use Undo and Redo locally while the panel is open. Escape during drawing cancels only that stroke.
+  Otherwise Escape or Cancel discards the session. Enter or Done finishes it.
+  Hide guides on exit. Restore shortcut ownership. Leave text input and graph shortcuts intact elsewhere.
+- Disable actions without a valid selection. Report a failed search beside the target.
+  Keep the draft for manual source selection, explicit retry or discard. Never silently switch to Clone.
 - Follow [DESIGN.md](../../../../altraw/src/ui/alcedo_main/DESIGN.md#editor-viewport-mask-overlay).
-  Use the shared icon buttons, sliders, focus outlines, AppTheme type and spacing.
+  Use the shared icon buttons, slider, focus outlines, AppTheme type and spacing.
   Use dual strokes of constant screen width. Scale the repair radius with the image.
-  Scroll controls on narrow panels. Supply accessible names, values and selection state in English and Chinese.
+  Keep the radius value readable at minimum panel width. Provide English and Chinese accessible names and values.
+
+### Reuse of Brush and session history
+
+| Existing owner | Reuse | Repair-specific work |
+| --- | --- | --- |
+| [BrushCanonicalSampler](../../../../altraw/src/include/edit/mask/brush_canonical_sampler.hpp) | Reuse BeginStroke, AppendReference, ResumeReference, FinishStroke and CancelStroke. Keep spacing, pointer re-entry and the final sample. | Pass Paint, zero translation and fixed strength and hardness of one. Store the reference path and one radius. |
+| [BrushStroke](../../../../altraw/src/include/edit/mask/brush_stroke.hpp) and [sample fields](../../../../altraw/src/include/edit/mask/brush_raster_encoding.hpp) | Read canonical samples directly. Follow the immutable sample ownership pattern. | A repair has a source, target and mode. Do not serialize a parallel paint stroke or mask tiles. |
+| [MaskEditHistory](../../../../altraw/src/include/app/mask_edit_history.hpp) | Use the existing generic template with reversible repair batches. Reuse Push, Step, CanUndo, CanRedo and Applied. | Supply repair replay and the final batch. The template needs no mask identity. |
+| [BrushEditSession and BrushEditHistory](../../../../altraw/src/include/app/brush_edit_session.hpp) | Follow owner-thread ordering, local shortcuts, failure handling and Finish behavior. | These classes bind a Grade, MaskId, coverage roots and tile storage. Give repairs their own session on the photo. |
+| [Brush session tests](../../../../altraw/tests/app/brush_session_test.cpp) | Reuse the scenarios for branch-after-undo, failed Finish and photo changes. | Assert source coordinates, operation order and the number of photo edits instead of mask coverage. |
+
+[EditMaskBrush](../../../../altraw/src/edit/CMakeLists.txt) currently depends on the Brush Mask build option.
+Move the shared sampler and its required sample helpers to a common target in SH1.
+Compile them once. Keep repair documents readable independently of the Mask UI build option.
+
+The editor owner holds one proposed `RepairEditSession` for the active photo and Version.
+Keep reversible changes for affected operations only. Use the working document for previews.
+Do not copy the whole document or save a second list of repairs.
+The render worker computes candidate sources and patches. The editor owner accepts results in release order.
+
+1. After a successful preview, push one local step per stroke or completed repair edit.
+   A failed or unchanged action leaves Redo intact. A new effective action after Undo drops the redo branch.
+2. Drain pending input before stepping. Replay the typed change before moving the local cursor.
+   Stop at the opening state. Never consume an earlier photo edit through local Undo.
+3. Finish drains accepted releases. Combine only the applied prefix into one reversible photo batch.
+   Compare affected IDs, order and values with their opening values. Skip a net-zero edit.
+   Keep the session and local history on a failed write. Allow retry without a duplicate journal record.
+4. Cancel discards pending results and reverses applied changes. Write no photo history.
+   Finish before a photo or Version change. Block the switch on failure.
+   A completion from the previous photo must never modify the next photo.
+5. Reopening the tool starts fresh local history. Outside the tool, Undo and Redo act on the whole finished batch.
 
 ## Data and execution
 
 ### Document and history
 
-The proposed `RepairOperation` stores a unique nonempty ID, target path, diameter, source anchor,
-mode, feather, opacity and enabled state. One sample makes a disc. A stroke uses the first sample as its anchor.
-Translate each target sample by the same source offset. Save the actual source even when search chose it.
+The proposed `RepairOperation` stores a unique nonempty ID, target path, radius, source anchor, mode and enabled state.
+One point makes a disc. A stroke uses its first point as the anchor.
+Translate each target point by the same source offset. Save the actual source even when search chose it.
 Spot Heal writes the same Heal mode as manual selection. Search provenance has no effect on replay.
 
-Use finite reference pixel centers and positive diameters. Limit feather and opacity to [0, 1].
-Validate extents, sample counts, allocation arithmetic and image support before a write.
+Use finite reference pixel centers and a positive radius. Validate sample counts, extents and allocation arithmetic.
 Reject unknown modes, duplicate IDs, malformed paths and nonfinite coordinates.
 Clip a target to the image. Require matching source support for all affected samples and the boundary.
 Never count an area outside the physical image as valid skin or sky.
@@ -135,40 +175,53 @@ An older build must refuse the project before recovery. Keep existing document a
 Do not rewrite old history or store rendered patches in the database.
 
 Use typed insert, replace and remove edits with list position and the affected values for reversal.
-One completed action creates one history step. A cancelled drag or unchanged release creates none.
+One finished session creates at most one photo history step. A cancelled drag or unchanged release creates none.
 Reopen, version switching, Undo and Redo must restore order, source and shape without a search.
 
 ### Rendering and region reads
 
 ```text
-Lens -> sensor_linear_output -> Geometry -> CameraToAp1 or DisplayToAp1 -> develop_output
-                 |                                                           |
-                 +-> separate source and target reads -> local solve --------+-> Retouch
-                                                                                   |
-                                                            Grades / Mixers / direct DRT
+Develop
+  Decode and Lens -> sensor_linear_output (immutable input for repairs)
+                     |                    |
+                     |                    +-> original camera samples for white balance
+                     v
+                 Spot Healing (cached patches on the post-Lens grid)
+                     |
+                 Geometry (crop, rotation and view sampling)
+                     |
+                 CameraToAp1 or DisplayToAp1 -> develop_output
+                                                    |
+                                          Grades / Mixers / DRT
 ```
 
-1. Start with the scene area required by downstream work, including its neighborhood margin.
-   Find each enabled target with positive opacity that intersects this area.
-2. Walk the repairs backwards. Include earlier writes that intersect a needed source, target or boundary.
+1. Map the required scene area back through Geometry. Include downstream margins and interpolation taps.
+   Find enabled targets intersecting that footprint. Include previously invisible targets as they enter the view.
+2. Walk the repairs backwards. Include earlier writes intersecting a needed source, target or boundary.
    Carry these reads transitively. Ignore later writes. Execute the resulting set in document order.
-3. Read full patches, including the boundary, even when a view clips the target.
-   Map independent rectangles through the same geometry, pixel centers, profile, sampling footprint and scale as Develop.
-   A crop limits output only. Read outside it from the pre-crop image.
-   Include these reads in upstream residency and memory planning before dispatch.
-4. Read one repair from the image immediately before that repair. Complete its reads before writing any target pixel.
-   Permit parallel work only for independent repairs. Retain earlier results needed outside the view.
-5. Composite each covered pixel once per repair. Do not overwrite shared Develop storage.
-   Route all consumers of the developed scene through the repaired value, including a direct DRT path.
-   Keep raw camera probes and existing stored mask coverage unchanged.
-6. Use the same path for interactive renders, thumbnails and full-resolution export.
-   An absent patch, invalid transform, refused memory request or failed solve must produce a specific error.
+3. Map reference points to the decoded grid with the existing decoded-to-reference mapping and its inverse.
+   Gather complete patches from the post-Lens input, including boundaries outside the view or crop.
+   Never resample a patch to screen resolution for the solve. Keep separate rectangles for distant reads.
+4. Read each repair from the image immediately before it. Finish its reads before writing the target.
+   Run independent patches together. Retain earlier results needed outside the view.
+   Keep the shared sensor image unchanged for cache reuse, undo and original camera observations.
+5. Publish sparse corrected texels with an index of affected regions. Read each covered texel from the latest applicable result.
+   Resolve each tap before bilinear or bicubic interpolation in [Geometry sampling](../../../../altraw/src/edit/runtime/vulkan/shader/geometry_sample.slangh).
+   Use the same rule for separate Geometry, fused Geometry and Camera Color, and identity sampling.
+   Do not alias the repaired input to the original texture when a contributing repair exists.
+   Never allocate a full-frame copy for each spot.
+6. Keep the existing Develop output, range selection, Grade and Mixer connections.
+   Keep original camera observations, including white balance sampling, on the original input with the same geometry.
+   Keep stored mask coverage intact. The visual scene and direct DRT must see repaired pixels.
+7. Apply the same order in preview, thumbnails and full-size export. Report missing data and failed solves.
    Never substitute an untreated export, a smaller decode, Clone or a CPU implementation.
 
 ### Poisson blending and Clone
 
 Implement the source-gradient method from [Pérez, Gangnet and Blake, Poisson Image Editing](https://www.cs.cornell.edu/courses/cs5670/2020sp/resources/Perez_PoissonImageEditing.pdf).
-Write original Slang code. Use 32-bit floats. Decode ACEScc AP1 to scene-linear AP1 for the operation.
+Write original Slang code. Use 32-bit floats. Work directly in the linear RGB channels that enter Geometry.
+Use post-Lens camera RGB for RAW and linearized source RGB for raster images.
+Do not apply user white balance, a camera profile, AP1 conversion or ACEScc encoding inside the repair.
 Let T be the prior target image and S the aligned source. Let Ω contain the covered target pixels.
 
 ```text
@@ -176,14 +229,15 @@ D(q) = T(q) - S(q)                   for known exterior neighbors q
 degree(p) D(p) = sum D(q)            for p in Ω and its valid four-neighbors q
 H(p) = S(p) + D(p)                   for Heal
 H(p) = S(p)                          for Clone
-out(p) = T(p) + w(p) (H(p) - T(p))   with w = opacity times feathered coverage
+out(p) = T(p) + w(p) (H(p) - T(p))   with w = geometric edge coverage
 ```
 
-Use the union of the stroke tips. Keep the inner disc solid. Taper the outer fraction once.
-Keep the solve independent of opacity. This prevents the blemish inside T from guiding the reconstruction.
+Use the union of the stroke discs. Give the interior full weight.
+Use subpixel edge coverage only at the outline. Retracing inside one stroke must not increase the weight.
+Keep the defective interior of T out of the boundary calculation.
 At an image edge, count only valid neighbors. Reject a component without a known exterior neighbor.
-Preserve target alpha. Encode changed RGB back to ACEScc. Preserve untouched pixels exactly.
-Use no display clamp. Test HDR and the permitted range of the shared color functions.
+Preserve target alpha. Keep RGB in the input encoding. Preserve untouched texels exactly.
+Use no display clamp. Test HDR, negative intermediate values and finite results.
 
 Use red-black Gauss-Seidel sweeps with a Vulkan dependency between colors.
 Group independent patches. Measure the maximum absolute equation residual per channel after each group of sweeps.
@@ -193,19 +247,29 @@ Record the limit, convergence and latency in SH4. Report nonconvergence explicit
 
 ### Search and reuse
 
-Use the photo's full reference grid for automatic selection. Keep the candidate order deterministic.
+Use the same post-Lens input for selection. Express candidate positions in full reference pixels. Keep the candidate order deterministic.
 Search nearby offsets with a coarse grid and refine the best offsets at pixel spacing.
 Compare the intact outer ring with each candidate ring. Exclude the target interior from matching.
 Reject unsupported reads and overlap with the defect. Penalize strong interior edges, repeated texture,
 distance, mismatched gradients and local color differences. Break ties by distance, then row and column.
 Test a dark defect beside a bright edge and two similar defects. Report when no candidate qualifies.
 
-Keep patch results in the renderer's existing cache budget. Include the upstream image, sampling transform,
-scale, repair parameters and earlier contributing writes in the relevant content keys.
-Exclude unrelated Grade parameters and viewport translation from patch identity when the sampled grid is unchanged.
-Reuse a resident result on a Grade edit. An eviction can require another solve with the saved source.
-A source edit invalidates that repair and its dependents. Retain the original Develop result.
-Account for source reads, patches, coverage, solver buffers, reductions, cache entries and the composite output.
+Keep patch results in the existing GPU cache budget. Derive their keys from the sensor content key,
+decoded extent, reference mapping, repair data and earlier contributing writes.
+Do not include user white balance, camera color, user crop, rotation, zoom, pan or Grade parameters.
+Use the view only to select required patches. Keep the full repair set independent of view clipping.
+
+| Change | Required work |
+| --- | --- |
+| White balance or tint | Reuse resident repairs. Run camera color and its consumers. |
+| User crop, rotation, zoom or pan on the same decoded grid | Reuse overlapping patches. Sample Geometry again. Solve only newly required or evicted patches. |
+| Grade or DRT edit | Reuse the upstream result. Do not search or solve again on a cache hit. |
+| Source, radius, position, order or enabled state | Invalidate affected patches and dependent reads. Retain the original sensor image. |
+| Source pixels, demosaic, denoise, highlight recovery, Lens correction or decoded grid change | Recompute affected patches from the new input. Keep saved anchors. Report invalid mappings. |
+
+A Lens setting that changes the sensor image differs from a user crop.
+Eviction can require a new solve. Neither eviction nor a decode change permits a new automatic search.
+Budget source reads, patches, coverage, region indices, solver buffers, reductions and cached results.
 Let the pipeline own admission. Propagate its error to the editor or exporter.
 
 ### Dust sync
@@ -214,7 +278,7 @@ Select one or more circular Spot Heal targets. Choose **Sync spots** and the des
 Show the selection count and any incompatible photos before applying the edit.
 Require matching camera identity when available, reference extent, orientation and lens mapping.
 Reject an ambiguous mapping. Different user crops are valid.
-Keep target positions, diameter, opacity and feather. Allocate new IDs. Append in the selected document order.
+Keep target positions and radii. Allocate new IDs. Append in the selected document order.
 Search each destination independently. Keep all existing corrections and repairs.
 Apply the complete selection as one reversible edit per destination through the existing transfer service.
 Report success or failure per photo. Retry only the selected failures on request.
@@ -232,12 +296,12 @@ Keep each phase under 2,000 changed lines. Check the combined PR against the rep
 | Phase | Result and reason for separate review | Requires | Lines | Status |
 | --- | --- | --- | ---: | --- |
 | SH1 | Document values and compatibility before mutations | Audit | 550–800 | Planned |
-| SH2 | Durable history and write failures | SH1 | 800–1,050 | Planned |
+| SH2 | Local Undo and atomic session publication | SH1 | 800–1,050 | Planned |
 | SH3 | Region planning and independent reads before solving | SH2 | 900–1,200 | Planned |
 | SH4 | Numerical behavior independent of scheduling | SH3 | 850–1,150 | Planned |
-| SH5 | Scene routing, cache and peak memory | SH4 | 1,150–1,550 | Planned |
+| SH5 | Develop sampling, cache and peak memory | SH4 | 1,150–1,550 | Planned |
 | SH6 | Deterministic source selection without UI | SH5 | 550–800 | Planned |
-| SH7 | Viewport input and editor actions | SH6 | 1,100–1,500 | Planned |
+| SH7 | Temporary Develop panel and brush input | SH6 | 1,100–1,500 | Planned |
 | SH8 | Multi-photo transfer and partial failure | SH7 | 650–950 | Planned |
 | SH9 | Product verification and evidence | SH8 | 300–550 | Planned |
 
@@ -249,6 +313,7 @@ Each empty record uses the [completion template](#completion-template).
 ### SH1 Save ordered repairs
 
 1. Add `edit/graph/repair_operation.hpp` and its codec to EditGraph in `edit/CMakeLists.txt`.
+   Reuse the canonical sampler as specified in [Brush reuse](#reuse-of-brush-and-session-history).
    Define the values and validation from [Document and history](#document-and-history).
 2. Extend `PipelineDocument` in `edit/graph/pipeline_document.cpp`.
    Return a const view of the ordered operations for the document lifetime.
@@ -259,7 +324,7 @@ Each empty record uses the [completion template](#completion-template).
 Success — JSON read → validated document → canonical write → checkpoint read.
 Failure — Invalid source or duplicate ID → reject the input. Leave the open document unchanged.
 
-Run **D**. Add `AbsentRepairsKeepRootIdentity`, `StrokeOrderAndSourceSurviveCheckpoint`
+Run **D** and **B**. Check that a click emits one point and a resumed path retains its radius. Add `AbsentRepairsKeepRootIdentity`, `StrokeOrderAndSourceSurviveCheckpoint`
 and `DuplicateRepairIdRejectsDocument`. Check both RAW and raster documents.
 
 - [ ] Old documents retain their bytes. The new list round-trips with all fields in order.
@@ -272,17 +337,19 @@ and `DuplicateRepairIdRejectsDocument`. Check both RAW and raster documents.
    Check identity, list position and expected prior value before mutation. Reject malformed batches atomically.
 2. Extend [ProjectMetadataWriter](../../../../altraw/src/app/project_metadata_writer.cpp), project open and package validation.
    Require repair support before journal append. Preserve the highest requirement through Brush, Mixer and later saves.
-3. Use `app/editor_working_document.cpp` and `app/pipeline_document_history.cpp` for edit publication and replay.
-   Test cold recovery from a journal and from a checkpoint. Keep version histories independent.
+3. Implement the [local history rules](#reuse-of-brush-and-session-history) in the proposed `app/repair_edit_session.cpp`.
+   Use `app/editor_working_document.cpp` for preview and `app/pipeline_document_history.cpp` for the final batch.
+   Test cold recovery from a journal and from a checkpoint. Keep Version histories independent.
 
-Success — Valid edit → project compatibility write → journal append → accepted edit → history publication.
-Failure — Metadata or journal error → refuse the edit. Preserve the prior head and image.
+Success — Three strokes → three local steps → Undo once → Finish → one photo edit containing two repairs.
+Failure — Metadata or journal error → keep the panel open with local Undo. Preserve the prior photo head.
 A successfully raised reader requirement stays valid even if the next write fails.
 
-Run **H** and **D**. Add `RepairUndoRestoresSourceAndOrder`, `RepairJournalSurvivesRestart`,
-`OlderReaderRefusesBeforeRecovery` and `FailedAppendKeepsPreviousVersion`. Inject each write failure.
+Run **H**, **D**, **B** and **S**. Add `RepairUndoRestoresSourceAndOrder`, `RepairJournalSurvivesRestart`,
+`OlderReaderRefusesBeforeRecovery`, `UndoThenNewStrokeDropsRedo` and `FailedFinishRetriesOnce`.
+Inject each write failure. Test Cancel after several releases and a session with no net change.
 
-- [ ] Undo, Redo, restart and Version switching recover the same repairs. An old reader cannot discard them.
+- [ ] Finish produces one reversible photo edit for a changed session. Cancel and net-zero sessions produce none.
 
 **Completion record** — Pending.
 
@@ -292,11 +359,11 @@ Run **H** and **D**. Add `RepairUndoRestoresSourceAndOrder`, `RepairJournalSurvi
    Return frame-owned rectangles and ordered operation indices. Check bounds before allocation.
 2. Extend `region_requirements.cpp` and `frame_reads.cpp` in that directory.
    Include downstream margins and transitive earlier writes. Preserve separate rectangles for distant reads.
-3. Extend `edit/runtime/vulkan/vulkan_geometry_camera_pass.cpp` and `vulkan_display_to_ap1_pass.cpp`.
-   Gather local patches from the pre-crop source with the current transform and input profile.
-   Share the existing Slang sampling functions. Keep these reads internal until SH5.
+3. Add post-Lens patch reads under `edit/runtime/vulkan/`. Read from `sensor_linear_output` before Geometry.
+   Include the boundary on the same decoded grid. Never run a camera color conversion on a patch.
+   Keep these reads internal until SH5.
 
-Success — Visible output → ordered reads → source and target patches at the requested scale.
+Success — Visible footprint → ordered reads → complete source and target patches on the post-Lens grid.
 Failure — Missing source support → return the offending repair ID and region. Release temporary allocations.
 
 Run **G**. Add `DistantSourceKeepsSmallReadRegions`, `EarlierOffscreenRepairFeedsVisibleSource`
@@ -321,14 +388,16 @@ Failure — Missing boundary, nonfinite result or exceeded limit → return the 
 Run **V**. Add `ConstantOffsetKeepsSourceGradients`, `ExteriorAndAlphaStayUnchanged`,
 `CloneUsesTheChosenSource` and `UnconvergedSolveReportsFailure`. Check dimensions, range and finite values.
 
-- [ ] The solver meets its residual criterion. Tests cover opacity zero and one, HDR, edges and failure.
+- [ ] The solver meets its residual criterion. Tests cover edge coverage, HDR, negative values and failure.
 
 **Completion record** — Pending.
 
 ### SH5 Share the repaired image
 
-1. Extend `graph_compiler.cpp`, `compiler/scene_lowering.cpp` and `execution_plan.cpp` under `edit/runtime/`.
-   Bind one repaired scene value before resolving branches. Preserve original camera reads and empty plans.
+1. Extend `graph_compiler.cpp`, `compiler/frame_reads.cpp` and `execution_plan.cpp` under `edit/runtime/`.
+   Bind repairs between Lens and Geometry. Preserve camera observations and the empty plan.
+   Update `vulkan/vulkan_geometry_camera_pass.cpp` and the Geometry shaders for all sampling paths.
+   Keep the direct and fused paths consistent when Geometry uses the identity mapping.
 2. Extend `compiler/value_lifetime.cpp`, `compiler/scene_memory.cpp` and the Vulkan executor.
    Budget all SH3 and SH4 work before submission. Respect final reads before storage reuse.
 3. Extend `result_content_key.cpp`, `runtime_invalidation.cpp` and static plan selection.
@@ -336,12 +405,16 @@ Run **V**. Add `ConstantOffsetKeepsSourceGradients`, `ExteriorAndAlphaStayUnchan
 4. Route preview, thumbnail and export through the same scene computation.
    Check serial Grades, both Mixer types, a disabled Grade, range selection and direct DRT.
 
-Success — Develop → shared repaired value → scene consumers → requested output.
+Success — Lens → corrected texels → Geometry → camera or raster color → original scene consumers.
 Failure — Admission refusal or dispatch error → release work buffers. Return the actual failure without an untreated output.
 
 Run **G**, **V** and **R**. Add `EmptyListKeepsPassesAndAllocations`, `BothBranchesReadOneRepair`,
 `GradeChangeReusesResidentRepair` and `PeakIncludesOffscreenDependencies`.
-Check that a source edit recomputes only affected repairs and keeps Develop.
+Add `WhiteBalanceDragReusesRepairs`, `RotationReusesResidentPatches` and `IdentitySamplingIncludesRepairs`.
+Count searches and solves across 30 successive changes to temperature, tint, crop and angle.
+Hold the decoded grid and visible targets constant. Require zero new searches and solves after warm-up.
+Check that a source edit recomputes only affected repairs and keeps the Lens result.
+Change a Lens setting separately. Verify that the repaired input updates without another search.
 
 - [ ] All consumers see the expected input. The measured managed peak fits the plan. Empty frames incur no repair work.
 
@@ -353,7 +426,7 @@ Check that a source edit recomputes only affected repairs and keeps Develop.
    Implement the candidate checks and ranking in [Search and reuse](#search-and-reuse).
    Measure the candidate count and search time. Record the weights, search bounds and evidence.
 2. Add `FindRepairSource` in `edit/runtime/vulkan/vulkan_repair_pass.cpp`.
-   Read the prior scene and proposed shape. Return one reference anchor or an explicit search error.
+   Read the prior post-Lens patches and proposed shape. Return one reference anchor or an explicit search error.
    The render worker owns the temporary scores until reduction completes.
 3. Let the session request search only for the documented actions. Keep normal frame execution independent of search.
 
@@ -369,23 +442,24 @@ and `ReplayNeverSearches`. Include sky, a horizon, a portrait and an invalid sea
 
 ### SH7 Edit spots and strokes
 
-1. Confirm the [interaction mock](#interaction). Add `app/repair_edit_session.cpp` beside `brush_edit_session.cpp`.
-   Keep one pending change on the editor owner. Route search and solve through the existing render worker.
-   Publish accepted changes through `EditorSessionService`. Use existing session close and input ownership rules.
-2. Extend `ui/editor_rhi/editor_overlay_item.cpp`. Map clicks, drags and handles through the current reference transform.
-   Cancel a draft on photo change. Test switching photos during search through the production session path.
-3. Add `RetouchPanel.qml` under `ui/alcedo_main/qml/` and register it in `ui/alcedo_main/CMakeLists.txt`.
-   Connect the C++ controls, translations and focus actions. Keep the tool independent of the active Grade.
-   Expose Sync spots when SH8 supplies the action.
+1. Confirm the [interaction mock](#interaction). Connect the SH2 session to `EditorSessionService`.
+   Route input through the existing editor owner. Queue searches and solves on the render worker.
+   Keep input responsive during consecutive clicks. Test switching photos during search through the real session path.
+2. Extend `ui/editor_rhi/editor_overlay_item.cpp`. Map clicks, drags and handles through the reference transform.
+   Keep source selection, Clone and repair actions in the viewport. Reuse the SH1 sampler for drag input.
+3. Add a hidden `SpotHealingPanel.qml` under `ui/alcedo_main/qml/` and register it in `ui/alcedo_main/CMakeLists.txt`.
+   Bind the Develop brush action, Radius, Done, Cancel, translations and focus restoration.
+   Keep the panel hidden until entry. Keep the Mask Brush settings independent.
 
-Success — Pointer release → search or manual anchor → validated preview → one durable edit → selected repair.
-Failure — Escape, failed search or rejected edit → discard unpublished work or keep the editable target for correction.
-Do not apply a late result to another photo.
+Success — Develop brush → temporary panel → local previews → Done → one photo edit → previous page.
+Failure — Search error → retain the draft. Failed Finish → keep the panel and local history.
+Cancel → restore the opening repairs and prior page. Block publication to a different photo.
 
-Run **U** and **V**. Add `OneStrokeCreatesOneUndoStep`, `EscapeKeepsCommittedSource`
-and `PhotoSwitchCannotApplyPendingRepair`. Check real input at fit and 100% on a narrow and wide window.
+Run **U**, **B**, **S** and **V**. Add `BrushOpensRadiusOnlyPanel`, `EscapeDropsOnlyActiveStroke`,
+`PhotoSwitchFinishesBeforeLeaving` and `CancelRestoresOpeningRepairs`.
+Check real input at fit and 100% on a narrow and wide window.
 
-- [ ] All three modes work. Closing Retouch clears its guides and returns shortcuts to their previous owner.
+- [ ] The panel shows only Radius as a brush setting. All three modes work. Exit restores focus and shortcut ownership.
 
 **Completion record** — Pending.
 
@@ -413,14 +487,14 @@ and `FailedSecondSpotLeavesPhotoUnchanged`. Include a mixed selection and a retr
 1. Extend `altraw/tests/edit/runtime/vulkan_export_test.cpp` and the real-project transfer tests.
    Exercise save, process restart, thumbnail regeneration and full-resolution export.
 2. Use a dust series, a portrait with raised blemishes and a raster image. Include the default tone curve.
-   Inspect the target and surrounding texture at 100%. Repeat after crop, rotation, Skin Retouch and sharpening.
+   Inspect the target and surrounding texture at 100%. Repeat after white balance, crop, rotation, Skin Retouch and sharpening.
 3. Capture the [acceptance evidence](#acceptance-evidence). Record the device, driver, build, input dimensions and render scale.
    Keep private pictures local. Record reproducible crop coordinates and measurements in this section.
 
 Success — Saved repairs → reopen → thumbnail, preview and exported file with the same repairs.
 Failure — Inject a missing source or refused allocation → specific editor and export errors. Verify no false success.
 
-Run **D**, **H**, **G**, **V**, **R**, **U** and **T**. Add `CropOutsideSourceSurvivesFullExport`
+Run **D**, **H**, **B**, **S**, **G**, **V**, **R**, **U** and **T**. Add `CropOutsideSourceSurvivesFullExport`
 and `ReopenedThumbnailUsesSavedRepairs`. Report missing platforms and skipped manual checks separately.
 
 - [ ] Record every acceptance result and any remaining defect. Keep #1768 open until the required behavior passes.
@@ -431,10 +505,14 @@ and `ReopenedThumbnailUsesSavedRepairs`. Report missing platforms and skipped ma
 
 | Scenario | Required observation |
 | --- | --- |
-| No repairs, all disabled, or all at zero opacity | Same pass sequence and allocation counts as the original path. No repair dispatch. |
+| No repairs or all disabled | Same pass sequence and allocation counts as the original path. No repair dispatch. |
 | Dust across a crop boundary | Same source anchor after crop, rotation and reopen. Check all four edges and one source outside the crop. |
 | Raised spot beside freckles | The selected defect disappears. Nearby freckles and skin texture survive. Check the seam at 100%. |
 | Masked skin grade plus a Mixer | Every branch starts from the repaired scene. Check that Grade Mix cannot reveal the original spot. |
+| Temperature, tint, crop and rotation drags | Count dispatches across 30 frames per control. Resident spots on the same grid need no new search or solve. |
+| Lens correction changes the input | Invalidate affected patches. Keep source coordinates. |
+| Three strokes, Undo, Done | Two repairs remain in one photo edit. Global Undo removes both. Redo restores both. |
+| Cancel or failed Finish | Cancel restores the opening photo. Failed Finish retains the panel for retry and local Undo. |
 | Exposure drag after a warm solve | Zero searches and zero new solves for unchanged resident patches. Verify cache eviction separately. |
 | Two dependent repairs and one independent repair | Editing the first updates its dependent. The independent patch stays reusable. |
 | Sync to sky, roof and an incompatible photo | Two independent searches. Report the incompatible photo without changing it. |
@@ -450,6 +528,8 @@ Report the planned and observed peak separately. A memory estimate alone cannot 
 
 Use [build and test rules](../../../dev/build_and_test.md). Register the proposed `RepairVulkanTest`
 in `altraw/tests/edit/CMakeLists.txt` and `RepairSessionTest` in `altraw/tests/ui/CMakeLists.txt`.
+Register the proposed `RepairControlsTest` with the C++ control tests in SH7.
+Run the Brush groups with `ALCEDO_ENABLE_BRUSH_MASK=ON`. Verify the shared sampler also builds with the option off.
 Use the executable name plus a period as each CTest prefix. Recheck discovery after registration.
 Build and run only the groups named by the phase and the direct callers of changed code.
 
@@ -463,7 +543,9 @@ $groups = @{
   G = 'GpuDagGeometryTest','GpuDagRawInputTest','VulkanGeometryColorTest'
   V = 'RepairVulkanTest'
   R = 'RenderMemoryPlanTest','GraphImageCacheRetentionTest','VulkanPrimaryGradeTest','VulkanGradeDetailTest','VulkanExportTest'
-  U = 'RepairSessionTest','BrushSessionTest'
+  B = 'BrushCanonicalSamplerTest','BrushHistoryTest','BrushSessionTest'
+  S = 'RepairSessionTest'
+  U = 'BrushControlsTest','RepairControlsTest'
   T = 'AdjustmentTransferControllerTest','EditorAdjustmentTransferRealProjectE2eTest'
 }
 function Test-RepairGroup([string[]]$Names) {
