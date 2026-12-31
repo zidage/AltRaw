@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "decoders/processor/nn/vulkan_demosaicnet.hpp"
+#include "edit/runtime/render_cancelled.hpp"
 #include "edit/runtime/scene_memory.hpp"
 #include "edit/runtime/vulkan/vulkan_allocation_layout.hpp"
 #include "edit/runtime/vulkan/vulkan_memory_events.hpp"
@@ -273,22 +274,52 @@ void VulkanMemoryTransfer::Reserve(FrameAllocations<VulkanBackend>& allocations)
     allocations.UseIndependent(workspace_.Device());
 }
 
+void VulkanMemoryTransfer::Recheck(ExportBoundary boundary) {
+  if (boundary_ == placement_.remaining.size()) return;
+  const auto& need = placement_.remaining[boundary_];
+  if (need.boundary != boundary) return;
+  const auto stage = [&] {
+    switch (boundary) {
+      case ExportBoundary::Geometry:
+        return "Export / Geometry";
+      case ExportBoundary::Color:
+        return "Export / Camera conversion";
+      case ExportBoundary::Scene:
+        return "Export / Scene";
+      case ExportBoundary::Transfer:
+        return placement_.actions.at(next_).move == Download ? "Export / Swap download"
+                                                             : "Export / Swap restore";
+      case ExportBoundary::Released:
+        return "Export / Scene";
+      case ExportBoundary::Display:
+        return "Export / Display";
+      case ExportBoundary::Readback:
+        return "Export / Download";
+    }
+    throw std::logic_error("Unknown export boundary");
+  }();
+  vulkan::VulkanBlockRequest::RecheckFrame(stage, need.device, need.host, need.swap);
+  ++boundary_;
+}
+
 auto VulkanMemoryTransfer::Due(std::size_t position) const -> bool {
   return next_ < placement_.actions.size() &&
          trace_.events[placement_.actions[next_].before].step == position;
 }
 
 void VulkanMemoryTransfer::CheckCancellation() const {
-  if (cancelled_ && cancelled_())
-    throw std::runtime_error("Render cancelled during Vulkan transfer");
+  if (cancelled_ && cancelled_()) throw RenderCancelled("Render cancelled during Vulkan transfer");
 }
 
 void VulkanMemoryTransfer::Advance(std::size_t position) {
   if (!Due(position)) return;
   workspace_.Device().SynchronizeRecordedWork(command_);
   while (Due(position)) {
+    const auto& action = placement_.actions[next_];
+    if (action.move == Download || action.move == Restore) Recheck(ExportBoundary::Transfer);
     CheckCancellation();
-    Apply(placement_.actions[next_]);
+    Apply(action);
+    if (action.move != Reacquire) Recheck(ExportBoundary::Released);
     ++next_;
   }
 }

@@ -80,6 +80,15 @@ struct RenderStageMemory {
   std::uint64_t            device_at_combined = 0;
 };
 
+enum class ExportBoundary { Geometry, Color, Scene, Transfer, Released, Display, Readback };
+
+/// Growth above the bindings still resident at this point of the selected replay.
+/// Transfer entries follow the order of the Download and Restore actions.
+struct RemainingRenderMemory {
+  ExportBoundary boundary;
+  std::uint64_t  device, host, swap;
+};
+
 struct RenderMemoryPlan {
   RenderAllocationMode            mode     = RenderAllocationMode::Default;
   PlacementEvidence               evidence = PlacementEvidence::None;
@@ -87,6 +96,7 @@ struct RenderMemoryPlan {
   RenderStageMemory               peak;
   std::vector<RenderStageMemory>  stages;
   std::vector<RenderMemoryAction> actions;
+  std::vector<RemainingRenderMemory> remaining;
   std::vector<std::size_t>        peak_ranges;
   std::size_t                     event = 0;
   std::string_view                stage, owner;

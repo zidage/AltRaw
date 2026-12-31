@@ -303,6 +303,7 @@ void TraceDevelop(InputTrace& t, const PipelineDocument& doc, const PreparedRawI
       VulkanDrtSceneEncoding(doc) == SceneEncoding::AcesccAp1, [](const auto&) { return false; });
   const auto decoded = Sensor(t, plan, input, doc, weights_loaded);
   const auto sensor  = Lens(t, plan, input, doc, decoded);
+  t.plan.boundaries.geometry = t.plan.events.size();
   t.stage            = "Geometry";
   Id geometry        = sensor;
   if (!fused) {
@@ -326,6 +327,7 @@ void TraceDevelop(InputTrace& t, const PipelineDocument& doc, const PreparedRawI
   }
   storage.recording = (!fused && plan.encode_geometry_resample && !exact) ||
                       (sample && (!exact || !plan.encode_geometry_resample));
+  t.plan.boundaries.color = t.plan.events.size();
   t.stage = raster ? "DisplayToAp1" : "CameraToAp1";
   if (!fused) t.plan.ap1 = t.Image("AP1", t.plan.render);
   t.owner = "Color parameters";
@@ -360,6 +362,7 @@ void TraceDevelop(InputTrace& t, const PipelineDocument& doc, const PreparedRawI
     t.Event(Retain, sensor);
     if (geometry != sensor) t.Event(Retain, geometry);
   }
+  t.plan.boundaries.scene = t.plan.events.size();
   t.stage = "Scene input";
   t.Event(Read, t.plan.ap1);
   if (through_scene) {

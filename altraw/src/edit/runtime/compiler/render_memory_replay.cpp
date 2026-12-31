@@ -31,6 +31,41 @@ struct Binding {
   bool                   available = false;
 };
 
+/// Record the replay peaks between actual execution boundaries. The reverse pass excludes
+/// completed peaks and subtracts bindings that are still charged to the manager at entry.
+class RemainingGrowth {
+ public:
+  void Begin(ExportBoundary boundary, const Use& held) {
+    intervals_.push_back({boundary, held.additional, held.host, held.swap});
+    peaks_.push_back(intervals_.back());
+  }
+
+  void Observe(const Use& held) {
+    if (peaks_.empty()) return;
+    auto& peak  = peaks_.back();
+    peak.device = std::max(peak.device, held.additional);
+    peak.host   = std::max(peak.host, held.host);
+    peak.swap   = std::max(peak.swap, held.swap);
+  }
+
+  auto Finish() -> std::vector<RemainingRenderMemory> {
+    Bytes device = 0, host = 0, swap = 0;
+    for (Id i = intervals_.size(); i-- > 0;) {
+      device       = std::max(device, peaks_[i].device);
+      host         = std::max(host, peaks_[i].host);
+      swap         = std::max(swap, peaks_[i].swap);
+      auto& entry  = intervals_[i];
+      entry.device = device - entry.device;
+      entry.swap   = swap - entry.swap;
+      entry.host   = std::max(entry.swap, host - entry.host);
+    }
+    return std::move(intervals_);
+  }
+
+ private:
+  std::vector<RemainingRenderMemory> intervals_, peaks_;
+};
+
 /// Recover contributors once at the winning event. Rebuilding this set on every new peak
 /// would make a sequence of acquisitions quadratic.
 void Contributors(const Schedule& s, std::span<const RenderMemoryAction> actions, bool before_event,
@@ -101,6 +136,8 @@ auto Schedule::Replay(std::span<const RenderMemoryAction> actions, bool relaxed,
   const auto&          t = request.trace;
   std::vector<Binding> slots(t.ranges.size());
   Use                  held;
+  RemainingGrowth                  growth;
+  const bool                       export_frame = !trial && t.mode != RenderAllocationMode::Default;
   Id                   cursor = 0, peak_cursor = 0;
   bool                 peak_before_event = false;
   // A restore can reach the peak just before the event reads the returned storage.
@@ -114,6 +151,14 @@ auto Schedule::Replay(std::span<const RenderMemoryAction> actions, bool relaxed,
     if (!trial && result.reason.empty()) result.event = i;
     const auto& e      = t.events[i];
     auto&       stage  = result.stages[points[i].stage];
+    if (export_frame) {
+      const auto& entries = t.boundaries;
+      if (entries.geometry == i) growth.Begin(ExportBoundary::Geometry, held);
+      if (entries.color == i) growth.Begin(ExportBoundary::Color, held);
+      if (entries.scene == i) growth.Begin(ExportBoundary::Scene, held);
+      if (entries.readback == i) growth.Begin(ExportBoundary::Readback, held);
+      if (e.action == DisplayEntry) growth.Begin(ExportBoundary::Display, held);
+    }
     const auto record = [&](std::optional<Id> range, bool moving = true, bool downloading = false) {
       if (trial) return !Check(held);
       if (const auto f = Check(held); f) {
@@ -123,6 +168,7 @@ auto Schedule::Replay(std::span<const RenderMemoryAction> actions, bool relaxed,
         }
         if (result.reason.empty()) Fail(i, f, range);
       }
+      growth.Observe(held);
       // A download still holds its source until the copy has completed.
       const auto applied = downloading ? cursor - 1 : cursor;
       if (request.collect_stage_ranges && held.device > stage.planned.bytes)
@@ -167,6 +213,7 @@ auto Schedule::Replay(std::span<const RenderMemoryAction> actions, bool relaxed,
             b.at == Location::Device) {
           held.Apply(c.resident, false);
           b.at = Location::Returned;
+          if (export_frame) growth.Begin(ExportBoundary::Released, held);
         } else if (a.move == Reacquire && i == g.end && b.at == Location::Returned &&
                    e.action == Reuse) {
           // PrepareWrite at step entry is permission only. Charge the member here,
@@ -180,12 +227,14 @@ auto Schedule::Replay(std::span<const RenderMemoryAction> actions, bool relaxed,
         if (!points[i].boundary || (out && i >= g.end) || (!out && a.move != Restore) ||
             b.at != (out ? Location::Device : Location::Host) || !c.backing.copy)
           return reject(i, "Invalid transfer boundary or source", a.range);
+        if (export_frame) growth.Begin(ExportBoundary::Transfer, held);
         held.Apply(out ? c.copy : c.resident, true);
         held.Apply(c.staging, true);
         if (!record(a.range, true, out)) return false;
         held.Apply(c.staging, false);
         held.Apply(out ? c.resident : c.copy, false);
         b.at = out ? Location::Host : Location::Device;
+        if (export_frame) growth.Begin(ExportBoundary::Released, held);
         if (!trial) {
           for (auto* row : {&result.peak, &stage}) {
             auto& traffic = out ? row->bytes_out : row->bytes_in;
@@ -246,6 +295,7 @@ auto Schedule::Replay(std::span<const RenderMemoryAction> actions, bool relaxed,
   result.evidence = PlacementEvidence::Replayed;
   result.status   = result.peak.swap.bytes ? UsesSwap : Fits;
   result.actions.assign(actions.begin(), actions.end());
+  result.remaining = growth.Finish();
   Contributors(*this, actions.first(peak_cursor), peak_before_event, result.peak.planned,
                result.peak_ranges);
   for (Id i = 0; i < positions.size(); ++i) {

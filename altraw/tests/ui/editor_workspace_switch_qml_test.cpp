@@ -35,6 +35,7 @@
 #include <QStringList>
 #include <QTest>
 #include <QVariant>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -42,6 +43,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 
@@ -56,6 +58,7 @@
 #include "sleeve/storage.hpp"
 #include "support/harness_completing_pipeline_scheduler_port.hpp"
 #include "ui/album_backend_populated_project_fixture.hpp"
+#include "ui/alcedo_main/album_backend/editor_gpu_resource_release.hpp"
 #include "ui/alcedo_main/album_backend/editor_photo_list.hpp"
 #include "ui/alcedo_main/album_backend/editor_session_controller.hpp"
 #include "ui/alcedo_main/album_backend/export_queue.hpp"
@@ -71,6 +74,7 @@
 #include "ui/edit_viewer/frame_sink.hpp"
 #include "ui/editor_rhi/editor_interaction_controller.hpp"
 #include "ui/main_qml_test_fixture.hpp"
+#include "vulkan/vulkan_context.hpp"
 
 namespace altraw::ui::test {
 namespace {
@@ -164,6 +168,7 @@ TEST_F(EditorWorkspaceSwitchQmlTest, ExportKeepsTheViewportAndLibraryQueueUntilE
   QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, PathToQString(temp_dir_));
   const auto       restore = qScopeGuard([old_format] { QSettings::setDefaultFormat(old_format); });
   std::atomic<int> restores{0};
+  std::atomic<bool> refuse_interactive{false};
   auto             loaded = LoadMainWindow(false);
   ASSERT_NE(loaded, nullptr);
   ASSERT_NE(loaded->window, nullptr);
@@ -177,13 +182,18 @@ TEST_F(EditorWorkspaceSwitchQmlTest, ExportKeepsTheViewportAndLibraryQueueUntilE
   // through its scheduler port. The export service renders the actual file on Vulkan.
   auto port = std::make_shared<altraw::test::HarnessCompletingPipelineSchedulerPort>();
   port->SetSinkResolver([&host] { return host.editor_session()->presentation_frame_sink(); });
-  port->SetFrameProducer([&restores](IFrameSink*, const EditorRenderRequest& request) {
-    if (request.intent.reason == EditorRenderReason::RestoreAfterExport) {
-      EXPECT_FALSE(request.intent.present_frame);
-      ++restores;
-    }
-    return true;
-  });
+  port->SetFrameProducer(
+      [&restores, &refuse_interactive](IFrameSink*, const EditorRenderRequest& request) {
+        if (refuse_interactive) {
+          throw std::runtime_error(
+              "Render placement refused at Sharpen / Rows: DeviceLimit, deficit 80 bytes");
+        }
+        if (request.intent.reason == EditorRenderReason::RestoreAfterExport) {
+          EXPECT_FALSE(request.intent.present_frame);
+          ++restores;
+        }
+        return true;
+      });
   host.editor_render_coordinator()->SetPipelineSchedulerPort(std::move(port));
   auto* queue = host.export_queue();
   queue->AddTargets({host.library()->model().getItemAt(1)});
@@ -316,10 +326,97 @@ TEST_F(EditorWorkspaceSwitchQmlTest, ExportKeepsTheViewportAndLibraryQueueUntilE
   selection->Clear();
   EXPECT_EQ(action->property("text").toString(),
             QCoreApplication::translate("EditorWorkspace", "Export…"));
+
+  // A single export with no room for the first image keeps its own failure row. The
+  // interactive frame and the unrelated library queue stay available.
+  auto&      manager = vulkan::VulkanContext::Instance().RenderMemory();
+  const auto limits  = manager.InspectDeviceLocal();
+  const auto room =
+      limits.unified ? std::min(limits.headroom, limits.host_headroom) : limits.headroom;
+  constexpr uint64_t margin = 8ULL << 20;
+  ASSERT_TRUE(room && *room > margin);
+  auto held = manager.ReserveLocal("Concurrent preview", *room - margin);
+  finished.clear();
+  ASSERT_TRUE(QMetaObject::invokeMethod(action, "clicked"));
+  ASSERT_TRUE(QMetaObject::invokeMethod(action, "clicked"));
+  ASSERT_TRUE(
+      WaitUntil([&] { return !finished.empty() && !handler->EditorRestorePending(); }, 120000));
+  held = {};
+  ASSERT_EQ(handler->ExportFailed(), 1) << handler->ExportStatus().toStdString();
+  EXPECT_TRUE(handler->EditorExportError().value("memoryError").toBool())
+      << handler->ExportErrorSummary().toStdString();
+  EXPECT_TRUE(handler->ExportItemErrors().isEmpty());
+  EXPECT_EQ(queue->Targets(), QVariantList{before.back()});
+  EXPECT_EQ(session->presentation_frame_sink(), sink);
+  auto* alert = loaded->window->findChild<QQuickItem*>("editorRenderErrorAlert");
+  ASSERT_NE(alert, nullptr);
+  EXPECT_FALSE(alert->isVisible());
+  auto* list = action->parentItem()->findChild<QQuickItem*>("exportQueueList");
+  ASSERT_NE(list, nullptr) << AppQmlWarnings(*loaded).toStdString();
+  ASSERT_TRUE(
+      WaitUntil([&] { return list->property("currentItem").value<QQuickItem*>() != nullptr; }));
+  auto* row    = list->property("currentItem").value<QQuickItem*>();
+  auto* detail = row->findChild<QQuickItem*>("exportQueueDetail");
+  ASSERT_NE(detail, nullptr);
+  ASSERT_TRUE(WaitUntil([&] { return detail->isVisible() && detail->width() > 0; }))
+      << AppQmlWarnings(*loaded).toStdString();
+  EXPECT_EQ(detail->property("detail"), handler->EditorExportError().value("detail"));
+  for (const auto* name : {"exportQueueFileName", "exportQueueStatus", "exportQueueExplanation"}) {
+    auto* field = row->findChild<QQuickItem*>(name);
+    ASSERT_NE(field, nullptr);
+    EXPECT_NEAR(field->mapToItem(row, QPointF{}).x(), detail->mapToItem(row, QPointF{}).x(), 1)
+        << name;
+  }
+  auto* summary = row->findChild<QQuickItem*>("exportQueueSummary");
+  ASSERT_NE(summary, nullptr);
+  ASSERT_TRUE(QMetaObject::invokeMethod(summary, "clicked"));
+  EXPECT_FALSE(detail->isVisible());
+  ASSERT_TRUE(QMetaObject::invokeMethod(summary, "clicked"));
+  EXPECT_TRUE(detail->isVisible());
+  back = action->parentItem()->findChild<QQuickItem*>("editorExportBack");
+  ASSERT_NE(back, nullptr);
+  ASSERT_TRUE(QMetaObject::invokeMethod(back, "clicked"));
+  ASSERT_TRUE(WaitUntil([&] { return stack->isEnabled(); }));
+
+  // Only a failure on the interactive port goes to the viewport. The next frame clears it.
+  refuse_interactive = true;
+  ASSERT_TRUE(session->submitPatch("exposure", R"({"value":0.75})", true));
+  ASSERT_TRUE(WaitUntil([&] { return alert->isVisible(); }));
+  EXPECT_FALSE(alert->property("message").toString().isEmpty());
+  EXPECT_TRUE(alert->property("detail").toString().contains("Sharpen"));
+  refuse_interactive = false;
+  ASSERT_TRUE(session->submitPatch("exposure", R"({"value":0.5})", true));
+  ASSERT_TRUE(WaitUntil([&] { return !alert->isVisible(); }));
+
+  // The release can fail before any worker starts. Its synchronous resume must not close
+  // the export page or change the status of an unselected entry.
+  handler->SetExportGpuResourceRelease(
+      {.release =
+           [](EditorGpuResourceReleaseHooks::ReleaseCompletion done) {
+             done(false,
+                  "Render placement refused at Export / Release: HostLimit, deficit 8 bytes");
+           },
+       .resume = [handler] { handler->FinishEditorRestore({}); }});
+  selection->Replace(QVariantList{photo, host.library()->model().getItemAt(1)});
+  finished.clear();
+  ASSERT_TRUE(QMetaObject::invokeMethod(action, "clicked"));
+  ASSERT_TRUE(QMetaObject::invokeMethod(action, "clicked"));
+  ASSERT_TRUE(WaitUntil([&] { return !finished.empty(); }));
+  ASSERT_EQ(handler->ExportFailed(), 2);
+  EXPECT_TRUE(handler->EditorExportError().isEmpty());
+  EXPECT_EQ(handler->ExportItemErrors().size(), 2);
+  for (const auto& status : handler->ExportItemStatuses()) EXPECT_EQ(status.toString(), "failed");
+  EXPECT_EQ(queue->Targets().size(), 3);
+  EXPECT_FALSE(alert->isVisible());
+  auto* batch = action->parentItem()->findChild<QQuickItem*>("exportQueueList");
+  ASSERT_NE(batch, nullptr);
+  EXPECT_TRUE(
+      WaitUntil([&] { return batch->isVisible() && batch->property("count").toInt() == 2; }));
   for (const auto& warning : loaded->qml_warnings) {
     const auto file = warning.url().fileName();
     EXPECT_FALSE(file == "EditorWorkspace.qml" || file == "ExportInspectorPanel.qml" ||
-                 file == "ShellSignals.qml" || file == "Main.qml")
+                 file == "RenderErrorDetail.qml" || file == "ShellSignals.qml" ||
+                 file == "Main.qml")
         << warning.toString().toStdString();
   }
 }

@@ -38,6 +38,7 @@
 
 #include "edit/runtime/vulkan/vulkan_memory_transfer.hpp"
 #endif
+#include "edit/runtime/render_cancelled.hpp"
 #include "edit/runtime/render_progress.hpp"
 #include "edit/runtime/result_persistence.hpp"
 #include "edit/runtime/runtime_invalidation.hpp"
@@ -261,6 +262,12 @@ class PlanExecutor {
         workspace.TransientBuffers().ReleaseDeviceMemory();
       }
 
+#ifdef HAVE_VULKAN
+      const auto recheck = [&](ExportBoundary boundary) {
+        if (moves) moves->Recheck(boundary);
+      };
+      recheck(ExportBoundary::Geometry);
+#endif
       report_group(DevelopGroup::LensAndGeometry, 1);
       if (!geometry_with_color) {
         diag::PreviewPassInterval geometry_pass(plan.geometry_output.producer.Value(),
@@ -287,6 +294,9 @@ class PlanExecutor {
         workspace.ReleaseConsumedImage(plan.sensor_linear_output);
       }
 
+#ifdef HAVE_VULKAN
+      recheck(ExportBoundary::Color);
+#endif
       report_group(DevelopGroup::Color, 2);
       {
         // CameraToAp1 for RAW input, DisplayToAp1 for raster input; both write develop_output.
@@ -324,6 +334,9 @@ class PlanExecutor {
         // back to the device before the scene-work images come.
         workspace.Textures().ReleaseUnleased();
       }
+#ifdef HAVE_VULKAN
+      recheck(ExportBoundary::Scene);
+#endif
       workspace.EnsureSceneWorkImages(geometry_extent);
       auto& pool       = workspace.SceneWork();
       bool  keep_spare = !exact_release;
@@ -502,6 +515,9 @@ class PlanExecutor {
               workspace.Textures().ReleaseUnleased();
               workspace.TransientBuffers().Reset();
             }
+#ifdef HAVE_VULKAN
+            recheck(ExportBoundary::Display);
+#endif
             stats.drt_entry_scene_members   = pool.MemberCount();
             stats.drt_entry_scene_bytes     = pool.CurrentBytes();
             stats.drt_entry_retired_members = before - pool.MemberCount();
@@ -569,6 +585,9 @@ class PlanExecutor {
         workspace.Textures().ReleaseUnleased();
       }
 
+#ifdef HAVE_VULKAN
+      recheck(ExportBoundary::Readback);
+#endif
       if (probe && probe->target) ++stats.mask_display_dispatches;
       stats.result_content_hits += workspace.Images().ContentHitCount() - hits_before;
       stats.result_content_misses += workspace.Images().ContentMissCount() - misses_before;
@@ -589,7 +608,7 @@ class PlanExecutor {
       if constexpr (requires(Device& d) { d.ReleaseNeuralDemosaicWorkspace(); }) {
         device.ReleaseNeuralDemosaicWorkspace();
       }
-      device.ReportError(ex.what());
+      if (!dynamic_cast<const RenderCancelled*>(&ex)) device.ReportError(ex.what());
       throw;
     } catch (...) {
       device.CancelRender();

@@ -3,6 +3,7 @@
 
 #include "ui/alcedo_main/album_backend/error_record_service.hpp"
 
+#include <QCoreApplication>
 #include <utility>
 
 #include "alcedo_version.hpp"
@@ -98,13 +99,77 @@ auto ErrorRecordVariant(const ErrorRecord& record) -> QVariantMap {
   if (title.isEmpty()) {
     title = detail;
   }
-  return {
+  QVariantMap result{
       {QStringLiteral("category"), token(ErrorCategoryToken(record.category))},
       {QStringLiteral("scope"), token(ErrorScopeToken(record.scope))},
       {QStringLiteral("title"), title},
       {QStringLiteral("detail"), detail},
       {QStringLiteral("retryPossible"), record.retry_possible},
   };
+  // Keep the existing translation context when the same AI explanation appears in a row.
+  switch (record.category) {
+    case ErrorCategory::AiDenoiseModelNotInstalled:
+      result.insert(QStringLiteral("message"),
+                    QCoreApplication::translate("EditorAiDenoiseErrorCard",
+                                                "The model file is not in the AI model folder."));
+      return result;
+    case ErrorCategory::AiDenoiseDeviceTooSlow:
+      result.insert(QStringLiteral("message"),
+                    QCoreApplication::translate("EditorAiDenoiseErrorCard",
+                                                "This photo would take too long on this GPU."));
+      return result;
+    case ErrorCategory::AiDenoiseSensorNotSupported:
+      result.insert(QStringLiteral("message"),
+                    QCoreApplication::translate("EditorAiDenoiseErrorCard",
+                                                "AI Denoise supports Bayer RAW photos only."));
+      return result;
+    case ErrorCategory::AiDenoiseRunFailed:
+      result.insert(QStringLiteral("message"),
+                    QCoreApplication::translate("EditorAiDenoiseErrorCard",
+                                                "The model stopped while processing this photo."));
+      return result;
+    default:
+      break;
+  }
+  // Both render paths carry the placement diagnostic as text. Keep its category and detail
+  // intact for logging, and translate only the reason after the stage and owner.
+  const auto present = [&](const i18n::LocalizedText& heading, const i18n::LocalizedText& text) {
+    result.insert(QStringLiteral("title"), heading.Render());
+    result.insert(QStringLiteral("message"), text.Render());
+    result.insert(QStringLiteral("memoryError"), true);
+  };
+  const auto start     = detail.indexOf(QStringLiteral("Render placement refused at "));
+  const auto separator = start < 0 ? -1 : detail.indexOf(QStringLiteral(": "), start);
+  if (record.category == ErrorCategory::OutOfHostMemory) {
+    present(ErrorRecordTitle(record), PL_TEXT("Free some system memory and try again."));
+  } else if (record.category == ErrorCategory::OutOfDeviceMemory) {
+    present(ErrorRecordTitle(record), PL_TEXT("Free some GPU memory and try again."));
+  } else if (record.category == ErrorCategory::GpuCallFailed &&
+             (separator >= 0 || detail.contains(QStringLiteral("refused (memory limit)")))) {
+    const auto reason = separator < 0 ? QStringLiteral("DeviceLimit") : detail.mid(separator + 2);
+    const auto stage  = detail.left(separator);
+    if (reason.startsWith(QStringLiteral("Busy"))) {
+      present(PL_TEXT("Memory is in use"),
+              PL_TEXT("Wait for the other task to finish and try again."));
+    } else if (reason.startsWith(QStringLiteral("HostLimit"))) {
+      present(PL_TEXT("Not enough memory"), PL_TEXT("Free some system memory and try again."));
+    } else if (reason.startsWith(QStringLiteral("SwapLimit"))) {
+      present(PL_TEXT("Swap limit reached"),
+              PL_TEXT("There is not enough swap space for this photo."));
+    } else if (!reason.startsWith(QStringLiteral("DeviceLimit"))) {
+      present(PL_TEXT("Cannot determine memory use"),
+              PL_TEXT("The memory requirements for this photo are incomplete."));
+    } else if (stage.contains(QStringLiteral("Swap restore"))) {
+      present(PL_TEXT("Cannot restore the image"),
+              PL_TEXT("There is not enough GPU memory to restore this photo from system memory."));
+    } else {
+      present(PL_TEXT("Not enough GPU memory"),
+              stage.contains(QStringLiteral("Sharpen"))
+                  ? PL_TEXT("There is not enough GPU memory to sharpen this photo.")
+                  : PL_TEXT("There is not enough GPU memory to process this photo."));
+    }
+  }
+  return result;
 }
 
 ErrorRecordService::ErrorRecordService(IUiStatusSink* status, QObject* parent)

@@ -92,6 +92,9 @@ class VulkanMemoryTransfer {
   VulkanMemoryTransfer(const VulkanMemoryTransfer&)                                  = delete;
   auto               operator=(const VulkanMemoryTransfer&) -> VulkanMemoryTransfer& = delete;
 
+  /// Revalidate the selected export after existing completion and owner releases.
+  /// The current bindings and any saved transfers remain intact on success.
+  void               Recheck(ExportBoundary boundary);
   /// True only at a split. Finish pending Mixer status reads before Advance.
   [[nodiscard]] auto Due(std::size_t position) const -> bool;
   void               Advance(std::size_t position);
@@ -118,6 +121,7 @@ class VulkanMemoryTransfer {
   std::shared_ptr<FrameMemoryUsage> usage_;
   RenderMemoryPlan             placement_;
   std::size_t                  next_ = 0;
+  std::size_t                       boundary_ = 0;
   std::map<std::size_t, Saved> saved_;
 };
 

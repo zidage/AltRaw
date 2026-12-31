@@ -170,6 +170,7 @@ class SceneTrace {
     }
     if (request_.require_host_output) {
       t_.step.reset();
+      t_.plan.boundaries.readback = t_.plan.events.size();
       t_.stage = "Download";
       t_.owner = "Display";
       if (!display_) throw std::runtime_error("No display image for download");

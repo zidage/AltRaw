@@ -92,7 +92,8 @@ Item {
             const error = appModules.importExport.editorRestoreError
             if (error)
                 Qt.callLater(() => root.host.showSnackbar(qsTr("Could not restore editing: %1").arg(error)))
-            closeExport()
+            if (!appModules.importExport.exportFailed)
+                closeExport()
         }
     }
     // View navigation and the viewport pointer. The AI Mask edit lease blocks document edits
@@ -480,7 +481,7 @@ Item {
 
                     // A render error record of the photo scope (#1299): the frame of the open
                     // photo cannot be rendered. The AI Denoise card above shows the ai_denoise_*
-                    // records; a record of the backend or the function scope shows in the backend
+                    // records. Memory refusals use this alert. Other function and backend errors use the
                     // error dialog or the notice. It stays until a frame of the photo is ready.
                     ViewportRenderAlert {
                         id: renderErrorAlert
@@ -488,10 +489,11 @@ Item {
                         readonly property var record: root.hasImage && root.editorSession
                                                       ? root.editorSession.renderError : ({})
                         readonly property bool shown: !aiDenoiseErrorCard.visible
-                                                      && record.scope === "photo"
+                                                      && (record.scope === "photo" || record.memoryError === true)
                         anchors.fill: parent
                         blurSource: editorViewportItem
                         title: shown && record.title !== undefined ? String(record.title) : ""
+                        message: shown ? String(record.message || "") : ""
                         detail: shown && record.detail !== undefined ? String(record.detail) : ""
                         z: 4
                     }
@@ -1399,6 +1401,7 @@ Item {
                             editorSession: root.editorSession
                             selectionState: root.host.selectionState
                             onBackRequested: root.closeExport()
+                            onAiModelsPageRequested: root.host.openAiModelSettings()
                             onMessageRequested: message => root.host.showSnackbar(message)
                         }
                     }

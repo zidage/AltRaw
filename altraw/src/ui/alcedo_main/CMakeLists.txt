@@ -1177,6 +1177,7 @@ set(ALCEDO_MAIN_QML_FILES
     "${ALCEDO_UI_SHELL_ROOT}/qml/EditorAiDenoiseErrorCard.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/EditorRenderProgress.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/ViewportRenderAlert.qml"
+    "${ALCEDO_UI_SHELL_ROOT}/qml/RenderErrorDetail.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/EditorAiMaskPanel.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/EditorInspectCards.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/EditorInspectCard.qml"

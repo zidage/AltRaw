@@ -85,6 +85,39 @@ auto Branch(bool read = false) -> Order {
   return o;
 }
 
+TEST(RenderPlacementTest, RemainingGrowthExcludesCompletedPeaksAndTheSavedBranch) {
+  auto order                      = Branch();
+  order.trace.mode                = RenderAllocationMode::Independent;
+  order.trace.boundaries.scene    = 0;
+  order.trace.boundaries.readback = order.trace.events.size();
+  order.Add(32 * mib, InputStorage::Host);
+  const auto plan = order.Plan(6144 * mib, 1088 * mib);
+  ASSERT_EQ(plan.status, UsesSwap) << plan.reason;
+  ASSERT_EQ(plan.remaining.size(), 6u);
+  const auto& scene = plan.remaining[0];
+  EXPECT_EQ(scene.boundary, ExportBoundary::Scene);
+  EXPECT_EQ(scene.device, 5888 * mib);
+  EXPECT_EQ(scene.host, 1088 * mib);
+  const auto& download = plan.remaining[1];
+  EXPECT_EQ(download.boundary, ExportBoundary::Transfer);
+  EXPECT_EQ(download.device, (5888 - 1024) * mib);
+  EXPECT_EQ(download.swap, 1088 * mib);
+  const auto& released = plan.remaining[2];
+  EXPECT_EQ(released.boundary, ExportBoundary::Released);
+  EXPECT_EQ(released.device, 5888 * mib);
+  EXPECT_EQ(released.swap, 64 * mib);
+  const auto& restore = plan.remaining[3];
+  EXPECT_EQ(restore.boundary, ExportBoundary::Transfer);
+  EXPECT_EQ(restore.device, 1024 * mib);
+  EXPECT_EQ(restore.host, 64 * mib);
+  EXPECT_EQ(restore.swap, 64 * mib);
+  const auto& readback = plan.remaining[5];
+  EXPECT_EQ(readback.boundary, ExportBoundary::Readback);
+  EXPECT_EQ(readback.device, 0u);
+  EXPECT_EQ(readback.swap, 0u);
+  EXPECT_EQ(readback.host, 32 * mib);
+}
+
 TEST(RenderPlacementTest, WholeBranchNeedsMoreSwapThanTheDeviceDeficit) {
   auto       o = Branch();
   const auto p = o.Plan(6144 * mib, 1088 * mib);

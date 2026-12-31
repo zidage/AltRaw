@@ -110,6 +110,12 @@ struct InputMemoryEvent {
   bool                          discardable = false;
 };
 
+/// Positions immediately after owner releases and before the next group starts.
+/// A fused operation can have the same entry as the following group.
+struct ExportMemoryBoundaries {
+  std::optional<std::size_t> geometry, color, scene, readback;
+};
+
 /// Ordered input requirements for one bound request. The event indices identify peak contributors.
 /// Staging is included in host. Provider bytes stay separate until adapter placement.
 struct InputMemoryPlan {
@@ -118,6 +124,7 @@ struct InputMemoryPlan {
   std::vector<InputMemoryEvent>        events;
   /// The cold report outlives the compiler plan. Index its node IDs by FrameWork step.
   std::vector<NodeId>                  step_nodes;
+  ExportMemoryBoundaries               boundaries;
   std::size_t                          device_peak = 0;
   std::size_t                          host_peak   = 0;
   std::optional<DenoiseMemoryEstimate> denoise;

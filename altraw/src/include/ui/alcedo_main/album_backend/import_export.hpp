@@ -98,6 +98,8 @@ class ImportExportHandler final : public QObject {
   /// The error record of each photo of the last run that failed, keyed like exportItemStatuses
   /// (ErrorRecordVariant of ExportErrorRecord, #1304). The queue row shows it.
   Q_PROPERTY(QVariantMap exportItemErrors READ ExportItemErrors NOTIFY ExportStateChanged)
+  // Single photo exports leave the library queue and its errors intact.
+  Q_PROPERTY(QVariantMap editorExportError READ EditorExportError NOTIFY ExportStateChanged)
   Q_PROPERTY(int exportTotal READ ExportTotal NOTIFY ExportStateChanged)
   Q_PROPERTY(int exportCompleted READ ExportCompleted NOTIFY ExportStateChanged)
   Q_PROPERTY(int exportSucceeded READ ExportSucceeded NOTIFY ExportStateChanged)
@@ -290,6 +292,7 @@ class ImportExportHandler final : public QObject {
   /// run export as usual.
   [[nodiscard]] auto ExportItemStatuses() const -> QVariantMap { return export_item_statuses_; }
   [[nodiscard]] auto export_item_statuses() const -> QVariantMap { return export_item_statuses_; }
+  [[nodiscard]] auto EditorExportError() const -> QVariantMap { return editor_export_error_; }
   [[nodiscard]] auto ExportItemErrors() const -> QVariantMap { return export_item_errors_; }
   /// The number of the export run that ExportItemStatuses describes: 0 before the first run,
   /// then a new number each time a run fills ExportItemStatuses with its queued photos.
@@ -461,6 +464,7 @@ class ImportExportHandler final : public QObject {
   QStringList                   export_error_details_{};
   QVariantMap                   export_item_statuses_{};
   QVariantMap                   export_item_errors_{};
+  QVariantMap                   editor_export_error_{};
   QPointer<ErrorRecordService>  error_records_;
   quint64                       export_run_id_           = 0;
   int                           export_total_           = 0;
