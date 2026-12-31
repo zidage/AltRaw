@@ -41,24 +41,31 @@ within both budgets. No test starts a device, loads a model or allocates a full 
   and mask rows to four bytes for transfer. Only movable scene buffers and R8 masks can
   move to host memory. A separate test checks that unified memory gains no capacity from swap.
 
-## Compare session lifetimes
+## Select storage for each budget
 
-Filter `session` to `adaptive` for AI Denoise or `off` for other exports. Compare rows with
-the same sensor, document, output, tile, VRAM and RAM. The other rows are controls.
+Use only the 3,920 `off` and `adaptive` rows for compatibility. Each budget and each
+swap cap starts a new cold inspection. The editor and the simulation use the batch
+selector with an empty queue.
 
-- `retained` includes the model in the budget for the entire render. This reproduces
-  the previous placement decision for a first export with no idle Vulkan blocks.
-  The old path could release the model after reservation, too late to change that decision.
-- `released` always returns the model after assembly. This control uses 1536 tiles.
-- `adaptive` uses the same release decision as the renderer. Keep the session if the
-  frame fits without returning idle blocks or moving pixels. Under pressure, return
-  the session and idle blocks, inspect the heaps again and plan once more before
-  reserving the frame. Missing allocation requirements still stop the render.
-  `reduced_auto_session` records the decision for automatic swap under reduced budgets.
+1. Try `QueueReuse`. Keep compatible blocks for later use if the frame fits without
+   transfers or other allocation changes.
+2. With AI Denoise, keep the provider through inference and assembly. Under pressure,
+   model its release after assembly and check the queue again. The `reduced_auto_session`
+   column records this decision for automatic swap.
+3. If pressure remains, rebuild the requirements for `Independent`. Return completed
+   scratch at the owner's release points. Preserve banded transfers and work slots.
+   Stop on missing requirements at any inspection.
 
-The simulation replays the whole export to include the inference peak. The renderer
-only replans the work after inference. It uses the new heap readings, so a delay in
-driver accounting can leave less room than the simulation predicts.
+The other 2,520 rows are queue controls. The `retained` rows keep the model for the
+entire frame. The `released` rows always return it after assembly with tile size 1536.
+Both use the original queue allocation policy.
+
+The editor inspects the live edit with the document output, full sensor and current
+heap readings. It reserves nothing and leaves caches intact. Its forecast includes
+inference on the provider adapter. The queue uses committed edits and recipe overrides.
+After preparation, it plans only the remaining work. It accounts for live leases,
+compatible blocks and fresh heap readings after a release. The driver can report
+a release late. A forecast cannot authorize or prevent a render.
 
 ## Read a row
 
@@ -81,51 +88,72 @@ allocations to available RAM. Values in MiB round up.
   cap. `reduced_result` and the peak columns describe the replay with this cap.
   The cap permits growth without reserving that amount of RAM. Host peak already
   includes concurrent swap.
-- `DeviceLimit`, `HostLimit` and `SwapLimit` leave the setting blank. Inspect the failed
-  stage. A deficit applies to that event only. It does not specify a sufficient upgrade.
+- A refusal in `reduced_result` leaves the cap blank. A deficit applies only to the
+  failed event. It does not specify a sufficient upgrade. A `SwapLimit` in `reduced_auto`
+  can still have a verified cap in the same row.
   Increasing swap cannot help if the required device data or normal host data cannot fit.
 
 Keep automatic swap when it already covers the suggested cap. Check available RAM and
 the actual adapter budget on the target machine. Driver allocation sizes, provider
 residency, other applications and changes during execution can differ from this model.
 
+`reduced_allocation` and `peak_or_blocked_stage` refer to the trace for
+`reduced_result`. On success, `swap_bytes_each_way` counts all downloads to swap.
+Restores transfer the same number of bytes. This excludes final image readback.
+
 ## Results with automatic swap
 
-For the 1,400 AI Denoise cases, the following counts include both `Fits` and `UsesSwap`.
-Each configuration has equal weight. The counts do not estimate a user success rate.
+The comparison matches all 6,440 rows to the [queue baseline](https://github.com/zidage/AltRaw/commit/0f0079acd17036608301a3983c34a604f16dd909)
+by sensor, document, output, tile, session, VRAM and RAM. The original columns of
+all 2,520 controls stayed equal. Each of the 3,920 production cases has equal weight.
+The counts do not predict a user success rate.
 
-| Budget | Retained | Adaptive |
-| --- | ---: | ---: |
-| Normal | 715 | 892 |
-| Reduced | 608 | 756 |
+| Budget | Previously feasible | Fits | UsesSwap | Now feasible | Gained | Lost |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Normal | 2,735 | 2,942 | 86 | 3,028 | 293 | 0 |
+| Reduced | 2,450 | 2,641 | 138 | 2,779 | 329 | 0 |
 
-With reduced budgets, 553 cases kept the model. Of the 148 additional feasible cases,
-127 needed no swap and 21 used swap. Seven other cases no longer needed swap.
-All previously feasible cases remained feasible. Of the remaining 644 cases, 203
-exceeded the device budget and 441 exceeded the host budget.
+With reduced budgets, 325 device refusals and four swap refusals became feasible.
+Another 60 device refusals now reach a RAM limit and 12 reach a swap limit.
+The corresponding changes to RAM and swap limits under normal budgets are 36 and 12.
+A verified cap makes all 12 remaining reduced swap refusals feasible. The separate
+cap replay gained 337 cases, lost none and lowered 102 previous caps. No cap increased
+for a previously feasible case.
 
-The tutorial uses the 3,920 `off` and `adaptive` rows from the 6,440-row CSV. Keep the
-two controls out of the compatibility table. The reported peak and stage belong to
-`reduced_result`, which can differ from either automatic swap result.
+Among successful automatic placements, the largest host peak was 12,228 MiB and the
+largest swap peak was 3,106 MiB in both policies and both budgets. The total bytes
+transferred in each direction increased from 173,033,103,360 to 199,359,332,352
+under normal limits and from 192,266,256,384 to 298,012,016,640 under reduced limits.
+The totals include newly feasible exports. Under reduced limits 86 previous swap
+cases now fit directly, while 126 previous device refusals now use swap.
 
 ## Examples with reduced budgets
 
-These rows use FilmMixer and Rec. 709. Each number is a verified cap in MiB with
-the extra margin. A dash means that the planner reported a device limit. The
-adaptive column keeps the 1536 tile for inference. The last column shows whether
-the renderer would keep its session under automatic swap.
+At 11648 × 8736, Rec. 709 and 8 GiB VRAM with 32 GiB RAM, SerialSharp uses
+`Independent` with and without AI Denoise. Its 5,823 MiB peak includes the scene
+member, Post work and display (1,553 MiB each) and sharpen rows (1,165 MiB).
+The queue baseline needed 8,186 MiB with LMMSE and 6,704 MiB after model release.
+Both new placements need zero transfers. Their respective RAM peaks are 5,417
+and 12,208 MiB. FilmSharp needs 5,840 MiB of VRAM. Parallel still lacks 1,518 MiB
+at GradeMix because the inputs remain live.
 
-| Sensor | VRAM / RAM (GiB) | AI off | 1536 retained | 1024 retained | 1536 adaptive | Session |
-| --- | ---: | ---: | ---: | ---: | ---: | --- |
-| 6000 × 4000 | 4 / 16 | — | — | — | 1024 | released |
-| 6000 × 4000 | 6 / 16 | 0 | — | 0 | 0 | released |
-| 8256 × 5504 | 8 / 16 | 1792 | — | 1792 | 1024 | released |
-| 8256 × 5504 | 16 / 32 | 0 | 0 | 0 | 0 | retained |
-| 9504 × 6336 | 10 / 24 | 2304 | — | 2304 | 1280 | released |
-| 9504 × 6336 | 12 / 32 | 0 | 2304 | 0 | 0 | released |
-| 11648 × 8736 | 8 / 32 | — | — | — | — | released |
-| 11648 × 8736 | 16 / 32 | — | — | 4096 | 4096 | released |
+At 8256 × 5504, Rec. 709 and 6 GiB VRAM with 8 GiB RAM, FilmMixer with AI off
+exceeds the automatic 1,024 MiB cap. A 1,792 MiB cap works with a swap peak of
+1,387 MiB. With AI at tile size 1536 the same machine lacks 398 MiB of RAM at
+sensor upload. A larger swap cap cannot supply those bytes.
 
-At 8256 × 5504 with 8 GiB VRAM and 8 GiB RAM, automatic swap allows 1024 MiB.
-With AI off, 1792 MiB works. With AI on, normal host allocations exceed the reduced
-RAM budget even after model release. A higher swap cap cannot remove that limit.
+## Check actual queues
+
+Run the Release `ExportStageBenchmark` with `--list` and `--out`. Each input line
+contains a class, a tab and a RAW path. Use `--no-encode --no-split-render` for one
+full render through readback. Choose `--serial-sharpen`, `--film-sharpen`,
+`--parallel-pair` or `--film-mixer` to use the corresponding simulation graph with
+the camera profile. Add `--ai-denoise-graph` and the model path for AI. Tile sizes
+and camera crops can differ from the simulation.
+
+Use `--repeat 3 --middle-limit-mib 3584` to reduce the backend limit on the second
+pass and remove it on the third. Check every input against the CSV and the log.
+A refused photo appears only in the log and the queue continues. Group counters
+accumulate across photos. The final group reports waits and allocations. For each
+recipe, the log also reports completed swap bytes in both directions. See
+[the device measurements](https://github.com/zidage/AltRaw/pull/1762) separately.

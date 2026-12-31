@@ -11,6 +11,7 @@
 
 #include "edit/graph/develop_node_model.hpp"
 #include "edit/runtime/input_memory.hpp"
+#include "edit/runtime/vulkan/cold_export_memory.hpp"
 #include "edit/runtime/vulkan/vulkan_memory_transfer.hpp"
 #include "edit/runtime/vulkan/vulkan_renderer.hpp"
 #include "vulkan/render_swap_limit.hpp"
@@ -153,32 +154,35 @@ void Forecast(EditorMemoryReport& report, const PipelineExecutor& executor,
   request.geometry.resolution.quality = RenderQuality::Export;
   request.role                        = ExecutorRole::Batch;
   request.require_host_output         = true;
-  const auto result =
-      DescribeInputMemory(doc, *source, request, VulkanInputRequirements, denoise.get(), version, 0,
-                          false, &work.LutResources(), &work.MaskAssets(), draft);
-  if (!result.plan) {
-    full.stage  = result.stage;
-    full.owner  = result.owner;
-    full.reason = result.reason;
-    return;
-  }
-  const auto& trace = *result.plan;
-  full.extent       = trace.output;
-  full.stage        = "Placement";
-  full.owner        = "Device budget";
-  auto& context     = vulkan::VulkanContext::Instance();
-  if (trace.denoise) {
-    full.owner           = "UtNet2 session";
-    full.provider_device = trace.denoise->device;
-    auto& provider       = context.ProviderMemory(full.provider_device);
-    full.provider_heap   = report.local_heap;
-    if (&provider != &context.RenderMemory()) {
-      full.provider_heap = static_cast<std::uint32_t>(report.heaps.size());
-      report.heaps.push_back(provider.InspectDeviceLocal());
+  InputMemoryPlan trace;
+  const auto placement = SelectColdExportMemory(!version.empty(), [&](ExportMemoryOptions options) {
+    auto result =
+        DescribeInputMemory(doc, *source, request, VulkanInputRequirements, denoise.get(), version,
+                            0, false, &work.LutResources(), &work.MaskAssets(), draft, options);
+    if (!result.plan) {
+      trace = {};
+      return RenderMemoryPlan{.mode   = options.mode,
+                              .stage  = result.stage,
+                              .owner  = result.owner,
+                              .reason = std::move(result.reason)};
     }
-  }
-  const auto placement =
-      PlanVulkanSceneAtLimits(trace, report.heaps, {}, nullptr, full.provider_heap, true);
+    trace      = std::move(*result.plan);
+    full.stage = "Placement";
+    full.owner = "Device budget";
+    if (trace.denoise && !full.provider_heap) {
+      full.owner           = "UtNet2 session";
+      full.provider_device = trace.denoise->device;
+      auto& context        = vulkan::VulkanContext::Instance();
+      auto& provider       = context.ProviderMemory(full.provider_device);
+      full.provider_heap   = report.local_heap;
+      if (&provider != &context.RenderMemory()) {
+        full.provider_heap = static_cast<std::uint32_t>(report.heaps.size());
+        report.heaps.push_back(provider.InspectDeviceLocal());
+      }
+    }
+    return PlanVulkanSceneAtLimits(trace, report.heaps, {}, nullptr, full.provider_heap, true);
+  });
+  if (!trace.events.empty()) full.extent = trace.output;
   DescribePlacement(full, trace, placement);
 }
 

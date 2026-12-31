@@ -869,16 +869,36 @@ auto VulkanBlockRequest::Check(VkResult status) const -> VkResult {
 
 void VulkanBlockRequest::ReserveFrame(uint64_t local, uint64_t host, uint64_t swap) {
   if (!current_request || (!local && !host && !swap)) return;
-  auto&            manager = VulkanContext::Instance().RenderMemory();
+  RecheckFrame(current_request->operation, local, host, swap);
+}
+
+auto VulkanBlockRequest::CurrentStage() noexcept -> const char* {
+  return current_request ? current_request->stage_ : nullptr;
+}
+
+void VulkanBlockRequest::RecheckFrame(const char* stage, uint64_t local, uint64_t host,
+                                      uint64_t swap) {
+  if (!current_request) return;
+  auto& context = VulkanContext::Instance();
+  context.FreeCompletedMemory();
+  auto& manager = context.RenderMemory();
+  if (swap > host) throw std::logic_error("Frame swap exceeds RAM demand");
   const auto       shared  = manager.InspectDeviceLocal().unified ? local : 0;
   const auto       normal  = host - swap;
   const std::array demand{
       RenderMemoryDemand{manager.LocalHeap(), local},
       RenderMemoryDemand{{}, normal - (std::min)(normal, shared), 1, HostUse::Normal},
       RenderMemoryDemand{{}, swap, 1, HostUse::Swap}};
-  auto result = manager.TryReserve(current_request->operation, demand);
-  if (!result.reservation) throw std::runtime_error(result.Diagnostic());
-  current_request->frame = std::move(result.reservation);
+  auto& frame = current_request->frame;
+  if (frame) {
+    const auto result = manager.RecheckFrame(frame, stage, demand);
+    if (result.status != MemoryStatus::Fits) throw std::runtime_error(result.Diagnostic());
+  } else {
+    auto result = manager.TryReserve(current_request->operation, demand);
+    if (!result.reservation) throw std::runtime_error(result.Diagnostic());
+    frame = std::move(result.reservation);
+  }
+  current_request->stage_ = stage;
 }
 
 /// Intercept physical growth only. Reusing a suballocation incurs no new charge.
@@ -895,9 +915,12 @@ VKAPI_ATTR VkResult VKAPI_CALL VulkanContext::AllocateBlock(VkDevice            
     const auto               heap = properties->memoryTypes[info->memoryTypeIndex].heapIndex;
     const RenderMemoryDemand demand{heap, info->allocationSize, 1,
                                     request && request->swap ? HostUse::Swap : HostUse::None};
-    auto                     claim = context.RenderMemory().TryReserve(
-        request ? request->operation : "Vulkan block", std::span(&demand, 1),
-        request && request->Parent() ? request->Parent()->frame.Pending() : nullptr);
+    const auto*              parent = request ? request->Parent() : nullptr;
+    auto claim = context.RenderMemory().TryReserve(request ? request->operation : "Vulkan block",
+                                                   std::span(&demand, 1),
+                                                   parent ? parent->frame.Pending() : nullptr);
+    if (!claim.reservation && parent && parent->Stage())
+      claim.owner = std::string(parent->Stage()) + " / " + claim.owner;
     if (claim.status == MemoryStatus::HostLimit) {
       throw std::runtime_error(claim.Diagnostic() + ", block " +
                                std::to_string(info->allocationSize) + " bytes, headroom " +

@@ -32,6 +32,40 @@ auto ThumbnailRecord(const std::string& message) -> ErrorRecord {
   return ErrorRecordFromMessage(message, ErrorScope::Photo);
 }
 
+TEST(ErrorRecordServiceTest, InteractiveAndExportMemoryRefusalsKeepTheSameDetailAndNoDialog) {
+  RecordingStatusSink status;
+  ErrorRecordService  service(&status);
+  for (const auto* reason : {"Sharpen / rows: DeviceLimit", "Export / Scene: Busy with Preview",
+                             "Export / Swap restore: DeviceLimit", "Upload: HostLimit",
+                             "Scene: SwapLimit", "Scene: Unresolved"}) {
+    const auto detail = std::string("Render placement refused at ") + reason + ", deficit 80 bytes";
+    const auto record = ThumbnailRecord(detail);
+    const auto row    = ErrorRecordVariant(record);
+    EXPECT_TRUE(row.value("memoryError").toBool());
+    EXPECT_FALSE(row.value("message").toString().isEmpty());
+    EXPECT_NE(row.value("title").toString(), ErrorRecordTitle(record).Render());
+    EXPECT_EQ(row.value("detail").toString().toStdString(), detail);
+    service.Report(record, FunctionErrorDisplay::ReportingPath);
+  }
+  EXPECT_TRUE(status.messages.isEmpty());
+  EXPECT_FALSE(service.backend_error_visible());
+  EXPECT_FALSE(
+      ErrorRecordVariant(ThumbnailRecord("vkQueueSubmit failed: VK_ERROR_DEVICE_LOST (-4)"))
+          .contains("memoryError"));
+}
+
+TEST(ErrorRecordServiceTest, AiDenoiseExplainsEachFailureInTheQueueAndTheEditor) {
+  for (const auto category :
+       {ErrorCategory::AiDenoiseModelNotInstalled, ErrorCategory::AiDenoiseDeviceTooSlow,
+        ErrorCategory::AiDenoiseSensorNotSupported, ErrorCategory::AiDenoiseRunFailed}) {
+    const auto row = ErrorRecordVariant(MakeErrorRecord(category, "model diagnostic"));
+    EXPECT_FALSE(row.value("message").toString().isEmpty());
+    EXPECT_NE(row.value("message"), row.value("title"));
+    EXPECT_EQ(row.value("detail").toString(), QStringLiteral("model diagnostic"));
+    EXPECT_FALSE(row.contains("memoryError"));
+  }
+}
+
 TEST(ErrorRecordServiceTest, FiveHundredThumbnailReportsOfOneBackendErrorShowOneDialog) {
   RecordingStatusSink status;
   ErrorRecordService  service(&status);

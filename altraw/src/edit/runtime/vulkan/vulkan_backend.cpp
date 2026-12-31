@@ -62,14 +62,21 @@ auto VulkanFormatOf(TextureFormat format) -> VkFormat {
   throw std::invalid_argument("VulkanBackend: unknown texture format");
 }
 
+struct BlockRequirements {
+  VkMemoryRequirements memory;
+  bool                 dedicated;
+};
+
 /// Measure a new block with the actual creation flags before VMA acquires it.
-auto IndependentBlock(const VkBufferCreateInfo* buffer, const VkImageCreateInfo* image)
-    -> VkMemoryRequirements {
+auto ExportBlock(const VkBufferCreateInfo* buffer, const VkImageCreateInfo* image)
+    -> BlockRequirements {
   const auto& context   = vulkan::VulkanContext::Instance();
   const auto& functions = context.PipelineDeviceFunctions();
   if (!context.Capabilities().features.maintenance4)
     throw std::runtime_error("Missing Vulkan allocation requirements");
+  VkMemoryDedicatedRequirements dedicated{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
   VkMemoryRequirements2 result{VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
+  result.pNext = &dedicated;
   if (buffer) {
     VkDeviceBufferMemoryRequirements info{VK_STRUCTURE_TYPE_DEVICE_BUFFER_MEMORY_REQUIREMENTS};
     info.pCreateInfo = buffer;
@@ -79,7 +86,7 @@ auto IndependentBlock(const VkBufferCreateInfo* buffer, const VkImageCreateInfo*
     info.pCreateInfo = image;
     functions.vkGetDeviceImageMemoryRequirements(context.PipelineQueue().device, &info, &result);
   }
-  return result.memoryRequirements;
+  return {result.memoryRequirements, dedicated.requiresDedicatedAllocation == VK_TRUE};
 }
 
 auto ColorLayers() -> VkImageSubresourceLayers { return {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; }
@@ -353,11 +360,19 @@ void VulkanBackend::NotePeakBytes() noexcept {
       (std::max)(peak_used_bytes_, live_bytes_ - (std::min)(live_bytes_, kept_bytes_));
 }
 
-void VulkanBackend::NoteAllocation(std::size_t bytes) {
+void VulkanBackend::NoteAllocation(VmaAllocation allocation, std::size_t bytes) {
   ++malloc_count_;
   live_bytes_ += bytes;
   if (frame_usage_) frame_usage_->device.store(live_bytes_, std::memory_order_relaxed);
-  VulkanMemoryEvents::Record(VulkanMemoryEvent::Kind::Allocate, bytes, live_bytes_);
+  if (VulkanMemoryEvents::Active()) {
+    VmaAllocationInfo2 info{};
+    vmaGetAllocationInfo2(allocator_, allocation, &info);
+    const VkPhysicalDeviceMemoryProperties* properties;
+    vmaGetMemoryProperties(allocator_, &properties);
+    VulkanMemoryEvents::Record(VulkanMemoryEvent::Kind::Allocate, bytes, live_bytes_,
+                               properties->memoryTypes[info.allocationInfo.memoryType].heapIndex,
+                               info.dedicatedMemory == VK_TRUE);
+  }
   ++live_allocations_;
   NotePeakBytes();
   if (!first_allocation_logged_) {
@@ -403,12 +418,14 @@ auto VulkanBackend::CreateBufferWithPriority(std::size_t bytes, float priority) 
   const auto    buffer_info = RenderBufferInfo(bytes);
   VkBuffer      buffer     = VK_NULL_HANDLE;
   VmaAllocation allocation = VK_NULL_HANDLE;
-  if (keep_freed_memory_ && !managed_) {
+  const auto    block_requirements =
+      keep_freed_memory_ || managed_ ? ExportBlock(&buffer_info, nullptr) : BlockRequirements{};
+  const auto& requirements = block_requirements.memory;
+  const bool  keepable     = keep_freed_memory_ && !managed_ && !block_requirements.dedicated;
+  if (keepable) {
     ThrowIfVulkanError(functions_->vkCreateBuffer(device_, &buffer_info, nullptr, &buffer),
                        "vkCreateBuffer");
     try {
-      VkMemoryRequirements requirements{};
-      functions_->vkGetBufferMemoryRequirements(device_, buffer, &requirements);
       allocation = AcquireKeepableMemory(requirements, priority, kOperation);
       ThrowIfVulkanError(vmaBindBufferMemory(allocator_, allocation, buffer),
                          "vmaBindBufferMemory");
@@ -422,8 +439,7 @@ auto VulkanBackend::CreateBufferWithPriority(std::size_t bytes, float priority) 
     allocation_info.usage    = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
     allocation_info.priority = priority;
     vulkan::VulkanBlockRequest block(kOperation);
-    if (managed_) {
-      const auto requirements = IndependentBlock(&buffer_info, nullptr);
+    if (managed_ || block_requirements.dedicated) {
       CheckMemoryLimit(kOperation, requirements.size);
       const auto placement           = VulkanPlacementFor(requirements.memoryTypeBits, false);
       allocation_info.flags          = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
@@ -438,7 +454,7 @@ auto VulkanBackend::CreateBufferWithPriority(std::size_t bytes, float priority) 
               << " size=" << bytes;
       ThrowAllocationFailure(kOperation, bytes, message.str());
     }
-    NoteAllocation(static_cast<std::size_t>(result.size));
+    NoteAllocation(allocation, static_cast<std::size_t>(result.size));
   }
   VkBufferDeviceAddressInfo address_info{};
   address_info.sType  = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
@@ -495,13 +511,14 @@ auto VulkanBackend::CreateTexture2DWithPriority(std::uint32_t width, std::uint32
   const auto    image_info = RenderImageInfo(width, height, vk_format);
   VkImage       image      = VK_NULL_HANDLE;
   VmaAllocation allocation = VK_NULL_HANDLE;
-  const bool    keepable   = keep_freed_memory_ && !managed_;
+  const auto    block_requirements =
+      keep_freed_memory_ || managed_ ? ExportBlock(nullptr, &image_info) : BlockRequirements{};
+  const auto& requirements = block_requirements.memory;
+  const bool  keepable     = keep_freed_memory_ && !managed_ && !block_requirements.dedicated;
   if (keepable) {
     ThrowIfVulkanError(functions_->vkCreateImage(device_, &image_info, nullptr, &image),
                        "vkCreateImage");
     try {
-      VkMemoryRequirements requirements{};
-      functions_->vkGetImageMemoryRequirements(device_, image, &requirements);
       allocation = AcquireKeepableMemory(requirements, priority, kOperation);
       ThrowIfVulkanError(vmaBindImageMemory(allocator_, allocation, image), "vmaBindImageMemory");
     } catch (...) {
@@ -514,8 +531,7 @@ auto VulkanBackend::CreateTexture2DWithPriority(std::uint32_t width, std::uint32
     allocation_info.usage    = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
     allocation_info.priority = priority;
     vulkan::VulkanBlockRequest block(kOperation);
-    if (managed_) {
-      const auto requirements = IndependentBlock(nullptr, &image_info);
+    if (managed_ || block_requirements.dedicated) {
       CheckMemoryLimit(kOperation, requirements.size);
       const auto placement           = VulkanPlacementFor(requirements.memoryTypeBits, false);
       allocation_info.flags          = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
@@ -530,7 +546,7 @@ auto VulkanBackend::CreateTexture2DWithPriority(std::uint32_t width, std::uint32
               << " size=" << width << "x" << height << " format=" << TextureFormatName(format);
       ThrowAllocationFailure(kOperation, bytes, message.str());
     }
-    NoteAllocation(static_cast<std::size_t>(result.size));
+    NoteAllocation(allocation, static_cast<std::size_t>(result.size));
   }
 
   VkImageViewCreateInfo view_info{};
@@ -710,7 +726,7 @@ auto VulkanBackend::AcquireKeepableMemory(const VkMemoryRequirements& requiremen
     vmaFreeMemory(allocator_, allocation);
     throw;
   }
-  NoteAllocation(static_cast<std::size_t>(result.size));
+  NoteAllocation(allocation, static_cast<std::size_t>(result.size));
   return allocation;
 }
 

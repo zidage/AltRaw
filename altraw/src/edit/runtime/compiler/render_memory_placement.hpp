@@ -78,7 +78,10 @@ struct Schedule {
   void                            Build();
   auto                            Check(const Use& use) const -> Failure;
   void                            Fail(Id event, Failure failure, std::optional<Id> range = {});
-  auto Replay(std::span<const RenderMemoryAction> actions, bool relaxed = false) -> bool;
+  auto Replay(std::span<const RenderMemoryAction> actions, bool relaxed = false, bool trial = false)
+      -> bool;
+  /// Remove unnecessary idle returns only after replay verifies the remaining moves.
+  void ReplayRequiredMoves(std::span<const RenderMemoryAction> actions, bool relaxed = false);
   void Solve();
 };
 

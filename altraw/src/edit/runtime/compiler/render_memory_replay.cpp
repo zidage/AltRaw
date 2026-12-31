@@ -1,6 +1,7 @@
 //  Copyright 2026 Yurun Zi
 //  SPDX-License-Identifier: Apache-2.0
 
+#include <iterator>
 #include <unordered_set>
 
 #include "render_memory_placement.hpp"
@@ -28,6 +29,41 @@ struct Binding {
   std::unordered_set<Id> values;
   std::optional<Id>      gap;
   bool                   available = false;
+};
+
+/// Record the replay peaks between actual execution boundaries. The reverse pass excludes
+/// completed peaks and subtracts bindings that are still charged to the manager at entry.
+class RemainingGrowth {
+ public:
+  void Begin(ExportBoundary boundary, const Use& held) {
+    intervals_.push_back({boundary, held.additional, held.host, held.swap});
+    peaks_.push_back(intervals_.back());
+  }
+
+  void Observe(const Use& held) {
+    if (peaks_.empty()) return;
+    auto& peak  = peaks_.back();
+    peak.device = std::max(peak.device, held.additional);
+    peak.host   = std::max(peak.host, held.host);
+    peak.swap   = std::max(peak.swap, held.swap);
+  }
+
+  auto Finish() -> std::vector<RemainingRenderMemory> {
+    Bytes device = 0, host = 0, swap = 0;
+    for (Id i = intervals_.size(); i-- > 0;) {
+      device       = std::max(device, peaks_[i].device);
+      host         = std::max(host, peaks_[i].host);
+      swap         = std::max(swap, peaks_[i].swap);
+      auto& entry  = intervals_[i];
+      entry.device = device - entry.device;
+      entry.swap   = swap - entry.swap;
+      entry.host   = std::max(entry.swap, host - entry.host);
+    }
+    return std::move(intervals_);
+  }
+
+ private:
+  std::vector<RemainingRenderMemory> intervals_, peaks_;
 };
 
 /// Recover contributors once at the winning event. Rebuilding this set on every new peak
@@ -59,24 +95,72 @@ void Contributors(const Schedule& s, std::span<const RenderMemoryAction> actions
 }
 }  // namespace
 
-auto Schedule::Replay(std::span<const RenderMemoryAction> actions, bool relaxed) -> bool {
+/// Removing a release keeps the original member through the next write. Test the complete
+/// schedule, including transient copy overlap, before saving a split or a fresh allocation.
+void Schedule::ReplayRequiredMoves(std::span<const RenderMemoryAction> actions, bool relaxed) {
+  if (trim.empty()) {
+    Replay(actions, relaxed);
+    return;
+  }
+  std::vector<RenderMemoryAction> required;
+  const auto copy = [](const auto& a) { return a.move == Download || a.move == Restore; };
+  std::ranges::copy_if(actions, std::back_inserter(required), copy);
+  if (Replay(required, false, true)) {
+    Replay(required);
+    return;
+  }
+
+  required.assign(actions.begin(), actions.end());
+  std::vector<RenderMemoryAction> candidate;
+  // Work backwards so erasure does not change earlier indices.
+  for (Id i = required.size(); i-- > 0;) {
+    if (required[i].move != ReleaseIdle) continue;
+    candidate.clear();
+    bool paired = false;
+    for (Id j = 0; j < required.size(); ++j) {
+      if (i == j) continue;
+      if (j > i && !paired && required[j].range == required[i].range &&
+          required[j].move == Reacquire) {
+        paired = true;
+        continue;
+      }
+      candidate.push_back(required[j]);
+    }
+    if (Replay(candidate, false, true)) required.swap(candidate);
+  }
+  Replay(required, relaxed);
+}
+
+auto Schedule::Replay(std::span<const RenderMemoryAction> actions, bool relaxed, bool trial)
+    -> bool {
   const auto&          t = request.trace;
   std::vector<Binding> slots(t.ranges.size());
   Use                  held;
+  RemainingGrowth                  growth;
+  const bool                       export_frame = !trial && t.mode != RenderAllocationMode::Default;
   Id                   cursor = 0, peak_cursor = 0;
   bool                 peak_before_event = false;
   // A restore can reach the peak just before the event reads the returned storage.
   std::vector<std::pair<Id, bool>> positions;
-  if (request.collect_stage_ranges) positions.resize(result.stages.size());
-  auto                 reject = [&](Id i, std::string_view reason, std::optional<Id> range = {}) {
-    Fail(i, {Unresolved, 0, reason}, range);
+  if (!trial && request.collect_stage_ranges) positions.resize(result.stages.size());
+  auto reject = [&](Id i, std::string_view reason, std::optional<Id> range = {}) {
+    if (!trial) Fail(i, {Unresolved, 0, reason}, range);
     return false;
   };
   for (Id i = 0; i < t.events.size(); ++i) {
-    if (result.reason.empty()) result.event = i;
+    if (!trial && result.reason.empty()) result.event = i;
     const auto& e      = t.events[i];
     auto&       stage  = result.stages[points[i].stage];
+    if (export_frame) {
+      const auto& entries = t.boundaries;
+      if (entries.geometry == i) growth.Begin(ExportBoundary::Geometry, held);
+      if (entries.color == i) growth.Begin(ExportBoundary::Color, held);
+      if (entries.scene == i) growth.Begin(ExportBoundary::Scene, held);
+      if (entries.readback == i) growth.Begin(ExportBoundary::Readback, held);
+      if (e.action == DisplayEntry) growth.Begin(ExportBoundary::Display, held);
+    }
     const auto record = [&](std::optional<Id> range, bool moving = true, bool downloading = false) {
+      if (trial) return !Check(held);
       if (const auto f = Check(held); f) {
         if (!relaxed || f.status != SwapLimit) {
           Fail(i, f, range);
@@ -84,6 +168,7 @@ auto Schedule::Replay(std::span<const RenderMemoryAction> actions, bool relaxed)
         }
         if (result.reason.empty()) Fail(i, f, range);
       }
+      growth.Observe(held);
       // A download still holds its source until the copy has completed.
       const auto applied = downloading ? cursor - 1 : cursor;
       if (request.collect_stage_ranges && held.device > stage.planned.bytes)
@@ -114,6 +199,7 @@ auto Schedule::Replay(std::span<const RenderMemoryAction> actions, bool relaxed)
     }
     while (cursor < actions.size() && actions[cursor].before == i) {
       const auto& a = actions[cursor++];
+      if (!e.step || !a.value) return reject(i, "Missing scene step or binding");
       if (a.range >= t.ranges.size()) return reject(i, "Unknown move range");
       const auto& r = t.ranges[a.range];
       auto&       b = slots[r.backing];
@@ -123,11 +209,15 @@ auto Schedule::Replay(std::span<const RenderMemoryAction> actions, bool relaxed)
       if (a.value != g.value || g.range != a.range)
         return reject(i, "Wrong value for move", a.range);
       if (g.idle) {
-        if (a.move == ReleaseIdle && i == g.begin && b.at == Location::Device) {
+        if (a.move == ReleaseIdle && points[i].boundary && i == g.begin &&
+            b.at == Location::Device) {
           held.Apply(c.resident, false);
           b.at = Location::Returned;
+          if (export_frame) growth.Begin(ExportBoundary::Released, held);
         } else if (a.move == Reacquire && i == g.end && b.at == Location::Returned &&
                    e.action == Reuse) {
+          // PrepareWrite at step entry is permission only. Charge the member here,
+          // after earlier restores and immediately before the actual lazy write.
           held.Apply(c.resident, true);
           b.at = Location::Device;
         } else
@@ -137,15 +227,19 @@ auto Schedule::Replay(std::span<const RenderMemoryAction> actions, bool relaxed)
         if (!points[i].boundary || (out && i >= g.end) || (!out && a.move != Restore) ||
             b.at != (out ? Location::Device : Location::Host) || !c.backing.copy)
           return reject(i, "Invalid transfer boundary or source", a.range);
+        if (export_frame) growth.Begin(ExportBoundary::Transfer, held);
         held.Apply(out ? c.copy : c.resident, true);
         held.Apply(c.staging, true);
         if (!record(a.range, true, out)) return false;
         held.Apply(c.staging, false);
         held.Apply(out ? c.resident : c.copy, false);
         b.at = out ? Location::Host : Location::Device;
-        for (auto* row : {&result.peak, &stage}) {
-          auto& traffic = out ? row->bytes_out : row->bytes_in;
-          traffic       = Sum(traffic, r.allocation.bytes);
+        if (export_frame) growth.Begin(ExportBoundary::Released, held);
+        if (!trial) {
+          for (auto* row : {&result.peak, &stage}) {
+            auto& traffic = out ? row->bytes_out : row->bytes_in;
+            traffic       = Sum(traffic, r.allocation.bytes);
+          }
         }
       }
       if (!record(a.range)) return false;
@@ -189,6 +283,7 @@ auto Schedule::Replay(std::span<const RenderMemoryAction> actions, bool relaxed)
   }
   if (cursor != actions.size() || held.swap)
     return reject(t.events.size() - 1, "Incomplete move sequence");
+  if (trial) return true;
   if (result.status == SwapLimit) {
     result.evidence     = PlacementEvidence::LargerSwap;
     result.swap_witness = result.peak.swap.bytes;
@@ -200,6 +295,7 @@ auto Schedule::Replay(std::span<const RenderMemoryAction> actions, bool relaxed)
   result.evidence = PlacementEvidence::Replayed;
   result.status   = result.peak.swap.bytes ? UsesSwap : Fits;
   result.actions.assign(actions.begin(), actions.end());
+  result.remaining = growth.Finish();
   Contributors(*this, actions.first(peak_cursor), peak_before_event, result.peak.planned,
                result.peak_ranges);
   for (Id i = 0; i < positions.size(); ++i) {
@@ -214,6 +310,7 @@ auto Inspect(const RenderMemoryRequest&                         request,
              std::optional<std::span<const RenderMemoryAction>> replay, bool ignore_pending = false)
     -> RenderMemoryPlan {
   RenderMemoryPlan result;
+  result.mode = request.trace.mode;
   Schedule         s{request, result};
   s.ignore_pending = ignore_pending;
   try {

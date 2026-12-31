@@ -1209,6 +1209,62 @@
 <context>
     <name>Alcedo</name>
     <message>
+        <source>Not enough memory</source>
+        <translation>内存不足</translation>
+    </message>
+    <message>
+        <source>Free some system memory and try again.</source>
+        <translation>请释放部分系统内存后重试。</translation>
+    </message>
+    <message>
+        <source>Not enough GPU memory</source>
+        <translation>显存不足</translation>
+    </message>
+    <message>
+        <source>Free some GPU memory and try again.</source>
+        <translation>请释放部分显存后重试。</translation>
+    </message>
+    <message>
+        <source>Memory is in use</source>
+        <translation>内存暂时被占用</translation>
+    </message>
+    <message>
+        <source>Wait for the other task to finish and try again.</source>
+        <translation>请等其他任务完成后重试。</translation>
+    </message>
+    <message>
+        <source>Swap limit reached</source>
+        <translation>已达到交换空间上限</translation>
+    </message>
+    <message>
+        <source>There is not enough swap space for this photo.</source>
+        <translation>交换空间不足，无法处理这张照片。</translation>
+    </message>
+    <message>
+        <source>Cannot determine memory use</source>
+        <translation>无法确定内存用量</translation>
+    </message>
+    <message>
+        <source>The memory requirements for this photo are incomplete.</source>
+        <translation>无法确定处理这张照片需要多少内存。</translation>
+    </message>
+    <message>
+        <source>Cannot restore the image</source>
+        <translation>无法恢复图像</translation>
+    </message>
+    <message>
+        <source>There is not enough GPU memory to restore this photo from system memory.</source>
+        <translation>显存不足，无法从内存恢复这张照片。</translation>
+    </message>
+    <message>
+        <source>There is not enough GPU memory to sharpen this photo.</source>
+        <translation>显卡没有足够的可用显存来锐化这张照片。</translation>
+    </message>
+    <message>
+        <source>There is not enough GPU memory to process this photo.</source>
+        <translation>显卡没有足够的可用显存来处理这张照片。</translation>
+    </message>
+    <message>
         <source>Edit in Photoshop is not available while an export runs.</source>
         <translation>导出期间无法在 Photoshop 中编辑。</translation>
     </message>
@@ -7096,6 +7152,14 @@ Refresh the library afterwards; they are listed under the User category. Import 
 </context>
 <context>
     <name>ExportInspectorPanel</name>
+    <message>
+        <source>Succeeded %1</source>
+        <translation>成功 %1</translation>
+    </message>
+    <message>
+        <source>Failed %1</source>
+        <translation>失败 %1</translation>
+    </message>
     <message>
         <location filename="../qml/ExportInspectorPanel.qml" line="+36"/>
         <source>Processed</source>

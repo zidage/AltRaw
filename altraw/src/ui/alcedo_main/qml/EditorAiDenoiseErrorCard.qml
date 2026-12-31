@@ -20,21 +20,8 @@ ViewportRenderAlert {
     readonly property bool aiDenoiseRecord: root.category.indexOf("ai_denoise_") === 0
     readonly property bool modelMissing: root.category === "ai_denoise_model_not_installed"
 
-    function messageText() {
-        switch (root.category) {
-        case "ai_denoise_model_not_installed":
-            return qsTr("The model file is not in the AI model folder.")
-        case "ai_denoise_device_too_slow":
-            return qsTr("This photo would take too long on this GPU.")
-        case "ai_denoise_sensor_not_supported":
-            return qsTr("AI Denoise supports Bayer RAW photos only.")
-        default:
-            return qsTr("The model stopped while processing this photo.")
-        }
-    }
-
     title: root.aiDenoiseRecord ? String(root.record.title || "") : ""
-    message: root.aiDenoiseRecord ? root.messageText() : ""
+    message: root.aiDenoiseRecord ? String(root.record.message || "") : ""
     detail: root.aiDenoiseRecord ? String(root.record.detail || "") : ""
     primaryText: root.modelMissing ? qsTr("Manage") : qsTr("Turn Off AI Denoise")
     primaryEnabled: root.modelMissing || root.controlsEnabled

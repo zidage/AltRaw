@@ -9,10 +9,13 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <stdexcept>
+#include <string>
 
 #include "edit/runtime/vulkan/vulkan_kernel_dispatch.hpp"
 #include "vulkan/vulkan_context.hpp"
@@ -43,9 +46,9 @@ class FreeAfterQueuedWorkScope {
 };
 
 /// A timeline semaphore of the pipeline device that the host signals.
-class HostGate {
+class HostSemaphore {
  public:
-  HostGate() : context_(vulkan::VulkanContext::Instance()) {
+  HostSemaphore() : context_(vulkan::VulkanContext::Instance()) {
     VkSemaphoreTypeCreateInfo type{};
     type.sType         = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO;
     type.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
@@ -54,16 +57,16 @@ class HostGate {
     info.pNext = &type;
     EXPECT_EQ(Functions().vkCreateSemaphore(Device(), &info, nullptr, &semaphore_), VK_SUCCESS);
   }
-  ~HostGate() {
-    // A submission that waits for the gate must not stay: the device waits for it at the end.
+  ~HostSemaphore() {
+    // A submission that waits for the semaphore must not stay: the device waits for it at the end.
     Open();
     (void)Functions().vkDeviceWaitIdle(Device());
     Functions().vkDestroySemaphore(Device(), semaphore_, nullptr);
   }
-  HostGate(const HostGate&)                    = delete;
-  auto operator=(const HostGate&) -> HostGate& = delete;
+  HostSemaphore(const HostSemaphore&)                    = delete;
+  auto operator=(const HostSemaphore&) -> HostSemaphore& = delete;
 
-  /// Submits a batch without commands that waits for the gate.
+  /// Submits a batch without commands that waits for the semaphore.
   void SubmitWait() {
     VkSemaphoreSubmitInfo wait{};
     wait.sType     = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
@@ -89,7 +92,7 @@ class HostGate {
     open_ = true;
   }
 
-  /// Opens the gate and waits until the pipeline device is idle.
+  /// Signals the semaphore and waits until the pipeline device is idle.
   void OpenAndWaitIdle() {
     Open();
     EXPECT_EQ(Functions().vkDeviceWaitIdle(Device()), VK_SUCCESS);
@@ -106,11 +109,70 @@ class HostGate {
   bool                   open_      = false;
 };
 
+TEST_F(VulkanWorkspaceFixture, DeferredFreeCannotFundANewBlock) {
+  auto&                    context = vulkan::VulkanContext::Instance();
+  auto&                    manager = context.RenderMemory();
+  FreeAfterQueuedWorkScope delay(true);
+  VulkanBackend            backend;
+  backend.SetManagedAllocations(true);
+  constexpr std::uint64_t bytes  = 64ull << 20;
+  const auto              before = manager.InspectDeviceLocal();
+  {
+    vulkan::VulkanBlockRequest frame("Export");
+    vulkan::VulkanBlockRequest::ReserveFrame(bytes, 0, 0);
+    auto       buffer = backend.CreateBuffer(bytes);
+    const auto live   = manager.InspectDeviceLocal();
+    ASSERT_EQ(live.committed, before.committed + bytes);
+    ASSERT_EQ(live.pending, before.pending);
+    HostSemaphore semaphore;
+    semaphore.SubmitWait();
+    buffer.Reset();
+    ASSERT_EQ(context.MemoryWaitingForQueuedWork(), 1u);
+    EXPECT_EQ(manager.InspectDeviceLocal().committed, live.committed);
+    ASSERT_EQ(backend.AllocationTotals().live_bytes, 0u);
+    // Charge the rest to another client, leaving half a plane available for the frame.
+    const auto limits = manager.InspectDeviceLocal();
+    const auto room =
+        limits.unified ? std::min(limits.headroom, limits.host_headroom) : limits.headroom;
+    ASSERT_TRUE(room && *room > bytes);
+    auto       preview = manager.ReserveLocal("Preview", *room - bytes / 2);
+    const auto check   = [&] {
+      vulkan::VulkanBlockRequest::RecheckFrame("Export / Display", bytes, 0, 0);
+    };
+    try {
+      check();
+      FAIL() << "An unfinished submission still owns this allocation";
+    } catch (const std::runtime_error& e) {
+      const std::string diagnostic = e.what();
+      EXPECT_NE(diagnostic.find("Export / Display"), std::string::npos) << diagnostic;
+      EXPECT_NE(diagnostic.find("Busy with Preview"), std::string::npos) << diagnostic;
+      EXPECT_NE(diagnostic.find("deficit"), std::string::npos);
+    }
+    EXPECT_EQ(context.MemoryWaitingForQueuedWork(), 1u);
+    EXPECT_EQ(manager.InspectDeviceLocal().committed, live.committed);
+    EXPECT_EQ(backend.MallocCount(), 1u);
+    semaphore.OpenAndWaitIdle();
+    preview = {};
+    ASSERT_NO_THROW(check());
+    EXPECT_EQ(context.MemoryWaitingForQueuedWork(), 0u);
+    const auto released = manager.InspectDeviceLocal();
+    EXPECT_EQ(released.committed, before.committed);
+    EXPECT_EQ(released.pending, before.pending + bytes);
+    auto next = backend.CreateBuffer(bytes);
+    EXPECT_EQ(manager.InspectDeviceLocal().pending, before.pending);
+    EXPECT_EQ(backend.MallocCount(), 2u);
+  }
+  const auto after = manager.InspectDeviceLocal();
+  EXPECT_EQ(after.committed, before.committed);
+  EXPECT_EQ(after.pending, before.pending);
+  EXPECT_EQ(after.pending_host, before.pending_host);
+}
+
 TEST_F(VulkanWorkspaceFixture, FreedMemoryStaysUntilEachEarlierSubmissionOfTheQueueIsComplete) {
   auto&                    context = vulkan::VulkanContext::Instance();
   FreeAfterQueuedWorkScope free_after(true);
-  HostGate                 gate;
-  gate.SubmitWait();
+  HostSemaphore            semaphore;
+  semaphore.SubmitWait();
   ASSERT_EQ(context.MemoryWaitingForQueuedWork(), 0U);
 
   // A backend without a batch of its own frees at once by its rule; the context keeps the memory
@@ -122,7 +184,7 @@ TEST_F(VulkanWorkspaceFixture, FreedMemoryStaysUntilEachEarlierSubmissionOfTheQu
   context.FreeCompletedMemory();
   EXPECT_EQ(context.MemoryWaitingForQueuedWork(), 1U);
 
-  gate.OpenAndWaitIdle();
+  semaphore.OpenAndWaitIdle();
   context.FreeCompletedMemory();
   EXPECT_EQ(context.MemoryWaitingForQueuedWork(), 0U);
 }
@@ -130,14 +192,14 @@ TEST_F(VulkanWorkspaceFixture, FreedMemoryStaysUntilEachEarlierSubmissionOfTheQu
 TEST_F(VulkanWorkspaceFixture, FreedMemoryGoesAtOnceWhenTheDriverNeedsNoWait) {
   auto&                    context = vulkan::VulkanContext::Instance();
   FreeAfterQueuedWorkScope free_after(false);
-  HostGate                 gate;
-  gate.SubmitWait();
+  HostSemaphore            semaphore;
+  semaphore.SubmitWait();
 
   VulkanBackend backend;
   auto          buffer = backend.CreateBuffer(std::size_t{1} << 20);
   buffer.Reset();
   EXPECT_EQ(context.MemoryWaitingForQueuedWork(), 0U);
-  gate.OpenAndWaitIdle();
+  semaphore.OpenAndWaitIdle();
 }
 
 // The case of #1397: a dispatch with device addresses is in flight on one backend while another

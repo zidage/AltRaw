@@ -5,7 +5,10 @@
 /// @brief The slider-to-display fixture on the current editor: a drag of the Exposure slider
 ///        reaches the main display, and the fixture names the value that each frame shows (#1489).
 
-#include "support/editor_slider_to_display_fixture.hpp"
+// Read the Vulkan workspace before Qt defines its slots macro.
+#ifdef HAVE_VULKAN
+#include "edit/runtime/vulkan/vulkan_renderer.hpp"
+#endif
 
 #include <gtest/gtest.h>
 
@@ -22,10 +25,8 @@
 
 #include "edit/input/ai_denoise_model_session.hpp"
 #include "edit/pipeline/pipeline_executor.hpp"
-#ifdef HAVE_VULKAN
-#include "edit/runtime/vulkan/vulkan_renderer.hpp"
-#endif
 #include "json.hpp"
+#include "support/editor_slider_to_display_fixture.hpp"
 #include "ui/alcedo_main/album_backend/editor_ai_denoise_control.hpp"
 #include "ui/alcedo_main/album_backend/editor_session_controller.hpp"
 #include "ui/alcedo_main/album_backend/editor_session_render_scheduler_port.hpp"

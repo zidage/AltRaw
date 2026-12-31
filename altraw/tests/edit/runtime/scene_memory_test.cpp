@@ -15,6 +15,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "../graph/grade_owned_mask_support.hpp"
 #include "../input/prepared_raw_test_support.hpp"
@@ -28,6 +29,7 @@
 #include "edit/runtime/compiled_mask_stack.hpp"
 #include "edit/runtime/graph_compiler.hpp"
 #include "edit/runtime/render_memory_plan.hpp"
+#include "edit/runtime/scene_work_image_pool.hpp"
 #include "edit/runtime/vulkan/vulkan_renderer.hpp"
 #include "json.hpp"
 #include "mixer_test_support.hpp"
@@ -322,6 +324,108 @@ TEST(SceneMemory, PlacementReplaysTheExportFromPreparedPixelsThroughReadback) {
 }
 
 constexpr std::uint64_t gib = 1ULL << 30;
+
+/// The real scene pool owns each simulated allocation. A submitted reader can keep
+/// the allocation charged after the pool has stopped advertising its capacity.
+struct SceneAllocator {
+  struct SceneWorkImage {
+    std::size_t                                capacity;
+    vulkan::test::SimulatedAdapter::Allocation allocation;
+    auto                                       Bytes() const -> std::size_t { return capacity; }
+    auto TrySetExtent(std::uint32_t w, std::uint32_t h) const -> bool {
+      return std::size_t{w} * h * 16 <= capacity;
+    }
+  };
+  vulkan::test::SimulatedAdapter gpu;
+  auto CreateSceneWorkImage(std::uint32_t w, std::uint32_t h) -> SceneWorkImage {
+    const auto bytes = std::size_t{w} * h * 16;
+    return {bytes, gpu.Grow(bytes)};
+  }
+};
+
+TEST(SceneMemory, WarmExportCountsOnlyCompletedCompatibleCapacityOnce) {
+  const auto           doc  = Mixer(2, true);
+  const auto           plan = GraphCompiler::Compile(doc, kSource, {});
+  PipelineApplyRequest request;
+  request.role                        = ExecutorRole::Batch;
+  request.geometry.resolution.quality = RenderQuality::Export;
+  request.require_host_output         = true;
+  SceneAllocator backend;
+  auto&          gpu  = backend.gpu;
+  gpu.limits.heaps[0] = {gib, gib, 0, 0};
+  gpu.limits.heaps[1] = {gib, gib, 0, 0, true};
+  gpu.limits.host     = {gib, gib, 0};
+  SceneWorkImagePool<SceneAllocator> pool;
+  const auto                         extent = plan.geometry.render_extent;
+  pool.Ensure(backend, {extent.width, extent.height});
+  SceneMemoryBindings bindings;
+  bindings.capacity  = [&](SceneWorkMember member) { return pool.Capacity(member); };
+  const auto inspect = [&](std::size_t expected_warm) {
+    const auto result = DescribeSceneMemory(plan, doc, request, Requirements, bindings);
+    if (!result.plan) throw std::runtime_error(result.reason);
+    EXPECT_EQ(Count(*result.plan, "Warm scene member"), expected_warm);
+    // The first reuse of an existing slot and all subsequent bindings of that
+    // physical allocation have zero growth, even when the logical owner changes.
+    std::vector<bool> acquired(result.plan->ranges.size());
+    for (const auto& e : result.plan->events) {
+      if (e.action == Acquire) acquired.at(result.plan->ranges.at(e.range.value()).backing) = true;
+    }
+    const std::array          heaps{gpu.manager.Inspect(0), gpu.manager.Inspect(1)};
+    const RenderMemoryRequest memory{
+        *result.plan, heaps, [&](const InputRange& r) {
+          const auto kind   = r.allocation.storage;
+          const bool mapped = kind == InputStorage::Upload || kind == InputStorage::Download;
+          return RenderBacking{mapped ? 1u : 0u, acquired.at(r.backing) ? r.capacity : 0};
+        }};
+    const auto placement = PlanRenderMemory(memory);
+    if (placement.status == RenderPlacement::Fits) {
+      EXPECT_TRUE(placement.actions.empty());
+      const auto replay = ReplayRenderMemory(memory, placement.actions);
+      EXPECT_EQ(replay.status, placement.status);
+      EXPECT_EQ(replay.peak.additional.bytes, placement.peak.additional.bytes);
+    }
+    return placement;
+  };
+
+  const auto cold = inspect(0);
+  ASSERT_EQ(cold.status, RenderPlacement::Fits);
+  const auto peak  = cold.peak.additional.bytes;
+  const auto slot  = SceneWorkMember::Member0;
+  const auto bytes = pool.Member(slot).Bytes();
+  ASSERT_EQ(bytes, plan.scene_bytes);
+  gpu.Report(0, peak, 0);
+  const auto warm = inspect(1);
+  ASSERT_EQ(warm.status, RenderPlacement::Fits) << warm.reason << " " << warm.owner;
+  EXPECT_EQ(warm.peak.additional.bytes + bytes, peak);
+  EXPECT_EQ(warm.peak.planned.bytes, cold.peak.planned.bytes);
+  EXPECT_EQ(pool.AllocationCount(), 1u);
+
+  gpu.Submit(pool.Resident(slot).allocation);
+  pool.ReleaseMember(slot);
+  EXPECT_EQ(pool.Capacity(slot), 0u);
+  EXPECT_EQ(gpu.manager.Inspect(0).committed, bytes);
+  const auto pending = inspect(0);
+  EXPECT_EQ(pending.status, RenderPlacement::DeviceLimit);
+  EXPECT_GT(pending.deficit, 0u);
+  gpu.Complete();
+  EXPECT_EQ(gpu.manager.Inspect(0).committed, 0u);
+  {
+    auto claim = gpu.Reserve("Thumbnail", {{.heap = 0, .bytes = 1}});
+    ASSERT_TRUE(claim.reservation);
+    const auto busy = inspect(0);
+    EXPECT_EQ(busy.status, RenderPlacement::Busy);
+    EXPECT_EQ(busy.holder, "Thumbnail");
+    EXPECT_EQ(busy.deficit, 1u);
+    gpu.Report(0, peak - 1, 0);
+    const auto blocked = inspect(0);
+    EXPECT_EQ(blocked.status, RenderPlacement::DeviceLimit);
+    EXPECT_TRUE(blocked.holder.empty());
+    EXPECT_EQ(blocked.deficit, 1u);
+  }
+  gpu.Report(0, peak, 0);
+  EXPECT_EQ(inspect(0).status, RenderPlacement::Fits);
+  EXPECT_EQ(gpu.manager.Inspect(0).pending, 0u);
+}
 
 /// Compile geometry and storage only. No host pixel plane is needed, even for the 100 MP case.
 auto CompileTrace(const PipelineDocument& doc, Extent2D full, bool region) -> InputMemoryResult {
