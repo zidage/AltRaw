@@ -36,26 +36,24 @@
 namespace altraw {
 namespace {
 
-/// Stage layout of a complete Grade (issue #900): Basic Tone (5), Local Tone (2), Color (6).
-/// The stages of a Color Grade: the Detail neighborhood stage (Grade Sharpen), Basic Tone, the
-/// Local Laplacian stage, then Color.
+/// Detail, Basic Tone, Local Tone and Color in a complete grade.
 void ExpectDetailBasicToneLocalToneColorStages(const CompiledGradeNode& compiled) {
-  // Each neighborhood adjustment (Grade Clarity, then Grade Sharpen) is a stage of its own.
-  ASSERT_EQ(compiled.stages.size(), 5U);
-  for (std::uint32_t index = 0; index < 2U; ++index) {
+  // Each Detail operator has its own neighborhood stage.
+  ASSERT_EQ(compiled.stages.size(), 6U);
+  for (std::uint32_t index = 0; index < 3U; ++index) {
     EXPECT_EQ(compiled.stages[index].kind, CompiledGradeStageKind::Neighborhood);
     EXPECT_EQ(compiled.stages[index].begin, index);
     EXPECT_EQ(compiled.stages[index].count, 1U);
   }
-  EXPECT_EQ(compiled.stages[2].kind, CompiledGradeStageKind::Pointwise);
-  EXPECT_EQ(compiled.stages[2].begin, 2U);
-  EXPECT_EQ(compiled.stages[2].count, 5U);
-  EXPECT_EQ(compiled.stages[3].kind, CompiledGradeStageKind::LocalLaplacian);
-  EXPECT_EQ(compiled.stages[3].begin, 7U);
-  EXPECT_EQ(compiled.stages[3].count, 2U);
-  EXPECT_EQ(compiled.stages[4].kind, CompiledGradeStageKind::Pointwise);
-  EXPECT_EQ(compiled.stages[4].begin, 9U);
-  EXPECT_EQ(compiled.stages[4].count, 6U);
+  EXPECT_EQ(compiled.stages[3].kind, CompiledGradeStageKind::Pointwise);
+  EXPECT_EQ(compiled.stages[3].begin, 3U);
+  EXPECT_EQ(compiled.stages[3].count, 5U);
+  EXPECT_EQ(compiled.stages[4].kind, CompiledGradeStageKind::LocalLaplacian);
+  EXPECT_EQ(compiled.stages[4].begin, 8U);
+  EXPECT_EQ(compiled.stages[4].count, 2U);
+  EXPECT_EQ(compiled.stages[5].kind, CompiledGradeStageKind::Pointwise);
+  EXPECT_EQ(compiled.stages[5].begin, 10U);
+  EXPECT_EQ(compiled.stages[5].count, 6U);
 }
 
 TEST(GpuDagGraphCompiler, GraphCompilerKeepsDecodeOutsidePlanAndAddsCameraToAp1BeforeGrade) {
@@ -135,16 +133,17 @@ TEST(GpuDagGraphCompiler, ColorGradeCompilesDetailFirstAndLocalToneBetweenBasicT
   ASSERT_EQ(grade_plan->adjustments.size(), compile_order.size());
   for (std::size_t index = 0; index < compile_order.size(); ++index) {
     EXPECT_EQ(grade_plan->adjustments[index].type, compile_order[index]) << "index " << index;
-    const auto expected = index <= 1U                  ? CompiledAdjustmentAlgorithm::Neighborhood
-                          : index == 7U || index == 8U ? CompiledAdjustmentAlgorithm::LocalLaplacian
+    const auto expected = index <= 2U                  ? CompiledAdjustmentAlgorithm::Neighborhood
+                          : index == 8U || index == 9U ? CompiledAdjustmentAlgorithm::LocalLaplacian
                                                        : CompiledAdjustmentAlgorithm::Pointwise;
     EXPECT_EQ(grade_plan->adjustments[index].algorithm, expected) << "index " << index;
   }
-  EXPECT_EQ(compile_order[0], type_ids::GradeClarity());
-  EXPECT_EQ(compile_order[1], type_ids::GradeSharpen());
-  EXPECT_EQ(compile_order[7], type_ids::Shadows());
-  EXPECT_EQ(compile_order[8], type_ids::Highlights());
-  EXPECT_EQ(compile_order[9], type_ids::Curve());
+  EXPECT_EQ(compile_order[0], type_ids::GradeSkinRetouch());
+  EXPECT_EQ(compile_order[1], type_ids::GradeClarity());
+  EXPECT_EQ(compile_order[2], type_ids::GradeSharpen());
+  EXPECT_EQ(compile_order[8], type_ids::Shadows());
+  EXPECT_EQ(compile_order[9], type_ids::Highlights());
+  EXPECT_EQ(compile_order[10], type_ids::Curve());
   ExpectDetailBasicToneLocalToneColorStages(*grade_plan);
   ASSERT_EQ(plan.drt.post_adjustments.size(), 4U);
   EXPECT_EQ(plan.drt.post_adjustments[0].type, type_ids::Clarity());
@@ -184,8 +183,8 @@ TEST(GpuDagGraphCompiler, StoredAdjustmentOrderDoesNotChangeCompiledGradeOrder) 
   }
   ExpectDetailBasicToneLocalToneColorStages(*grade_plan);
   // Parameter identity follows the instance id, not the stored position.
-  EXPECT_EQ(grade_plan->adjustments[7].instance_id, AdjustmentInstanceId{"grade.primary.shadows"});
-  EXPECT_EQ(grade_plan->adjustments[3].instance_id, AdjustmentInstanceId{"grade.primary.exposure"});
+  EXPECT_EQ(grade_plan->adjustments[8].instance_id, AdjustmentInstanceId{"grade.primary.shadows"});
+  EXPECT_EQ(grade_plan->adjustments[4].instance_id, AdjustmentInstanceId{"grade.primary.exposure"});
 }
 
 TEST(GpuDagGraphCompiler, GraphCompilerEmitsMaskEvaluateWhenMaskConnected) {

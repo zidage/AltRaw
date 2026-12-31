@@ -15,7 +15,7 @@ namespace altraw {
 class IOperatorModel;
 struct ResolvedRenderGeometry;
 
-/** @brief Backend-neutral Grade adjustment semantic. CUDA and Metal share this list. */
+/** @brief Grade behavior IDs shared with the Vulkan shaders. Append new values. */
 enum class AdjustmentBehavior : std::uint32_t {
   Cat02WhiteBalance,
   Exposure,
@@ -34,6 +34,7 @@ enum class AdjustmentBehavior : std::uint32_t {
   Sharpen,
   Halation,
   FilmGrain,
+  SkinRetouch,
 };
 
 struct alignas(16) GradeAdjustmentParams {

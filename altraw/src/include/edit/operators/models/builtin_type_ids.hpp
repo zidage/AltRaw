@@ -90,6 +90,12 @@ inline auto GradeClarity() -> const OperatorTypeId& {
   return id;
 }
 
+/// Skin Retouch belongs only to a Color Grade.
+inline auto GradeSkinRetouch() -> const OperatorTypeId& {
+  static const OperatorTypeId id{"alcedo.adjustment.grade_skin_retouch"};
+  return id;
+}
+
 inline auto DevelopNode() -> const OperatorTypeId& {
   static const OperatorTypeId id{"alcedo.node.develop"};
   return id;

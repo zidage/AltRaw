@@ -75,6 +75,7 @@ TEST(GpuDagModelGraph, DefaultPrimaryGradeContainsOrderedSceneAdjustments) {
       &type_ids::Lmt(),
       &type_ids::GradeSharpen(),
       &type_ids::GradeClarity(),
+      &type_ids::GradeSkinRetouch(),
   };
   static_assert(std::size(expected) == kColorGradeAdjustmentTypeCount);
   for (std::size_t i = 0; i < kColorGradeAdjustmentTypeCount; ++i) {

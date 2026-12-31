@@ -23,6 +23,7 @@
 #include "edit/operators/models/clarity_model.hpp"
 #include "edit/operators/models/color_wheel_model.hpp"
 #include "edit/operators/models/curve_model.hpp"
+#include "edit/operators/models/grade_skin_retouch_model.hpp"
 #include "edit/operators/models/hls_model.hpp"
 #include "edit/operators/models/i_operator_model.hpp"
 #include "edit/operators/models/lmt_model.hpp"
@@ -160,6 +161,14 @@ void ApplyDetailWrite(IOperatorModel& model, const EditorDetailField& field,
 
 void ApplyColorGradeWrite(IOperatorModel& model, std::string_view field,
                           const EditorParameterWrite& write) {
+  if (field == GradeSkinRetouchModel::kInstanceSuffix) {
+    auto* typed = dynamic_cast<GradeSkinRetouchModel*>(&model);
+    if (!typed) {
+      throw std::invalid_argument("Adjustment Model type does not match Skin Retouch");
+    }
+    typed->ApplyUpdate(RequireWrite<SkinRetouchPayload>(write, field));
+    return;
+  }
   if (field == "exposure") {
     ApplyScalarValue<ExposureModel>(model, field, RequireWrite<EditorScalarWrite>(write, field).value);
     return;

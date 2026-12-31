@@ -38,6 +38,7 @@
 #include "edit/mask/mask_id.hpp"
 #include "edit/mask/mask_model.hpp"
 #include "edit/operators/models/builtin_type_ids.hpp"
+#include "edit/operators/models/grade_skin_retouch_model.hpp"
 #include "edit/operators/models/lmt_model.hpp"
 #include "edit/operators/models/operator_type_id.hpp"
 #include "edit/runtime/grade_lut.hpp"
@@ -671,6 +672,55 @@ auto ApplyPasteToClone(const PreparedDocumentPaste& prepared, const PipelineDocu
     throw std::runtime_error("ApplyPipelineEditBatch failed: " + error);
   }
   return working;
+}
+
+TEST(DocumentTransferTest, RetouchTransfersOnlyWithSelectedGrade) {
+  auto         source = CreateDefaultPipelineDocument();
+  const NodeId second{"grade.second"};
+  ASSERT_TRUE(AddCleanColorGrade(source, NodeId{"drt"}, second).empty());
+  const auto& type = type_ids::GradeSkinRetouch();
+  const auto  set  = [&](ColorGradeNodeModel& grade, const SkinRetouchPayload& values) {
+    dynamic_cast<GradeSkinRetouchModel&>(*grade.FindAdjustmentByType(type)).ApplyUpdate(values);
+  };
+  auto& selected = dynamic_cast<ColorGradeNodeModel&>(*source.Graph().FindNode(second));
+  const SkinRetouchPayload values{
+      SkinRetouchMode::FrequencySeparation, 40, 75, 12, 35, 7, 9, 4, -10};
+  set(*source.PrimaryGrade(), {.rosiness = 55});
+  set(selected, values);
+  grade_mask_test::AddMask(selected, grade_mask_test::MakeAiSegmentationMask(MaskId{"face"}));
+  grade_mask_test::AddMask(selected, grade_mask_test::MakeRadialMask(MaskId{"manual"}));
+  source.MarkTopologyChanged();
+  const auto                  original = source.ToJson();
+  AdjustmentTransferSelection selection;
+  selection.nodes.push_back(
+      {second,
+       {{AdjustmentTransferItemKind::Adjustment, *selected.FindAdjustmentIdByType(type)},
+        {AdjustmentTransferItemKind::Masks, std::nullopt}}});
+  selection.nodes.push_back(
+      {source.DefaultGradeId(), {{AdjustmentTransferItemKind::NodeMix, std::nullopt}}});
+  const auto package = AdjustmentTransferPackageBuilder::Build(source, selection);
+  auto       json    = ExportDocumentTransfer(package);
+  EXPECT_EQ(json.dump().find("asset_key"), std::string::npos);
+  const auto copy = ImportDocumentTransfer(json);
+  ASSERT_EQ(copy.color_grades_.size(), 2U);
+  EXPECT_TRUE(copy.color_grades_[0].adjustments.empty());
+  ASSERT_EQ(copy.color_grades_[1].adjustments.size(), 1U);
+  EXPECT_EQ(copy.color_grades_[1].adjustments.front().type, type);
+  auto                     target = CreateDefaultPipelineDocument();
+  const SkinRetouchPayload retained{.smoothing = 23};
+  set(*target.PrimaryGrade(), retained);
+  const auto pasted = ApplyPasteToClone(PlanSelectivePaste(copy, target), target);
+  const auto grades = ColorGradesOnImageBackbone(pasted);
+  ASSERT_EQ(grades.size(), 2U);
+  EXPECT_EQ(ParseSkinRetouch(grades[0]->FindAdjustmentByType(type)->ToJson()), retained);
+  EXPECT_EQ(ParseSkinRetouch(grades[1]->FindAdjustmentByType(type)->ToJson()), values);
+  EXPECT_NE(grades[1]->Id(), second);
+  ASSERT_EQ(grades[1]->MaskCount(), 1U);
+  EXPECT_EQ(GetMaskSourceKind(grades[1]->Masks()[0].source), MaskSourceKind::Radial);
+  EXPECT_EQ(source.ToJson(), original);
+  json.erase("fingerprint");
+  json["color_grades"][1]["adjustments"][0]["params"]["radius"] = 65;
+  EXPECT_THROW((void)ImportDocumentTransfer(json), std::runtime_error);
 }
 
 TEST(DocumentTransferTest, PartialGradePasteKeepsTargetDefaultGradeValuesForUnselectedItems) {

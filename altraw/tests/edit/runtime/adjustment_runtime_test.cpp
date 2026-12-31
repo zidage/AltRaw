@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <span>
@@ -23,6 +24,7 @@
 #include "edit/operators/models/clarity_model.hpp"
 #include "edit/operators/models/color_wheel_model.hpp"
 #include "edit/operators/models/curve_model.hpp"
+#include "edit/operators/models/grade_skin_retouch_model.hpp"
 #include "edit/operators/models/hls_model.hpp"
 #include "edit/operators/models/i_operator_model.hpp"
 #include "edit/operators/models/lmt_model.hpp"
@@ -46,6 +48,42 @@ auto MakeGeometry(std::uint32_t extent, const ResolutionRequest& resolution = {}
 }
 
 }  // namespace
+
+TEST(GpuDagAdjustmentRuntime, RetouchMapsAllFieldsAndScalesSupportFromSourcePixels) {
+  GradeSkinRetouchModel model;
+  const auto            behavior = ResolveAdjustmentBehavior(model.Type());
+  ASSERT_EQ(behavior, AdjustmentBehavior::SkinRetouch);
+  EXPECT_TRUE(IsNeighborhoodBehavior(behavior));
+  const auto        full = MakeGeometry(256);
+  ResolutionRequest half;
+  half.render_scale  = 0.5f;
+  const auto preview = MakeGeometry(256, half);
+  OperatorModelFullDtoCopyCount::Reset();
+  model.ApplyUpdate({SkinRetouchMode::FrequencySeparation, 0, 85, 16});
+  EXPECT_EQ(MakeGradeNeighborParams(model, behavior, full).enabled, 0U);
+  for (auto field :
+       {&SkinRetouchPayload::smoothing, &SkinRetouchPayload::hue_uniformity,
+        &SkinRetouchPayload::saturation_uniformity, &SkinRetouchPayload::shadow_softening,
+        &SkinRetouchPayload::rosiness, &SkinRetouchPayload::brightness}) {
+    SkinRetouchPayload single{.radius = 1.5f};
+    single.*field = 1;
+    model.ApplyUpdate(single);
+    const auto params = MakeGradeNeighborParams(model, behavior, preview);
+    EXPECT_EQ(params.enabled, 1U);
+    EXPECT_EQ(NeighborhoodSupportRadius(params), 6U);
+  }
+  model.ApplyUpdate({SkinRetouchMode::FrequencySeparation, 25, 85, 16, 10, 20, 30, 40, -50});
+  const auto  packed     = MakeGradeRuntimeParams(model, behavior);
+  const float expected[] = {1, 0.25f, 0.85f, 16, 0.1f, 0.2f, 0.3f, 0.4f, -0.5f};
+  for (std::size_t i = 0; i < std::size(expected); ++i) {
+    EXPECT_FLOAT_EQ(packed.values[i], expected[i]) << i;
+  }
+  const auto params = MakeGradeNeighborParams(model, behavior, full);
+  EXPECT_EQ(params.signal, static_cast<std::uint32_t>(DetailSignal::SceneAcescc));
+  EXPECT_EQ(NeighborhoodSupportRadius(params), 37U);
+  EXPECT_EQ(NeighborhoodSupportRadius(MakeGradeNeighborParams(model, behavior, preview)), 20U);
+  EXPECT_EQ(OperatorModelFullDtoCopyCount::Peek(), 0);
+}
 
 TEST(GpuDagAdjustmentRuntime, SharpenAndClarityRadiiScaleWithPreviewResolution) {
   SharpenModel sharpen;

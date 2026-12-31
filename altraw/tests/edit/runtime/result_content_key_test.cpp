@@ -23,6 +23,7 @@
 #include "edit/mask/mask_model.hpp"
 #include "edit/operators/models/clarity_model.hpp"
 #include "edit/operators/models/curve_model.hpp"
+#include "edit/operators/models/grade_skin_retouch_model.hpp"
 #include "edit/operators/models/scalar_operator_model.hpp"
 #include "edit/runtime/diffusion_filter_plan.hpp"
 #include "edit/runtime/film_print_plan.hpp"
@@ -58,6 +59,36 @@ TEST(GpuDagResultContentKey, GraphCompilerAssignsDistinctSensorGeometryAndDevelo
               plan.develop_output < plan.geometry_output);
   EXPECT_TRUE(plan.sensor_linear_output < plan.develop_output ||
               plan.develop_output < plan.sensor_linear_output);
+}
+
+TEST(GpuDagResultContentKey, EveryRetouchFieldChangesTheGradeAndLocalToneKeysOnlyAfterDevelop) {
+  const auto prepared = MakePrepared();
+  auto       document = CreateDefaultPipelineDocument();
+  const auto id       = document.PrimaryGrade()->Id();
+  auto&      model    = multi_grade_test::GradeAdjustment<GradeSkinRetouchModel>(
+      document, id, type_ids::GradeSkinRetouch());
+  const auto plan     = GraphCompiler::Compile(document, prepared.CompileSource(), RenderRequest{});
+  const auto keys     = [&] { return BuildFrameResultContentKeys(plan, prepared, document); };
+  const auto original = keys();
+  const auto defaults = model.ToJson();
+  for (const auto& [name, value] : defaults.items()) {
+    auto changed = defaults;
+    if (name == "mode") {
+      changed[name] = "frequency_separation";
+    } else {
+      changed[name] = value.get<float>() + 1;
+    }
+    model.LoadJson(changed);
+    EXPECT_FALSE(GraphCompiler::NeedsRecompile(plan, document, prepared.CompileSource())) << name;
+    const auto edited = keys();
+    EXPECT_EQ(edited.develop_image, original.develop_image) << name;
+    EXPECT_NE(edited.values.at(LocalToneSourceId(id)), original.values.at(LocalToneSourceId(id)))
+        << name;
+    EXPECT_NE(edited.primary_grade, original.primary_grade) << name;
+    EXPECT_NE(edited.drt_display, original.drt_display) << name;
+    model.ApplyUpdate({});
+    EXPECT_EQ(keys().primary_grade, original.primary_grade);
+  }
 }
 
 TEST(GpuDagResultContentKey, SensorLinearKeyIncludesLensCatalogIdentity) {

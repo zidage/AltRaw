@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -29,6 +30,7 @@
 #include "edit/input/raw_input_loader.hpp"
 #include "edit/mask/mask_model.hpp"
 #include "edit/operators/models/clarity_model.hpp"
+#include "edit/operators/models/grade_skin_retouch_model.hpp"
 #include "edit/operators/models/scalar_operator_model.hpp"
 #include "edit/operators/models/sharpen_model.hpp"
 #include "edit/runtime/curve_input_histogram.hpp"
@@ -170,6 +172,46 @@ auto MaxDifference(std::span<const float> a, std::span<const float> b) -> float 
 }
 
 class VulkanGradeDetailTest : public vulkan_workspace_test::VulkanWorkspaceFixture {};
+
+TEST_F(VulkanGradeDetailTest, SuppliedRetouchPreservesLegacyPixelsAndRejectsActiveExecution) {
+  const auto  input    = MakeInput();
+  auto        legacy   = multi_grade_test::MakeIdentityGradeDocument();
+  const auto& type     = type_ids::GradeSkinRetouch();
+  const auto  id       = legacy.PrimaryGrade()->Id();
+  const auto  instance = *legacy.PrimaryGrade()->FindAdjustmentIdByType(type);
+  legacy.PrimaryGrade()->RemoveAdjustment(instance);
+  legacy.MarkTopologyChanged();
+  GradeSharpen(legacy).SetAmount(48);
+  auto               restored = PipelineDocument::FromJson(legacy.ToJson());
+  VulkanRenderDevice device;
+  const auto         original = RenderGrades(device, legacy, input);
+  ExpectFiniteImage("legacy", original.output, kWidth, kHeight);
+  ASSERT_EQ(original.result.detail_pass_count, 1U);
+  ASSERT_GT(MaxDifference(original.input, original.output), 1.0e-4f);
+  auto& retouch = multi_grade_test::GradeAdjustment<GradeSkinRetouchModel>(restored, id, type);
+  for (const auto& settings :
+       {SkinRetouchPayload{}, SkinRetouchPayload{SkinRetouchMode::FrequencySeparation, 0, 0, 64}}) {
+    retouch.ApplyUpdate(settings);
+    const auto image = RenderGrades(device, restored, input);
+    EXPECT_EQ(image.result.detail_pass_count, 1U);
+    EXPECT_EQ(image.output, original.output);
+  }
+  retouch.ApplyUpdate({.brightness = -1});
+  try {
+    (void)RenderGrades(device, restored, input);
+    FAIL() << "An active adjustment requires the Skin Retouch kernels";
+  } catch (const std::runtime_error& error) {
+    EXPECT_NE(std::string{error.what()}.find("Skin Retouch"), std::string::npos) << error.what();
+  }
+  restored.PrimaryGrade()->SetMix(0);
+  const auto bypass = RenderGrades(device, restored, input);
+  EXPECT_EQ(bypass.result.detail_pass_count, 0U);
+  EXPECT_EQ(bypass.output, bypass.input);
+  restored.PrimaryGrade()->SetMix(1);
+  restored.PrimaryGrade()->SetEnabled(false);
+  const auto hidden = Compile(restored, input);
+  EXPECT_EQ(hidden.FirstGrade(), nullptr);
+}
 
 TEST_F(VulkanGradeDetailTest, GradeSharpenRunsFirstInItsGrade) {
   const auto input    = MakeInput();

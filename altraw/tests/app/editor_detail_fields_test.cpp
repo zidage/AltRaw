@@ -12,7 +12,9 @@
 
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <variant>
@@ -34,6 +36,7 @@
 #include "edit/graph/pipeline_graph_commands.hpp"
 #include "edit/operators/models/builtin_type_ids.hpp"
 #include "edit/operators/models/clarity_model.hpp"
+#include "edit/operators/models/grade_skin_retouch_model.hpp"
 #include "edit/operators/models/sharpen_model.hpp"
 #include "json.hpp"
 
@@ -146,6 +149,96 @@ auto ReadBack(const PipelineDocument& document, const EditorParameterTarget& tar
 }
 
 }  // namespace
+
+TEST(EditorDetailFieldsTest, RetouchRejectsMalformedRecordsBeforeChangingAnyField) {
+  auto        document = TwoGradeDocument();
+  const auto  target   = SelectedTarget(document, kSecond, "grade_skin_retouch");
+  const auto& type     = type_ids::GradeSkinRetouch();
+  const auto* grade    = GradeOf(document, kSecond);
+  ASSERT_NE(grade, nullptr);
+  EXPECT_EQ(target.adjustment_instance_id, *grade->FindAdjustmentIdByType(type));
+  EXPECT_FALSE(AdjustmentFieldIsSupported(EditorNodeKind::Drt, target.field_key));
+  EXPECT_EQ(EditorParameterCatalog::Find(target.field_key), nullptr);
+  std::string              error;
+  const SkinRetouchPayload settings{
+      SkinRetouchMode::FrequencySeparation, 100, 0, 1.5f, 100, 100, 100, 100, -100};
+  ASSERT_TRUE(ApplyEditorParameterWrite(document, target, settings, &error)) << error;
+  const auto* model    = grade->FindAdjustmentByType(type);
+  const auto  saved    = model->ToJson();
+  const auto  revision = model->Revision();
+  const auto  before   = document.ToJson();
+  ASSERT_EQ(ParseSkinRetouch(saved), settings);
+  const auto reject = [&](const nlohmann::json& invalid) {
+    error.clear();
+    EXPECT_FALSE(ApplyEditorParameterValue(document, target, invalid, &error)) << invalid;
+    EXPECT_FALSE(error.empty());
+    EXPECT_EQ(model->Revision(), revision);
+    EXPECT_EQ(document.ToJson(), before);
+  };
+  for (const auto& [key, value] : saved.items()) {
+    auto invalid = saved;
+    invalid.erase(key);
+    reject(invalid);
+    invalid[key] = false;
+    reject(invalid);
+    if (key == "mode") {
+      invalid[key] = "unsupported";
+      reject(invalid);
+      continue;
+    }
+    for (double number :
+         {key == "radius"       ? 1.49999999
+          : key == "brightness" ? -100.000001
+                                : -0.01,
+          key == "radius" ? 64.000001 : 100.000001, std::numeric_limits<double>::quiet_NaN(),
+          std::numeric_limits<double>::infinity()}) {
+      invalid[key] = number;
+      reject(invalid);
+    }
+  }
+  auto extra       = saved;
+  extra["unknown"] = 1;
+  reject(extra);
+  auto  node   = grade->ToJson();
+  auto& record = node["adjustments"].back();
+  ASSERT_EQ(record.at("type").get<std::string>(), type.Text());
+  record.erase("params");
+  EXPECT_THROW((void)ColorGradeNodeModel::FromJson(node), std::runtime_error);
+  record["params"] = nullptr;
+  EXPECT_THROW((void)ColorGradeNodeModel::FromJson(node), std::runtime_error);
+  record["params"]           = saved;
+  record["params"]["radius"] = 65;
+  EXPECT_THROW((void)ColorGradeNodeModel::FromJson(node), std::invalid_argument);
+  EXPECT_EQ(document.ToJson(), before);
+  ASSERT_TRUE(ApplyEditorParameterValue(document, target, saved, &error)) << error;
+  EXPECT_EQ(model->Revision(), revision);
+}
+
+TEST(EditorDetailFieldsTest, RetouchStoresInactiveSettingsAndStampsOnlyChangedFields) {
+  GradeSkinRetouchModel    model;
+  const auto               original = model.Revision();
+  const SkinRetouchPayload settings{SkinRetouchMode::FrequencySeparation, 0, 100, 64};
+  model.ApplyUpdate(settings);
+  EXPECT_FALSE(model.IsDefault());
+  EXPECT_FALSE(settings.Active());
+  EXPECT_NE(model.Revision(), original);
+  EXPECT_EQ(model.FieldsRevision(SkinRetouchDirty::Smoothing), original);
+  EXPECT_EQ(model.FieldsRevision(SkinRetouchDirty::Texture), model.Revision());
+  EXPECT_EQ(model.FieldsRevision(SkinRetouchDirty::Mode), model.Revision());
+  EXPECT_EQ(model.FieldsRevision(SkinRetouchDirty::Radius), model.Revision());
+  auto        document = TwoGradeDocument();
+  const auto  target   = SelectedTarget(document, kSecond, "grade_skin_retouch");
+  std::string error;
+  ASSERT_TRUE(ApplyEditorParameterPatch(document, target, model.ToJson(), &error)) << error;
+  const auto     restored = PipelineDocument::FromJson(document.ToJson());
+  nlohmann::json value;
+  ASSERT_TRUE(ReadEditorParameterJson(restored, target, &value, &error)) << error;
+  EXPECT_EQ(ParseSkinRetouch(value), settings);
+  EXPECT_TRUE(restored.PrimaryGrade()->FindAdjustmentByType(model.Type())->IsDefault());
+  EXPECT_FALSE(ApplyEditorParameterWrite(document, SelectedTarget(document, kSecond, "exposure"),
+                                         settings, &error));
+  EXPECT_EQ(document.ToJson(), restored.ToJson());
+}
 
 // Each of the 18 fields: a catalog scalar on its panel whose range is the clamp range of its Model.
 // The limits write and read back unchanged; one step outside is rejected by the catalog and by the

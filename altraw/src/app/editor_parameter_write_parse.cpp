@@ -1,8 +1,6 @@
 //  Copyright 2026 Yurun Zi
 //  SPDX-License-Identifier: Apache-2.0
 
-#include "app/editor_parameter_write.hpp"
-
 #include <array>
 #include <cmath>
 #include <exception>
@@ -20,6 +18,7 @@
 #include "app/dcp_camera_profile_binding.hpp"
 #include "app/editor_aldrt_fields.hpp"
 #include "app/editor_detail_fields.hpp"
+#include "app/editor_parameter_write.hpp"
 #include "edit/graph/aldrt_params.hpp"
 #include "edit/graph/develop_node_model.hpp"
 #include "edit/graph/drt_node_model.hpp"
@@ -28,6 +27,7 @@
 #include "edit/operators/models/cat02_white_balance_model.hpp"
 #include "edit/operators/models/color_wheel_model.hpp"
 #include "edit/operators/models/curve_model.hpp"
+#include "edit/operators/models/grade_skin_retouch_model.hpp"
 #include "edit/operators/models/hls_model.hpp"
 #include "edit/operators/models/sharpen_model.hpp"
 #include "edit/operators/models/tone_curve_presets.hpp"
@@ -1016,6 +1016,9 @@ auto ParseWriteOrThrow(std::string_view field, const nlohmann::json& params, Par
   }
   if (field == "vibrance") {
     return ParseScalarWrite(params, field, "vibrance");
+  }
+  if (field == GradeSkinRetouchModel::kInstanceSuffix) {
+    return ParseSkinRetouch(params);
   }
   if (const auto* detail = FindEditorDetailField(field); detail != nullptr) {
     return ParseDetailWrite(*detail, params, form);

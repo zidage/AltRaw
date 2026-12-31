@@ -208,8 +208,9 @@ struct CompiledDrtNode {
  * compiles Basic Tone as a Pointwise stage, then the Local Laplacian stage, then Color as
  * a second Pointwise stage (issue #900). Serial Grades keep Mix in their final write.
  * A Grade on a Mixer branch exposes its adjustment once and mixes it separately.
+ * Version 3 compiles Skin Retouch before Clarity and Sharpen on each Color Grade.
  */
-inline constexpr std::uint32_t kGradeCompileAlgorithmVersion = 2;
+inline constexpr std::uint32_t kGradeCompileAlgorithmVersion = 3;
 
 /**
  * @brief Identity of a static compiled plan. Parameter values and viewport are omitted.

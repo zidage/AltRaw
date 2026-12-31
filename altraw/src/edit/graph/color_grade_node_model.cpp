@@ -22,6 +22,7 @@
 #endif
 #include "edit/mask/mask_model.hpp"
 #include "edit/operators/models/adjustment_catalog.hpp"
+#include "edit/operators/models/builtin_type_ids.hpp"
 
 namespace altraw {
 namespace {
@@ -192,6 +193,10 @@ auto ColorGradeNodeModel::FromJson(const nlohmann::json& json)
       }
       RequireAdjustmentOwner(model->Type(), AdjustmentParameterOwner::ColorGrade,
                              "ColorGrade FromJson");
+      if (model->Type() == type_ids::GradeSkinRetouch() &&
+          (!item.contains("params") || !item.at("params").is_object())) {
+        throw std::runtime_error("ColorGrade FromJson: expected Skin Retouch parameters");
+      }
       if (item.contains("params") && item["params"].is_object()) {
         model->LoadJson(item["params"]);
       }

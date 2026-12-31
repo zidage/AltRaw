@@ -18,6 +18,7 @@
 #include "edit/operators/models/color_wheel_model.hpp"
 #include "edit/operators/models/color_wheel_tone.hpp"
 #include "edit/operators/models/curve_model.hpp"
+#include "edit/operators/models/grade_skin_retouch_model.hpp"
 #include "edit/operators/models/hls_model.hpp"
 #include "edit/operators/models/i_operator_model.hpp"
 #include "edit/operators/models/lmt_model.hpp"
@@ -58,6 +59,7 @@ auto TryResolveAdjustmentBehavior(const OperatorTypeId& type) -> std::optional<A
   if (type == type_ids::Vibrance()) return Vibrance;
   if (type == type_ids::ColorWheel()) return ColorWheel;
   if (type == type_ids::Lmt()) return Lmt;
+  if (type == type_ids::GradeSkinRetouch()) return SkinRetouch;
   if (type == type_ids::Clarity() || type == type_ids::GradeClarity()) return Clarity;
   if (type == type_ids::Sharpen() || type == type_ids::GradeSharpen()) return Sharpen;
   if (type == type_ids::Halation()) return Halation;
@@ -78,8 +80,9 @@ auto IsLocalToneBehavior(AdjustmentBehavior behavior) -> bool {
 }
 
 auto IsNeighborhoodBehavior(AdjustmentBehavior behavior) -> bool {
-  return behavior == AdjustmentBehavior::Clarity || behavior == AdjustmentBehavior::Sharpen ||
-         behavior == AdjustmentBehavior::Halation || behavior == AdjustmentBehavior::FilmGrain;
+  return behavior == AdjustmentBehavior::SkinRetouch || behavior == AdjustmentBehavior::Clarity ||
+         behavior == AdjustmentBehavior::Sharpen || behavior == AdjustmentBehavior::Halation ||
+         behavior == AdjustmentBehavior::FilmGrain;
 }
 
 [[noreturn]] void ThrowModelMismatch() {
@@ -153,6 +156,20 @@ auto MakeGradeRuntimeParams(const IOperatorModel& model, AdjustmentBehavior beha
       return result;
     case AdjustmentBehavior::Vibrance:
       PackScalarValue<VibranceModel>(model, result);
+      return result;
+    case AdjustmentBehavior::SkinRetouch:
+      // The slot keeps source pixels and the mode ID. All strengths are fractions.
+      RequireModel<GradeSkinRetouchModel>(model).Read([&](const SkinRetouchPayload& p) {
+        result.values[0] = static_cast<float>(p.mode);
+        result.values[1] = p.smoothing / 100.0f;
+        result.values[2] = p.texture / 100.0f;
+        result.values[3] = p.radius;
+        result.values[4] = p.hue_uniformity / 100.0f;
+        result.values[5] = p.saturation_uniformity / 100.0f;
+        result.values[6] = p.shadow_softening / 100.0f;
+        result.values[7] = p.rosiness / 100.0f;
+        result.values[8] = p.brightness / 100.0f;
+      });
       return result;
     case AdjustmentBehavior::Clarity: {
       const auto payload = RequireClarityPayload(model);
@@ -322,6 +339,16 @@ auto MakeGradeNeighborParams(const IOperatorModel& model, AdjustmentBehavior beh
   GradeNeighborParams result;
   result.behavior = static_cast<std::uint32_t>(behavior);
   const float render_scale = NeighborhoodRenderScale(geometry);
+
+  if (behavior == AdjustmentBehavior::SkinRetouch) {
+    RequireModel<GradeSkinRetouchModel>(model).Read([&](const SkinRetouchPayload& p) {
+      result.enabled     = p.Active() ? 1U : 0U;
+      result.signal      = static_cast<std::uint32_t>(DetailSignal::SceneAcescc);
+      const float radius = std::max(1.5f, p.radius * render_scale);
+      result.radius      = static_cast<std::uint32_t>(std::ceil(2.15f * radius)) + 2U;
+    });
+    return result;
+  }
 
   if (behavior == AdjustmentBehavior::Sharpen) {
     // Two detail bands of the luminance (#1492): the Grade input in stops, or the display output

@@ -57,7 +57,7 @@ auto AdjustmentDisplayName(const OperatorTypeId& type) -> std::string {
 auto ColorGradeSectionFor(const OperatorTypeId& type) -> AdjustmentTransferItemSection {
   if (type == type_ids::Hls() || type == type_ids::Saturation() || type == type_ids::Vibrance() ||
       type == type_ids::ColorWheel() || type == type_ids::GradeSharpen() ||
-      type == type_ids::GradeClarity()) {
+      type == type_ids::GradeClarity() || type == type_ids::GradeSkinRetouch()) {
     return AdjustmentTransferItemSection::Look;
   }
   if (type == type_ids::Lmt()) {

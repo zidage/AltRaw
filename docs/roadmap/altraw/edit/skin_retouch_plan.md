@@ -3,7 +3,7 @@
 # Portrait masks and Skin Retouch in Color Grade
 
 Planned on 2026-12-31 for [Feature #1584](https://github.com/zidage/AltRaw/issues/1584).
-This standalone plan uses AltRaw revision `6cf9d0cc6`. SR1 through SR3 are complete. SR4–SR7 are planned.
+This standalone plan uses AltRaw revision `6cf9d0cc6`. SR1 through SR4 are complete. SR5–SR7 are planned.
 
 ## Product decisions
 
@@ -176,7 +176,7 @@ Split work within the plan if a phase risks 2,000 lines. Observe the repository 
 | SR1 | Reproducible model artifacts and package checks before inference | Source audit | 650–950 | Complete |
 | SR2 | One cached inference and its provider tests before client changes | SR1 | 1,100–1,500 | Complete |
 | SR3 | Task requests, accounting and stored masks before UI exposure | SR2 | 900–1,300 | Complete |
-| SR4 | Grade parameters and document compatibility before dispatch | Source audit | 800–1,150 | Planned |
+| SR4 | Grade parameters and document compatibility before dispatch | Source audit | 800–1,150 | Complete |
 | SR5 | Color filtering, scheduling and memory as one render change | SR4 | 1,300–1,750 | Planned |
 | SR6 | Editor controls and history after both owners work | SR3, SR5 | 900–1,300 | Planned |
 | SR7 | End-to-end portrait, export and failure evidence | SR6 | 450–850 | Planned |
@@ -501,10 +501,91 @@ Separate files cover session behavior and the live provider.
 **Success** — Validated update → grade model → save → restore identical values on the same grade.
 **Failure** — Invalid mode or nonfinite input → validation error before commit → unchanged document and history.
 
-- [ ] Run D. `LegacyGradeKeepsNeutralRetouch` checks old checkpoints and independent grades.
-- [ ] `InvalidRetouchPayloadLeavesGradeUnchanged` checks rejection. `RetouchTransfersOnlyWithSelectedGrade` checks paste.
+- [x] Run D. `LegacyGradeKeepsNeutralRetouch` checks old checkpoints and independent grades.
+- [x] `InvalidRetouchPayloadLeavesGradeUnchanged` checks rejection. `RetouchTransfersOnlyWithSelectedGrade` checks paste.
 
-**Completion record** — _Pending._
+##### SR4 completion record (2026-12-31)
+
+**Complete** on `docs/skin-retouch` in #1765, based on `36896441a`. The revision link is in #1584.
+
+Each Color Grade owns one `alcedo.adjustment.grade_skin_retouch` model. Its instance ID ends in
+`.grade_skin_retouch`. The stored order appends it after existing types to keep old positions.
+Compile order puts it before Clarity and Sharpen. The DRT/Post list stays unchanged.
+
+The field `grade_skin_retouch` takes a complete record. Mode uses `neutral_gray` or
+`frequency_separation`. The eight numbers use the units and limits in [Controls and editing](#controls-and-editing).
+An absent adjustment supplies the defaults. An explicit record must contain all nine fields.
+The reader checks JSON numbers before conversion to float. The typed update checks the values
+before locking and stamps only changed fields. Only an exact default with the standard ID is omitted.
+Mode, Radius and Texture persist even when all six effect strengths are zero.
+
+**Success and failure paths**
+
+```text
+CommitGradeFields -> MakeGradeFieldBatch -> selected grade and instance -> validate typed payload
+  -> publish one edit -> ApplyEditorParameterValue -> GradeSkinRetouchModel
+  -> checkpoint or version replay -> same values on the same grade
+Selected transfer -> package builder -> validate -> remap grade -> paste -> selected values
+Bad field or mode -> reject batch before publication -> same document, head, chain, journal and Redo
+Active effect -> MakeGradeSchedule -> explicit Vulkan error before any substitute pass
+```
+
+The existing checkpoint, transfer and history paths use the registered model. The document and transfer
+formats keep their versions. Transfer keeps manual masks and excludes image-specific AI assets. No inference state
+enters the payload. The static plan uses compile algorithm 3. Field changes reuse that plan.
+The existing Detail hash reads the complete model JSON before local tone. The runtime slot
+packs the mode, source radius and normalized strengths. The neighborhood uses the scaled
+two-radius support in [Color Grade processing](#color-grade-processing).
+
+**Verification** on Windows x64, MSVC Debug. The first build of the new invalid-record test
+reported C2666 comparing JSON with a string view. Reading the string explicitly fixed the assertion.
+
+| Executed check | Result |
+| --- | --- |
+| `LegacyGradeKeepsNeutralRetouch` | The stored two-grade checkpoint re-encodes byte for byte. An edit to the second grade survives reopen. Reset restores the original bytes. |
+| `InvalidRetouchPayloadLeavesGradeUnchanged` | A valid edit sets Exposure and retouch in one commit. After Undo, invalid writes leave the journal length, head, chain and commit count unchanged. Redo restores both fields. |
+| `RetouchRejectsMalformedRecordsBeforeChangingAnyField`, `RetouchStoresInactiveSettingsAndStampsOnlyChangedFields` | Missing, extra, nonnumeric, nonfinite and out-of-range fields fail. Inactive settings survive reload. No retouch slider is registered. |
+| `RetouchVersionKeepsItsOwnValuesAndInstance`, `RetouchTransfersOnlyWithSelectedGrade` | Reading an inactive version preserves the session. Selective paste keeps the other grade's settings and excludes the AI mask. |
+| `RetouchMapsAllFieldsAndScalesSupportFromSourcePixels`, `EveryRetouchFieldChangesTheGradeAndLocalToneKeysOnlyAfterDevelop` | All strengths enable the operation independently. A 16 px radius needs 37 px of support at full size and 20 px at half size. Each field changes downstream keys while Develop and the static plan stay valid. |
+| `SuppliedRetouchPreservesLegacyPixelsAndRejectsActiveExecution` | A 96 × 64 textured frame with Sharpen gives identical RGBA values before and after loading the supplied model. Only Sharpen runs. Brightness −1 reports the missing operation. Zero Mix returns the input. A hidden grade compiles no pass. |
+
+CTest discovered and passed 263 distinct tests in 30.30 s. None failed or skipped.
+Group D covered 111 tests. The other 152 covered the model graph (50), history (2),
+pipeline commands (25), cache retention (1), runtime (64) and Vulkan Grade Detail (10).
+The Vulkan tests used an NVIDIA GeForce RTX 3080 Laptop GPU. On Intel Iris Xe the same
+compatibility test passed again (1 discovered, 1 passed, 0 failed, 0 skipped, 1.12 s).
+The repeat does not increase the distinct count.
+
+Use the Windows setup in [Verification commands](#verification-commands) and run these commands from the repository root.
+Each build and test command below exited with code 0.
+
+```powershell
+$env:LINK = '/CGTHREADS:2'
+$targets = 'EditorDetailFieldsTest VulkanGradeDetailTest GpuDagRawInputTest EditorSessionHistoryPortTest GraphImageCacheRetentionTest PipelineDocumentCheckpointTest EditorAdjustmentPipelineTest DocumentTransferTest AdjustmentTransferCatalogTest GpuDagModelGraphTest EditorPipelineCommandServiceTest'
+foreach ($target in $targets.Split(' ')) {
+  cmd /c scripts\msvc_env.cmd --build --preset win_debug --parallel 4 --target $target
+  if ($LASTEXITCODE) { throw $target }
+}
+$env:ALCEDO_VULKAN_DEVICE = 'RTX 3080'
+$tests = '^(PipelineDocumentCheckpointTest|DocumentTransferTest|AdjustmentTransferCatalogTest|EditorAdjustmentPipelineTest|EditorDetailFieldsTest)\.' +
+         '|^GpuDagModelGraphTest\..*(Grade|BuiltinCatalogTypeIdsAreUnique|DefaultPipeline|Adjustment)|^EditorPipelineCommandServiceTest\.|^EditorSessionHistoryPortTest\.EditorDocumentHistoryTest\.(InvalidRetouchPayload|GradeBatchJournalRefusal)|^GraphImageCacheRetentionTest\..*AlgorithmRevisionRejects' +
+         '|^GpuDagRawInputTest\.(GradeSchedule\.|GpuDagAdjustmentRuntime\.|GpuDagGraphCompiler\..*(Grade|Order)|GpuDagResultContentKey\..*(Retouch|Grade|LocalTone))|^VulkanGradeDetailTest\.'
+ctest --test-dir build/debug -N -R $tests
+ctest --test-dir build/debug -j 1 --no-tests=error --output-on-failure -R $tests
+$env:ALCEDO_VULKAN_DEVICE = 'Iris'
+$tests = '^VulkanGradeDetailTest\..*SuppliedRetouch'
+ctest --test-dir build/debug -N -R $tests
+ctest --test-dir build/debug -j 1 --no-tests=error --output-on-failure -R $tests
+```
+
+**Size and limits**
+
+SR4 changes 31 files (+781/−63), including 30 code, build and test files (+695/−58).
+ The model owns parsing, validation and updates. The existing
+parameter parser only routes the new key. The larger history, checkpoint and transfer tests
+reuse their own fixtures. No new shared fixture or owner was necessary. This phase adds no
+filter buffers or model calls. SR5 implements the Vulkan passes and memory forecast. SR6
+adds controls. No full suite, UI input, portrait review, Linux or macOS run was part of this check.
 
 ### SR5 Render Skin Retouch on Vulkan
 

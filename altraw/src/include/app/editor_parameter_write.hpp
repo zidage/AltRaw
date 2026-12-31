@@ -15,6 +15,7 @@
 #include "edit/operators/models/clarity_model.hpp"
 #include "edit/operators/models/color_wheel_model.hpp"
 #include "edit/operators/models/curve_model.hpp"
+#include "edit/operators/models/grade_skin_retouch_model.hpp"
 #include "edit/operators/models/hls_model.hpp"
 #include "edit/operators/models/i_operator_model.hpp"
 #include "edit/operators/models/lmt_model.hpp"
@@ -91,7 +92,7 @@ using EditorParameterWrite =
                  SharpenUpdate, DevelopRawDecodeUpdate, DevelopColorTemperatureUpdate,
                  DevelopLensCalibrationUpdate, DevelopInputProfileUpdate, DrtParameterUpdate,
                  ImageGeometryUpdate, DrtFilmFormatUpdate, DevelopCameraProfileFileUpdate,
-                 ClarityUpdate>;
+                 ClarityUpdate, SkinRetouchPayload>;
 
 /// One typed operation in a single Grade edit. The session resolves the owner on submission.
 struct GradeFieldWrite {

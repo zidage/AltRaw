@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <string>
 #include <utility>
@@ -30,6 +31,7 @@
 #include "edit/history/pipeline_edit_batch.hpp"
 #include "edit/mask/mask_model.hpp"
 #include "edit/operators/models/builtin_type_ids.hpp"
+#include "edit/operators/models/grade_skin_retouch_model.hpp"
 #include "edit/operators/models/hls_model.hpp"
 #include "edit/operators/models/lmt_model.hpp"
 #include "edit/operators/models/scalar_operator_model.hpp"
@@ -137,6 +139,61 @@ auto DocumentClarity(const altraw::PipelineDocument& document) -> float {
   EXPECT_TRUE(altraw::ReadEditorParameterJson(document, DrtPostFieldTarget("clarity"), &json, &error))
       << error;
   return json.at("clarity").get<float>();
+}
+
+TEST_F(EditorDocumentHistoryTest, InvalidRetouchPayloadLeavesGradeUnchanged) {
+  const NodeId id{"grade.extra"};
+  AddColorGradeToRoot(id);
+  std::string error;
+  const auto  handle = history_.Acquire(42, &error);
+  ASSERT_TRUE(handle.valid) << error;
+  const auto before  = Working()->Document().ToJson();
+  const auto count   = Graph()->CommitCount();
+  const auto head    = Head();
+  const auto chain   = Chain();
+  bool       changed = false;
+  const auto submit  = [&](const SkinRetouchPayload& values) {
+    error.clear();
+    return history_.CommitGradeFields(
+        handle, id, {{"exposure", EditorScalarWrite{1.25f}}, {"grade_skin_retouch", values}},
+        {"agent", "portrait"}, changed, &error);
+  };
+  const SkinRetouchPayload valid{SkinRetouchMode::FrequencySeparation, 28, 90, 8, 1, 2, 3, 4, -5};
+  ASSERT_TRUE(submit(valid)) << error;
+  ASSERT_TRUE(changed);
+  const auto edited = Working()->Document().ToJson();
+  const auto tip    = Head();
+  EXPECT_EQ(Graph()->CommitCount(), count + 1);
+  EXPECT_EQ(ParseSkinRetouch(
+                WorkingGrade(id)->FindAdjustmentByType(type_ids::GradeSkinRetouch())->ToJson()),
+            valid);
+  EXPECT_TRUE(Working()
+                  ->Document()
+                  .PrimaryGrade()
+                  ->FindAdjustmentByType(type_ids::GradeSkinRetouch())
+                  ->IsDefault());
+  ASSERT_TRUE(submit(valid)) << error;
+  EXPECT_FALSE(changed);
+  ASSERT_TRUE(history_.Undo(handle, &error)) << error;
+  const auto journal_size = std::filesystem::file_size(journal_path_);
+  for (const auto& bad :
+       {SkinRetouchPayload{.mode = static_cast<SkinRetouchMode>(2)},
+        SkinRetouchPayload{.radius = 1.49f},
+        SkinRetouchPayload{.texture = std::numeric_limits<float>::infinity()},
+        SkinRetouchPayload{.smoothing  = 30,
+                           .brightness = std::numeric_limits<float>::quiet_NaN()}}) {
+    EXPECT_FALSE(submit(bad));
+    EXPECT_NE(error.find("Skin Retouch"), std::string::npos) << error;
+    EXPECT_FALSE(changed);
+    EXPECT_EQ(Working()->Document().ToJson(), before);
+    EXPECT_EQ(Head(), head);
+    EXPECT_EQ(Chain(), chain);
+    EXPECT_EQ(Graph()->CommitCount(), count + 1);
+    EXPECT_EQ(std::filesystem::file_size(journal_path_), journal_size);
+  }
+  ASSERT_TRUE(history_.Redo(handle, &error)) << error;
+  EXPECT_EQ(Head(), tip);
+  EXPECT_EQ(Working()->Document().ToJson(), edited);
 }
 
 TEST_F(EditorDocumentHistoryTest, GradeBatchJournalRefusalRestoresEveryFieldAndTheHead) {

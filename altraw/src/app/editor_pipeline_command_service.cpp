@@ -76,6 +76,7 @@ auto OperatorTypeForCurrentPanelField(std::string_view field) -> const OperatorT
   if (field == "saturation") return &type_ids::Saturation();
   if (field == "vibrance") return &type_ids::Vibrance();
   if (field == "grade_white_balance") return &type_ids::Cat02WhiteBalance();
+  if (field == "grade_skin_retouch") return &type_ids::GradeSkinRetouch();
   if (field == "hls" || field == "HLS") return &type_ids::Hls();
   if (field == "color_wheel") return &type_ids::ColorWheel();
   if (field == "lut" || field == "ocio_lmt") return &type_ids::Lmt();

@@ -35,6 +35,7 @@
 #include "edit/operators/models/adjustment_catalog.hpp"
 #include "edit/operators/models/builtin_type_ids.hpp"
 #include "edit/operators/models/curve_model.hpp"
+#include "edit/operators/models/grade_skin_retouch_model.hpp"
 #include "edit/operators/models/lmt_model.hpp"
 #include "edit/operators/models/scalar_operator_model.hpp"
 #include "edit/operators/models/tone_curve_presets.hpp"
@@ -196,6 +197,40 @@ class AdjustmentTransferCatalogHistoryTest : public ::testing::Test {
   /// Live document at the active working tip; the catalog never receives it.
   PipelineDocument                    live_document_ = CreateDefaultPipelineDocument();
 };
+
+TEST_F(AdjustmentTransferCatalogHistoryTest, RetouchVersionKeepsItsOwnValuesAndInstance) {
+  const auto               id = live_document_.DefaultGradeId();
+  const SkinRetouchPayload values{.radius = 13, .brightness = -12};
+  const auto edit = MakeGradeFieldBatch(live_document_, id, {{"grade_skin_retouch", values}});
+  ASSERT_TRUE(edit);
+  ASSERT_TRUE(CommitBatch(*edit).committed);
+  const auto version = graph_->CreateVersionRefAtActiveHead("Portrait", 10);
+  const auto reset =
+      MakeGradeFieldBatch(live_document_, id, {{"grade_skin_retouch", SkinRetouchPayload{}}});
+  ASSERT_TRUE(reset);
+  ASSERT_TRUE(CommitBatch(*reset).committed);
+  const auto  before = CaptureSession();
+  std::string error;
+  const auto  read =
+      AdjustmentTransferCatalogService::ReadVersion(*graph_, root_document_, version, &error);
+  ASSERT_TRUE(read) << error;
+  const auto& type = type_ids::GradeSkinRetouch();
+  EXPECT_EQ(ParseSkinRetouch(read->document.PrimaryGrade()->FindAdjustmentByType(type)->ToJson()),
+            values);
+  EXPECT_TRUE(live_document_.PrimaryGrade()->FindAdjustmentByType(type)->IsDefault());
+  const auto items   = ItemsOfKind(read->nodes.at(1), AdjustmentTransferItemKind::Adjustment);
+  int        matches = 0;
+  for (const auto* item : items) {
+    if (item->type != type) continue;
+    ++matches;
+    EXPECT_EQ(item->section, AdjustmentTransferItemSection::Look);
+    EXPECT_EQ(item->display_name, "Skin Retouch");
+    EXPECT_EQ(item->display_value, "Adjusted");
+    EXPECT_EQ(item->adjustment_id, MakeAdjustmentInstanceId(id, type));
+  }
+  EXPECT_EQ(matches, 1);
+  ExpectSessionUnchanged(before, CaptureSession());
+}
 
 TEST_F(AdjustmentTransferCatalogHistoryTest,
        CatalogReadsInactiveVersionWithoutChangingActiveVersion) {
