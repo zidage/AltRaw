@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -90,6 +91,7 @@ class FakeSegmentationClient final : public sidecar_client::SegmentationClient {
                std::optional<uint32_t> person_index, std::chrono::milliseconds timeout)
       -> SegmentationTaskResult override {
     timeouts_.push_back(timeout);
+    if (on_task_) on_task_();
     if (fail_model_calls_) {
       return SegmentationTaskResult{.status = Failed("load failed")};
     }
@@ -101,6 +103,7 @@ class FakeSegmentationClient final : public sidecar_client::SegmentationClient {
     return SegmentationTaskResult{.status = Ok(), .found = true};
   }
 
+  std::function<void()>                  on_task_;
   bool                                   fail_unload_ = false;
   SegmentationStatus                     status_{.status       = Ok(),
                                                  .loaded       = true,
@@ -189,6 +192,128 @@ TEST_F(SidecarClaims, SubjectThenPeopleChargesOnlyNewModels) {
   ASSERT_TRUE(service.Close().ok);
   EXPECT_EQ(Usage().external, 0u);
   EXPECT_EQ(Usage().held_host, 0u);
+}
+
+TEST_F(SidecarClaims, PortraitTasksChargeOneRole) {
+  using enum SegmentationTask;
+  using namespace std::chrono_literals;
+  auto&      service  = *tool.service;
+  auto&      client   = *tool.client;
+  const auto original = Usage().held_host;
+  EXPECT_FALSE(service.RunTask(kSkin, {}).status.ok);
+  EXPECT_TRUE(client.timeouts_.empty());
+  EXPECT_EQ(Usage().held_host, original);
+  EXPECT_EQ(Usage().external, 0u);
+  ASSERT_TRUE(service.EndImage().ok);
+  client.status_.model_set_id = "alcedo-ai-mask-v2";
+  ASSERT_TRUE(service.LoadModels("v2").ok);
+  ASSERT_TRUE(service.StartImage(Image(4)).status.ok);
+  const auto image = original + 1572864;
+  EXPECT_EQ(Usage().held_host, image);
+
+  auto other = manager.ReserveLocal("Export", 7488 * MiB);
+  EXPECT_FALSE(service.RunTask(kSkin, {}).status.ok);
+  EXPECT_TRUE(client.timeouts_.empty());
+  EXPECT_EQ(Usage().pending, 7488 * MiB);
+  other           = {};
+
+  bool cold       = true;
+  client.on_task_ = [&] {
+    const auto usage = Usage();
+    EXPECT_EQ(usage.external, cold ? 0u : 128 * MiB);
+    EXPECT_EQ(usage.pending, (cold ? 256 : 128) * MiB);
+    EXPECT_EQ(usage.pending_host, (cold ? 768 : 128) * MiB);
+  };
+  client.fail_model_calls_ = true;
+  EXPECT_FALSE(service.RunTask(kSkin, {}).status.ok);
+  EXPECT_EQ(Usage().pending, 0u);
+  EXPECT_EQ(Usage().external, 0u);
+  EXPECT_EQ(Usage().held_host, image);
+  client.status_.models.push_back({"selfie_multiclass", "directml:0"});
+  EXPECT_FALSE(service.RunTask(kSkin, {}).status.ok);
+  EXPECT_EQ(Usage().external, 128 * MiB);
+  EXPECT_EQ(Usage().held_host, image + 640 * MiB);
+  cold                     = false;
+  client.fail_model_calls_ = false;
+  for (auto task : {kSkin, kFaceSkin, kBodySkin, kHair, kClothes}) {
+    ASSERT_TRUE(service.RunTask(task, {}).status.ok);
+    EXPECT_EQ(Usage().external, 128 * MiB);
+    EXPECT_EQ(Usage().held_host, image + 640 * MiB);
+    EXPECT_EQ(Usage().pending, 0u);
+    EXPECT_EQ(Usage().pending_host, 0u);
+  }
+  EXPECT_EQ(client.timeouts_,
+            (std::vector<std::chrono::milliseconds>{150s, 150s, 150s, 30s, 30s, 30s, 30s}));
+  client.on_task_ = {};
+  ASSERT_TRUE(service.RunTask(kSubject, {}).status.ok);
+  EXPECT_EQ(client.timeouts_.back(), 150s);
+  EXPECT_EQ(Usage().external, 528 * MiB);
+  ASSERT_TRUE(service.Close().ok);
+  EXPECT_EQ(Usage().held_host, 0u);
+  EXPECT_EQ(Usage().external, 0u);
+}
+
+TEST_F(SidecarClaims, PortraitCacheChargesOneTensorPerKeyUntilUnload) {
+  auto& service = *tool.service;
+  ASSERT_TRUE(service.EndImage().ok);
+  auto& status        = tool.client->status_;
+  status.model_set_id = "alcedo-ai-mask-v2";
+  ASSERT_TRUE(service.LoadModels("v2").ok);
+  const auto per_key = 144 * MiB + 1572864;
+  for (unsigned i = 1; i <= 5; ++i) {
+    status.cached_image_count = i < 4 ? i : 4;
+    ASSERT_TRUE(service.StartImage(Image(8), std::to_string(i)).status.ok);
+    ASSERT_TRUE(service.RunTask(SegmentationTask::kClothes, {}).status.ok);
+    ASSERT_TRUE(service.EndImage().ok);
+    EXPECT_EQ(Usage().held_host, 640 * MiB + per_key * status.cached_image_count);
+  }
+  tool.client->cached_key_ = "5";
+  ASSERT_TRUE(service.StartCachedImage("5").status.ok);
+  EXPECT_EQ(Usage().held_host, 640 * MiB + 4 * per_key);
+  ASSERT_TRUE(service.Close().ok);
+  EXPECT_EQ(Usage().held_host, 0u);
+}
+
+TEST_F(SidecarClaims, CoreMlPortraitUsesOnlyTheUnifiedAdapter) {
+  auto memory =
+      std::make_shared<SidecarMemory>([&](const std::string& name) -> SidecarMemory::Manager& {
+        EXPECT_EQ(name, "Apple unified memory");
+        return manager;
+      });
+  ServiceUnderTest apple(memory);
+  auto&            status = apple.client->status_;
+  status.model_set_id     = "alcedo-ai-mask-v2";
+  status.backend          = "coreml-native";
+  status.device           = "coreml-native:all";
+  status.models.push_back({"decoder", "coreml-native:cpuonly"});
+  EXPECT_FALSE(apple.service->LoadModels("v2").ok);
+  limits.unified = true;
+  status.models.push_back({"selfie_multiclass", "directml:0"});
+  EXPECT_FALSE(apple.service->LoadModels("v2").ok);
+  status.models.pop_back();
+  ASSERT_TRUE(apple.service->LoadModels("v2").ok);
+  ASSERT_TRUE(apple.service->StartImage(Image(4)).status.ok);
+  const auto before = Usage().held_host;
+  ASSERT_TRUE(apple.service->RunTask(SegmentationTask::kFaceSkin, {}).status.ok);
+  EXPECT_EQ(Usage().external, 256 * MiB);
+  EXPECT_EQ(Usage().held_host, before + 256 * MiB);
+  ASSERT_TRUE(apple.service->Close().ok);
+  EXPECT_EQ(Usage().external, 0u);
+}
+
+TEST_F(SidecarClaims, InvalidTaskOrPersonIndexCannotDispatch) {
+  using enum SegmentationTask;
+  for (auto task : {kSkin, kFaceSkin, kBodySkin, kHair, kClothes}) {
+    const auto rejected = tool.service->RunTask(task, 0u);
+    EXPECT_FALSE(rejected.status.ok);
+    EXPECT_NE(rejected.status.error.find("person index"), std::string::npos);
+  }
+  EXPECT_FALSE(tool.service->RunTask(static_cast<SegmentationTask>(255), {}).status.ok);
+  EXPECT_FALSE(tool.service->RunTask(kPerson, {}).status.ok);
+  EXPECT_TRUE(tool.client->timeouts_.empty());
+  EXPECT_EQ(Usage().external, 0u);
+  EXPECT_EQ(Usage().pending, 0u);
+  ASSERT_TRUE(tool.service->RunTask(kSubject, {}).status.ok);
 }
 
 TEST_F(SidecarClaims, UnifiedMaskResidencyChargesHostMemoryOnce) {

@@ -126,11 +126,6 @@ auto AiMaskEditSession::AddPromptStep(AiMaskPromptStep step, AiMaskComponentOper
     return Rejected("A prompt group holds at most " +
                     std::to_string(kAiMaskMaximumPromptGroupPoints) + " points.");
   }
-  try {
-    ValidateAiMaskRecipe(next.recipe);
-  } catch (const std::runtime_error& error) {
-    return Rejected(error.what());
-  }
   auto result = EnsureOutputs(next.recipe);
   if (result.status != AiMaskStepStatus::Applied) {
     return result;
@@ -278,8 +273,22 @@ auto AiMaskEditSession::Apply(SessionState state) -> AiMaskStepResult {
 }
 
 auto AiMaskEditSession::EnsureOutputs(const AiMaskRecipe& recipe) -> AiMaskStepResult {
-  if (UsesStoredCoverage(recipe)) {
+  if (recipe.components.empty() || UsesStoredCoverage(recipe)) {
     return {};
+  }
+  // Check the entire recipe before replaying any part of a reopened selection.
+  try {
+    ValidateAiMaskRecipe(recipe);
+  } catch (const std::runtime_error& error) {
+    return Rejected(error.what());
+  }
+  if (image_.model_set_id == "alcedo-ai-mask-v1") {
+    for (const auto& component : recipe.components) {
+      const auto* task = std::get_if<AiMaskTaskComponent>(&component.content);
+      if (task && IsPortraitTask(task->task)) {
+        return {AiMaskStepStatus::UpdateRequired, "Portrait tasks require AI Mask model set v2."};
+      }
+    }
   }
   for (const auto& component : recipe.components) {
     auto result = outputs_.Ensure(component);

@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -33,7 +34,27 @@ inline constexpr std::int32_t  kAiMaskMaximumExpandPx          = 50;
 enum class AiMaskComponentOperation : std::uint8_t { Add, Subtract };
 
 /// Task masks of the segmentation sidecar.
-enum class AiMaskTaskKind : std::uint8_t { Subject, Background, Sky, People };
+enum class AiMaskTaskKind : std::uint8_t {
+  Subject,
+  Background,
+  Sky,
+  People,
+  Skin,
+  FaceSkin,
+  BodySkin,
+  Hair,
+  Clothes
+};
+
+/// Stable recipe key shared by the editor and session cache. Throws for an unknown kind.
+[[nodiscard]] auto AiMaskTaskName(AiMaskTaskKind task) -> std::string_view;
+/// Parse a recipe or editor task name without accepting numeric values or aliases.
+[[nodiscard]] auto AiMaskTaskFromName(std::string_view name) -> std::optional<AiMaskTaskKind>;
+
+/// Only the five full-image portrait tasks require model set v2.
+[[nodiscard]] constexpr auto IsPortraitTask(AiMaskTaskKind task) -> bool {
+  return task >= AiMaskTaskKind::Skin && task <= AiMaskTaskKind::Clothes;
+}
 
 /// Normalized rectangle given by its corners; `x0 <= x1` and `y0 <= y1`.
 struct AiMaskBox {

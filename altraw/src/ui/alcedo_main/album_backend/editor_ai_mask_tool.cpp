@@ -17,6 +17,7 @@
 #include "app/ai_mask_model_output_store.hpp"
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/graph/pipeline_document.hpp"
+#include "edit/mask/ai_mask_recipe.hpp"
 #include "sidecar_client/segmentation_client.hpp"
 #include "ui/alcedo_main/album_backend/editor_mask_creation_adapter.hpp"
 #include "ui/alcedo_main/album_backend/editor_node_controller.hpp"
@@ -46,22 +47,6 @@ constexpr int      kOpenStageCount        = 5;
 
 [[nodiscard]] auto PathText(const std::filesystem::path& path) -> QString {
   return QString::fromStdU16String(path.u16string());
-}
-
-[[nodiscard]] auto TaskKindFromName(const QString& name) -> std::optional<AiMaskTaskKind> {
-  if (name == QLatin1String("subject")) {
-    return AiMaskTaskKind::Subject;
-  }
-  if (name == QLatin1String("background")) {
-    return AiMaskTaskKind::Background;
-  }
-  if (name == QLatin1String("sky")) {
-    return AiMaskTaskKind::Sky;
-  }
-  if (name == QLatin1String("people")) {
-    return AiMaskTaskKind::People;
-  }
-  return std::nullopt;
 }
 
 [[nodiscard]] auto ElapsedMs(std::chrono::steady_clock::time_point start) -> qint64 {
@@ -403,7 +388,7 @@ void EditorAiMaskTool::StartOnWorker(EditorAiMaskAnalysisResult analysis, StartR
   image.model_set_id         = models.model_set_id;
   image.geometry_fingerprint = request.geometry_fingerprint;
   try {
-    // The analysis image guides the upscale of the S3OD alpha grids (master plan D23).
+    // The analysis image guides each task grid at its native resolution.
     if (analysis.image.width == started.image_width &&
         analysis.image.height == started.image_height && !analysis.image.pixels.empty()) {
       image.guide = std::make_shared<const AiMaskCoverageGuide>(
@@ -482,7 +467,7 @@ void EditorAiMaskTool::setPromptTool(const QString& tool) {
 }
 
 void EditorAiMaskTool::addTask(const QString& task) {
-  const auto kind = TaskKindFromName(task);
+  const auto kind = AiMaskTaskFromName(task.toStdString());
   if (!kind.has_value()) {
     Fail(ErrorCategory::AiMaskFailed, tr("Unknown AI Mask task: %1").arg(task));
     return;
@@ -595,7 +580,11 @@ void EditorAiMaskTool::RunStep(AiMaskToolStage stage, SessionOperation operation
 }
 
 void EditorAiMaskTool::OnStepFinished(AiMaskStepResult result, SessionView view) {
+  model_set_availability_ = AiMaskModelSetAvailability::kReady;
   switch (result.status) {
+    case AiMaskStepStatus::UpdateRequired:
+      model_set_availability_ = AiMaskModelSetAvailability::kUpdateRequired;
+      break;
     case AiMaskStepStatus::Applied:
       view_ = std::move(view);
       break;
@@ -687,6 +676,7 @@ auto EditorAiMaskTool::StepResultText(const AiMaskStepResult& result) -> QString
       return QStringLiteral("Not found: %1").arg(ToQString(result.message));
     case AiMaskStepStatus::Failed:
       return QStringLiteral("Failed: %1").arg(ToQString(result.message));
+    case AiMaskStepStatus::UpdateRequired:
     case AiMaskStepStatus::Rejected:
       return QStringLiteral("Rejected: %1").arg(ToQString(result.message));
   }

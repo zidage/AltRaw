@@ -28,6 +28,8 @@ enum class AiMaskStepStatus : std::uint8_t {
   Failed,
   /// The step is not valid for the current state; no model call ran and the state did not change.
   Rejected,
+  /// The active v1 session can still edit the original tasks.
+  UpdateRequired,
 };
 
 /// Outcome of one AI Mask session step. @p message is empty for Applied, else the reason.
@@ -106,9 +108,9 @@ class AiMaskModelOutputStore {
   auto EnsurePerson(std::uint32_t person_index) -> AiMaskStepResult;
   auto EnsurePromptGroup(const AiMaskPromptGroup& group) -> AiMaskStepResult;
   auto Decode(const AiMaskPromptGroup& prefix, std::vector<float> mask_input) -> AiMaskStepResult;
-  /// Converts an Applied task result to its model output; Failed on an invalid result. An alpha
-  /// grid gets @p alpha_gain.
-  auto StoreTaskResult(const std::string& key, const SegmentationTaskResult& result,
+  /// Move the alpha grid out of @p result. Leave its People list for the caller.
+  /// An invalid grid returns Failed without changing the store.
+  auto StoreTaskResult(const std::string& key, SegmentationTaskResult& result,
                        AiMaskAlphaGain alpha_gain) -> AiMaskStepResult;
 
   [[nodiscard]] auto FindDecode(const AiMaskPromptGroup& prefix) const -> const DecodeOutput*;

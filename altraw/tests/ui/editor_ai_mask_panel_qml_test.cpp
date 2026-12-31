@@ -270,6 +270,32 @@ TEST(EditorAiMaskPanelQmlTest, SkyTrainingDataNoticeIsVisibleBeforeFirstSkyRun) 
   EXPECT_LT(notice_rect.top() - sky_rect.bottom(), 40.0);
 }
 
+TEST(EditorAiMaskPanelQmlTest, PortraitUpdateKeepsCurrentSelectionAndOriginalTasksAvailable) {
+  AiMaskPanelHarness harness(true);
+  ASSERT_NE(harness.root(), nullptr) << harness.errors().toStdString();
+  harness.tool()->setProperty("ready", true);
+  harness.tool()->setProperty("modelSetState", QStringLiteral("updateRequired"));
+  auto* open    = FindVisualItem(harness.root(), QStringLiteral("editorAiMaskOpenAiModels"));
+  auto* text    = FindVisualItem(harness.root(), QStringLiteral("editorAiMaskModelSetText"));
+  auto* subject = FindVisualItem(harness.root(), QStringLiteral("editorAiMaskSubject"));
+  auto* commit  = FindVisualItem(harness.root(), QStringLiteral("editorAiMaskCommit"));
+  ASSERT_NE(open, nullptr);
+  ASSERT_NE(text, nullptr);
+  ASSERT_NE(subject, nullptr);
+  ASSERT_NE(commit, nullptr);
+  ASSERT_TRUE(WaitFor([&] {
+    return open->isVisible() && text->isVisible() && subject->isVisible() && commit->isVisible();
+  }));
+  EXPECT_TRUE(subject->isEnabled());
+  EXPECT_TRUE(commit->isEnabled());
+  EXPECT_TRUE(text->property("text").toString().contains(QStringLiteral("portrait")));
+  ASSERT_TRUE(QMetaObject::invokeMethod(open, "clicked"));
+  EXPECT_EQ(harness.host()->property("aiModelSettingsOpenCount").toInt(), 1);
+  EXPECT_EQ(harness.tool()->property("cancelCount").toInt(), 0);
+  harness.tool()->setProperty("modelSetState", QString());
+  EXPECT_TRUE(WaitFor([&] { return !open->isVisible() && subject->isVisible(); }));
+}
+
 TEST(EditorAiMaskPanelQmlTest, MissingModelSetShowsItsStateAndOpenAiModelsOpensSettings) {
   AiMaskPanelHarness harness(true);
   ASSERT_NE(harness.root(), nullptr) << harness.errors().toStdString();

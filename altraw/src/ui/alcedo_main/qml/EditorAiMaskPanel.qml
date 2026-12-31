@@ -18,9 +18,9 @@ Rectangle {
     // Opens Settings (openAiModelSettings); null in panel tests without the application.
     property var host: null
     readonly property bool toolReady: !!(tool && tool.ready)
-    // The installed AI Mask model set stopped the Open; "" when it did not.
+    // A task can need an update while the original tools remain available.
     readonly property string modelSetState: tool && tool.modelSetState ? tool.modelSetState : ""
-    readonly property bool modelSetMissing: modelSetState.length > 0
+    readonly property bool modelSetMissing: !toolReady && modelSetState.length > 0
     readonly property bool canStep: toolReady && !tool.busy
     readonly property bool busy: !!(tool && tool.busy)
     readonly property color colText: appTheme.textColor
@@ -58,6 +58,8 @@ Rectangle {
         case "notInstalled":
             return qsTr("The AI Mask models are not installed. Download them on the AI Models page in Settings.")
         case "updateRequired":
+            if (root.toolReady)
+                return qsTr("Update AI Mask to use portrait selections.")
             return qsTr("The installed AI Mask models are too old for this version of AltRaw. Update them on the AI Models page in Settings.")
         case "needsNewerApplication":
             return qsTr("The AI Mask models need a newer version of AltRaw. Update AltRaw to use AI Mask.")
@@ -67,11 +69,11 @@ Rectangle {
         return ""
     }
 
-    // The tool closes: the Settings page installs the models, and the next Open reads them.
+    // Keep an active edit open. The next session reads the updated models.
     function openAiModels() {
         if (root.host && root.host.openAiModelSettings)
             root.host.openAiModelSettings()
-        if (root.tool)
+        if (root.tool && !root.toolReady)
             root.tool.cancel()
     }
 
@@ -239,7 +241,7 @@ Rectangle {
         ColumnLayout {
             objectName: "editorAiMaskModelSet"
             Layout.fillWidth: true
-            visible: root.modelSetMissing
+            visible: root.modelSetState.length > 0
             spacing: appTheme.spaceSm
 
             RowLayout {
@@ -273,6 +275,7 @@ Rectangle {
                 Layout.fillWidth: true
                 buttonHeight: appTheme.iconButtonHitSizeCompact
                 font.pixelSize: appTheme.fontSizeBody
+                enabled: !root.busy
                 text: qsTr("Open AI Models")
                 onClicked: root.openAiModels()
             }

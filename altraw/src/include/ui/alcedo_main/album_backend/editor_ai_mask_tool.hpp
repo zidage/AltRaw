@@ -74,8 +74,8 @@ class EditorAiMaskTool final : public QObject {
   Q_PROPERTY(int busyStepCount READ busy_step_count NOTIFY busyChanged)
   /// The error record of the last failure (ErrorRecordVariant, #1304); empty without one.
   Q_PROPERTY(QVariantMap error READ error NOTIFY messageChanged)
-  /// Why the last Open did not start: "notInstalled", "updateRequired", "needsNewerApplication",
-  /// or "repairRequired" (the installed AI Mask model set); "" otherwise.
+  /// An installation problem at Open, or "updateRequired" for a portrait task on a ready
+  /// v1 session. Empty when the current operation needs no model change.
   Q_PROPERTY(QString modelSetState READ model_set_state NOTIFY toolChanged)
   /// Why the last input made no step (Rejected or NotFound), or why Open did not start (no
   /// image, no Color Grade node, no selected AI Mask); not an error.
@@ -143,7 +143,7 @@ class EditorAiMaskTool final : public QObject {
   Q_INVOKABLE void   setSubtract(bool subtract);
   /// "point", "box", or "path".
   Q_INVOKABLE void          setPromptTool(const QString& tool);
-  /// "subject", "background", "sky", or "people".
+  /// Add or subtract the task with this recipe key. Unknown names leave the selection intact.
   Q_INVOKABLE void   addTask(const QString& task);
   Q_INVOKABLE void   togglePerson(int person_index);
   /// Outlines person @p person_index in the viewport while the People list row is hovered; -1
@@ -340,7 +340,7 @@ class EditorAiMaskTool final : public QObject {
   AiMaskToolStage                                   stage_ = AiMaskToolStage::None;
   std::optional<ErrorRecord>                        error_;
   QString                                           notice_text_;
-  /// Availability of the installed model set that stopped the last Open; kReady otherwise.
+  /// Model availability for the last Open or task request.
   AiMaskModelSetAvailability model_set_availability_ = AiMaskModelSetAvailability::kReady;
   bool                                              subtract_    = false;
   PromptTool                                        prompt_tool_ = PromptTool::Point;

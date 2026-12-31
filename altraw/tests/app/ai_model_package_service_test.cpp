@@ -614,29 +614,30 @@ TEST_F(AiModelPackageServiceTest, TamperedOrOlderFeedKeepsStateAndReportsError) 
 TEST_F(AiModelPackageServiceTest, InstallsHighestSupportedVersionIntoVersionDirectory) {
   StartService();
   const BuiltPackage v1 = Publish(1, "r1", 0);
-  const BuiltPackage v2 = Publish(2, "r1", 1);  // Above this build's maximum.
-  ServeFeed({&v1, &v2});
+  const BuiltPackage v2 = Publish(2, "r1", 1);
+  const BuiltPackage v3 = Publish(3, "r1", 2);
+  ServeFeed({&v1, &v2, &v3});
   Check();
-  EXPECT_EQ(Row().value(QStringLiteral("modelSetVersion")).toULongLong(), 1u);
+  EXPECT_EQ(Row().value(QStringLiteral("modelSetVersion")).toULongLong(), 2u);
   ASSERT_TRUE(Install()) << State().error.toStdString();
 
   EXPECT_EQ(State().status, AiModelPackageStatus::kCurrent);
-  EXPECT_EQ(InstalledFiles(1), v1.files);
-  EXPECT_FALSE(fs::exists(InstalledDirectory(2)));
-  const std::optional<AiModelPackageReceipt> receipt = Receipt(1);
+  EXPECT_EQ(InstalledFiles(2), v2.files);
+  EXPECT_FALSE(fs::exists(InstalledDirectory(3)));
+  const std::optional<AiModelPackageReceipt> receipt = Receipt(2);
   ASSERT_TRUE(receipt);
   EXPECT_EQ(receipt->revision, "r1");
-  EXPECT_EQ(receipt->model_set_version, 1u);
+  EXPECT_EQ(receipt->model_set_version, 2u);
   EXPECT_EQ(receipt->artifact_sha256,
-            v1.entry["artifacts"][std::string(kPlatform)]["sha256"].get<std::string>());
-  EXPECT_FALSE(fs::exists(AiModelPackageStagingDirectory(models_, "alcedo-ai-mask", 1)));
+            v2.entry["artifacts"][std::string(kPlatform)]["sha256"].get<std::string>());
+  EXPECT_FALSE(fs::exists(AiModelPackageStagingDirectory(models_, "alcedo-ai-mask", 2)));
 
   const AiModelInstallation installation = ReadAiMaskModelInstallation(models_);
   ASSERT_TRUE(installation.Usable());
-  EXPECT_EQ(installation.supported->model_set_version, 1u);
+  EXPECT_EQ(installation.supported->model_set_version, 2u);
   EXPECT_EQ(installation.supported->receipt->revision, "r1");
   const QVariantMap row = Row();
-  EXPECT_EQ(row.value(QStringLiteral("installedModelSetVersion")).toULongLong(), 1u);
+  EXPECT_EQ(row.value(QStringLiteral("installedModelSetVersion")).toULongLong(), 2u);
   EXPECT_EQ(row.value(QStringLiteral("installedRevision")).toString(), QStringLiteral("r1"));
   EXPECT_TRUE(row.value(QStringLiteral("removable")).toBool());
   EXPECT_EQ(row.value(QStringLiteral("action")).toString(), QString());
@@ -727,10 +728,25 @@ TEST_F(AiModelPackageServiceTest, NewerRevisionIsUpdateAvailableAndUpdateReplace
   EXPECT_FALSE(fs::exists(AiModelPackageStagingDirectory(models_, "alcedo-ai-mask", 1)));
 }
 
+TEST_F(AiModelPackageServiceTest, PortraitUpdateKeepsVersionOneUsableUntilInstallation) {
+  StartService();
+  const auto v1 = Publish(1, "r1", 0);
+  InstallRevision(v1);
+  const auto v2 = Publish(2, "r1", 1);
+  ServeFeed({&v1, &v2});
+  Check();
+  EXPECT_EQ(State().status, AiModelPackageStatus::kUpdateAvailable);
+  EXPECT_EQ(Row().value(QStringLiteral("action")).toString(), QStringLiteral("update"));
+  EXPECT_EQ(service_->ReadAiMaskModelSet().directory, InstalledDirectory(1));
+  ASSERT_TRUE(Install()) << State().error.toStdString();
+  EXPECT_EQ(service_->ReadAiMaskModelSet().directory, InstalledDirectory(2));
+  EXPECT_EQ(InstalledFiles(2), v2.files);
+}
+
 TEST_F(AiModelPackageServiceTest, FeedWithOnlyHigherVersionsNeedsNewerApplication) {
   StartService();
-  const BuiltPackage v2 = Publish(2, "r1", 0);
-  ServeFeed({&v2});
+  const BuiltPackage v3 = Publish(3, "r1", 0);
+  ServeFeed({&v3});
   Check();
   EXPECT_EQ(State().status, AiModelPackageStatus::kNeedsNewerApplication);
   const QVariantMap row = Row();
@@ -1286,9 +1302,8 @@ TEST_F(AiModelPackageServiceTest, AiDenoiseEntryKeepsTheAiMaskStateOfReleasedBui
     ReleasedBuildView view;
     if (!result) return view;
     const AiModelPackageComparison comparison =
-        CompareAiModelPackage(ReadAiMaskModelInstallation(models_), &*result.manifest, kId,
-                              kAiMaskModelSetMinimumVersion, kAiMaskModelSetMaximumVersion,
-                              platform);
+        CompareAiModelPackage(ReadAiModelInstallation(models_, kAiMaskModelPackageId, 1, 1),
+                              &*result.manifest, kId, 1, 1, platform);
     view.status = comparison.status;
     if (comparison.offer != nullptr) {
       view.revision       = comparison.offer->revision;

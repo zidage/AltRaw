@@ -3,7 +3,7 @@
 # Portrait masks and Skin Retouch in Color Grade
 
 Planned on 2026-12-31 for [Feature #1584](https://github.com/zidage/AltRaw/issues/1584).
-This standalone plan uses AltRaw revision `6cf9d0cc6`. SR1 and SR2 are complete. SR3–SR7 are planned.
+This standalone plan uses AltRaw revision `6cf9d0cc6`. SR1 through SR3 are complete. SR4–SR7 are planned.
 
 ## Product decisions
 
@@ -174,8 +174,8 @@ Split work within the plan if a phase risks 2,000 lines. Observe the repository 
 | Phase | Result and reason for the boundary | Requires | Lines | Status |
 | --- | --- | --- | ---: | --- |
 | SR1 | Reproducible model artifacts and package checks before inference | Source audit | 650–950 | Complete |
-| SR2 | One cached inference and its provider tests before client changes | SR1 | 1,100–1,500 | Planned |
-| SR3 | Task requests, accounting and stored masks before UI exposure | SR2 | 900–1,300 | Planned |
+| SR2 | One cached inference and its provider tests before client changes | SR1 | 1,100–1,500 | Complete |
+| SR3 | Task requests, accounting and stored masks before UI exposure | SR2 | 900–1,300 | Complete |
 | SR4 | Grade parameters and document compatibility before dispatch | Source audit | 800–1,150 | Planned |
 | SR5 | Color filtering, scheduling and memory as one render change | SR4 | 1,300–1,750 | Planned |
 | SR6 | Editor controls and history after both owners work | SR3, SR5 | 900–1,300 | Planned |
@@ -389,11 +389,102 @@ SR7 covers portrait review and render measurements. No editor or Vulkan tests ra
 **Failure** — Refused admission prevents dispatch. An invalid reply or empty selection preserves the previous preview.
 A failed commit preserves the last document and permits another confirmation.
 
-- [ ] Run M and P. `PortraitTasksChargeOneRole` checks cold, warm, refused and failed calls.
-- [ ] `PortraitGridPreservesSoftEdges` checks non-square guides and partial alpha.
-- [ ] `PortraitRecipeReopensWithoutInference` checks all five keys, asset bounds, Undo, Redo and reopen.
+- [x] Run M and P. `PortraitTasksChargeOneRole` checks cold, warm, refused and failed calls.
+- [x] `PortraitGridPreservesSoftEdges` checks non-square guides and partial alpha.
+- [x] `PortraitRecipeReopensWithoutInference` checks all five keys, asset bounds, Undo, Redo and reopen.
 
-**Completion record** — _Pending._
+##### SR3 completion record (2026-12-31)
+
+**Complete.** Branch `docs/skin-retouch` from `0b3e39048`, PR #1765.
+The package service accepts v1 and v2. The editor and the session cache use the recipe names
+in [Selection and data flow](#selection-and-data-flow). The five actions enter the panel in SR6.
+
+**Success path.** `EditorAiMaskTool::addTask` → worker → `AiMaskEditSession::EnsureOutputs`
+→ `AiMaskModelOutputStore` → `AiMaskSegmentationService::RunTask` → `SidecarMemory::BeginMask`
+→ gRPC task 6–10 → Selfie Multiclass → validate one 256 × 256 grid over the whole image
+→ joint bilateral upsampling with unit gain → session Add or Subtract → `PrepareCommit`
+→ store the cropped R8 asset → publish one editor change. Feather and Expand remain separate
+from the pixels. Reopen reads the verified asset and recipe without running a model.
+
+**Failure path.** Check the complete recipe before replay. An unknown task or illegal person
+toggle cannot start a call. A v1 session that needs a new portrait result offers Open AI Models.
+Settings leaves the active selection and original controls available. The next session reads
+the installed version. A refused allocation stops dispatch. A failed call retains only the
+roles that status confirms. If status fails, retain the possible load and workspace until unload.
+An absent class or invalid grid leaves the preview and Redo intact. A failed asset write keeps
+the document and edit lease. A second confirmation can commit the same selection.
+
+**Provider memory.** The request and timeout use the same model list. The service adds the load allowance
+until the first successful portrait call. No portrait task needs the SAM embedding.
+Each v2 image reserves 1,572,864 additional host bytes, once for all six probabilities per cell.
+A key-only start reuses the charge. Four retained keys need 6 MiB in addition to the existing
+image estimates. Each selected float grid has 262,144 bytes before conversion to coverage.
+
+| Provider | Resident estimate in MiB | Additional workspace per request in MiB |
+| --- | --- | --- |
+| DirectML, discrete | 128 device, 640 host | 128 device, 128 host |
+| DirectML, unified | 768 unified | 128 unified, 128 host |
+| Core ML, Apple silicon | 256 unified | 128 unified, 128 host |
+
+On Windows, extract the SR1 v2 archive and start the debug Rust sidecar with `--no-download`.
+Send six distinct keys with 307 × 173 black RGB8 pixels to DirectML adapter 0.
+Request tasks 6–10 per key, then end each session. Sample the process private bytes and
+Windows GPU Process Memory counters at 5 ms intervals on the RTX 3080 Laptop.
+Dedicated usage peaked at 189.87 MiB and settled
+at 98.55 MiB. Shared usage peaked at 55.82 MiB. Private bytes peaked at 606.21 MiB and
+settled at 515.59 MiB. Status reported four keys and only `selfie_multiclass`. After unload,
+dedicated usage fell to 0.02 MiB, shared usage to zero and private bytes to 289.38 MiB.
+The estimates include initialization and allow scratch on later images. A separate three-key
+run took 747, 27 and 29 ms for the first task on each key. The six-key run during compilation
+took 6,099 ms on the first key and 52–100 ms on later keys. Each remaining task reported 0 ms.
+
+On Apple M4, load the SR1 compiled model in Swift with `MLModelConfiguration.computeUnits = .all`.
+Run five predictions with float32 [1, 256, 256, 3] input and release each output. Check
+[1, 256, 256, 6] logits. `/usr/bin/time -l` reported 83,918,848 bytes maximum RSS and
+223,527,680 bytes peak footprint. The Apple estimate rounds the footprint up to 256 MiB.
+This measures the model in isolation. The Windows tests simulate the Apple budget.
+
+**Verification on Windows.** Run [groups M and P](#verification-commands) with
+`_LINK_=/CGTHREADS:2 /PDBTHREADS:2`. Build each additional target with the same loop.
+For the live test, set `ALCEDO_SEMANTIC_LIVE_RUNTIME_PATH` to the absolute path of
+`rust/puerh_mind/target/debug/alcedo_mind.exe` and `ALTRAW_PORTRAIT_MODELS` to the
+extracted Windows directory. The process uses the local model without a download.
+The commands below use the same test filters for discovery (`-N`) and execution.
+
+```powershell
+$core = '^((AiMaskSegmentationServiceTest|SegmentationClientTest|AiMaskEditSessionTest|' +
+        'AiModelPackageServiceTest|AiModelPackageManifestTest|AiMaskCoverageTextureTest|' +
+        'MaskAssetStoreTest)\.|AiSidecarRuntimeServiceTest\.AiSidecarRuntimeServiceLiveTest\.' +
+        'PortraitProviderFeedsOneSessionAndReusesCachedImage$)'
+$editor = '^((EditorAiMaskPanelQmlTest|EditorAiMaskModelSetTest)\.|' +
+          'EditorComparisonServiceTest\.EditorAiMaskEditServiceTest\.)'
+foreach ($pattern in @($core, $editor)) {
+  ctest --test-dir build/debug -N -R $pattern
+  ctest --test-dir build/debug -j 1 --no-tests=error --output-on-failure -R $pattern
+}
+```
+
+| Target | Passed / discovered | Evidence |
+| --- | ---: | --- |
+| `test_ai_model_packages.py` | 20/20 | Local package preparation, integrity and earlier feed entries |
+| `AiModelPackageManifestTest`, `AiModelPackageServiceTest` | 9/9, 27/27 | Prefer v2 over v1, reject v3, offer an update without disabling v1 |
+| `SegmentationClientTest` | 13/13 | Task numbers and alpha response over gRPC |
+| `AiMaskSegmentationServiceTest` | 30/30 | `PortraitTasksChargeOneRole` observes reservations during dispatch, failed loads, refusal, retry and timeouts. Other tests check four keys, release and unified memory. |
+| `AiMaskEditSessionTest` | 29/29 | `PortraitGridPreservesSoftEdges` checks both orientations and all five tasks. `PortraitRecipeReopensWithoutInference` checks JSON, Undo, Redo, bounds, a reopened DuckDB asset and v1 replay refusal. Invalid replies preserve Redo. |
+| `AiMaskCoverageTextureTest`, `MaskAssetStoreTest` | 8/8, 5/5 | Feather, Expand, borders, asset identity and damaged data |
+| `AiSidecarRuntimeServiceTest` portrait case | 1/1 | `PortraitProviderFeedsOneSessionAndReusesCachedImage` starts Rust with real DirectML and Vulkan memory admission. The asymmetric 173 × 307 input produces Skin and Body Skin. Only one role loads. The cached request reports 0 ms. Reopen succeeds after service close. |
+| `EditorComparisonServiceTest` AI Mask cases | 9/9 | `PortraitConfirmationRetriesThenRestoresAllTasksFromHistory` covers retry, confirmation and history. Other cases cover replacement, cancellation and publication errors. |
+| `EditorAiMaskModelSetTest`, `EditorAiMaskPanelQmlTest` | 3/3, 4/4 | Missing, outdated and damaged packages. A portrait update keeps the original tasks and Confirm available. Open AI Models opens Settings. |
+
+All 138 selected C++ tests and 20 Python package tests passed with exit code 0. None skipped.
+The 10 focused C++ cases also ran in the larger groups and count once. Panel tests checked
+state and actions programmatically. This run excluded manual input, portrait quality review,
+rendering, export, native macOS and Linux C++ tests, and the full suite. No model was published.
+
+**Size.** SR3 adds 1,002 lines and removes 226 across 26 files. The editor tool shrank when
+recipe code took over task names. The package tests reuse their existing fixture.
+The test build list and Chinese translation catalog register the new cases and messages.
+Separate files cover session behavior and the live provider.
 
 ### SR4 Add a grade-owned adjustment
 

@@ -3725,6 +3725,10 @@ Original source files on disk will be kept.</source>
         <translation>AI 蒙版模型尚未安装。请在“设置 > AI 模型”页面下载。</translation>
     </message>
     <message>
+        <source>Update AI Mask to use portrait selections.</source>
+        <translation>请更新 AI 蒙版模型以使用人像选择。</translation>
+    </message>
+    <message>
         <source>The installed AI Mask models are too old for this version of AltRaw. Update them on the AI Models page in Settings.</source>
         <translation>已安装的 AI 蒙版模型版本过旧，此版本的 AltRaw 无法使用。请在“设置 > AI 模型”页面更新。</translation>
     </message>

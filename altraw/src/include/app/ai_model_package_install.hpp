@@ -19,7 +19,7 @@ inline constexpr std::string_view kAiMaskModelPackageId            = "alcedo-ai-
 /// AI Mask model set versions that this build can run (plan decision P1). The installation
 /// directory `alcedo-ai-mask-v<version>` is what the sidecar reads.
 inline constexpr std::uint64_t    kAiMaskModelSetMinimumVersion    = 1;
-inline constexpr std::uint64_t    kAiMaskModelSetMaximumVersion    = 1;
+inline constexpr std::uint64_t    kAiMaskModelSetMaximumVersion    = 2;
 
 /// Package ID of the AI Denoise model (AI Denoise integration plan, DN12). The installation
 /// directory `alcedo-ai-denoise-v<version>` holds the FP16 graph that the Develop render runs.

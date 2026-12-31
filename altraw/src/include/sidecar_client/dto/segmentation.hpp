@@ -101,17 +101,20 @@ enum class SegmentationTask : uint8_t {
   kPeople     = 4,
   /// The S3OD alpha of the crop of one person of the People list (needs a person index).
   kPerson     = 5,
+  /// Full-image 256 x 256 alpha grids from one Selfie Multiclass result.
+  kSkin       = 6,
+  kFaceSkin   = 7,
+  kBodySkin   = 8,
+  kHair       = 9,
+  kClothes    = 10,
 };
 
 /// The value kind of a task mask.
 enum class SegmentationTaskMaskKind : uint8_t {
   /// No mask (the task found nothing or the call failed).
   kNone  = 0,
-  /// Subject, Background, People, Person, and Sky: `alpha_values` in [0, 1]; inside where >= 0.5.
-  /// The grid covers `mask_box` of the session image: the image resized to a long edge of 1024,
-  /// the person crop resized to a long edge of 1024 (Person), or the image stretched to
-  /// 1024 x 1024 (Sky; each axis has its own scale). The value 1 was the R8 Sky union of a sidecar
-  /// without the sky head (removed with #538).
+  /// Continuous values in [0, 1] over mask_box. Sky and portrait grids stretch the two
+  /// axes independently. S3OD preserves the aspect ratio of the image or person crop.
   kAlpha = 2,
 };
 

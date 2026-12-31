@@ -70,6 +70,16 @@ auto ToProtoTask(SegmentationTask task) -> altraw::ai::SegmentationTask {
       return altraw::ai::SEGMENTATION_TASK_PEOPLE;
     case SegmentationTask::kPerson:
       return altraw::ai::SEGMENTATION_TASK_PERSON;
+    case SegmentationTask::kSkin:
+      return altraw::ai::SEGMENTATION_TASK_SKIN;
+    case SegmentationTask::kFaceSkin:
+      return altraw::ai::SEGMENTATION_TASK_FACE_SKIN;
+    case SegmentationTask::kBodySkin:
+      return altraw::ai::SEGMENTATION_TASK_BODY_SKIN;
+    case SegmentationTask::kHair:
+      return altraw::ai::SEGMENTATION_TASK_HAIR;
+    case SegmentationTask::kClothes:
+      return altraw::ai::SEGMENTATION_TASK_CLOTHES;
   }
   return altraw::ai::SEGMENTATION_TASK_UNSPECIFIED;
 }
