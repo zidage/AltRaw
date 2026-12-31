@@ -213,6 +213,21 @@ if(ALCEDO_VULKAN_ENABLED)
   gtest_discover_tests(RenderMemoryPlanTest TEST_PREFIX "RenderMemoryPlanTest."
     PROPERTIES LABELS "ci_core_flow;edit;runtime")
   alcedo_register_test_target(RenderMemoryPlanTest edit)
+
+  add_executable(ExportMemoryTest ${ALCEDO_TEST_ROOT}/edit/runtime/export_memory_test.cpp)
+  target_include_directories(ExportMemoryTest PRIVATE ${ALCEDO_INCLUDE_DIR})
+  target_link_libraries(ExportMemoryTest PRIVATE GTest::gtest_main PipelineHistory
+    EditRuntimeVulkanPasses VulkanDemosaicNet RawProcessorOpVulkan Image)
+  if(ALCEDO_FILM_PRINT_RESOURCE_DIR)
+    add_custom_command(TARGET ExportMemoryTest POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
+        "${ALCEDO_FILM_PRINT_RESOURCE_DIR}"
+        "$<TARGET_FILE_DIR:ExportMemoryTest>/config/film_print"
+      VERBATIM)
+  endif()
+  gtest_discover_tests(ExportMemoryTest TEST_PREFIX "ExportMemoryTest."
+    PROPERTIES LABELS "ci_core_flow")
+  alcedo_register_test_target(ExportMemoryTest edit ci_core)
 endif()
 
 # VulkanBackend, VulkanCommandContext, and the shared device and workspace templates on the local

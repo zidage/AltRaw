@@ -33,6 +33,22 @@ namespace altraw {
                                            std::optional<std::uint32_t> provider_heap = {},
                                            bool collect_stage_ranges = false) -> RenderMemoryPlan;
 
+/// Inspect the prepared frame before reserving it. After a release the planner must
+/// sample the heaps again and cannot reuse any of the returned blocks.
+template <class Device, class Inspect>
+[[nodiscard]] auto PlanWithKeptMemory(Device& device, Inspect inspect) -> RenderMemoryPlan {
+  auto plan = inspect();
+  // Fits can include actions to return idle blocks. Those actions switch to
+  // managed allocations, which cannot reuse blocks from a previous export.
+  if (plan.status == RenderPlacement::Unresolved ||
+      (plan.status == RenderPlacement::Fits && plan.actions.empty()))
+    return plan;
+  // On the first photo the completed AI Denoise session can be the only cache.
+  if (!device.KeptMemoryBytes() && !device.KeepsMemoryOutsideTheDevice()) return plan;
+  device.ReleaseKeptMemory();
+  return inspect();
+}
+
 /// Single render-thread execution of a replayed placement. The workspace, recording, bound
 /// scene and cancellation callback outlive the moves. Advance before each encoder and once
 /// before observations. On error the caller cancels the render without publishing its writes.
