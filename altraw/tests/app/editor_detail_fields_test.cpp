@@ -240,11 +240,11 @@ TEST(EditorDetailFieldsTest, RetouchStoresInactiveSettingsAndStampsOnlyChangedFi
   EXPECT_EQ(document.ToJson(), restored.ToJson());
 }
 
-// Each of the 18 fields: a catalog scalar on its panel whose range is the clamp range of its Model.
+// Each of the 27 fields: a catalog scalar on its panel whose range is the clamp range of its Model.
 // The limits write and read back unchanged; one step outside is rejected by the catalog and by the
 // parser, and the Model keeps its value. The default is the value of a new document.
 TEST(EditorDetailFieldsTest, EveryFieldHasTheRangeAndDefaultOfItsModel) {
-  ASSERT_EQ(kEditorDetailFields.size(), 18u);
+  ASSERT_EQ(kEditorDetailFields.size(), 27u);
   for (const auto& field : kEditorDetailFields) {
     const auto  spec  = EditorDetailPropertySpecOf(field);
     const auto* entry = EditorParameterCatalog::Find(field.field_key);
@@ -415,6 +415,22 @@ TEST(EditorDetailFieldsTest, ProjectionOfTheSelectedNodeShowsItsOwnValues) {
 
 // A write that the owner rejects leaves the document as it was: a value out of range, an unknown
 // key, an empty write, a Model of the other owner, and a target of the other owner kind.
+TEST(EditorDetailFieldsTest, RetouchRejectsFractionalModesAndWritesOutsideTheNamedControl) {
+  auto        document = TwoGradeDocument();
+  const auto  mode     = SelectedTarget(document, kSecond, "grade_skin_retouch_mode");
+  const auto  radius   = SelectedTarget(document, kSecond, "grade_skin_retouch_radius");
+  const auto  before   = CanonicalPipelineDocumentJson(document);
+  std::string error;
+  EXPECT_FALSE(EditorParameterCatalog::ToModelJson(mode.field_key, 0.25, nullptr, &error));
+  EXPECT_FALSE(ApplyEditorParameterWrite(document, mode, EditorScalarWrite{0.25f}, &error));
+  EXPECT_FALSE(ApplyEditorParameterPatch(document, mode, {{"mode", 0.25}}, &error));
+  EXPECT_FALSE(ApplyEditorParameterPatch(document, radius, {{"radius", 64.0000001}}, &error));
+  EXPECT_FALSE(
+      ApplyEditorParameterPatch(document, radius, {{"radius", 4}, {"texture", 3}}, &error));
+  EXPECT_FALSE(ApplyEditorParameterPatch(document, radius, {{"smoothing", 4}}, &error));
+  EXPECT_EQ(CanonicalPipelineDocumentJson(document), before);
+}
+
 TEST(EditorDetailFieldsTest, RejectedWriteLeavesTheOwnerUnchanged) {
   auto        document = TwoGradeDocument();
   std::string error;
@@ -532,6 +548,12 @@ TEST(EditorDetailFieldsTest, UndoAndRedoAfterSwitchingNodesRestoreEachStep) {
   auto                           document = TwoGradeDocument();
   std::vector<std::string>       states{CanonicalPipelineDocumentJson(document)};
   std::vector<PipelineEditBatch> batches;
+  batches.push_back(EditAndRecord(&document, kSecond, "grade_skin_retouch_mode", 1));
+  states.push_back(CanonicalPipelineDocumentJson(document));
+  batches.push_back(EditAndRecord(&document, kSecond, "grade_skin_retouch_texture", 96));
+  states.push_back(CanonicalPipelineDocumentJson(document));
+  batches.push_back(EditAndRecord(&document, kPrimary, "grade_skin_retouch_smoothing", 30));
+  states.push_back(CanonicalPipelineDocumentJson(document));
   batches.push_back(EditAndRecord(&document, kSecond, "grade_sharpen_detail", 70.0));
   states.push_back(CanonicalPipelineDocumentJson(document));
   batches.push_back(EditAndRecord(&document, kPrimary, "grade_sharpen", -25.0));

@@ -3,7 +3,7 @@
 # Portrait masks and Skin Retouch in Color Grade
 
 Planned on 2026-12-31 for [Feature #1584](https://github.com/zidage/AltRaw/issues/1584).
-This standalone plan uses AltRaw revision `6cf9d0cc6`. SR1 through SR5 are complete. SR6 and SR7 are planned.
+This standalone plan uses AltRaw revision `6cf9d0cc6`. SR1 through SR6 are complete. SR7 is planned.
 
 ## Product decisions
 
@@ -123,22 +123,22 @@ The last pass may write in place only after all neighbor reads of the original h
 ## Controls and editing
 
 Use the current AI Mask task buttons and the Grade Detail section.
-The layout below specifies placement. Confirm the visual mock before product UI edits.
+The user confirmed this layout and the five icons before the SR6 UI changes.
+The panel groups general tasks and portrait tasks separately.
 
 ```text
-AI Mask                         Color Grade / Detail
-  Subject Background Sky People   Skin Retouch
-  Skin  Face Skin  Body Skin        Mode
-  Hair  Clothes                     Smoothing
-  [existing prompt tools]           Texture
-  Feather                           Radius
-  Expand                            Hue Uniformity
-  Confirm                           Saturation Uniformity
-                                    Shadow Softening
-                                    Rosiness
-                                    Brightness
-                                  Clarity
-                                  Sharpen
+AI Mask                            Color Grade / Detail
+  General                            Skin Retouch
+    Subject Background Sky People      Preset
+  Portrait                             Smoothing
+    All Skin Face Skin Body Skin       Preserve Texture
+    Hair Clothes                       > Smoothing Details
+  [existing prompt tools]                  Mode, Radius
+  Feather                              > Skin Tone and Light
+  Expand                                   Hue Uniformity, Saturation Uniformity
+  Confirm                                  Shadow Softening, Rosiness, Brightness
+                                     Clarity
+                                     Sharpen
 ```
 
 Keep the original four actions in their current order. Wrap actions as the panel narrows.
@@ -156,6 +156,16 @@ A missing class keeps the previous selection. A missing package offers the exist
 | Radius | 1.5 to 64 source pixels | 8 |
 | Hue Uniformity, Saturation Uniformity, Shadow Softening, Rosiness | 0 to 100 each | 0 |
 | Brightness | -100 to 100 | 0 |
+
+Each preset uses Neutral Gray and leaves Rosiness and Brightness at zero.
+None restores all nine defaults. Custom indicates that the values match no preset.
+The choice applies once to the selected grade. New photos start with no effect.
+
+| Preset | Smoothing | Preserve Texture | Radius (px) | Hue | Saturation | Shadow |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Natural | 35 | 90 | 8 | 8 | 6 | 4 |
+| Soft | 60 | 75 | 10 | 12 | 10 | 8 |
+| Even Skin Tone | 0 | 72 | 12 | 32 | 25 | 8 |
 
 Texture controls detail retention only when smoothing runs. Radius also affects the local color reference.
 A grade without a mask uses full coverage. A hidden grade, zero Mix or zero effect strengths schedules no retouch work.
@@ -178,7 +188,7 @@ Split work within the plan if a phase risks 2,000 lines. Observe the repository 
 | SR3 | Task requests, accounting and stored masks before UI exposure | SR2 | 900–1,300 | Complete |
 | SR4 | Grade parameters and document compatibility before dispatch | Source audit | 800–1,150 | Complete |
 | SR5 | Color filtering, scheduling and memory as one render change | SR4 | 1,300–1,750 | Complete |
-| SR6 | Editor controls and history after both owners work | SR3, SR5 | 900–1,300 | Planned |
+| SR6 | Editor controls and history after both owners work | SR3, SR5 | 900–1,300 | Complete |
 | SR7 | End-to-end portrait, export and failure evidence | SR6 | 450–850 | Planned |
 
 Each phase uses the named command groups in [Verification commands](#verification-commands).
@@ -747,11 +757,91 @@ account for 18 files (+881/−38). The remaining file is this plan.
 **Success** — Task button → confirmed mask → grade slider → preview → one history edit per committed change.
 **Failure** — Task or field error → existing error display → previous values and selection remain visible.
 
-- [ ] Run M, D, V and U. `RetouchFieldsFollowSelectedGrade` checks selection changes without new history.
-- [ ] `PortraitTaskFailureKeepsSelection` checks task failure and explicit retry.
-- [ ] Check keyboard use, accessible names, narrow layouts and both languages in the running application.
+- [x] Run M, D, V and U. `RetouchFieldsFollowSelectedGrade` checks selection changes without new history.
+- [x] `PortraitTaskFailureKeepsSelection` checks task failure and explicit retry.
+- [x] Check keyboard use, accessible names, narrow layouts and both languages in the running application.
 
-**Completion record** — _Pending._
+##### SR6 completion record (2026-12-31)
+
+**Complete.** PR #1765 on `docs/skin-retouch` starts this phase at `e5545b824`.
+The user approved the revised mock and five icons before the product UI changes.
+General and Portrait each wrap within the available width. All Skin and Body Skin use
+the same person. A dashed head marks the excluded face. The user requested the faceless
+hair outline. The other two icons are Material Symbols Face and Tabler Shirt.
+
+**Success path.** Task button → `EditorAiMaskTool::addTask` → worker → `AiMaskEditSession`
+→ confirmed mask asset and history. A selected Color Grade exposes nine controls in Detail.
+The slider model previews each change and commits on release. The preset model submits
+one complete `SkinRetouchPayload` to that grade. The existing edit controller, document
+and Vulkan renderer produce the frame. The panel, History and Copy read the same values.
+The document stores no preset index.
+
+**Failure path.** A failed installation read reports the error before the tool requests
+a runtime or opens an edit. A task failure leaves the previous session view and temporary
+history intact. An explicit retry uses the same worker path. The field owner rejects a
+write to a DRT node. Invalid values fail before mutation.
+
+**Verification.** Windows Debug, RTX 3080 Laptop GPU, Vulkan validation enabled.
+Used the [Windows commands](#verification-commands) with M, D, V and U. Built each target
+separately with four jobs and limited linker threads. Added these test targets and selected
+only the AI Mask edit service and Detail cases in the two larger UI targets.
+
+```powershell
+$extra = 'EditorParameterCatalogTest EditorPanelProjectionTest EditorPipelineCommandServiceTest ' +
+         'EditorDetailInspectorTest EditorAiMaskModelSetTest EditorAiMaskPanelQmlTest ' +
+         'EditorAdjustmentSnapshotQmlTest SimplifiedChineseCatalogTest EditorAdjustmentModelTest ' +
+         'EditorComparisonServiceTest'
+$all = ($groups.M, $groups.D, $groups.V, $extra) -join ' '
+$names = $all.Split(' ') | Where-Object { $_ -notin @(
+    'EditorComparisonServiceTest', 'EditorAdjustmentSnapshotQmlTest') }
+$pattern = '^(' + ($names -join '|') + '|EditorComparisonServiceTest\.EditorAiMaskEditServiceTest' +
+           '|EditorAdjustmentSnapshotQmlTest\.EditorAdjustmentSnapshotQmlTest\.[^.]*Detail.*)(\.|$)'
+ctest --test-dir build/debug -N -R $pattern
+ctest --test-dir build/debug -j 1 --output-on-failure --no-tests=error -R $pattern
+build/debug/altraw/src/alcedo_main.exe --verify-qml-imports
+```
+
+All builds, discovery and the final import check exited 0. CTest found 557 distinct cases.
+The combined run took 254.16 s and exited 8 with 553 passes and one failure. The new
+180 px assertion read the prompt strip before the layout had finished changing width.
+The test now waits for both rows to settle. Rebuilt and reran `EditorAiMaskPanelQmlTest`
+and `EditorParameterCatalogTest` after formatting the catalog assertion. Both passed
+(65/65, 9.31 s, exit 0). The narrow case also passed five consecutive runs
+(`--repeat until-fail:5`, exit 0). The final results across these runs are 554 passed,
+zero outstanding failures, one Release-only Mixer measurement skipped and two existing
+Vulkan Primary Grade measurements disabled. The 554 passes cover M (86), D (112),
+V (191), catalog, projection and command services (101), and editor tests (64).
+
+- `RetouchFieldsFollowSelectedGrade` used the production editor and a RAW image. The
+  preview reached the display. One drag made one edit. Switching grades and returning from
+  Library preserved the values. A first assertion expected the hidden panel cache to clear
+  on DRT selection. The session keeps hidden values. The test now checks that DRT rejects
+  the write and that both grades retain their values and history.
+- `RetouchPresetIsOneEditAndFollowsVersionAndPhoto` checked one complete edit, the
+  None → Soft history text, reset, Undo, Redo, version checkout and a neutral second photo.
+  The transfer tests checked grade selection and independent version values.
+- `PortraitTaskFailureKeepsSelection` injected a failed worker reply. The recipe, edge
+  adjustments and pixels stayed intact through failure and returned after undoing the retry.
+  `PermissionDeniedKeepsEditsAndAllowsExplicitRetry` injected a filesystem permission
+  error at model lookup and checked the grade, edit, history, retry and runtime calls.
+- Two native application runs per language used the production QML, resource icons and
+  compiled translations in a temporary window with a recording tool and sample values.
+  A standalone file import initially duplicated the module registration. The check used the
+  application's normal module entry. Tab visited all five actions in order. Space submitted
+  each expected task. Accessible names matched the English and Simplified Chinese labels.
+  Tab moved from Preset to Smoothing. The Natural settings and expanded controls were legible.
+  At 260 logical px the five actions fit on one row. At 220 px Clothes wrapped. The first
+  narrow check exposed clipped Add/Subtract and slider values. The two tool strips now
+  take separate rows when needed. The 180 px QML test also checks the action bounds and
+  busy state. The temporary window was removed before the final build.
+
+**Limits.** The real controller and service checks ran separately from the window checks.
+No synthetic offscreen input, full suite, other OS, live portrait model run or new export
+measurement was part of this phase. SR7 covers real portraits, preset quality, memory and
+full-resolution export. The existing v1 installation still requests a model update for
+portrait actions. SR6 does not publish the v2 package.
+
+**Size.** 39 files (+1,315/−82), including this record, the translation catalog and icon notices.
 
 ### SR7 Verify portraits and export
 

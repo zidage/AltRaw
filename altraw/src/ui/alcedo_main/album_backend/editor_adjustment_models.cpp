@@ -18,6 +18,7 @@
 
 #include "app/editor_parameter_catalog.hpp"
 #include "app/editor_parameter_write.hpp"
+#include "app/skin_retouch_presets.hpp"
 #include "ui/alcedo_main/album_backend/editor_camera_profile_list_model.hpp"
 #include "ui/alcedo_main/album_backend/editor_cdl_trackball_item.hpp"
 #include "ui/alcedo_main/album_backend/editor_cdl_trackball_model.hpp"
@@ -460,6 +461,20 @@ void EditorAdjustmentValueModel::onDebounceTimeout() {
 
 // ── EditorAdjustmentEnumModel ───────────────────────────────────────────────
 
+bool EditorSkinRetouchPresetModel::applyPreset(int index) {
+  if (index < 0 || index >= static_cast<int>(kSkinRetouchPresets.size())) return false;
+  return submitNow(kSkinRetouchPresets[index].values, true);
+}
+
+int EditorSkinRetouchPresetModel::matchingIndex(int mode, float smoothing, float texture,
+                                                float radius, float hue, float saturation,
+                                                float shadow, float rosiness,
+                                                float brightness) const {
+  return static_cast<int>(
+      SkinRetouchPresetIndex({static_cast<SkinRetouchMode>(mode), smoothing, texture, radius, hue,
+                              saturation, shadow, rosiness, brightness}));
+}
+
 EditorAdjustmentEnumModel::EditorAdjustmentEnumModel(QObject* parent)
     : EditorAdjustmentModelBase(parent) {}
 
@@ -579,6 +594,8 @@ void EditorAdjustmentToggleModel::reset() { commitValue(defaultValue_); }
 
 void RegisterEditorAdjustmentQmlTypes() {
   qmlRegisterType<EditorAdjustmentValueModel>("Alcedo.Main", 1, 0, "EditorAdjustmentValueModel");
+  qmlRegisterType<EditorSkinRetouchPresetModel>("Alcedo.Main", 1, 0,
+                                                "EditorSkinRetouchPresetModel");
   qmlRegisterType<EditorAdjustmentEnumModel>("Alcedo.Main", 1, 0, "EditorAdjustmentEnumModel");
   qmlRegisterType<EditorAdjustmentToggleModel>("Alcedo.Main", 1, 0, "EditorAdjustmentToggleModel");
   qmlRegisterType<EditorToneCurveModel>("Alcedo.Main", 1, 0, "EditorToneCurveModel");

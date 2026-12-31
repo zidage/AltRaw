@@ -54,6 +54,11 @@
     <file>mask_icons/ai-background.svg</file>
     <file>mask_icons/ai-sky.svg</file>
     <file>mask_icons/ai-people.svg</file>
+    <file>mask_icons/ai-skin.svg</file>
+    <file>mask_icons/ai-face-skin.svg</file>
+    <file>mask_icons/ai-body-skin.svg</file>
+    <file>mask_icons/ai-hair.svg</file>
+    <file>mask_icons/ai-clothes.svg</file>
     <file>mask_icons/ai-point.svg</file>
     <file>mask_icons/ai-box.svg</file>
     <file>mask_icons/ai-path.svg</file>

@@ -25,6 +25,7 @@
 #include "app/ai_model_package_service.hpp"
 #include "app/ai_sidecar_runtime_service.hpp"
 #include "app/editor_mask_coverage_preview_test_support.hpp"
+#include "app/editor_parameter_write.hpp"
 #include "ui/alcedo_main/album_backend/editor_ai_mask_tool.hpp"
 #include "ui/alcedo_main/album_backend/editor_node_controller.hpp"
 #include "ui/alcedo_main/album_backend/editor_session_controller.hpp"
@@ -141,6 +142,43 @@ TEST_F(EditorAiMaskModelSetTest, NoInstalledSetShowsNotInstalledAndStartsNoSidec
   EXPECT_FALSE(tool_->active());
   EXPECT_TRUE(tool_->model_set_state().isEmpty());
   EXPECT_EQ(runtime_requests_, 0);
+}
+
+TEST_F(EditorAiMaskModelSetTest, PermissionDeniedKeepsEditsAndAllowsExplicitRetry) {
+  OpenImageWithSelectedGrade();
+  ASSERT_TRUE(
+      controller_->submitWrite("grade_skin_retouch_smoothing", EditorScalarWrite{42}, true));
+  Drain();
+  QCoreApplication::processEvents();
+  const auto grade   = nodes_.selected_node_id_string();
+  const auto history = controller_->history_snapshot().commits.size();
+  const auto key     = QStringLiteral("grade_skin_retouch_smoothing");
+  ASSERT_EQ(controller_->adjustment_snapshot().value(key).toMap().value("smoothing").toInt(), 42);
+  read_model_set_ = [this]() -> AiMaskModelSetReadiness {
+    throw fs::filesystem_error("read AI Mask installation", models_,
+                               std::make_error_code(std::errc::permission_denied));
+  };
+
+  tool_->open();
+  EXPECT_TRUE(tool_->active());
+  EXPECT_FALSE(tool_->busy());
+  EXPECT_FALSE(tool_->error().isEmpty());
+  EXPECT_FALSE(service_->ai_mask_edit_open());
+  EXPECT_EQ(runtime_requests_, 0);
+  EXPECT_EQ(nodes_.selected_node_id_string(), grade);
+  EXPECT_EQ(controller_->history_snapshot().commits.size(), history);
+  EXPECT_EQ(controller_->adjustment_snapshot().value(key).toMap().value("smoothing").toInt(), 42);
+
+  tool_->cancel();
+  read_model_set_ = [this] {
+    return AiMaskModelSetReadiness{AiMaskModelSetAvailability::kReady, models_};
+  };
+  tool_->open();
+  Drain();
+  EXPECT_EQ(runtime_requests_, 1);
+  EXPECT_TRUE(service_->ai_mask_edit_open());
+  EXPECT_EQ(nodes_.selected_node_id_string(), grade);
+  EXPECT_EQ(controller_->adjustment_snapshot().value(key).toMap().value("smoothing").toInt(), 42);
 }
 
 TEST_F(EditorAiMaskModelSetTest, SetBelowTheMinimumShowsUpdateRequiredAndStartsNoSidecar) {

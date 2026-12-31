@@ -18,6 +18,7 @@ ColumnLayout {
     property string scope: "post"
     property var editorSession: null
     property bool controlsEnabled: true
+    property bool gradeSelected: false
     // Owner of the values, shown at the right of each section header.
     property string targetName: ""
     // Scroll area of the page; a drag on a slider locks it.
@@ -31,11 +32,15 @@ ColumnLayout {
     property color accentColor: appTheme.accentColor
 
     readonly property string keyPrefix: detailControls.scope === "grade" ? "grade_" : ""
-    readonly property var valueModels: [
+    readonly property var retouchModels: [
+        modeModel, smoothingModel, textureModel, radiusModel, hueUniformityModel,
+        saturationUniformityModel, shadowSofteningModel, rosinessModel, brightnessModel
+    ]
+    readonly property var valueModels: (scope === "grade" ? retouchModels : []).concat([
         clarityAmountModel, clarityScaleModel, clarityMidtoneModel, clarityEdgeProtectionModel,
         sharpenAmountModel, sharpenRadiusModel, sharpenThresholdModel, sharpenDetailModel,
         sharpenEdgeMaskingModel
-    ]
+    ])
 
     spacing: appTheme.spaceSm
     Layout.fillWidth: true
@@ -65,6 +70,101 @@ ColumnLayout {
 
     // Before the first snapshot, the sliders show the defaults of the catalog.
     Component.onCompleted: detailControls.showDefaults()
+
+    component RetouchValue: EditorAdjustmentValueModel {
+        enabled: detailControls.controlsEnabled && detailControls.gradeSelected
+        submitter: detailControls.editorSession
+    }
+
+    RetouchValue {
+        id: modeModel
+        objectName: detailControls.scope + "RetouchModeModel"
+        fieldKey: "grade_skin_retouch_mode"
+        label: qsTr("Mode")
+        readonly property var entries: [{label: qsTr("Neutral Gray")},
+                                        {label: qsTr("Frequency Separation")}]
+        readonly property int currentIndex: value
+        function selectIndex(index) {
+            if (enabled && index !== currentIndex) {
+                editValue(index)
+                commitImmediately()
+            }
+        }
+    }
+    RetouchValue {
+        id: smoothingModel
+        objectName: detailControls.scope + "RetouchSmoothingModel"
+        fieldKey: "grade_skin_retouch_smoothing"
+        label: qsTr("Smoothing")
+    }
+    RetouchValue {
+        id: textureModel
+        objectName: detailControls.scope + "RetouchTextureModel"
+        fieldKey: "grade_skin_retouch_texture"
+        label: qsTr("Preserve Texture")
+    }
+    RetouchValue {
+        id: radiusModel
+        objectName: detailControls.scope + "RetouchRadiusModel"
+        fieldKey: "grade_skin_retouch_radius"
+        label: qsTr("Radius")
+        suffix: qsTr(" px")
+    }
+    RetouchValue {
+        id: hueUniformityModel
+        objectName: detailControls.scope + "RetouchHueUniformityModel"
+        fieldKey: "grade_skin_retouch_hue_uniformity"
+        label: qsTr("Hue Uniformity")
+    }
+    RetouchValue {
+        id: saturationUniformityModel
+        objectName: detailControls.scope + "RetouchSaturationUniformityModel"
+        fieldKey: "grade_skin_retouch_saturation_uniformity"
+        label: qsTr("Saturation Uniformity")
+    }
+    RetouchValue {
+        id: shadowSofteningModel
+        objectName: detailControls.scope + "RetouchShadowSofteningModel"
+        fieldKey: "grade_skin_retouch_shadow_softening"
+        label: qsTr("Shadow Softening")
+    }
+    RetouchValue {
+        id: rosinessModel
+        objectName: detailControls.scope + "RetouchRosinessModel"
+        fieldKey: "grade_skin_retouch_rosiness"
+        label: qsTr("Rosiness")
+    }
+    RetouchValue {
+        id: brightnessModel
+        objectName: detailControls.scope + "RetouchBrightnessModel"
+        fieldKey: "grade_skin_retouch_brightness"
+        label: qsTr("Brightness")
+    }
+
+    EditorSkinRetouchPresetModel {
+        id: presetModel
+        objectName: detailControls.scope + "RetouchPresetModel"
+        fieldKey: "grade_skin_retouch"
+        submitter: detailControls.editorSession
+        enabled: modeModel.enabled
+        label: qsTr("Preset")
+        readonly property var presets: [{label: qsTr("None")}, {label: qsTr("Natural")},
+                                        {label: qsTr("Soft")}, {label: qsTr("Even Skin Tone")}]
+        readonly property int currentIndex: matchingIndex(
+            modeModel.value, smoothingModel.value, textureModel.value, radiusModel.value,
+            hueUniformityModel.value, saturationUniformityModel.value, shadowSofteningModel.value,
+            rosinessModel.value, brightnessModel.value)
+        readonly property var entries: currentIndex === presets.length
+                                       ? presets.concat([{label: qsTr("Custom")}]) : presets
+        function selectIndex(index) {
+            if (!enabled || index === currentIndex || index < 0 || index >= presets.length)
+                return
+            for (const control of detailControls.retouchModels)
+                control.commitImmediately()
+            applyPreset(index)
+        }
+        function reset() { selectIndex(0) }
+    }
 
     EditorAdjustmentValueModel {
         id: clarityAmountModel
@@ -154,6 +254,72 @@ ColumnLayout {
             color: detailControls.mutedColor
             font.pixelSize: appTheme.fontSizeCaption
             elide: Text.ElideRight
+        }
+    }
+
+    component RetouchSlider: AdjustmentSlider {
+        flickable: detailControls.flickable
+    }
+
+    CollapsibleSection {
+        objectName: "editorAdjustmentGroupShell_" + detailControls.scope + "_skin_retouch"
+        visible: detailControls.scope === "grade" && detailControls.gradeSelected
+        title: qsTr("Skin Retouch")
+        controlsEnabled: detailControls.controlsEnabled
+        headerActions: targetLabelComponent
+        bodyContentHeight: retouchBody.implicitHeight + appTheme.spaceSm
+
+        ColumnLayout {
+            id: retouchBody
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: appTheme.spaceXs
+            spacing: appTheme.spaceSm
+
+            AdjustmentCombo {
+                controlObjectName: "skinRetouchPreset"
+                model: presetModel
+                showResetButton: false
+            }
+            RetouchSlider { model: smoothingModel }
+            RetouchSlider { model: textureModel }
+
+            CollapsibleSection {
+                title: qsTr("Smoothing Details")
+                expanded: false
+                controlsEnabled: detailControls.controlsEnabled
+                bodyContentHeight: smoothingBody.implicitHeight
+
+                ColumnLayout {
+                    id: smoothingBody
+                    width: parent.width
+                    spacing: appTheme.spaceSm
+                    AdjustmentCombo {
+                        controlObjectName: "skinRetouchMode"
+                        model: modeModel
+                        showResetButton: false
+                    }
+                    RetouchSlider { model: radiusModel }
+                }
+            }
+            CollapsibleSection {
+                title: qsTr("Skin Tone and Light")
+                expanded: false
+                controlsEnabled: detailControls.controlsEnabled
+                bodyContentHeight: toneBody.implicitHeight
+
+                ColumnLayout {
+                    id: toneBody
+                    width: parent.width
+                    spacing: appTheme.spaceSm
+                    RetouchSlider { model: hueUniformityModel }
+                    RetouchSlider { model: saturationUniformityModel }
+                    RetouchSlider { model: shadowSofteningModel }
+                    RetouchSlider { model: rosinessModel }
+                    RetouchSlider { model: brightnessModel }
+                }
+            }
         }
     }
 

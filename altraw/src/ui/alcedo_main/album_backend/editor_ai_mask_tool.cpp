@@ -203,8 +203,13 @@ void EditorAiMaskTool::OpenFor(std::optional<MaskId> mask_id) {
   }
   // AI Models plan, AM5: only a complete installed set of a supported version loads. Otherwise
   // the panel shows the state and opens the AI Models page; no sidecar starts, no edit opens.
-  const AiMaskModelSetReadiness model_set =
-      services_.model_set ? services_.model_set() : AiMaskModelSetReadiness{};
+  AiMaskModelSetReadiness model_set;
+  try {
+    if (services_.model_set) model_set = services_.model_set();
+  } catch (const std::exception& error) {
+    Fail(ErrorCategory::AiMaskFailed, QString::fromUtf8(error.what()));
+    return;
+  }
   if (model_set.availability != AiMaskModelSetAvailability::kReady) {
     model_set_availability_ = model_set.availability;
     qCInfo(altraw::diag::maskLog).noquote()

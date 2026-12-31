@@ -225,7 +225,7 @@ TEST_F(AdjustmentTransferCatalogHistoryTest, RetouchVersionKeepsItsOwnValuesAndI
     ++matches;
     EXPECT_EQ(item->section, AdjustmentTransferItemSection::Look);
     EXPECT_EQ(item->display_name, "Skin Retouch");
-    EXPECT_EQ(item->display_value, "Adjusted");
+    EXPECT_EQ(item->display_value, "Custom");
     EXPECT_EQ(item->adjustment_id, MakeAdjustmentInstanceId(id, type));
   }
   EXPECT_EQ(matches, 1);

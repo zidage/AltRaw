@@ -100,7 +100,7 @@ void ApplyDetailUpdate(IOperatorModel& base, const EditorDetailField& field, Upd
 }
 
 /**
- * @brief Write one Clarity or Sharpen field to its Model.
+ * @brief Write one Detail field to its Model.
  *
  * The write is the update of the adjustment (ClarityUpdate or SharpenUpdate), which can set any of
  * its values, or a scalar, which sets the value that @p field names (the slider of the field). The
@@ -109,6 +109,16 @@ void ApplyDetailUpdate(IOperatorModel& base, const EditorDetailField& field, Upd
 void ApplyDetailWrite(IOperatorModel& model, const EditorDetailField& field,
                       const EditorParameterWrite& write) {
   const auto* scalar = std::get_if<EditorScalarWrite>(&write);
+  if (field.detail == EditorDetailAdjustment::SkinRetouch) {
+    auto* retouch = dynamic_cast<GradeSkinRetouchModel*>(&model);
+    if (!retouch) throw std::invalid_argument("Expected Skin Retouch on the selected grade");
+    if (scalar) {
+      retouch->SetControlValue(EditorDetailPropertySpecOf(field).model_key, scalar->value);
+    } else {
+      retouch->ApplyUpdate(RequireWrite<SkinRetouchPayload>(write, field.field_key));
+    }
+    return;
+  }
   if (field.detail == EditorDetailAdjustment::Clarity) {
     ClarityUpdate update;
     if (scalar != nullptr) {

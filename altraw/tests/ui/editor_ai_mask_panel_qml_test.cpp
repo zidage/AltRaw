@@ -104,6 +104,8 @@ QtObject {
     property bool peopleActive: false
     property string previewStatus: ""
     property var previewError: ({})
+    property string lastTask: ""
+    function addTask(name) { lastTask = name }
     property int cancelCount: 0
     function cancel() { cancelCount += 1 }
 }
@@ -268,6 +270,62 @@ TEST(EditorAiMaskPanelQmlTest, SkyTrainingDataNoticeIsVisibleBeforeFirstSkyRun) 
       sky->mapRectToItem(harness.root(), QRectF(0.0, 0.0, sky->width(), sky->height()));
   EXPECT_GE(notice_rect.top(), sky_rect.bottom());
   EXPECT_LT(notice_rect.top() - sky_rect.bottom(), 40.0);
+}
+
+TEST(EditorAiMaskPanelQmlTest, PortraitActionsWrapBelowGeneralTasksAndStopWhileBusy) {
+  AiMaskPanelHarness harness(true);
+  auto*              root = harness.root();
+  ASSERT_NE(root, nullptr) << harness.errors().toStdString();
+  harness.tool()->setProperty("ready", true);
+  harness.tool()->setProperty("modelSetState", QString());
+  root->setWidth(180);
+  auto* portrait = FindVisualItem(root, "editorAiMaskPortraitTasks");
+  auto* general  = FindVisualItem(root, "editorAiMaskTasks");
+  auto* last     = FindVisualItem(root, "editorAiMaskClothes");
+  ASSERT_NE(portrait, nullptr);
+  ASSERT_NE(general, nullptr);
+  ASSERT_NE(last, nullptr);
+  auto* operation = FindVisualItem(root, "editorAiMaskMode");
+  auto* prompts   = FindVisualItem(root, "editorAiMaskPromptTools");
+  auto* feather   = FindVisualItem(root, "editorAiMaskFeather");
+  ASSERT_NE(operation, nullptr);
+  ASSERT_NE(prompts, nullptr);
+  ASSERT_NE(feather, nullptr);
+  // Flow and the prompt layout can finish on different frames after a width change.
+  ASSERT_TRUE(WaitFor([&] {
+    return portrait->width() > 0 && portrait->width() <= root->width() && last->y() > 0 &&
+           portrait->height() >= last->y() + last->height() && prompts->height() > 0 &&
+           operation->y() >= prompts->y() + prompts->height();
+  })) << "portrait width "
+      << portrait->width() << ", last y " << last->y() << ", prompts bottom "
+      << prompts->y() + prompts->height() << ", mode y " << operation->y();
+  EXPECT_GT(portrait->y(), general->y() + general->height());
+  EXPECT_LE(feather->width(), root->width());
+  EXPECT_LE(operation->x() + operation->width(), root->width());
+  const struct {
+    const char* id;
+    const char* task;
+    const char* label;
+  } actions[] = {{"AllSkin", "skin", "Select All Skin"},
+                 {"FaceSkin", "face_skin", "Select Face Skin"},
+                 {"BodySkin", "body_skin", "Select Body Skin"},
+                 {"Hair", "hair", "Select Hair"},
+                 {"Clothes", "clothes", "Select Clothes"}};
+  for (const auto& action : actions) {
+    auto* item = FindVisualItem(root, QStringLiteral("editorAiMask") + action.id);
+    ASSERT_NE(item, nullptr) << action.id;
+    EXPECT_EQ(item->parentItem(), portrait);
+    EXPECT_TRUE(item->isEnabled());
+    EXPECT_TRUE(item->activeFocusOnTab());
+    EXPECT_LE(item->x() + item->width(), portrait->width());
+    EXPECT_EQ(item->property("actionName").toString(), QString::fromLatin1(action.label));
+    ASSERT_TRUE(QMetaObject::invokeMethod(item, "clicked"));
+    EXPECT_EQ(harness.tool()->property("lastTask").toString(), QString::fromLatin1(action.task));
+    harness.tool()->setProperty("busy", true);
+    EXPECT_FALSE(item->isEnabled());
+    EXPECT_FALSE(general->isEnabled());
+    harness.tool()->setProperty("busy", false);
+  }
 }
 
 TEST(EditorAiMaskPanelQmlTest, PortraitUpdateKeepsCurrentSelectionAndOriginalTasksAvailable) {

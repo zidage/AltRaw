@@ -201,6 +201,11 @@ was provided and approved by the user on 2026-12-09. It is a filled outline icon
 coordinates are scaled by 24/256 to the 24 x 24 viewBox and the fill is white; it has no stroke,
 so the 1.5 px stroke rule does not apply. Its path geometry is unchanged.
 
+On 2026-12-31 the user approved the five Portrait SVGs listed under AI Mask, with
+2 px strokes and the original filled Material outline. The user specifically requested
+the dashed head on UIX `human-body` for Body Skin and an original faceless hair outline
+for Hair. These two changes apply only to `ai-body-skin.svg` and `ai-hair.svg`.
+
 ### Text truncation policy
 
 Labels in content-driven layouts wrap (`wrapMode: Text.Wrap`); the parent
@@ -1117,7 +1122,7 @@ Rules:
 
 The Detail page of the adjustment stack (`EditorDetailPanel.qml`, #1490) follows Look in the
 navbar (`details.svg`). Every node kind keeps its selection on it: the view shows the whole
-pipeline, and the Clarity and Sharpen sections below it belong to the selected Color Grade
+pipeline, and the Skin Retouch, Clarity and Sharpen sections below it belong to the selected Color Grade
 (#1495). The view stays at the top of the page; only the sections below it scroll. With eight
 pages on page 0, the navbar slots (`SlidingIconNav.fitWidth`) shrink below
 `iconButtonHitSizeCompact` when the stack is too narrow for them; the glyph size stays.
@@ -1130,6 +1135,8 @@ pages on page 0, the navbar slots (`SlidingIconNav.fitWidth`) shrink below
 | Focus | A 1 px `textColor` border on the well |
 | Status | Text in the middle of the well (`fontSizeCaption`): "Reading image" in `textMutedColor` until the first frame; a render failure in `dangerColor` on a `bgBaseColor` cover over the last image |
 | Rendering | Only while the page is shown and the stack is expanded; otherwise the view is unloaded, its frames are cancelled, and its presentation target goes. The region stays for the next time. Another photo clears the image; the region opens again at the middle of the view |
+| Skin Retouch (`EditorDetailControls.qml`, #1584) | Show only for a selected Color Grade, above Clarity. Put Preset, Smoothing and Preserve Texture first. Smoothing Details opens Mode and Radius. Skin Tone and Light opens Hue Uniformity, Saturation Uniformity, Shadow Softening, Rosiness and Brightness. Both subsections start closed. The shared controls keep their keyboard and numeric input. |
+| Skin Retouch presets | None restores neutral values. Natural, Soft and Even Skin Tone each write all nine values in one edit. Show Custom when no preset matches. Loading a grade or another photo only reads the values. |
 | Clarity, Sharpen (`EditorDetailControls.qml`) | Two `CollapsibleSection`s of `AdjustmentSlider`s. Clarity: Amount, Scale (0 to 100, relative to the long edge), Midtone Emphasis, Edge Protection. Sharpen: Amount, Radius (px), Threshold, Detail, Edge Masking. Each slider writes one `grade_` field of the selected Color Grade; range, default, and step come from the catalog (Amount of a grade -100 to 100). The Post Processing page shows the same component for the DRT/Post finish (fields without `grade_`, Sharpen Amount 0 to 100) |
 | Owner | The name of the selected Color Grade at the right of each section header (`fontSizeCaption`, `textMutedColor`); "Whole Image" on the Post Processing page. With a Develop or DRT selection the sliders are off, show their defaults, and the header says "No Color Grade" |
 
@@ -1731,12 +1738,12 @@ zoom, under the pill and the bar.
 ### AI Mask tool panel
 
 `EditorAiMaskPanel.qml` covers the adjustment pages while an AI Mask edit is
-open. Every control is an icon action with an accessible name and tooltip; the
-panel has no section captions and no busy text. From top to bottom:
+open. General and Portrait have separate captions. Task buttons wrap within each
+group and have translated tooltips and accessible names. The panel contains these controls.
 
 1. Header: `pencil-ai` icon, the title (`New AI Mask` / `Edit AI Mask`) in
    `fontSizeSection` + `fontWeightHeading`, and a `close.svg` action (Cancel).
-2. Tasks, compact `IconActionButton`s: Subject `mask_icons/ai-subject.svg`
+2. General tasks, compact `IconActionButton`s: Subject `mask_icons/ai-subject.svg`
    (Tabler `sparkles-2`, the AI feature mark), Background
    `mask_icons/ai-background.svg` (Tabler `background`), Sky
    `mask_icons/ai-sky.svg` (Tabler `cloud`), People `mask_icons/ai-people.svg`
@@ -1748,6 +1755,12 @@ panel has no section captions and no busy text. From top to bottom:
    selected (included) person uses `editorListSelectedFillColor` /
    `editorListSelectedInkColor`. A click toggles the person; hover outlines that
    person in the viewport with a dashed frame.
+   The Portrait group follows the People list and precedes the prompt tools. The five approved
+   icons use a 24 px grid with 2 px strokes or the original filled outline. All Skin uses
+   UIX `human-body`. Body Skin has the same body and a dashed head. Face Skin uses Google
+   Material Symbols `face-outline`. Hair uses an original parted hairstyle with no face so that
+   the glyph shows only the selected area. Clothes uses Tabler `shirt`. All five keep the
+   current Add or Subtract operation.
 4. Prompt tools in a `SlidingIconNav`: Point `mask_icons/ai-point.svg` (Tabler
    `pencil`), Box `mask_icons/ai-box.svg` (Tabler `marquee-2`), Path
    `mask_icons/ai-path.svg` (Tabler `scribble`). A second `SlidingIconNav`

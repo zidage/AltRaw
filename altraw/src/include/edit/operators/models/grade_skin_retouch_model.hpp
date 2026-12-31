@@ -59,6 +59,11 @@ class GradeSkinRetouchModel final
   static auto TypeId() -> const OperatorTypeId& { return type_ids::GradeSkinRetouch(); }
   static constexpr std::string_view kInstanceSuffix = "grade_skin_retouch";
 
+  /// Read a control under the model lock. Mode is its numeric index. Unknown keys throw.
+  [[nodiscard]] auto                ControlValue(std::string_view key) const -> float;
+  /// Change one field under the model lock. Invalid keys or values throw before mutation.
+  void                              SetControlValue(std::string_view key, float value);
+
   /// Replace all fields under one lock. Invalid input throws before any value or stamp changes.
   void                              ApplyUpdate(const SkinRetouchPayload& values);
   [[nodiscard]] auto                IsDefault() const -> bool override;

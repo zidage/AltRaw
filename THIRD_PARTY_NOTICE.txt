@@ -149,11 +149,28 @@ Icon source: https://github.com/tabler/tabler-icons/blob/main/icons/outline/bran
 
 Icon source: https://github.com/tabler/tabler-icons/blob/main/icons/outline/exclamation-mark.svg
 
+AI Mask clothing selection uses the shirt outline with a white stroke.
+Icon source: https://github.com/tabler/tabler-icons/blob/main/icons/outline/shirt.svg
+
 20d) Lucide gpu
 Upstream: https://github.com/lucide-icons/lucide/blob/main/icons/gpu.svg
 Copyright (c) 2026 Lucide Icons and Contributors
 License: ISC
 License text file: third_party_licenses/Lucide-LICENSE.txt
+
+20e) UIX Icons
+Upstream: https://github.com/mdrakibshekh/uix-icons
+Source: https://api.iconify.design/uix/human-body.svg
+Copyright (c) 2026 Rakib Shekh, trading as Sigma Studio
+License: MIT
+License text file: third_party_licenses/UIX-Icons-LICENSE.txt
+AI Mask uses human-body with a white 2 px stroke. Body Skin uses a dashed head.
+
+20f) Google Material Symbols
+Upstream: https://github.com/google/material-design-icons
+Source: https://api.iconify.design/material-symbols/face-outline.svg
+License: Apache-2.0 (see LICENSE)
+AI Mask uses the face outline with a white fill.
 
 20) OpenMP / OpenGL
 Status: Referenced by CMake as system/runtime/toolchain components. They are not mirrored here from GitHub in this folder.

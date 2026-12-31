@@ -294,6 +294,19 @@ class EditorAdjustmentEnumModel : public EditorAdjustmentModelBase {
   int defaultIndex_ = 0;
 };
 
+/// One committed write for a named preset. The combo follows the nine live controls, including
+/// uncommitted slider moves. It never saves an independent selection.
+class EditorSkinRetouchPresetModel : public EditorAdjustmentModelBase {
+  Q_OBJECT
+
+ public:
+  using EditorAdjustmentModelBase::EditorAdjustmentModelBase;
+  Q_INVOKABLE bool applyPreset(int index);
+  Q_INVOKABLE int  matchingIndex(int mode, float smoothing, float texture, float radius, float hue,
+                                 float saturation, float shadow, float rosiness,
+                                 float brightness) const;
+};
+
 /// Boolean toggle adjustment (lens-calib enabled, highlights reconstruct, …).
 /// A user toggle commits one settled transaction immediately.
 class EditorAdjustmentToggleModel : public EditorAdjustmentModelBase {

@@ -3,13 +3,22 @@
 
 #include "ui/alcedo_main/album_backend/adjustment_transfer_dialog_model.hpp"
 
+#include <QCoreApplication>
 #include <QStringList>
 
 #include "app/adjustment_transfer_package_builder.hpp"
+#include "edit/operators/models/builtin_type_ids.hpp"
 #include "ui/alcedo_main/i18n.hpp"
 
 namespace altraw::ui {
 namespace {
+
+auto ItemText(const AdjustmentTransferItemDescriptor& item, const std::string& text) -> QString {
+  if (item.type == type_ids::GradeSkinRetouch()) {
+    return QCoreApplication::translate("EditorDetailControls", text.c_str());
+  }
+  return QString::fromStdString(text);
+}
 
 auto ParseVersionId(const QString& text, altraw::version_ref_id_t* out) -> bool {
   if (out == nullptr || text.size() != 32) {
@@ -350,8 +359,8 @@ auto AdjustmentTransferDialogModel::SelectionSummary() const -> QVariantList {
           {"key", item.key},
           {"node", node_index},
           {"section", node_name},
-          {"label", QString::fromStdString(item.descriptor.display_name)},
-          {"value", QString::fromStdString(item.descriptor.display_value)},
+          {"label", ItemText(item.descriptor, item.descriptor.display_name)},
+          {"value", ItemText(item.descriptor, item.descriptor.display_value)},
           {"itemSection", static_cast<int>(item.descriptor.section)},
           {"itemKind", static_cast<int>(item.descriptor.kind)},
           {"checked", true},
@@ -417,8 +426,8 @@ void AdjustmentTransferDialogModel::PublishFocusedItems() {
     for (const auto& item : node.items) {
       rows.push_back(AdjustmentTransferItemListModel::Row{
           item.key,
-          QString::fromStdString(item.descriptor.display_name),
-          QString::fromStdString(item.descriptor.display_value),
+          ItemText(item.descriptor, item.descriptor.display_name),
+          ItemText(item.descriptor, item.descriptor.display_value),
           static_cast<int>(item.descriptor.section),
           static_cast<int>(item.descriptor.kind),
           item.checked,

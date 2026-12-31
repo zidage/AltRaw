@@ -223,6 +223,32 @@ TEST(AiMaskEditSessionTest, InvalidPortraitReplyKeepsPreviewAndRedoUntilExplicit
   EXPECT_NE(session.PrepareCommit().first.key, before.first.key);
 }
 
+TEST(AiMaskEditSessionTest, PortraitTaskFailureKeepsSelection) {
+  PortraitRunner    runner;
+  AiMaskEditSession session(runner, ImageForPortrait());
+  ASSERT_EQ(session.AddTask(Skin, Add).status, AiMaskStepStatus::Applied);
+  ASSERT_EQ(session.SetEdgeAdjustment({2.5f, -3}).status, AiMaskStepStatus::Applied);
+  const auto before         = session.PrepareCommit();
+  const auto count          = session.StateCount();
+  runner.reply.status.ok    = false;
+  runner.reply.status.error = "Permission denied reading portrait model";
+  const auto failed         = session.AddTask(FaceSkin, Subtract);
+  EXPECT_EQ(failed.status, AiMaskStepStatus::Failed);
+  EXPECT_NE(failed.message.find("Permission denied"), std::string::npos);
+  EXPECT_EQ(session.StateCount(), count);
+  EXPECT_EQ(session.PrepareCommit().second, before.second);
+  EXPECT_EQ(session.PrepareCommit().first.pixels, before.first.pixels);
+  ASSERT_EQ(runner.calls.size(), 2u);
+  runner.reply = PortraitGrid();
+  ASSERT_EQ(session.AddTask(FaceSkin, Subtract).status, AiMaskStepStatus::Applied);
+  EXPECT_EQ(runner.calls, (std::vector{SegmentationTask::kSkin, SegmentationTask::kFaceSkin,
+                                       SegmentationTask::kFaceSkin}));
+  EXPECT_EQ(session.StateCount(), count + 1);
+  EXPECT_NE(session.PrepareCommit().first.key, before.first.key);
+  ASSERT_TRUE(session.Undo());
+  EXPECT_EQ(session.PrepareCommit().second, before.second);
+}
+
 TEST(AiMaskEditSessionTest, PortraitRequiresUpdateOnlyForNewTasksOnVersionOne) {
   PortraitRunner runner;
   auto           image = ImageForPortrait();

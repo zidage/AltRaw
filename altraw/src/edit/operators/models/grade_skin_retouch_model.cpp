@@ -38,6 +38,13 @@ constexpr Field kFields[] = {
     {"brightness", &SkinRetouchPayload::brightness, SkinRetouchDirty::Brightness, -100},
 };
 
+auto FieldFor(std::string_view key) -> const Field& {
+  for (const auto& field : kFields) {
+    if (key == field.key) return field;
+  }
+  throw std::invalid_argument("Unknown Skin Retouch field: " + std::string{key});
+}
+
 /// Stable names shared by checkpoints and edit history.
 auto ModeName(SkinRetouchMode mode) -> const char* {
   switch (mode) {
@@ -72,6 +79,33 @@ auto ParseSkinRetouch(const nlohmann::json& json) -> SkinRetouchPayload {
     values.*field.member = static_cast<float>(value);
   }
   return values;
+}
+
+auto GradeSkinRetouchModel::ControlValue(std::string_view key) const -> float {
+  return Read([key](const SkinRetouchPayload& values) {
+    return key == "mode" ? static_cast<float>(values.mode) : values.*FieldFor(key).member;
+  });
+}
+
+void GradeSkinRetouchModel::SetControlValue(std::string_view key, float value) {
+  if (key == "mode") {
+    if (value != 0 && value != 1) throw std::invalid_argument("Skin Retouch: invalid mode");
+    const auto mode =
+        value == 0 ? SkinRetouchMode::NeutralGray : SkinRetouchMode::FrequencySeparation;
+    MutateWithDirtyFields([mode](SkinRetouchPayload& current) {
+      if (current.mode == mode) return DirtyFieldMask{};
+      current.mode = mode;
+      return DirtyFieldMask{SkinRetouchDirty::Mode};
+    });
+    return;
+  }
+  const auto& field = FieldFor(key);
+  field.Validate(value);
+  MutateWithDirtyFields([&](SkinRetouchPayload& current) {
+    if (current.*field.member == value) return DirtyFieldMask{};
+    current.*field.member = value;
+    return DirtyFieldMask{field.bit};
+  });
 }
 
 void GradeSkinRetouchModel::ApplyUpdate(const SkinRetouchPayload& values) {

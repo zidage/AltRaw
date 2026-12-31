@@ -64,6 +64,17 @@ enum class EditorAdjustmentField {
   GradeSharpenThreshold,
   GradeSharpenDetail,
   GradeSharpenEdgeMasking,
+  /// One whole-grade preset write. The fields below change individual controls.
+  GradeSkinRetouch,
+  GradeSkinRetouchMode,
+  GradeSkinRetouchSmoothing,
+  GradeSkinRetouchTexture,
+  GradeSkinRetouchRadius,
+  GradeSkinRetouchHueUniformity,
+  GradeSkinRetouchSaturationUniformity,
+  GradeSkinRetouchShadowSoftening,
+  GradeSkinRetouchRosiness,
+  GradeSkinRetouchBrightness,
 };
 
 }  // namespace altraw

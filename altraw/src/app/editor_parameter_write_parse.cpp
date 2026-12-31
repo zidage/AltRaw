@@ -725,6 +725,25 @@ auto ParseDetailWrite(const EditorDetailField& field, const nlohmann::json& para
       (params.contains(field.field_key) && params.at(std::string{field.field_key}).is_object())
           ? UnwrapObject(params, {field.field_key}, field.field_key)
           : RequireObject(params, field.field_key);
+  if (field.detail == EditorDetailAdjustment::SkinRetouch) {
+    // History stores all nine settings. A control write owns only the named scalar.
+    if (form == ParseForm::Value) return ParseSkinRetouch(object);
+    const auto spec = EditorDetailPropertySpecOf(field);
+    RejectUnknownKeys(object, {spec.model_key, field.field_key, "value"}, field.field_key);
+    if (object.size() != 1 || !object.begin()->is_number()) {
+      throw std::invalid_argument(std::string{field.field_key} + " requires one number");
+    }
+    const auto value = object.begin()->get<double>();
+    if (!std::isfinite(value) || value < spec.minimum || value > spec.maximum) {
+      std::ostringstream message;
+      message << field.field_key << " must be in [" << spec.minimum << ", " << spec.maximum << "]";
+      throw std::invalid_argument(message.str());
+    }
+    if (field.property == EditorDetailProperty::Mode && value != 0 && value != 1) {
+      throw std::invalid_argument("Skin Retouch mode must be 0 or 1");
+    }
+    return EditorScalarWrite{static_cast<float>(value)};
+  }
   const auto properties = field.detail == EditorDetailAdjustment::Clarity
                               ? std::span<const EditorDetailProperty>{kClarityDetailProperties}
                               : std::span<const EditorDetailProperty>{kSharpenDetailProperties};

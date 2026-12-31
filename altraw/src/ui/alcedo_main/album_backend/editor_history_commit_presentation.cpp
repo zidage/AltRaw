@@ -3,6 +3,7 @@
 
 #include "ui/alcedo_main/album_backend/editor_history_commit_presentation.hpp"
 
+#include <QCoreApplication>
 #include <QFileInfo>
 #include <QString>
 #include <QStringList>
@@ -10,6 +11,7 @@
 #include <cmath>
 #include <cstddef>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 
@@ -18,6 +20,7 @@
 #include "app/editor_detail_fields.hpp"
 #include "app/editor_history_types.hpp"
 #include "app/pipeline_document_history.hpp"
+#include "app/skin_retouch_presets.hpp"
 #include "edit/graph/film_print_model.hpp"
 #include "edit/graph/image_geometry_model.hpp"
 #include "json.hpp"
@@ -172,6 +175,10 @@ auto PrettyToken(QString raw) -> QString {
 // Per-field display name and glyph used by the QML history rail. A field key that names no
 // adjustment shows the generic "Edit" row.
 
+auto RetouchText(const char* name) -> QString {
+  return QCoreApplication::translate("EditorDetailControls", name);
+}
+
 auto DisplayName(std::optional<EditorAdjustmentField> field) -> QString {
   if (!field.has_value()) {
     return QStringLiteral("Edit");
@@ -203,6 +210,18 @@ auto DisplayName(std::optional<EditorAdjustmentField> field) -> QString {
       return QStringLiteral("Color Wheel");
     case EditorAdjustmentField::Lut:
       return QStringLiteral("LUT");
+    case EditorAdjustmentField::GradeSkinRetouch:
+      return RetouchText("Skin Retouch");
+    case EditorAdjustmentField::GradeSkinRetouchMode:
+    case EditorAdjustmentField::GradeSkinRetouchSmoothing:
+    case EditorAdjustmentField::GradeSkinRetouchTexture:
+    case EditorAdjustmentField::GradeSkinRetouchRadius:
+    case EditorAdjustmentField::GradeSkinRetouchHueUniformity:
+    case EditorAdjustmentField::GradeSkinRetouchSaturationUniformity:
+    case EditorAdjustmentField::GradeSkinRetouchShadowSoftening:
+    case EditorAdjustmentField::GradeSkinRetouchRosiness:
+    case EditorAdjustmentField::GradeSkinRetouchBrightness:
+      return RetouchText(EditorDetailPropertySpecOf(*FindEditorDetailField(*field)).label.data());
     case EditorAdjustmentField::Clarity:
     case EditorAdjustmentField::ClarityScale:
     case EditorAdjustmentField::ClarityMidtoneEmphasis:
@@ -293,6 +312,17 @@ auto IconResource(std::optional<EditorAdjustmentField> field) -> QString {
       return QStringLiteral(":/history_icons/palette.svg");
     case EditorAdjustmentField::Lut:
       return QStringLiteral(":/history_icons/file-sliders.svg");
+    case EditorAdjustmentField::GradeSkinRetouch:
+    case EditorAdjustmentField::GradeSkinRetouchMode:
+    case EditorAdjustmentField::GradeSkinRetouchSmoothing:
+    case EditorAdjustmentField::GradeSkinRetouchTexture:
+    case EditorAdjustmentField::GradeSkinRetouchRadius:
+    case EditorAdjustmentField::GradeSkinRetouchHueUniformity:
+    case EditorAdjustmentField::GradeSkinRetouchSaturationUniformity:
+    case EditorAdjustmentField::GradeSkinRetouchShadowSoftening:
+    case EditorAdjustmentField::GradeSkinRetouchRosiness:
+    case EditorAdjustmentField::GradeSkinRetouchBrightness:
+      return QStringLiteral(":/history_icons/sliders-horizontal.svg");
     case EditorAdjustmentField::Clarity:
     case EditorAdjustmentField::ClarityScale:
     case EditorAdjustmentField::ClarityMidtoneEmphasis:
@@ -372,6 +402,18 @@ auto SummarizeDetailValue(const EditorDetailField& field, const nlohmann::json& 
                           const nlohmann::json& before) -> CommitSummary {
   if (after.empty()) {
     return {};
+  }
+  if (field.property == EditorDetailProperty::Mode) {
+    const auto mode = [](const nlohmann::json& side) {
+      if (side.contains("mode") && side.at("mode") == "neutral_gray")
+        return RetouchText("Neutral Gray");
+      if (side.contains("mode") && side.at("mode") == "frequency_separation")
+        return RetouchText("Frequency Separation");
+      return QString{};
+    };
+    const auto from = mode(before);
+    const auto to   = mode(after);
+    return {from, to, from.isEmpty() ? to : QStringLiteral("%1 → %2").arg(from, to)};
   }
   const auto        spec = EditorDetailPropertySpecOf(field);
   const std::string key{spec.model_key};
@@ -862,6 +904,28 @@ auto BuildSummary(std::optional<EditorAdjustmentField> field, const nlohmann::js
     case EditorAdjustmentField::Vibrance:
       return SignedScalar(JsonNumberAtPath(before, {"vibrance"}),
                           JsonNumberAtPath(after, {"vibrance"}));
+    case EditorAdjustmentField::GradeSkinRetouch: {
+      const auto preset = [](const nlohmann::json& value) {
+        if (value.empty()) return QString{};
+        try {
+          return RetouchText(SkinRetouchPresetName(ParseSkinRetouch(value)));
+        } catch (const std::invalid_argument&) {
+          return QString{};
+        }
+      };
+      const auto from = preset(before);
+      const auto to   = preset(after);
+      return {from, to, from.isEmpty() ? to : QStringLiteral("%1 → %2").arg(from, to)};
+    }
+    case EditorAdjustmentField::GradeSkinRetouchMode:
+    case EditorAdjustmentField::GradeSkinRetouchSmoothing:
+    case EditorAdjustmentField::GradeSkinRetouchTexture:
+    case EditorAdjustmentField::GradeSkinRetouchRadius:
+    case EditorAdjustmentField::GradeSkinRetouchHueUniformity:
+    case EditorAdjustmentField::GradeSkinRetouchSaturationUniformity:
+    case EditorAdjustmentField::GradeSkinRetouchShadowSoftening:
+    case EditorAdjustmentField::GradeSkinRetouchRosiness:
+    case EditorAdjustmentField::GradeSkinRetouchBrightness:
     case EditorAdjustmentField::Clarity:
     case EditorAdjustmentField::ClarityScale:
     case EditorAdjustmentField::ClarityMidtoneEmphasis:
