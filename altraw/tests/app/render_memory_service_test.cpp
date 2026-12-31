@@ -28,6 +28,8 @@
 #include "edit/operators/models/builtin_type_ids.hpp"
 #include "edit/operators/models/sharpen_model.hpp"
 #include "edit/runtime/film/film_print_resources.hpp"
+#include "edit/runtime/input_memory.hpp"
+#include "edit/runtime/vulkan/cold_export_memory.hpp"
 #include "edit/runtime/vulkan/vulkan_memory_transfer.hpp"
 #include "edit/runtime/vulkan/vulkan_renderer.hpp"
 #include "image/raster_color_description.hpp"
@@ -46,8 +48,8 @@ namespace altraw {
 namespace {
 using namespace std::chrono_literals;
 
-auto Pixels() -> std::shared_ptr<ImageBuffer> {
-  QImage photo(640, 480, QImage::Format_RGB32);
+auto Pixels(int width = 640, int height = 480) -> std::shared_ptr<ImageBuffer> {
+  QImage photo(width, height, QImage::Format_RGB32);
   photo.fill(qRgb(152, 88, 42));
   QBuffer buffer;
   if (!buffer.open(QIODevice::WriteOnly) || !photo.save(&buffer, "PNG"))
@@ -165,6 +167,92 @@ TEST_F(EditorMemory, QueryDoesNotAllocateEvictOrSubmit) {
   EXPECT_TRUE(budget.swap_headroom);
   EXPECT_LE(*budget.swap_headroom, budget.swap_policy);
   if (budget.unified) EXPECT_EQ(*budget.swap_headroom, 0u);
+}
+
+TEST_F(EditorMemory, ColdForecastUsesTheSelectedAllocationPolicyWithoutEviction) {
+  // The full-size buffers cross the queue padding threshold.
+  input              = Pixels(1600, 1200);
+  const auto initial = working.CurrentPreview();
+  ASSERT_TRUE(Frame(*initial).interactive);
+  auto* drt = working.Document().Drt();
+  dynamic_cast<SharpenModel&>(*drt->FindAdjustmentByType(type_ids::Sharpen())).SetAmount(60.f);
+  const auto  preview  = working.PublishPreview();
+  const auto& renderer = *editor->InteractiveRenderer();
+  const auto& cache    = renderer.SourceCache();
+  const auto* source   = cache.FindFullSource(renderer.LastFrameMemory()->source);
+  ASSERT_NE(source, nullptr);
+  const auto& work     = renderer.Device().Workspace();
+  const auto& device   = work.Device();
+  auto&       manager  = vulkan::VulkanContext::Instance().RenderMemory();
+  const auto  counters = [&] {
+    const auto usage = manager.InspectDeviceLocal();
+    return std::tuple(device.MallocCount(), device.FreeCount(), device.SubmitCount(),
+                       device.WaitCount(), device.KeptMemoryBytes(), work.Textures().UsedBytes(),
+                       work.SceneWork().CurrentBytes(), cache.EntryCount(), cache.HostBytesUsed(),
+                       editor->AiDenoiseSession()->IsSessionLoaded(), usage.pending,
+                       usage.pending_host);
+  };
+  PipelineApplyRequest request;
+  request.geometry.resolution.quality = RenderQuality::Export;
+  request.role                        = ExecutorRole::Batch;
+  request.require_host_output         = true;
+  const auto describe = [&](ExportMemoryOptions options, const InputRequirementQuery& query) {
+    return DescribeInputMemory(preview->Document(), *source, request, query,
+                               editor->AiDenoiseSession().get(), {}, 0, false, &work.LutResources(),
+                               &work.MaskAssets(), {}, options);
+  };
+  std::uint64_t queue_peak = 0;
+  const auto    check      = [&](RenderAllocationMode mode, RenderPlacement status) {
+    const auto before = counters();
+    const auto report = InspectEditorMemory(*editor, *preview, 11, 7);
+    EXPECT_EQ(counters(), before);
+    ASSERT_EQ(cache.FindFullSource(renderer.LastFrameMemory()->source), source);
+    const auto input_plan = describe({mode}, VulkanInputRequirements);
+    ASSERT_TRUE(input_plan.plan) << input_plan.reason;
+    const auto& trace    = *input_plan.plan;
+    const auto  expected = PlanVulkanSceneAtLimits(trace, report.heaps, {}, nullptr, {}, true);
+    ASSERT_EQ(expected.status, status) << expected.reason;
+    ASSERT_EQ(report.full.status, status) << report.full.reason;
+    ASSERT_TRUE(report.full.peak);
+    EXPECT_EQ(report.full.extent, trace.output);
+    EXPECT_EQ(report.full.peak->without_swap.bytes, expected.peak.without_swap.bytes);
+    EXPECT_EQ(report.full.peak->stage, trace.events.at(expected.peak.without_swap.event).stage);
+    EXPECT_EQ(Total(report.full.peak->contributors), expected.peak.without_swap.bytes);
+    if (status == RenderPlacement::Fits) {
+      queue_peak = expected.peak.without_swap.bytes;
+      ASSERT_TRUE(report.full.peak->planned);
+      EXPECT_EQ(report.full.peak->planned->device.bytes, expected.peak.planned.bytes);
+    } else {
+      EXPECT_LT(expected.peak.without_swap.bytes, queue_peak);
+      EXPECT_EQ(report.full.holder, "Concurrent export");
+      EXPECT_EQ(report.full.deficit, expected.deficit);
+      EXPECT_FALSE(report.full.peak->planned);
+    }
+  };
+  check(RenderAllocationMode::QueueReuse, RenderPlacement::Fits);
+  {
+    const auto usage = manager.InspectDeviceLocal();
+    const auto free =
+        usage.unified ? std::min(usage.headroom, usage.host_headroom) : usage.headroom;
+    ASSERT_TRUE(free && *free > (1u << 20));
+    auto claim = manager.ReserveLocal("Concurrent export", *free - (1u << 20));
+    check(RenderAllocationMode::Independent, RenderPlacement::Busy);
+  }
+  const auto before  = counters();
+  int        calls   = 0;
+  const auto missing = SelectColdExportMemory(true, [&](ExportMemoryOptions options) {
+    ++calls;
+    EXPECT_FALSE(options.release_completed_session);
+    const auto result =
+        describe(options, [](const InputAllocation&) { return InputRequirements{}; });
+    EXPECT_FALSE(result.plan);
+    return RenderMemoryPlan{.stage = result.stage, .owner = result.owner, .reason = result.reason};
+  });
+  EXPECT_EQ(calls, 1);
+  EXPECT_EQ(missing.status, RenderPlacement::Unresolved);
+  EXPECT_EQ(missing.reason, "Missing allocation requirements");
+  EXPECT_EQ(counters(), before);
+  check(RenderAllocationMode::QueueReuse, RenderPlacement::Fits);
 }
 
 TEST_F(EditorMemory, ProcessSwapLimitChangesInspectionWithoutAnotherFrame) {

@@ -22,7 +22,6 @@
 #include <utility>
 #include <vector>
 
-#include "../graph/grade_owned_mask_support.hpp"
 #include "../graph/test_camera_profile.hpp"
 #include "../input/prepared_raw_test_support.hpp"
 #include "decoders/processor/nn/utnet2_specs.hpp"
@@ -34,19 +33,16 @@
 #include "edit/input/ai_denoise_model_session.hpp"
 #include "edit/input/ai_denoise_platform.hpp"
 #include "edit/input/prepared_raw_input.hpp"
-#include "edit/operators/models/scalar_operator_model.hpp"
-#include "edit/operators/models/sharpen_model.hpp"
 #include "edit/operators/utils/color_utils.hpp"
 #include "edit/runtime/executor_role.hpp"
 #include "edit/runtime/input_memory.hpp"
 #include "edit/runtime/lut_resource_resolver.hpp"
 #include "edit/runtime/pipeline_apply_request.hpp"
 #include "edit/runtime/render_memory_plan.hpp"
+#include "edit/runtime/vulkan/cold_export_memory.hpp"
 #include "edit/runtime/vulkan/vulkan_memory_transfer.hpp"
-#include "export_serial_recipe.hpp"
+#include "export_memory_recipe.hpp"
 #include "io/image/export_color_profile_config.hpp"
-#include "mixer_test_support.hpp"
-#include "multi_grade_runtime_test_support.hpp"
 #include "render_memory_test_support.hpp"
 #include "vulkan/render_memory_manager.hpp"
 
@@ -74,70 +70,15 @@ class DirectMlEstimate final : public AiDenoisePlatform {
   }
 };
 
-enum class Branching { None, ParallelPair, NestedMixers };
-
-struct Recipe {
-  std::string_view name;
-  int              tile           = 0;
-  int              serial         = 0;
-  Branching        branches       = Branching::None;
-  bool             film           = false;
-  bool             output_sharpen = false;
-};
-
-constexpr auto FilmMixer(int tile) -> Recipe {
-  return {.name           = "FilmMixer",
-          .tile           = tile,
-          .branches       = Branching::NestedMixers,
-          .film           = true,
-          .output_sharpen = true};
-}
-
-auto Document(const Recipe& recipe, const std::string& version) -> PipelineDocument {
-  PipelineDocument doc;
-  if (recipe.branches == Branching::ParallelPair) {
-    doc = mixer_test::Pair({}, false);
-    multi_grade_test::GradeAdjustment<ExposureModel>(doc, NodeId{"a"}, type_ids::Exposure())
-        .SetValue(0.5f);
-    multi_grade_test::GradeAdjustment<ExposureModel>(doc, NodeId{"b"}, type_ids::Exposure())
-        .SetValue(-0.25f);
-  } else if (recipe.branches == Branching::NestedMixers) {
-    mixer_test::Branches b;
-    b.Grade("light").SetMix(0.6f);
-    auto& detail = b.Grade("detail");
-    multi_grade_test::GradeAdjustment<ExposureModel>(b.doc, NodeId{"light"}, type_ids::Exposure())
-        .SetValue(0.5f);
-    multi_grade_test::GradeAdjustment<GradeSharpenModel>(b.doc, detail.Id(),
-                                                         type_ids::GradeSharpen())
-        .ApplyUpdate({.amount = 45.f, .radius = 2.f});
-    grade_mask_test::AddMask(detail, grade_mask_test::MakeRadialMask(MaskId{"subject"}));
-    b.Mixer("inner", {{"base", "grade.primary"}, {"adjusted", "light"}});
-    b.Mixer("outer", {{"first", "inner"}, {"second", "detail"}}, LayerMode::Normal);
-    b.Connect("outer", "drt");
-    doc = std::move(b.doc);
-  } else {
-    doc = CreateDefaultPipelineDocument();
-    export_test::AddSerialExposures(doc, recipe.serial);
-  }
-  gpu_dag_test::EnsureTestCameraProfile(doc);
-  doc.Develop()->Params().ApplyRawDecodeUpdate({.demosaic_method = "lmmse"});
-  if (recipe.tile) doc.Develop()->Params().ApplyAiDenoiseUpdate(DevelopAiDenoise{version});
-  if (recipe.film) {
-    DrtParameterUpdate film;
-    film.method              = DrtMethod::FilmPrint;
-    film.film_negative       = "kodak_5207";
-    film.film_print_material = "kodak_2383";
-    film.film_scene_light    = "reference";
-    doc.Drt()->Params().ApplyUpdate(film);
-  }
-  if (recipe.output_sharpen) export_test::SetOutputSharpen(doc);
-  return doc;
-}
+using export_test::Branching;
+using export_test::FilmMixer;
+using export_test::Recipe;
 
 auto ExportTrace(Extent2D size, const Recipe& recipe, ExportColorProfileConfig color,
                  ExportMemoryOptions options = {}) -> InputMemoryPlan {
   const std::string version(64, 'a');
-  const auto        doc = Document(recipe, version);
+  auto              doc = export_test::Document(recipe, recipe.tile ? version : std::string{});
+  gpu_dag_test::EnsureTestCameraProfile(doc);
   PreparedRawInput  raw;
   raw.host_extent = raw.develop_output_extent = raw.full_reference_extent = size;
   raw.pixels = {.extent = size, .stride_bytes = size.width * 2, .format = HostPixelFormat::U16Cfa};
@@ -281,36 +222,36 @@ auto Status(RenderPlacement status) -> std::string_view {
 
 auto MiB(Bytes bytes) -> Bytes { return RoundUp(bytes, kMiB) / kMiB; }
 
-/// Compare only the automatic decisions. Keep the CSV and cap probes on the original policy.
-struct PolicyComparison {
-  std::size_t rows = 0, retained = 0, fits = 0, swapped = 0;
+/// Count only replayed automatic placements. Bytes are one direction, excluding final readback.
+struct Placements {
+  std::size_t fits = 0, swapped = 0;
+  Bytes       host = 0, swap = 0, transferred = 0;
 
-  void        Check(const RenderMemoryPlan& original, const InputMemoryPlan& queue,
-                    const InputMemoryPlan& independent, Machine pc, bool pressure) {
-    ++rows;
-    const bool feasible = original.status == Fits || original.status == UsesSwap;
-    retained += feasible;
-    // The control has already applied the completed-session policy for this budget.
-    ExportCache cache;
-    const auto  candidate = SelectExportMemory(cache, [&](RenderAllocationMode mode) {
-      return Simulate(mode == RenderAllocationMode::QueueReuse ? queue : independent, pc, pressure);
-    });
-    EXPECT_EQ(candidate.mode, original.status == Fits && original.actions.empty()
-                                         ? RenderAllocationMode::QueueReuse
-                                         : RenderAllocationMode::Independent);
-    fits += candidate.status == Fits;
-    swapped += candidate.status == UsesSwap;
-    if (feasible)
-      EXPECT_TRUE(candidate.status == Fits || candidate.status == UsesSwap)
-          << candidate.reason << " at " << candidate.stage;
+  void        Add(const RenderMemoryPlan& plan) {
+    if (plan.status != Fits && plan.status != UsesSwap) return;
+    fits += plan.status == Fits;
+    swapped += plan.status == UsesSwap;
+    host = std::max(host, plan.peak.host.bytes);
+    swap = std::max(swap, plan.peak.swap.bytes);
+    transferred += plan.peak.bytes_out;
   }
 
+  void Report(std::string_view policy) const {
+    std::cout << policy << " Fits " << fits << " UsesSwap " << swapped << " max host " << host
+              << " max swap " << swap << " bytes each way " << transferred << '\n';
+  }
+};
+
+struct PolicyComparison {
+  std::size_t rows = 0;
+  Placements  queue, selected;
+
   void Report(std::string_view budget) const {
-    std::cout << budget << " rows " << rows << " originally feasible " << retained
-              << " with independent storage under pressure: Fits " << fits << " UsesSwap "
-              << swapped << '\n';
+    std::cout << budget << " rows " << rows << '\n';
+    queue.Report("Queue");
+    selected.Report("Selected");
     EXPECT_EQ(rows, 3920u);
-    EXPECT_GT(fits + swapped, retained);
+    EXPECT_GT(selected.fits + selected.swapped, queue.fits + queue.swapped);
   }
 };
 
@@ -324,32 +265,41 @@ void CheckMachine(const InputMemoryPlan& trace, Machine pc, std::ostream* report
                   const InputMemoryPlan* released, const InputMemoryPlan* independent,
                   BudgetComparisons& comparisons) {
   SCOPED_TRACE(::testing::Message() << pc.vram << " GiB GPU, " << pc.ram << " GiB RAM");
-  // The first plan includes inference. Only the release callback may select the
-  // shorter session lifetime. Each budget and cap starts with a fresh session.
+  // Fixed session controls stay on the original queue. Start each production cap probe
+  // from the same cold input, including inference even after modeled session release.
   std::string_view reduced_session;
   const auto*      current = &trace;
-  const auto       run = [&](bool pressure, std::optional<Bytes> cap = {}) {
-    if (!released) return Simulate(trace, pc, pressure, cap);
-    current = &trace;
-    ExportCache cache{[&] { current = released; }};
-    bool        originally_fit = false;
-    auto        plan           = PlanWithKeptMemory(cache, [&] {
+  const auto       run     = [&](bool pressure, std::optional<Bytes> cap = {}) {
+    if (!independent) return Simulate(trace, pc, pressure, cap);
+    auto& comparison     = pressure ? comparisons.reduced : comparisons.normal;
+    bool  queue_fit      = false;
+    bool  queue_reusable = false;
+    auto  plan = SelectColdExportMemory(released != nullptr, [&](ExportMemoryOptions options) {
+      const bool queue = options.mode == RenderAllocationMode::QueueReuse;
+      current = !queue ? independent : options.release_completed_session ? released : &trace;
       auto result = Simulate(*current, pc, pressure, cap);
-      if (current == &trace) originally_fit = result.status == Fits || result.status == UsesSwap;
+      if (queue) {
+        queue_fit |= result.status == Fits || result.status == UsesSwap;
+        queue_reusable = result.status == Fits && result.actions.empty();
+        if (!cap && (!released || options.release_completed_session || queue_reusable))
+          comparison.queue.Add(result);
+      }
+      if (released && pressure && !cap)
+        reduced_session = options.release_completed_session ? "released" : "retained";
       return result;
     });
-    if (originally_fit) EXPECT_TRUE(plan.status == Fits || plan.status == UsesSwap);
-    if (pressure && !cap) reduced_session = current == released ? "released" : "retained";
+    EXPECT_EQ(plan.mode, queue_reusable ? RenderAllocationMode::QueueReuse
+                                                  : RenderAllocationMode::Independent);
+    if (!cap) {
+      ++comparison.rows;
+      comparison.selected.Add(plan);
+      if (queue_fit) EXPECT_TRUE(plan.status == Fits || plan.status == UsesSwap) << plan.reason;
+    }
     return plan;
   };
   const auto normal    = run(false);
-  const auto& normal_session = *current;
   auto       stressed  = run(true);
   const auto automatic = stressed.status;
-  if (independent) {
-    comparisons.normal.Check(normal, normal_session, *independent, pc, false);
-    comparisons.reduced.Check(stressed, *current, *independent, pc, true);
-  }
   Bytes      cap       = 0;
   if (automatic == UsesSwap || automatic == SwapLimit) {
     // A generous cap can favor fewer transfers over a smaller peak. At zero the
@@ -385,11 +335,15 @@ void CheckMachine(const InputMemoryPlan& trace, Machine pc, std::ostream* report
           << ',' << Status(stressed.status) << ',';
   if (success) {
     *report << MiB(peak.planned.bytes) << ',' << MiB(peak.host.bytes) << ',' << MiB(peak.swap.bytes)
-            << ',' << MiB(cap) << ',' << trace.events.at(peak.planned.event).stage << ',';
+            << ',' << MiB(cap) << ',' << current->events.at(peak.planned.event).stage << ',';
   } else {
     *report << ",,,," << stressed.stage << ',' << MiB(stressed.deficit);
   }
-  *report << ',' << reduced_session << '\n';
+  *report << ',' << reduced_session << ','
+          << (stressed.mode == RenderAllocationMode::Independent ? "Independent" : "QueueReuse")
+          << ',';
+  if (success) *report << peak.bytes_out;
+  *report << '\n';
 }
 
 TEST(ExportMemory, SimulatedExportsRespectDeviceRamAndSwapLimits) {
@@ -401,7 +355,8 @@ TEST(ExportMemory, SimulatedExportsRespectDeviceRamAndSwapLimits) {
     ASSERT_TRUE(csv.is_open()) << path;
     csv << "width,height,document,output,tile,session,vram_GiB,ram_GiB,normal_auto,"
            "reduced_auto,reduced_result,device_MiB,host_including_swap_MiB,swap_MiB,"
-           "suggested_cap_MiB,peak_or_blocked_stage,deficit_MiB,reduced_auto_session\n";
+           "suggested_cap_MiB,peak_or_blocked_stage,deficit_MiB,reduced_auto_session,reduced_"
+           "allocation,swap_bytes_each_way\n";
   }
   constexpr Recipe recipes[] = {
       {.name = "Basic"},
