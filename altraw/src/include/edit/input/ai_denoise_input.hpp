@@ -23,7 +23,7 @@ namespace altraw {
  *
  * The model was trained on photos at their normal exposure (lab RawNIND pairs: the noisy input
  * has the brightness of the clean image at each ISO), so it removes less noise from a dark photo.
- * The curve raises a dark photo to the training brightness before the model and the inverse
+ * The curve raises a dark photo toward the training brightness before the model and the inverse
  * curve after the gain match returns the output to the exposure of the photo:
  *
  * - `y = gain x` up to the knee `y = kAiDenoiseCurveKnee` (also for values below 0);
@@ -60,15 +60,6 @@ inline constexpr double kAiDenoiseMaxInputGain     = 16.0;
  * @throws std::runtime_error when the gain is not finite.
  */
 [[nodiscard]] auto      AiDenoiseInputCurveOfGain(double gain) -> AiDenoiseInputCurve;
-
-/**
- * @brief The curve of a photo with the input means @p input_means (R, G, B of the prepared values).
- *
- * The gain is target level / (mean of the 3 means), limited to [1, kAiDenoiseMaxInputGain]: a
- * photo at or above the training level keeps the identity.
- */
-[[nodiscard]] auto      AiDenoiseInputCurveFor(const std::array<double, 3>& input_means)
-    -> AiDenoiseInputCurve;
 
 /**
  * @brief The packed RGGB mosaic of the decode area of a full-size Bayer input.
@@ -112,6 +103,12 @@ struct AiDenoisePackedMosaic {
  *         than 2 x 2 px.
  */
 [[nodiscard]] auto PackBayerForAiDenoise(const PreparedRawInput& cfa) -> AiDenoisePackedMosaic;
+
+/// Choose the gain from the mean of the three channel means of the freshly packed mosaic.
+/// Target 0.45 at the 99.9th percentile of the brightest channel means of 8 x 8 CFA blocks
+/// when the mean would give a larger gain. The gain stays in [1, kAiDenoiseMaxInputGain].
+[[nodiscard]] auto AiDenoiseInputCurveFor(const AiDenoisePackedMosaic& mosaic)
+    -> AiDenoiseInputCurve;
 
 /**
  * @brief Apply @p curve to the planes of @p mosaic and set its input means to the means after the

@@ -4,6 +4,7 @@
 #include "edit/input/ai_denoise_input.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <memory>
@@ -12,6 +13,7 @@
 #include <opencv2/core/utility.hpp>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include "decoders/processor/raw_processor_pattern.hpp"
 #include "edit/input/detail/prepared_input_finish.hpp"
@@ -42,6 +44,46 @@ auto Fail(const std::string& text) -> std::runtime_error {
 /// The value of the shoulder at x = 1 minus 1, for the shoulder width @p shoulder.
 auto ShoulderError(double gain, double shoulder) -> double {
   return kAiDenoiseCurveKnee + shoulder * std::log1p((gain - kAiDenoiseCurveKnee) / shoulder) - 1.0;
+}
+
+// Measure the brightest channel in each 8 x 8 CFA block. Average first so individual noisy
+// samples do not set the gain. Only complete Bayer cells from the decode area contribute.
+auto BrightBlockLevel(const AiDenoisePackedMosaic& mosaic) -> float {
+  constexpr int               kBlockSide = 4;  // Packed cells per axis.
+  const int                   width      = std::min(kBlockSide, mosaic.area_width / 2);
+  const int                   height     = std::min(kBlockSide, mosaic.area_height / 2);
+  const int                   columns    = mosaic.area_width / 2 / width;
+  const int                   rows       = mosaic.area_height / 2 / height;
+  const auto                  plane      = static_cast<std::size_t>(mosaic.width) * mosaic.height;
+  std::array<const float*, 4> channels{};
+  for (int c = 0; c < 4; ++c) {
+    // The first real sample of each plane can be one row or column past the reflected margin.
+    const int x = c % 2 == 0 ? mosaic.added_left : 0;
+    const int y = c < 2 ? mosaic.added_top : 0;
+    channels[c] = mosaic.planes.data() + c * plane + y * mosaic.width + x;
+  }
+
+  std::vector<float> levels(static_cast<std::size_t>(columns) * rows);
+  cv::parallel_for_(cv::Range(0, rows), [&](const cv::Range& range) {
+    for (int by = range.start; by < range.end; ++by) {
+      for (int bx = 0; bx < columns; ++bx) {
+        std::array<float, 4> sums{};
+        for (int dy = 0; dy < height; ++dy) {
+          const auto offset =
+              static_cast<std::size_t>(by * height + dy) * mosaic.width + bx * width;
+          for (int dx = 0; dx < width; ++dx) {
+            for (int c = 0; c < 4; ++c) sums[c] += channels[c][offset + dx];
+          }
+        }
+        levels[static_cast<std::size_t>(by) * columns + bx] =
+            std::max({sums[0], 0.5f * (sums[1] + sums[2]), sums[3]}) / (width * height);
+      }
+    }
+  });
+  // The lower sample at the 99.9th percentile excludes isolated bright points.
+  const auto rank = (levels.size() - 1) * 999 / 1000;
+  std::nth_element(levels.begin(), levels.begin() + rank, levels.end());
+  return levels[rank];
 }
 
 }  // namespace
@@ -103,15 +145,29 @@ auto AiDenoiseInputCurveOfGain(double gain) -> AiDenoiseInputCurve {
   return curve;
 }
 
-auto AiDenoiseInputCurveFor(const std::array<double, 3>& input_means) -> AiDenoiseInputCurve {
+auto AiDenoiseInputCurveFor(const AiDenoisePackedMosaic& mosaic) -> AiDenoiseInputCurve {
+  const auto&  input_means = mosaic.input_means;
   const double level = (input_means[0] + input_means[1] + input_means[2]) / 3.0;
   if (!std::isfinite(level)) {
     throw Fail("the input level " + std::to_string(level) + " is not finite");
   }
-  const double gain = level * kAiDenoiseMaxInputGain <= kAiDenoiseTargetInputLevel
-                          ? kAiDenoiseMaxInputGain
-                          : kAiDenoiseTargetInputLevel / level;
-  return AiDenoiseInputCurveOfGain(std::clamp(gain, 1.0, kAiDenoiseMaxInputGain));
+  if (level >= kAiDenoiseTargetInputLevel) return {};
+  if (mosaic.area_width < 2 || mosaic.area_height < 2 ||
+      (mosaic.added_left != 0 && mosaic.added_left != 1) ||
+      (mosaic.added_top != 0 && mosaic.added_top != 1) ||
+      mosaic.width < mosaic.area_width / 2 + mosaic.added_left ||
+      mosaic.height < mosaic.area_height / 2 + mosaic.added_top ||
+      mosaic.planes.size() != 4 * static_cast<std::size_t>(mosaic.width) * mosaic.height) {
+    throw Fail("the input curve needs a packed Bayer mosaic");
+  }
+  double           gain               = level * kAiDenoiseMaxInputGain <= kAiDenoiseTargetInputLevel
+                                            ? kAiDenoiseMaxInputGain
+                                            : kAiDenoiseTargetInputLevel / level;
+  // Leave 10% below the knee for variation within a bright block (#1723).
+  constexpr double kBrightBlockTarget = 0.9 * kAiDenoiseCurveKnee;
+  const double     bright             = BrightBlockLevel(mosaic);
+  if (bright * gain > kBrightBlockTarget) gain = kBrightBlockTarget / bright;
+  return AiDenoiseInputCurveOfGain(gain);
 }
 
 auto DenoiseMosaicLayout(const PreparedRawInput& cfa) -> AiDenoisePackedMosaic {

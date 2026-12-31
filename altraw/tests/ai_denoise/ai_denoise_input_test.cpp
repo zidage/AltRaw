@@ -277,10 +277,15 @@ TEST(AiDenoiseInputTest, InputCurveIsTheGainUpToTheKneeAndKeepsTheWhiteLevel) {
   }
 }
 
-TEST(AiDenoiseInputTest, InputCurveRaisesAPhotoBelowTheTrainingLevelToIt) {
+TEST(AiDenoiseInputTest, InputCurveUsesTheMeanForUniformlyDarkPhotos) {
   const auto curve_of_level = [](double level) {
-    // The level is the mean of the 3 means.
-    return AiDenoiseInputCurveFor({0.5 * level, level, 1.5 * level});
+    AiDenoisePackedMosaic mosaic;
+    mosaic.width = mosaic.height = 1;
+    mosaic.area_width = mosaic.area_height = 2;
+    mosaic.input_means                     = {0.5 * level, level, 1.5 * level};
+    const auto sample                      = static_cast<float>(level);
+    mosaic.planes                          = {0.5f * sample, sample, sample, 1.5f * sample};
+    return AiDenoiseInputCurveFor(mosaic);
   };
   EXPECT_TRUE(curve_of_level(kAiDenoiseTargetInputLevel).IsIdentity());
   EXPECT_TRUE(curve_of_level(0.2).IsIdentity());
@@ -290,6 +295,35 @@ TEST(AiDenoiseInputTest, InputCurveRaisesAPhotoBelowTheTrainingLevelToIt) {
   EXPECT_EQ(curve_of_level(kAiDenoiseTargetInputLevel / 100.0).gain, kAiDenoiseMaxInputGain);
   EXPECT_EQ(curve_of_level(0.0).gain, kAiDenoiseMaxInputGain);
   EXPECT_EQ(curve_of_level(-1e-4).gain, kAiDenoiseMaxInputGain);
+}
+
+TEST(AiDenoiseInputTest, BrightBlockLimitCombinesTheGreensAndIgnoresReflectedMargins) {
+  for (const auto* phase : {"RGGB", "GRBG", "GBRG", "BGGR"}) {
+    SCOPED_TRACE(phase);
+    const auto pattern = BayerPattern(phase);
+    auto       input   = MakeBayerInput(321, 201, pattern, std::nullopt, [&](int y, int x) {
+      if (x < 8 || x >= 24 || y < 8 || y >= 16) return 512;
+      const int color = RawColorAt(pattern.bayer_pattern, y, x);
+      if (color == 1) return 512 + 4000;
+      if (color == 3) return 512 + 2000;
+      return 512;
+    });
+    for (auto& black : input.linearization.black_level) black = 512.0f;
+    input.linearization.libraw_maximum = 16512.0f;
+    const auto mosaic                  = PackBayerForAiDenoise(input);
+    EXPECT_NEAR(AiDenoiseInputCurveFor(mosaic).gain, 0.45 / (3000.0 / 16000.0), 1e-5);
+  }
+}
+
+TEST(AiDenoiseInputTest, InputGainIgnoresOneBrightBlockInAThousandButNeverDarkensThePhoto) {
+  const auto gain = [](int blocks) {
+    const auto input =
+        MakeBayerInput(320, 200, BayerPattern("RGGB"), std::nullopt,
+                       [blocks](int y, int x) { return y < 8 && x < 8 * blocks ? 16383 : 512; });
+    return AiDenoiseInputCurveFor(PackBayerForAiDenoise(input)).gain;
+  };
+  EXPECT_EQ(gain(1), kAiDenoiseMaxInputGain);
+  EXPECT_EQ(gain(2), 1.0);
 }
 
 TEST(AiDenoiseInputTest, InputCurveChangesThePlanesAndTheMeansOfTheArea) {
