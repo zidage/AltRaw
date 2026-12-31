@@ -160,14 +160,14 @@ TEST_F(AutomationMaskCommandsTest, SkinPresetReplacesCustomValuesInOneAttributed
   EXPECT_NE(before, applied);
   const auto values = read();
   EXPECT_EQ(values.value(brightness), 0);
-  EXPECT_EQ(values.value("grade_skin_retouch_smoothing"), 60);
-  EXPECT_EQ(values.value("grade_skin_retouch_texture"), 75);
-  EXPECT_EQ(values.value("grade_skin_retouch_radius"), 10);
+  EXPECT_EQ(values.value("grade_skin_retouch_smoothing"), 85);
+  EXPECT_EQ(values.value("grade_skin_retouch_texture"), 35);
+  EXPECT_EQ(values.value("grade_skin_retouch_radius"), 12);
   EXPECT_EQ(values.value("grade_skin_retouch_hue_uniformity"), 12);
   EXPECT_EQ(values.value("grade_skin_retouch_saturation_uniformity"), 10);
   EXPECT_EQ(values.value("grade_skin_retouch_shadow_softening"), 8);
   EXPECT_EQ(values.value("grade_skin_retouch_rosiness"), 0);
-  EXPECT_EQ(values.value("grade_skin_retouch_mode"), 0);
+  EXPECT_EQ(values.value("grade_skin_retouch_mode"), 1);
   EXPECT_EQ(preset("Soft").value("head_commit"), applied);
   int current = 0;
   for (const auto& row : Result("editor.history").value("commits").toArray()) {

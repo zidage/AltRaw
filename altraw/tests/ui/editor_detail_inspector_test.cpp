@@ -267,6 +267,8 @@ TEST_F(EditorDetailInspectorTest, RetouchPresetIsOneEditAndFollowsVersionAndPhot
   const auto expect_values = [&](int index) {
     const auto& values = kSkinRetouchPresets[index].values;
     const auto& fields = session()->adjustment_snapshot();
+    EXPECT_EQ(fields.value("grade_skin_retouch_mode").toMap().value("mode", -1).toInt(),
+              static_cast<int>(values.mode));
     EXPECT_EQ(
         fields.value("grade_skin_retouch_smoothing").toMap().value("smoothing", -1).toDouble(),
         values.smoothing);

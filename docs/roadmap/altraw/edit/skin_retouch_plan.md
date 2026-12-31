@@ -157,14 +157,15 @@ A missing class keeps the previous selection. A missing package offers the exist
 | Hue Uniformity, Saturation Uniformity, Shadow Softening, Rosiness | 0 to 100 each | 0 |
 | Brightness | -100 to 100 | 0 |
 
-Each preset uses Neutral Gray and leaves Rosiness and Brightness at zero.
+Soft uses Frequency Separation. The other presets use Neutral Gray.
+All presets leave Rosiness and Brightness at zero.
 None restores all nine defaults. Custom indicates that the values match no preset.
 The choice applies once to the selected grade. New photos start with no effect.
 
 | Preset | Smoothing | Preserve Texture | Radius (px) | Hue | Saturation | Shadow |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Natural | 35 | 90 | 8 | 8 | 6 | 4 |
-| Soft | 60 | 75 | 10 | 12 | 10 | 8 |
+| Soft | 85 | 35 | 12 | 12 | 10 | 8 |
 | Even Skin Tone | 0 | 72 | 12 | 32 | 25 | 8 |
 
 Texture controls detail retention only when smoothing runs. Radius also affects the local color reference.
@@ -908,7 +909,7 @@ lighting and exclusions. The following are observations on these photos.
   Small backlit heads merged at the 256-pixel grid. The restaurant scene missed some distant
   faces. On SE347 the face paint broke up coverage. On the empty lake all five tasks returned
   no class reaching 0.5 and kept the previous head. Feather did not correct classification.
-- **Tone and texture.** Used Soft on SE076, Natural on SE086 and SE163 and Even Skin Tone
+- **Tone and texture.** Used the original Soft on SE076, Natural on SE086 and SE163 and Even Skin Tone
   on SE002. Smoothing / Texture / Brightness were 64/87/13, 48/86/11, 46/89/31 and 56/83/14
   respectively. Subtracted brows, eyes and lips and the leaf on SE163. At 1440 pixels the
   cheek transitions softened, freckles remained visible and the studio highlights retained
@@ -973,6 +974,66 @@ and `ALTRAW_PORTRAIT_MODELS` to the local Debug sidecar and v2 installation.
   The 100% Detail view showed the pores and nose highlight.
 - Skipped synthetic offscreen input and the full suite. Linux Vulkan, macOS MoltenVK and
   Core ML were unavailable on this Windows host. No v2 package was published.
+
+##### SR7 follow-up on Soft and upstream coverage (2026-12-31)
+
+This follow-up changes four files (+74/−10). The first review judged the full frame with several adjustments enabled. It did not isolate
+smoothing. Soft retained too much fine detail. At full coverage and unit color weight, the
+old Neutral Gray setting attenuates the fine band by only 0.60 × 0.38 × (1 − 0.75) = 5.7%.
+Frequency Separation at 85/35 attenuates it by 55.25% before the grade blend. Radius is 12
+source pixels. The other five fields keep their previous values. Natural and Even Skin Tone
+are unchanged. The panel and CLI use the same preset table. A document stores the nine
+values. The previous Soft values now read as Custom and retain their previous rendering.
+
+**Portrait check.** Used four local [Signature Edits](https://www.signatureedits.com/free-raw-license-terms/)
+RAWs. Compared no retouch, old Soft and new Soft on the same serial grade. Kept Face Skin,
+Feather 2, Expand −1 and subtractive brush corrections fixed. Protected eyes, brows, nostrils,
+lips and painted details. Raised primary exposure from +1.50 to +3.65 EV on the dark umbrella
+portrait for all three renders. The source metadata does not identify the subjects' ethnicity.
+
+| RAW | Full resolution | Cheek box | Eye box | Old Soft | New Soft |
+| --- | --- | --- | --- | ---: | ---: |
+| SE206, fan | 3992 × 5992 | 241,304–257,322 | 248,290–261,295 | 5.59% | 45.70% |
+| SE346, umbrella | 4016 × 6016 | 369,366–391,391 | 349,341–371,347 | 6.28% | 46.10% |
+| SE249, jewelry | 3456 × 5194 | 351,268–399,320 | 340,200–383,218 | 6.68% | 46.11% |
+| SE245, garden | 3992 × 5992 | 379,334–393,348 | 383,324–392,328 | 7.80% | 28.07% |
+
+The last two columns measure the reduction of local detail contrast relative to no retouch.
+Scale each box from a 600 × 900 grid to the original output and round each bound. Read
+the full-size PNG in grayscale with OpenCV. Subtract the Gaussian at sigma 4 from the one
+at 0.8 px using 18 px of support around the box. Compare the standard deviation inside it.
+Eye contrast changed by at most 0.11% with the new preset. This measures texture and noise
+together. It does not measure blemish removal. The garden portrait retained raised spots.
+The painted mark and lashes on the umbrella portrait remained visible at full size.
+
+**Source comparison.** Checked the [OpenSkinRetouch revision used by SR1](https://github.com/alfred8huang/OpenSkinRetouch/tree/2dcebc41cc372f5a36db6771536753bc9ed47db0)
+against upstream HEAD. Both resolved to `2dcebc4`. Compared the conversion helpers, GLSL,
+Metal kernels and Swift configuration with the Rust mask path and Vulkan grade. This was
+a source audit. It did not compare pixels between engines.
+
+| Upstream operation | AltRaw behavior |
+| --- | --- |
+| Six-class segmentation and hair suppression | The Rust portrait code keeps the 0.85 hair factor for face, body and combined skin. Hair and Clothes remain separate tasks. |
+| Two-scale Oklab filters and reconstruction | Both modes, the 11/13 sample filters, 2.15 radius ratio, hue, saturation, shadow, rosiness and brightness are present. The weak Soft result came from preset values. |
+| Five guided refinement passes and optional RG packing | Omitted by design. Upstream solves local linear coefficients on a perceptual guide and optionally remaps low/high mask cuts. AltRaw uses the shared RGB-guided joint bilateral upscale, Feather and Expand. It has no equivalent cut controls. |
+| Global Oklch reference and nearest face anchors | Upstream accepts references from the host. AltRaw uses the local broad filter for hue and chroma and 0.68 as the shadow reference. There is no face-wide or per-person reference supplied to the kernel. |
+| Strict body weighting and fractional coverage | Upstream combines face and body weights by maximum and rejects body pixels without a valid reference. Its mask enters the smoothing amount. AltRaw accepts body-only and manual selections and blends the grade mask once at the end. Soft boundaries can therefore differ, especially in Neutral Gray. |
+| Execution and color handling | AltRaw uses scene-linear AP1 within the ACEScc grade and the shared region support. It omits the Swift and native Metal host, direct sRGB and P3 output branches and their gamut searches. Upstream can skip decomposition for brightness or rosiness alone. AltRaw uses the broad result for local color weighting even then. |
+
+Neither implementation includes automatic eye or lip exclusion or spot healing.
+These differences do not imply a missing smoothing pass. This change affects preset values only.
+
+**Verification.** On Windows Debug, built `alcedo_main`, `AutomationMaskCommandsTest`,
+`EditorDetailInspectorTest`, `EditorAdjustmentSnapshotQmlTest`, `AdjustmentTransferCatalogTest`
+and `VulkanGradeDetailTest` with the wrapper below. CTest discovered and passed all 70 selected
+cases with `-j 1` in 243.25 s. The QML import check passed. CLI readback checked all nine
+settings. The editor test also checked Mode across preset changes, Undo, Redo and photo switches.
+Reopened a project copy with a missing sidecar. Reapplying Soft made no edit. Undo restored
+the old values and Redo restored the new ones. During concurrent tests one of four exports
+was refused at Export / Geometry with DeviceLimit on heap 0 and a 332,843,536-byte deficit.
+An explicit repeat of the same batch after the tests succeeded. All four full-size JPEGs
+matched the first exports after decoding. No model or shader changed. The full suite and
+other platforms did not run.
 
 ## Acceptance matrix
 
