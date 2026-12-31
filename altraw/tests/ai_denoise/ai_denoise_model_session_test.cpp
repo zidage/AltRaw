@@ -270,33 +270,20 @@ TEST(AiDenoiseModelSessionTest, ModelSessionRunsOneDenoiseAtATime) {
   EXPECT_EQ(record->sessions_created.load(), 1);
 }
 
-TEST(AiDenoiseModelSessionTest, SlowDeviceResultIsKeptForTheDeviceAfterRelease) {
-  const TestModelFolder folder("slow_device");
-  auto                  record  = std::make_shared<TestPlatformRecord>();
-  // A limit of 0 s: each measured tile is above it.
-  auto                  session = MakeTestModelSession(record, folder, 0.0);
-  const auto            version = session->InstalledModelVersion();
-  const auto            input   = MakeBayerInput(400, 300, BayerPattern("RGGB"));
-
-  EXPECT_EQ(ErrorKindOf([&] { (void)session->Denoise(input, version, kTestXyzToCamera); }),
-            AiDenoiseErrorKind::DeviceTooSlow);
-  EXPECT_EQ(record->sessions_created.load(), 1);
-  EXPECT_EQ(record->tile_runs.load(), 1);
-  EXPECT_FALSE(session->IsSessionLoaded());
-
-  session->Release();
-  // A later run on that device stops at once: no session, no tile.
-  EXPECT_EQ(ErrorKindOf([&] { (void)session->Denoise(input, version, kTestXyzToCamera); }),
-            AiDenoiseErrorKind::DeviceTooSlow);
-  EXPECT_EQ(record->sessions_created.load(), 1);
-  EXPECT_EQ(record->tile_runs.load(), 1);
-
-  // Another device runs its tiles.
-  record->device_key = "test device B";
-  EXPECT_EQ(ErrorKindOf([&] { (void)session->Denoise(input, version, kTestXyzToCamera); }),
-            AiDenoiseErrorKind::DeviceTooSlow);
+TEST(AiDenoiseModelSessionTest, SlowSuccessfulRunAllowsAnotherPhotoOnTheSameDevice) {
+  const TestModelFolder folder("slow_success");
+  auto                  record = std::make_shared<TestPlatformRecord>();
+  record->run_sleep            = std::chrono::milliseconds(20);
+  auto       session           = MakeTestModelSession(record, folder);
+  const auto version           = session->InstalledModelVersion();
+  for (int width : {400, 320}) {
+    const auto input = MakeBayerInput(width, 300, BayerPattern("RGGB"));
+    (void)session->Denoise(input, version, kTestXyzToCamera);
+    session->Release();
+  }
   EXPECT_EQ(record->sessions_created.load(), 2);
   EXPECT_EQ(record->tile_runs.load(), 2);
+  EXPECT_EQ(session->Stats().denoise_runs, 2U);
 }
 
 TEST(AiDenoiseModelSessionTest, RunErrorReleasesThePlatformSessionAndReportsRunFailed) {
@@ -311,6 +298,9 @@ TEST(AiDenoiseModelSessionTest, RunErrorReleasesThePlatformSessionAndReportsRunF
     ADD_FAILURE() << "the run error was not reported";
   } catch (const AiDenoiseError& error) {
     EXPECT_EQ(error.Kind(), AiDenoiseErrorKind::RunFailed);
+    EXPECT_NE(error.Text().find("Process tiles [test device A]: Tile 1 of 1 (208 x 160)"),
+              std::string::npos)
+        << error.what();
     EXPECT_NE(std::string(error.what()).find("887A0005"), std::string::npos) << error.what();
   }
   EXPECT_FALSE(session->IsSessionLoaded());

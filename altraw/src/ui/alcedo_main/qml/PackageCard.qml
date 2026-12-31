@@ -44,7 +44,7 @@ Rectangle {
     property string progressSpeedText: ""
     property string progressEtaText: ""
 
-    // The title of the error record of the card (#1304), and its detail for the tooltip.
+    // The title of the error record of the card (#1304), and its expandable detail.
     property string errorText: ""
     property string errorDetail: ""
     // Information without an error (the result of the last action, a requirement).

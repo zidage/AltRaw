@@ -1,51 +1,57 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.impl
 import QtQuick.Layouts
 
-// Warning and error message (DESIGN.md "Alert badges"): white text on a
-// `alertBadgeFillColor` badge. Every warning or error sentence uses this
-// component instead of plain red text, which is hard to read on dark surfaces.
-// The badge wraps its text and hides itself while the text is empty. An error record (#1304)
-// shows its title as the text and its detail as the tooltip.
-Rectangle {
+// An inline error stays on its parent's surface. Only the icon carries the warning color.
+ColumnLayout {
     id: root
 
     property string text: ""
     property string detail: ""
 
     visible: text.length > 0
-    implicitWidth: label.implicitWidth + label.anchors.leftMargin + label.anchors.rightMargin
-    implicitHeight: label.implicitHeight + label.anchors.topMargin + label.anchors.bottomMargin
     Layout.fillWidth: true
-    radius: appTheme.badgeRadius
-    color: appTheme.alertBadgeFillColor
-
+    spacing: appTheme.spaceXs
     Accessible.role: Accessible.AlertMessage
     Accessible.name: text
 
-    HoverHandler {
-        id: detailHover
+    RowLayout {
+        Layout.fillWidth: true
+        spacing: appTheme.spaceSm
+
+        IconImage {
+            Layout.alignment: Qt.AlignTop
+            Layout.preferredWidth: appTheme.iconOpticalSizeCompact
+            Layout.preferredHeight: appTheme.iconOpticalSizeCompact
+            sourceSize: Qt.size(appTheme.iconSourceSizeCompact, appTheme.iconSourceSizeCompact)
+            source: "qrc:/panel_icons/alert-triangle.svg"
+            color: appTheme.dangerColor
+            Accessible.ignored: true
+        }
+
+        Label {
+            objectName: "inlineErrorMessage"
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            text: root.text
+            textFormat: Text.PlainText
+            color: appTheme.textColor
+            wrapMode: Text.Wrap
+            font.family: appTheme.uiFontFamily
+            font.pixelSize: appTheme.fontSizeCaption
+            font.weight: appTheme.fontWeightStrong
+        }
     }
 
-    ToolTip.visible: detailHover.hovered && root.detail.length > 0
-    ToolTip.text: root.detail
-    ToolTip.delay: 500
-
-    Label {
-        id: label
-        anchors.fill: parent
-        anchors.leftMargin: appTheme.spaceSm
-        anchors.rightMargin: appTheme.spaceSm
-        anchors.topMargin: appTheme.spaceXs
-        anchors.bottomMargin: appTheme.spaceXs
-        text: root.text
-        // Messages can name files and presets from other people (edit presets plan 3.5).
-        textFormat: Text.PlainText
-        color: appTheme.alertBadgeTextColor
-        wrapMode: Text.Wrap
-        verticalAlignment: Text.AlignVCenter
-        font.family: appTheme.uiFontFamily
-        font.pixelSize: appTheme.fontSizeCaption
-        font.weight: appTheme.fontWeightStrong
+    Loader {
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        Layout.leftMargin: appTheme.iconOpticalSizeCompact + appTheme.spaceSm
+        active: root.visible && root.detail.length > 0 && root.detail !== root.text
+        visible: active
+        sourceComponent: ErrorDetails {
+            detail: root.detail
+        }
     }
 }

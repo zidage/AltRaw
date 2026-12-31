@@ -5,7 +5,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.impl
 
-// The same selectable diagnostic and copy action in the viewport and in an export row.
+// The same selectable diagnostic and copy action for viewport, export and inline errors.
 Rectangle {
     id: root
     required property string detail
@@ -14,6 +14,11 @@ Rectangle {
     objectName: namePrefix + "Detail"
     implicitHeight: Math.max(detailFlick.height + 2 * appTheme.spaceSm,
                              copyButton.height + 2 * appTheme.spaceXs)
+    onDetailChanged: {
+        detailFlick.contentY = 0
+        copiedTimer.stop()
+    }
+
     function copyDetail() {
         detailText.selectAll()
         detailText.copy()
@@ -53,6 +58,7 @@ Rectangle {
 
         TextEdit {
             id: detailText
+            objectName: "errorDetailText"
             // Keep the gutter stable. The wrapped text height determines scrollbar visibility.
             width: Math.max(0, detailFlick.width - appTheme.spaceSm)
             text: root.detail

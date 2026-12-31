@@ -204,7 +204,7 @@ struct TestPlatformRecord {
 };
 
 /// A session whose output is known (kChannelOfOutput, kTestOutputScale) and that is ready for
-/// each tile shape (each tile is measured by the slow-device check).
+/// each tile shape.
 class TestTileSession final : public nn::UtNet2TileSession {
  public:
   explicit TestTileSession(std::shared_ptr<TestPlatformRecord> record)
@@ -338,12 +338,10 @@ class TestModelFolder {
 /// A DenoiseModelSession on a test platform with tiles of 256 packed px, reading its graph
 /// from @p folder.
 inline auto MakeTestModelSession(const std::shared_ptr<TestPlatformRecord>& record,
-                                 const TestModelFolder& folder, double slow_limit = 1e9)
+                                 const TestModelFolder&                     folder)
     -> std::shared_ptr<DenoiseModelSession> {
   nn::UtNet2TileLoopOptions options;
-  options.tile_size                               = 256;
-  options.slow_device_limit_seconds_per_megapixel = slow_limit;
-  options.slow_device_measured_tiles              = 1;
+  options.tile_size = 256;
   auto session =
       std::make_shared<DenoiseModelSession>(std::make_unique<TestPlatform>(record), options);
   session->SetGraphLocator(folder.Locator());

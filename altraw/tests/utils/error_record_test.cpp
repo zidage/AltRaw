@@ -100,6 +100,15 @@ TEST(ErrorRecordTest, AiDenoiseTextGivesItsKindCategory) {
   EXPECT_EQ(sensor.scope, ErrorScope::Photo);
 }
 
+TEST(ErrorRecordTest, DenoiseFailureRetainsItsCategoryAndMemoryDiagnostic) {
+  const std::string message =
+      "Render failed: AI Denoise error (run_failed): Reserve memory [GPU]: "
+      "allocation refused (memory limit)";
+  const auto record = ErrorRecordFromMessage(message);
+  EXPECT_EQ(record.category, ErrorCategory::AiDenoiseRunFailed);
+  EXPECT_EQ(record.detail, message);
+}
+
 TEST(ErrorRecordTest, ColorTransformTextGivesPhotoRecord) {
   const ErrorRecord record = ErrorRecordFromMessage(
       "ExecuteVulkanCameraColor: Develop color transform failed (singular_camera_matrix): "
@@ -149,7 +158,6 @@ TEST(ErrorRecordTest, CategoryTokensAreStableAndRoundTrip) {
                               ErrorCategory::GpuCallFailed,
                               ErrorCategory::StartCheckFailed,
                               ErrorCategory::AiDenoiseModelNotInstalled,
-                              ErrorCategory::AiDenoiseDeviceTooSlow,
                               ErrorCategory::AiDenoiseRunFailed,
                               ErrorCategory::AiDenoiseSensorNotSupported,
                               ErrorCategory::ColorTransformFailed,

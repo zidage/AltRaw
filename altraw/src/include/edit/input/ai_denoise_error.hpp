@@ -17,8 +17,6 @@ namespace altraw {
 enum class AiDenoiseErrorKind : std::uint8_t {
   /// The graph file is not in the model folder: the control to the AI Models page too.
   ModelNotInstalled,
-  /// The projected time of a photo is above `slow_device_limit` (kept for the device).
-  DeviceTooSlow,
   /// The runtime failed: ONNX Runtime, DirectML, Direct3D 12, the video memory, an output value
   /// that is not finite, a platform without forward code, or input that the model cannot take.
   RunFailed,
@@ -26,14 +24,12 @@ enum class AiDenoiseErrorKind : std::uint8_t {
   SensorNotSupported,
 };
 
-/// The token of @p kind in a render message: `model_not_installed`, `device_too_slow`,
+/// The token of the error kind in a render message, one of model_not_installed,
 /// `run_failed`, `sensor_not_supported`.
 [[nodiscard]] inline auto AiDenoiseErrorKindToken(AiDenoiseErrorKind kind) -> std::string_view {
   switch (kind) {
     case AiDenoiseErrorKind::ModelNotInstalled:
       return "model_not_installed";
-    case AiDenoiseErrorKind::DeviceTooSlow:
-      return "device_too_slow";
     case AiDenoiseErrorKind::RunFailed:
       return "run_failed";
     case AiDenoiseErrorKind::SensorNotSupported:
@@ -111,8 +107,8 @@ inline auto operator==(const AiDenoiseRenderError& a, const AiDenoiseRenderError
   }
   const auto token = message.substr(token_start, token_end - token_start);
   for (const auto kind :
-       std::array{AiDenoiseErrorKind::ModelNotInstalled, AiDenoiseErrorKind::DeviceTooSlow,
-                  AiDenoiseErrorKind::RunFailed, AiDenoiseErrorKind::SensorNotSupported}) {
+       std::array{AiDenoiseErrorKind::ModelNotInstalled, AiDenoiseErrorKind::RunFailed,
+                  AiDenoiseErrorKind::SensorNotSupported}) {
     if (AiDenoiseErrorKindToken(kind) == token) {
       return AiDenoiseRenderError{
           kind, std::string(message.substr(token_end + kRenderErrorAfterToken.size()))};

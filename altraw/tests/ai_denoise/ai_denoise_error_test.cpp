@@ -24,8 +24,8 @@ using ai_denoise_test::TestPlatform;
 using ai_denoise_test::TestPlatformRecord;
 
 TEST(AiDenoiseErrorTest, RenderMessageKeepsTheKindAndTheTextOfTheError) {
-  for (const auto kind : {AiDenoiseErrorKind::ModelNotInstalled, AiDenoiseErrorKind::DeviceTooSlow,
-                          AiDenoiseErrorKind::RunFailed, AiDenoiseErrorKind::SensorNotSupported}) {
+  for (const auto kind : {AiDenoiseErrorKind::ModelNotInstalled, AiDenoiseErrorKind::RunFailed,
+                          AiDenoiseErrorKind::SensorNotSupported}) {
     const AiDenoiseError error(kind, "AI Denoise: the text: (with) parentheses");
     EXPECT_EQ(error.Kind(), kind);
     EXPECT_EQ(error.Text(), "AI Denoise: the text: (with) parentheses");

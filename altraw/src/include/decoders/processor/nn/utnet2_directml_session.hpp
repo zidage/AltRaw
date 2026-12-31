@@ -93,8 +93,7 @@ class UtNet2DirectMlSession final : public UtNet2TileSession {
 
   /// True when the loaded session has run a tile of `width` x `height` packed px. DirectML
   /// compiles the graph at the first run of each input shape of a session (0.3 s for a tile of
-  /// 1536 on the RTX 3080 Laptop GPU, DN3 completion record), so that run is not measured by the
-  /// slow-device check.
+  /// 1536 on the RTX 3080 Laptop GPU, DN3 completion record).
   [[nodiscard]] auto IsReadyFor(int width, int height) const -> bool override;
 
   /// The local video memory of the adapter. `held_bytes` is the device memory of the largest

@@ -3856,10 +3856,6 @@ Original source files on disk will be kept.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>This GPU is too slow for AI Denoise</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>AI Denoise does not support this sensor</source>
         <translation type="unfinished"></translation>
     </message>
@@ -4780,10 +4776,6 @@ Original source files on disk will be kept.</source>
     </message>
     <message>
         <source>AI Denoise model not installed</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>This GPU is too slow for AI Denoise</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

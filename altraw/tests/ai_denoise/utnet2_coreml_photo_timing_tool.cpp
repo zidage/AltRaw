@@ -10,7 +10,7 @@
 //
 //   UtNet2CoreMlPhotoTimingTool --graph <fp16 onnx> --inputs <folder> [--photos 24mp 36mp 45mp]
 //       [--repeats 3] [--tile auto|768|1024|1536] [--model-cache <folder>]
-//       [--release-after-each-photo] [--rounds 1] [--no-slow-device-check]
+//       [--release-after-each-photo] [--rounds 1]
 //       [--hold-after-release <seconds>]
 //
 // For each photo: one run that creates the sessions of its tile shapes (not measured), then
@@ -31,21 +31,18 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
 
-#include "decoders/processor/nn/denoise_errors.hpp"
 #include "decoders/processor/nn/utnet2_coreml_session.hpp"
 #include "decoders/processor/nn/utnet2_tile_loop.hpp"
 
 namespace {
 
 using altraw::nn::DenoiseBayerMosaic;
-using altraw::nn::DenoiseDeviceTooSlowError;
 using altraw::nn::PackedMosaicView;
 using altraw::nn::RgbPlanesView;
 using altraw::nn::UtNet2CoreMlSession;
@@ -60,7 +57,6 @@ struct Arguments {
   int                      rounds                   = 1;
   int                      tile                     = 0;
   int                      hold_after_release       = 0;
-  bool                     slow_device_check        = true;
   bool                     release_after_each_photo = false;
 };
 
@@ -96,8 +92,6 @@ auto ParseArguments(int argc, char** argv) -> Arguments {
       arguments.hold_after_release = std::stoi(value());
     } else if (name == "--release-after-each-photo") {
       arguments.release_after_each_photo = true;
-    } else if (name == "--no-slow-device-check") {
-      arguments.slow_device_check = false;
     } else {
       throw std::invalid_argument("unknown argument " + name);
     }
@@ -170,10 +164,7 @@ void RunPhoto(UtNet2CoreMlSession& session, const Arguments& arguments, const st
   const PackedMosaicView mosaic{photo.data, photo.width, photo.height};
   const RgbPlanesView    image{output, 2 * photo.width, 2 * photo.height};
   UtNet2TileLoopOptions  options;
-  options.tile_size = arguments.tile;
-  if (!arguments.slow_device_check) {
-    options.slow_device_limit_seconds_per_megapixel = std::numeric_limits<double>::infinity();
-  }
+  options.tile_size       = arguments.tile;
   const double megapixels = 4.0 * photo.width * photo.height / 1e6;
   const auto   baseline   = ReadFootprint();
 
@@ -182,21 +173,15 @@ void RunPhoto(UtNet2CoreMlSession& session, const Arguments& arguments, const st
       std::this_thread::sleep_for(std::chrono::seconds(1));
     }
     const auto creation_before = session.SessionCreationTime();
-    const auto started         = std::chrono::steady_clock::now();
     std::cout.precision(4);
     std::cout << "{\"photo\": \"" << name << "\", \"round\": " << round
               << ", \"megapixels\": " << megapixels << ", \"repeat\": " << repeat;
-    try {
-      const auto record = DenoiseBayerMosaic(
-          session, mosaic, image, {}, {}, [] { return std::chrono::steady_clock::now(); }, options);
-      std::cout << ", \"tile\": " << record.tile_size << ", \"tiles\": " << record.tile_count
-                << ", \"loop_s\": " << Seconds(record.loop_time)
-                << ", \"run_s\": " << Seconds(record.run_time)
-                << ", \"measured_tiles\": " << record.measured_tiles;
-    } catch (const DenoiseDeviceTooSlowError& error) {
-      std::cout << ", \"slow_device_error\": \"" << error.what() << "\", \"time_to_stop_s\": "
-                << Seconds(std::chrono::steady_clock::now() - started);
-    }
+    const auto record = DenoiseBayerMosaic(
+        session, mosaic, image, {}, {}, [] { return std::chrono::steady_clock::now(); }, options);
+    std::cout << ", \"tile\": " << record.tile_size << ", \"tiles\": " << record.tile_count
+              << ", \"loop_s\": " << Seconds(record.loop_time)
+              << ", \"run_s\": " << Seconds(record.run_time)
+              << ", \"measured_tiles\": " << record.measured_tiles;
     const auto footprint = ReadFootprint();
     std::cout << ", \"session_creation_s\": "
               << Seconds(session.SessionCreationTime() - creation_before)

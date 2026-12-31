@@ -7,7 +7,6 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
-#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -65,9 +64,7 @@ struct DenoiseMemoryEstimate {
  * session is created at the first run and kept until @ref Release (the editor GPU release, the
  * editor close). On Vulkan an editor render releases it after its run (#1271), and an export
  * queue at its end or before a Develop allocation above the memory limit (#1287). A run error
- * releases it, so that a removed device is not used again. A
- * slow-device result is kept for the device until the process ends; a later run on that device
- * throws at once and creates no session.
+ * releases it, so that a removed device is not used again.
  *
  * Thread safety: every member function can be called from any thread.
  */
@@ -126,8 +123,7 @@ class DenoiseModelSession {
   [[nodiscard]] auto InspectRun(std::string_view        model_version,
                                 const DenoiseRunMemory& memory) const -> DenoiseMemoryEstimate;
 
-  /// Ends the platform session and frees its device memory. Waits for a run in progress. The
-  /// slow-device results stay.
+  /// Ends the platform session and frees its device memory. Waits for a run in progress.
   void               Release();
 
   /**
@@ -171,7 +167,6 @@ class DenoiseModelSession {
   std::unique_ptr<nn::UtNet2TileSession> session_;
   std::string                            session_device_;
   std::string                            session_version_;
-  std::map<std::string, std::string>     slow_devices_;
   DenoiseModelSessionStats               stats_{};
 
   [[nodiscard]] auto                     GraphPath() const -> std::filesystem::path;

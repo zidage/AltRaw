@@ -97,9 +97,7 @@ class UtNet2CoreMlSession final : public UtNet2TileSession {
   /// (3, 2 tile.height, 2 tile.width). The errors of the crop overload.
   void Run(std::span<const float> input, const PackedTileRect& tile, std::span<float> output);
 
-  /// True when the session of a tile of `width` x `height` packed px exists and has run: the
-  /// creation of a session and its first run (Core ML loads the compiled model on the Neural
-  /// Engine) are not measured by the slow-device check.
+  /// True when the session for this packed tile size exists and has run.
   [[nodiscard]] auto IsReadyFor(int width, int height) const -> bool override;
 
   /// The physical memory of the Mac (the Neural Engine uses the unified memory): the memory that

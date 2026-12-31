@@ -644,7 +644,6 @@ void EditorSessionController::SyncRenderError() {
     // The AI Denoise alert of the viewport shows the AI Denoise records itself (DN7).
     const auto category   = current->category;
     const bool ai_denoise = category == altraw::ErrorCategory::AiDenoiseModelNotInstalled ||
-                            category == altraw::ErrorCategory::AiDenoiseDeviceTooSlow ||
                             category == altraw::ErrorCategory::AiDenoiseRunFailed ||
                             category == altraw::ErrorCategory::AiDenoiseSensorNotSupported;
     error_records_->Report(*current,

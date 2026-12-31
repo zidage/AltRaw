@@ -67,17 +67,22 @@ longer, because the model session starts.
 
 ## Errors
 
-When the model cannot run, the editor shows a card on the viewport, and the export lists the
-photo with the AI Denoise status. Each error has the control **Turn Off AI Denoise**: it turns
-the switch off (one history entry) and renders the photo again, or puts the export item back in
-the queue.
+AltRaw continues while tiles finish successfully. A long render does not prevent the next
+photo from using the same device.
+
+If AI Denoise fails, the editor and the export queue show the error on the affected photo.
+When a tile fails, the title gives its number and the total number of tiles. Use **Show Details**
+to see the operation, device, tile dimensions when available, and the original error. Use
+**Copy** to include this text in a bug report.
+
+**Turn Off AI Denoise** restores the previous demosaic method in one history entry. The editor
+renders the photo again. In the export queue the item returns to Queued.
 
 | Card | Cause | What to do |
 | --- | --- | --- |
 | AI Denoise model not installed | The model folder lacks the AI Denoise model | **Open AI Models** and download it, or **Turn Off AI Denoise** |
-| This GPU is too slow for AI Denoise | The projected time of the photo is above the slow-device limit | **Turn Off AI Denoise**; the device stays marked as slow until AltRaw restarts |
 | AI Denoise does not support this sensor | A pasted switch reached an X-Trans or monochrome RAW file, or a raster image | **Turn Off AI Denoise** |
-| AI Denoise failed | The runtime reported an error, for example of the GPU or of its memory | Read the text of the card; **Turn Off AI Denoise** renders the photo with the standard demosaic |
+| AI Denoise failed | The model could not run or returned invalid data | Open **Show Details** to check the cause. **Turn Off AI Denoise** lets you continue without the model. |
 
 ## Automation
 
@@ -95,6 +100,5 @@ and by itself only for a high ISO photo whose noise is clearly visible.
 | Model | UtNet2 Bayer network of [alcedo-denoise-lab](https://github.com/zidage/alcedo-denoise-lab), FP16 ONNX graph | Package `alcedo-ai-denoise` v1 | Plan D1, D2, DN12 |
 | Model version | SHA-256 of the graph file, recorded by the switch | 64 hexadecimal digits | Plan D10 |
 | Target time | Measured model time of a 45.4 MP photo | 0.72 s (RTX 3080 Laptop GPU), 0.60 s (MacBook Air M4) | Plan U1 |
-| Slow-device limit | Largest projected model time for each megapixel of the photo | 0.05 s (2.3 s at 45.4 MP) | Plan section 9 |
 | Tile size | Side of one model tile in packed pixels, the largest that fits the free memory | 768, 1024, or 1536 | Plan section 9 |
 | Tile overlap | Packed pixels that two tiles share | 96 | Plan DN1 |

@@ -69,6 +69,49 @@ auto LoadMainQml(ApplicationModuleHost& host, LanguageManager& language_manager,
   return engine.rootObjects().empty() ? nullptr : engine.rootObjects().front();
 }
 
+TEST_F(MainQmlWorkflowTests, InlineErrorShowsPlainDetailsAndClosesThemForAnotherFailure) {
+  QQuickStyle::setStyle(QStringLiteral("Basic"));
+  QQmlApplicationEngine engine;
+  engine.rootContext()->setContextProperty(QStringLiteral("appTheme"), &AppTheme::Instance());
+  engine.loadData(R"(
+    import QtQuick
+    Window {
+      visible: true
+      width: 240
+      height: 320
+      AlertBadge { objectName: "notice"; width: parent.width }
+    }
+  )",
+                  MainQmlUrl().resolved(QUrl(QStringLiteral("InlineErrorTest.qml"))));
+  ASSERT_FALSE(engine.rootObjects().empty());
+  auto* notice = engine.rootObjects().front()->findChild<QObject*>(QStringLiteral("notice"));
+  ASSERT_NE(notice, nullptr);
+  EXPECT_FALSE(notice->property("visible").toBool());
+  notice->setProperty("text", QStringLiteral("AI Denoise failed on tile 2 of 5"));
+  const auto detail = QStringLiteral("DirectML <device>\n887A0005").repeated(12);
+  notice->setProperty("detail", detail);
+  ASSERT_TRUE(notice->property("visible").toBool());
+  auto* toggle = notice->findChild<QObject*>(QStringLiteral("viewportRenderAlertDetailsToggle"));
+  ASSERT_NE(toggle, nullptr);
+  auto* text = notice->findChild<QObject*>(QStringLiteral("errorDetailText"));
+  ASSERT_NE(text, nullptr);
+  EXPECT_FALSE(text->property("visible").toBool());
+  ASSERT_TRUE(QMetaObject::invokeMethod(toggle, "click"));
+  EXPECT_TRUE(text->property("visible").toBool());
+  EXPECT_EQ(text->property("text").toString(), detail);
+  EXPECT_TRUE(text->property("readOnly").toBool());
+  EXPECT_TRUE(text->property("selectByMouse").toBool());
+  QCoreApplication::processEvents();
+  const auto* well = notice->findChild<QQuickItem*>(QStringLiteral("viewportRenderAlertDetail"));
+  ASSERT_NE(well, nullptr);
+  EXPECT_GT(well->height(), 0);
+  EXPECT_GT(text->property("contentHeight").toReal(), well->height());
+  notice->setProperty("detail", QStringLiteral("Core ML failed"));
+  EXPECT_FALSE(text->property("visible").toBool());
+  notice->setProperty("text", QString{});
+  EXPECT_FALSE(notice->property("visible").toBool());
+}
+
 TEST_F(MainQmlWorkflowTests, BasicStyleProductionWindowLoadsLibraryAndFileDropArea) {
   ASSERT_TRUE(QCoreApplication::instance());
   AppTheme::RegisterFonts();

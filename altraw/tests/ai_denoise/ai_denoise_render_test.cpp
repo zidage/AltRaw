@@ -302,14 +302,6 @@ void VerifyModelErrorIsTheRenderErrorWithItsKind() {
     EXPECT_TRUE(cv::checkRange(RenderHost(renderer, source, image, DecodeRes::FULL)));
     EXPECT_EQ(record->sessions_created.load(), 2);
   }
-  {
-    const TestModelFolder folder("render_too_slow");
-    auto                  record  = std::make_shared<TestPlatformRecord>();
-    auto                  session = MakeTestModelSession(record, folder, 0.0);
-    RendererType          renderer(ExecutorRole::Batch, MakeUnpacker(), nullptr, nullptr, session);
-    EXPECT_EQ(ErrorKindOf([&] { (void)RenderHost(renderer, source, image, DecodeRes::FULL); }),
-              AiDenoiseErrorKind::DeviceTooSlow);
-  }
 }
 
 auto RawAssets() -> std::optional<std::pair<std::filesystem::path, std::filesystem::path>> {

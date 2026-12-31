@@ -33,8 +33,6 @@ constexpr std::array kCategoryRows{
     CategoryRow{ErrorCategory::StartCheckFailed, "start_check_failed", ErrorScope::Backend, false},
     CategoryRow{ErrorCategory::AiDenoiseModelNotInstalled, "ai_denoise_model_not_installed",
                 ErrorScope::Function, false},
-    CategoryRow{ErrorCategory::AiDenoiseDeviceTooSlow, "ai_denoise_device_too_slow",
-                ErrorScope::Function, false},
     CategoryRow{ErrorCategory::AiDenoiseRunFailed, "ai_denoise_run_failed", ErrorScope::Function,
                 false},
     CategoryRow{ErrorCategory::AiDenoiseSensorNotSupported, "ai_denoise_sensor_not_supported",
@@ -163,7 +161,6 @@ auto AiDenoiseCategory(std::string_view message) -> std::optional<ErrorCategory>
   }
   const auto token = message.substr(token_start, token_end - token_start);
   if (token == "model_not_installed") return ErrorCategory::AiDenoiseModelNotInstalled;
-  if (token == "device_too_slow") return ErrorCategory::AiDenoiseDeviceTooSlow;
   if (token == "run_failed") return ErrorCategory::AiDenoiseRunFailed;
   if (token == "sensor_not_supported") return ErrorCategory::AiDenoiseSensorNotSupported;
   return std::nullopt;
@@ -258,12 +255,12 @@ auto ErrorCategoryForVulkanResult(std::string_view operation, std::string_view r
 auto ErrorRecordFromMessage(std::string_view message, ErrorScope unclassified_scope)
     -> ErrorRecord {
   std::string detail(message);
-  if (Contains(message, "Render placement refused at ") ||
-      Contains(message, "refused (memory limit)"))
-    return MakeErrorRecord(ErrorCategory::GpuCallFailed, std::move(detail));
   if (const auto ai_denoise = AiDenoiseCategory(message)) {
     return MakeErrorRecord(*ai_denoise, std::move(detail));
   }
+  if (Contains(message, "Render placement refused at ") ||
+      Contains(message, "refused (memory limit)"))
+    return MakeErrorRecord(ErrorCategory::GpuCallFailed, std::move(detail));
   if (const auto vulkan = FindVulkanErrorText(message)) {
     auto record = MakeErrorRecord(
         ErrorCategoryForVulkanResult(vulkan->operation, vulkan->result_name), std::move(detail));

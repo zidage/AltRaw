@@ -9,7 +9,7 @@
 //
 //   UtNet2PhotoTimingTool --graph <fp16 onnx> --inputs <folder> [--photos 24mp 36mp 45mp]
 //       [--repeats 3] [--tile auto|768|1024|1536] [--adapter high-performance|minimum-power]
-//       [--no-slow-device-check] [--per-tile]
+//       [--per-tile]
 //
 // For each photo: one run that is not measured (the first run of the session compiles the graph;
 // a photo after the first one has a ready session), then `--repeats` runs with 1 s between them.
@@ -17,7 +17,6 @@
 // times, the sum of the device times (Direct3D 12 timestamps, UtNet2DirectMlSession::
 // LastRunDeviceTime), the local video memory of the process and its growth since before the
 // session, and the GPU temperature and SM clock after the run (NVML, NVIDIA adapters only).
-// A run that the slow-device check stops prints the tile and the projected time.
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -37,7 +36,6 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <limits>
 #include <map>
 #include <sstream>
 #include <stdexcept>
@@ -45,14 +43,12 @@
 #include <thread>
 #include <vector>
 
-#include "decoders/processor/nn/denoise_errors.hpp"
 #include "decoders/processor/nn/utnet2_directml_session.hpp"
 #include "decoders/processor/nn/utnet2_tile_loop.hpp"
 
 namespace {
 
 using altraw::nn::DenoiseBayerMosaic;
-using altraw::nn::DenoiseDeviceTooSlowError;
 using altraw::nn::DirectMlAdapterPreference;
 using altraw::nn::PackedMosaicView;
 using altraw::nn::RgbPlanesView;
@@ -67,7 +63,6 @@ struct Arguments {
   int                       repeats           = 3;
   int                       tile              = 0;
   DirectMlAdapterPreference adapter           = DirectMlAdapterPreference::HighPerformance;
-  bool                      slow_device_check = true;
   bool                      per_tile          = false;
 };
 
@@ -102,8 +97,6 @@ auto ParseArguments(int argc, char** argv) -> Arguments {
       } else if (text != "high-performance") {
         throw std::invalid_argument("--adapter " + text);
       }
-    } else if (name == "--no-slow-device-check") {
-      arguments.slow_device_check = false;
     } else if (name == "--per-tile") {
       arguments.per_tile = true;
     } else {
@@ -229,10 +222,7 @@ void RunPhoto(UtNet2DirectMlSession& session, const Arguments& arguments, const 
   const PackedMosaicView mosaic{photo.data, photo.width, photo.height};
   const RgbPlanesView    image{output, 2 * photo.width, 2 * photo.height};
   UtNet2TileLoopOptions  options;
-  options.tile_size = arguments.tile;
-  if (!arguments.slow_device_check) {
-    options.slow_device_limit_seconds_per_megapixel = std::numeric_limits<double>::infinity();
-  }
+  options.tile_size       = arguments.tile;
   const double megapixels = 4.0 * photo.width * photo.height / 1e6;
 
   for (int repeat = -1; repeat < arguments.repeats; ++repeat) {
@@ -252,49 +242,29 @@ void RunPhoto(UtNet2DirectMlSession& session, const Arguments& arguments, const 
       }
       last = now;
     };
-    const auto started = std::chrono::steady_clock::now();
     std::cout.precision(4);
-    try {
-      const auto record = DenoiseBayerMosaic(
-          session, mosaic, image, on_tile, {}, [] { return std::chrono::steady_clock::now(); },
-          options);
-      const auto memory = session.DeviceMemory();
-      std::cout << "{\"photo\": \"" << name << "\", \"megapixels\": " << megapixels
-                << ", \"repeat\": " << repeat << ", \"tile\": " << record.tile_size
-                << ", \"tiles\": " << record.tile_count
-                << ", \"computed_packed_megapixels\": " << record.computed_packed_pixels / 1e6
-                << ", \"loop_s\": " << Seconds(record.loop_time)
-                << ", \"run_s\": " << Seconds(record.run_time)
-                << ", \"device_s\": " << Seconds(device_time)
-                << ", \"measured_tiles\": " << record.measured_tiles
-                << ", \"process_video_mib\": " << Mebibytes(memory.usage_bytes)
-                << ", \"growth_since_before_session_mib\": "
-                << Mebibytes(memory.usage_bytes - usage_before_session)
-                << ", \"budget_mib\": " << Mebibytes(memory.budget_bytes)
-                << ", \"adapter_local_mib\": " << Mebibytes(memory.adapter_local_bytes)
-                << ", \"adapter_local_usage_mib\": " << Mebibytes(memory.adapter_local_usage_bytes)
-                << ", \"process_non_local_mib\": "
-                << Mebibytes(
-                       ProcessVideoMemory(arguments.adapter, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL))
-                << ", " << nvml.Text();
-    } catch (const DenoiseDeviceTooSlowError& error) {
-      std::cout << "{\"photo\": \"" << name << "\", \"megapixels\": " << megapixels
-                << ", \"repeat\": " << repeat << ", \"slow_device_error\": \"" << error.what()
-                << "\", \"tiles_run\": " << error.TilesRun()
-                << ", \"tile_count\": " << error.TileCount()
-                << ", \"projected_s\": " << error.ProjectedSeconds()
-                << ", \"limit_s\": " << error.LimitSeconds()
-                << ", \"time_to_stop_s\": " << Seconds(std::chrono::steady_clock::now() - started)
-                << ", \"device_s\": " << Seconds(device_time);
-      const auto memory = session.DeviceMemory();
-      std::cout << ", \"process_video_mib\": " << Mebibytes(memory.usage_bytes)
-                << ", \"budget_mib\": " << Mebibytes(memory.budget_bytes)
-                << ", \"adapter_local_usage_mib\": " << Mebibytes(memory.adapter_local_usage_bytes)
-                << ", \"process_non_local_mib\": "
-                << Mebibytes(
-                       ProcessVideoMemory(arguments.adapter, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL))
-                << ", " << nvml.Text();
-    }
+    const auto record = DenoiseBayerMosaic(
+        session, mosaic, image, on_tile, {}, [] { return std::chrono::steady_clock::now(); },
+        options);
+    const auto memory = session.DeviceMemory();
+    std::cout << "{\"photo\": \"" << name << "\", \"megapixels\": " << megapixels
+              << ", \"repeat\": " << repeat << ", \"tile\": " << record.tile_size
+              << ", \"tiles\": " << record.tile_count
+              << ", \"computed_packed_megapixels\": " << record.computed_packed_pixels / 1e6
+              << ", \"loop_s\": " << Seconds(record.loop_time)
+              << ", \"run_s\": " << Seconds(record.run_time)
+              << ", \"device_s\": " << Seconds(device_time)
+              << ", \"measured_tiles\": " << record.measured_tiles
+              << ", \"process_video_mib\": " << Mebibytes(memory.usage_bytes)
+              << ", \"growth_since_before_session_mib\": "
+              << Mebibytes(memory.usage_bytes - usage_before_session)
+              << ", \"budget_mib\": " << Mebibytes(memory.budget_bytes)
+              << ", \"adapter_local_mib\": " << Mebibytes(memory.adapter_local_bytes)
+              << ", \"adapter_local_usage_mib\": " << Mebibytes(memory.adapter_local_usage_bytes)
+              << ", \"process_non_local_mib\": "
+              << Mebibytes(
+                     ProcessVideoMemory(arguments.adapter, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL))
+              << ", " << nvml.Text();
     if (arguments.per_tile) {
       std::cout << ", \"tiles_width_height_run_s_device_s\": [" << tiles_text.str() << "]";
     }

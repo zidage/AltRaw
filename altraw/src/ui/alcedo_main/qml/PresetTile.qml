@@ -112,7 +112,7 @@ Item {
             color: appTheme.cardSurfaceColor
             previewUrl: tile.previewUrl
             placeholderSource: !tile.available || tile.previewFailed ? "qrc:/panel_icons/info.svg" : ""
-            placeholderColor: appTheme.alertBadgeFillColor
+            placeholderColor: appTheme.dangerColor
         }
 
         ColumnLayout {

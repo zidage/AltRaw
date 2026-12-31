@@ -202,11 +202,12 @@ TEST_F(EditorAiDenoiseSessionTest, FirstFrameWithAnotherErrorFailsAsBefore) {
 TEST_F(EditorAiDenoiseSessionTest, TurnOffAiDenoiseIsOneChangeAndUndoTurnsItOn) {
   Start(true);
   (void)service_->Open(kElementId, kImageId);
-  const auto slow = std::string(
-      AiDenoiseError(AiDenoiseErrorKind::DeviceTooSlow, "AI Denoise: the GPU is too slow").what());
-  CompleteFrames(false, slow);
+  const std::string detail  = "Process tiles [GPU]: Tile 2 of 5 (256 x 256): DirectML 887A0005";
+  const std::string failure = AiDenoiseError(AiDenoiseErrorKind::RunFailed, detail).what();
+  CompleteFrames(false, failure);
   ASSERT_EQ(service_->state(), EditorSessionState::Interactive) << LastMessage();
   ASSERT_TRUE(service_->ai_denoise_error().has_value());
+  EXPECT_EQ(service_->ai_denoise_error()->text, detail);
   ASSERT_TRUE(WorkingSwitch());
   const auto head_on = Head();
 
@@ -231,7 +232,7 @@ TEST_F(EditorAiDenoiseSessionTest, TurnOffAiDenoiseIsOneChangeAndUndoTurnsItOn) 
   EXPECT_TRUE(WorkingSwitch());
   ASSERT_GT(scheduler_->scheduled.size(), frames_before_undo);
   EXPECT_TRUE(scheduler_->switch_at_schedule[frames_before_undo]);
-  CompleteFrames(false, slow);
+  CompleteFrames(false, failure);
   EXPECT_TRUE(service_->ai_denoise_error().has_value());
 }
 
