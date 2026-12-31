@@ -224,7 +224,8 @@ struct BrushEditSession::Impl {
   void Send(BrushStrokeMode mode, std::span<const BrushCanonicalSample> samples) {
     if (samples.empty()) return;
     auto span = std::make_shared<BrushPreviewDabs>(
-        preview, mode, std::vector<BrushCanonicalSample>(samples.begin(), samples.end()));
+        preview, mode, std::vector<BrushCanonicalSample>(samples.begin(), samples.end()),
+        sent == 0);
     if (show_preview) {
       if (!preview) preview_parent = source.state_key;
       preview = span;
@@ -274,6 +275,7 @@ struct BrushEditSession::Impl {
     if (failure.empty()) throw std::runtime_error("No failed Brush release");
     failure.clear();
     for (auto& release : pending) {
+      sent = 0;
       Send(release.stroke.mode, BrushStrokeSamples(release.stroke));
       Seal(release);
     }

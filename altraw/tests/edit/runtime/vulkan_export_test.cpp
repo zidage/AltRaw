@@ -510,10 +510,28 @@ TEST_F(VulkanExportTest, UnreleasedBrushChangesTheRawPhotoWithoutTintAndCancelRe
     return render(std::make_shared<BrushPreview>(
         BrushPreview{photo, grade, std::nullopt, extent, {}, std::move(span)}));
   };
+  const auto pass = [&](float strength, bool start,
+                        std::shared_ptr<const BrushPreviewDabs> previous = {}) {
+    return std::make_shared<BrushPreviewDabs>(
+        std::move(previous), BrushStrokeMode::Paint,
+        std::vector<BrushCanonicalSample>{{x, y, radius, strength, 1}}, start);
+  };
+  const auto first    = pass(.3f, true);
+  const auto retraced = pass(.3f, false, first);
+  const auto lifted   = pass(.3f, true, retraced);
+  const auto once     = show(first);
+  EXPECT_LT(LargestDifference(once, show(retraced)), 1e-5);
+  const auto twice = show(lifted);
+  EXPECT_GT(LargestDifference(once, twice), .001);
+  EXPECT_LT(LargestDifference(twice, show(pass(.51f, true))), 1e-5);
+  // A frame that skipped the first two requests must reproduce the same strokes.
+  EXPECT_LT(LargestDifference(twice, show(lifted)), 1e-5);
+  EXPECT_LT(LargestDifference(original, render(nullptr)), 1e-5);
   const auto painted = show(dabs);
   EXPECT_GT(LargestDifference(painted, original), 0.001);
   auto erase      = std::make_shared<BrushPreviewDabs>();
   erase->previous = dabs;
+  erase->starts_stroke = true;
   erase->mode     = BrushStrokeMode::Erase;
   erase->samples.push_back({x, y, radius / 2, 1, 1});
   const auto erased = show(erase);

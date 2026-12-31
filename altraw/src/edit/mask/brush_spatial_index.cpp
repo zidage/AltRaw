@@ -86,9 +86,9 @@ auto BrushSpatialIndex::Append(const StrokeId& id, std::size_t stroke_index, std
         const float dx     = std::clamp(dab.local_x, x * sx, bounds.X1() * sx) - dab.local_x;
         const float dy     = std::clamp(dab.local_y, y * sy, bounds.Y1() * sy) - dab.local_y;
         if (dx * dx + dy * dy > dab.radius * dab.radius) continue;
-        tile_span_indices_[slot].push_back(span_index);
         auto [it, added] = positions.try_emplace(slot, bins.size());
-        if (added) bins.push_back({bounds, {}});
+        if (added) bins.push_back({bounds, {}, tile_span_indices_[slot].empty()});
+        tile_span_indices_[slot].push_back(span_index);
         bins[it->second].samples.push_back(static_cast<std::uint32_t>(sample_index));
       }
     }

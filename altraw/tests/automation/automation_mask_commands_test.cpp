@@ -453,6 +453,25 @@ TEST_F(AutomationMaskCommandsTest, ManualRetouchNeedsNoModel) {
   EXPECT_EQ(Preview(320, "mask", id), coverage);
 }
 
+TEST_F(AutomationMaskCommandsTest, BrushFlowBuildsAcrossStrokeEntriesAndKeepsOpacitySeparate) {
+  Acquire();
+  const QJsonObject pass{{"mode", "paint"},
+                         {"size", .2},
+                         {"feather", 0},
+                         {"flow", .3},
+                         {"points", QJsonArray{Point(.5, .5), Point(.6, .5), Point(.5, .5)}}};
+  const auto id     = Write("masks.add", {{"kind", "brush"}, {"strokes", QJsonArray{pass, pass}}});
+  const auto center = [&] {
+    const auto mask = Preview(320, "mask", id);
+    return mask.pixelColor(mask.width() / 2, mask.height() / 2).red() / 255.f;
+  };
+  EXPECT_NEAR(center(), .51f, .01f);
+  Write("masks.update", {{"mask_id", id}, {"strokes", QJsonArray{pass}}});
+  EXPECT_NEAR(center(), .657f, .01f);
+  Write("masks.update", {{"mask_id", id}, {"opacity", .5}});
+  EXPECT_NEAR(center(), .657f * .5f, .01f);
+}
+
 TEST_F(AutomationMaskCommandsTest, BrushEraseAndUndoRestoreCoverage) {
   Acquire();
   const QJsonObject paint{

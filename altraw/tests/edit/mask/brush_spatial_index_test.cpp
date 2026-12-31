@@ -45,16 +45,26 @@ TEST(BrushSpatialIndex, AppendingOnlyIndexesTheNewSpanInEachOverlappingBin) {
   const std::array initial{BrushCanonicalSample{128, 128, 3, 1, 1}};
   const auto       first = index.Append(id, 0, 0, initial);
   ASSERT_EQ(first.size(), 4u);
+  for (const auto& bin : first) EXPECT_TRUE(bin.first_visit);
   const std::array next{BrushCanonicalSample{128, 128, 3, 1, 1},
                         BrushCanonicalSample{129, 129, 4, 1, 1}};
   const auto       second = index.Append(id, 0, 1, next);
   ASSERT_EQ(second.size(), 4u);
   for (const auto& bin : second) {
+    EXPECT_FALSE(bin.first_visit);
     EXPECT_EQ(bin.samples, (std::vector<std::uint32_t>{0, 1}));
   }
   const auto found = index.QueryLocal({60, 60, 8, 8});
   ASSERT_EQ(found.size(), 3u);
   for (std::size_t i = 0; i < found.size(); ++i) EXPECT_EQ(found[i].sample_begin, i);
+  const std::array across{BrushCanonicalSample{256, 128, 4, 1, 1}};
+  const auto       mixed = index.Append(id, 0, 3, across);
+  ASSERT_EQ(mixed.size(), 4u);
+  for (const auto& bin : mixed) EXPECT_EQ(bin.first_visit, bin.bounds.x == 128);
+  index.Rebuild({}, {256, 256}, {512, 512});
+  const auto restarted = index.Append(id, 0, 0, initial);
+  ASSERT_EQ(restarted.size(), 4u);
+  for (const auto& bin : restarted) EXPECT_TRUE(bin.first_visit);
 }
 
 TEST(BrushSpatialIndex, TranslationQueryUsesLocalIndexWithoutRebuild) {

@@ -27,6 +27,40 @@ TEST_F(BrushSessionTest, ThreeSelectedReleasesProduceThreeUndosWithoutReopeningT
   EXPECT_FALSE(Head());
 }
 
+TEST_F(BrushSessionTest, SeparatePassesSurviveCancelAndUndoWhileRetracingCountsOnce) {
+  Arm();
+  auto&      editor = *runtime_->service;
+  const auto center = [&] { return BrushRasterPixels(Read()).at(16 * 640 + 16) / 255.f; };
+  Send(Kind::BeginSelected, 16, paint, .3f);
+  Send(Kind::Append, 30);
+  Send(Kind::Append, 16);
+  CompleteFrames();
+  const auto preview = scheduler->scheduled().back().intent.brush_preview;
+  ASSERT_TRUE(preview && preview->last && preview->last->previous);
+  EXPECT_FALSE(preview->last->starts_stroke);
+  auto span = preview->last;
+  while (span->previous) span = span->previous;
+  EXPECT_TRUE(span->starts_stroke);
+  Send(Kind::Finish);
+  Send(Kind::BeginSelected, 16, paint, .3f);
+  Send(Kind::Finish);
+  Send(Kind::Flush);
+  EXPECT_NEAR(center(), .51f, .004f);
+  const auto second = Key();
+  Send(Kind::BeginSelected, 16, paint, .3f);
+  Send(Kind::Cancel);
+  EXPECT_EQ(Key(), second);
+  ASSERT_EQ(editor.Undo().kind, EditorSessionResultKind::Accepted);
+  EXPECT_NEAR(center(), .30f, .004f);
+  ASSERT_EQ(editor.Redo().kind, EditorSessionResultKind::Accepted);
+  EXPECT_EQ(Key(), second);
+  Send(Kind::BeginSelected, 16, paint, .3f);
+  Send(Kind::Finish);
+  Send(Kind::Flush);
+  EXPECT_NEAR(center(), .657f, .004f);
+  EXPECT_EQ(writes_->calls, 3);
+}
+
 TEST_F(BrushSessionTest, MoveAndFeatherKeepTheRasterAndUndoIndependently) {
   Arm();
   Send(Kind::BeginSelected);
@@ -153,6 +187,48 @@ TEST_F(BrushSessionTest, FirstPressShowsFeatherAndSwitchingAwayEndsCoverageUntil
   EXPECT_FALSE(editor.mask_coverage_preview_state().range_probe);
   EXPECT_EQ(editor.mask_creation_state(), EditorMaskCreationState::Inactive);
   EXPECT_EQ(writes_->calls, 1);
+}
+
+TEST_F(RawBrushTest, AccumulatedCoverageAppliesTheGradeOnceThroughReopenAndFullExport) {
+  Arm();
+  const auto original = Export();
+  const auto paint_at = [&](float x, float strength) {
+    Send(Kind::BeginSelected, x, paint, strength);
+    Send(Kind::Finish, x);
+  };
+  y_ = 240;
+  for (int i = 0; i < 8; ++i) paint_at(160, .5f);
+  paint_at(320, .3f);
+  paint_at(320, .3f);
+  paint_at(480, 1.f);
+  Send(Kind::Flush);
+  Send(Kind::Close);
+  const auto bytes = BrushRasterPixels(Read());
+  ASSERT_EQ(bytes.size(), 640u * 480);
+  EXPECT_EQ(bytes.at(240 * 640 + 160), 255);
+  EXPECT_NEAR(bytes.at(240 * 640 + 320) / 255.f, .51f, .004f);
+  EXPECT_EQ(bytes.at(240 * 640 + 480), 255);
+  const auto painted = Export();
+  ASSERT_EQ(painted.size(), original.size());
+  EXPECT_GT(cv::norm(original, painted, cv::NORM_INF), .001);
+  for (int x : {original.cols / 4, 3 * original.cols / 4}) {
+    const cv::Rect core(x - 3, original.rows / 2 - 3, 6, 6);
+    EXPECT_LT(cv::norm(original(core), painted(core), cv::NORM_INF), 1e-5);
+  }
+  project_->SaveProject(dir_ / "photo.json");
+  CloseSource();
+  project_ = std::make_unique<ProjectService>(dir_ / "photo.db", dir_ / "photo.json",
+                                              ProjectOpenMode::kLoadExisting);
+  service_ = std::make_shared<PipelineMgmtService>(project_->GetStorage());
+  BindHistory();
+  std::string error;
+  auto        guard = history_->Acquire(52, &error);
+  ASSERT_TRUE(guard.valid) << error;
+  EXPECT_EQ(BrushRasterPixels(Read()), bytes);
+  const auto reopened = Export();
+  history_->Release(guard);
+  ASSERT_EQ(painted.size(), reopened.size());
+  EXPECT_LT(cv::norm(painted, reopened, cv::NORM_INF), 1e-5);
 }
 
 TEST_F(RawBrushTest, ResizingPreservesTheFirstSoftEdgeThroughReopenAndFullExport) {

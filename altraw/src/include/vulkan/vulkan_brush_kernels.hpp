@@ -22,6 +22,9 @@ struct StampPush {
 static_assert(sizeof(StampPush) == 40);
 
 inline auto StampDescriptor() -> VulkanKernelDescriptor {
-  return {"brush_stamp_r8", {{0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}}, sizeof(StampPush), {}};
+  return {"brush_stamp_r8",
+          {{0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}},
+          sizeof(StampPush),
+          {}};
 }
 }  // namespace altraw::vulkan::brush_kernels

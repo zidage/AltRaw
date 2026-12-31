@@ -12541,7 +12541,7 @@ The verified backup was restored and reopened.</source>
     <message><source>Erase</source><translation>擦除</translation></message>
     <message><source>Move</source><translation>移动</translation></message>
     <message><source>Strength</source><translation>强度</translation></message>
-    <message><source>Limits the coverage of new dabs. Repeating a dab does not build up coverage.</source><translation>限制新笔画的覆盖强度。在同一位置重复涂抹不会叠加强度。</translation></message>
+    <message><source>Below 100%, lift the brush and paint again to build up coverage. Retracing within one stroke counts only once.</source><translation>强度低于 100% 时，抬笔后再涂可叠加覆盖度。同一笔内反复涂抹只计一次。</translation></message>
     <message><source>Mask</source><translation>蒙版</translation></message>
     <message><source>Opacity</source><translation>不透明度</translation></message>
     <message><source>Invert</source><translation>反相</translation></message>

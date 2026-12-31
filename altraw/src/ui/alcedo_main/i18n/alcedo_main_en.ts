@@ -7874,7 +7874,7 @@ The verified backup was restored and reopened.</translation>
     <message><source>Erase</source><translation>Erase</translation></message>
     <message><source>Move</source><translation>Move</translation></message>
     <message><source>Strength</source><translation>Strength</translation></message>
-    <message><source>Limits the coverage of new dabs. Repeating a dab does not build up coverage.</source><translation>Limits the coverage of new dabs. Repeating a dab does not build up coverage.</translation></message>
+    <message><source>Below 100%, lift the brush and paint again to build up coverage. Retracing within one stroke counts only once.</source><translation>Below 100%, lift the brush and paint again to build up coverage. Retracing within one stroke counts only once.</translation></message>
     <message><source>Mask</source><translation>Mask</translation></message>
     <message><source>Opacity</source><translation>Opacity</translation></message>
     <message><source>Invert</source><translation>Invert</translation></message>

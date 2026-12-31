@@ -21,6 +21,7 @@ struct BrushPreviewDabs {
   std::shared_ptr<const BrushPreviewDabs> previous;
   BrushStrokeMode                         mode;
   std::vector<BrushCanonicalSample>       samples;
+  bool                                    starts_stroke = false;  ///< Survives skipped frames.
 };
 
 /// Render the unpublished spans against the photo selected at submission. A release can add

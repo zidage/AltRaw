@@ -116,6 +116,72 @@ TEST_F(BrushVulkanTest, SplitBatchesKeepPaintEraseOrder) {
   EXPECT_EQ(split, run(false));
 }
 
+TEST_F(BrushVulkanTest, RetracingUsesTheStrongestDabUntilReleaseEvenAcrossDisplayGrids) {
+  auto&                      draft   = Start({128, 64});
+  auto&                      context = device_->CommandContext();
+  const BrushCanonicalSample left{60.5f, 32.5f, 16, .3f, 0};
+  const BrushCanonicalSample right{68.5f, 32.5f, 16, .3f, 0};
+  Add(draft, paint, {left, left});
+  const auto first = draft.Seal(context);
+  Add(draft, paint, {left});
+  auto held = Coverage(draft);
+  Add(draft, paint, {right, left, right});
+  const auto second = draft.Seal(context);
+  auto       live   = Coverage(draft);
+  Wait();
+  const auto before = Download(held);
+  const auto after  = Download(live);
+  ASSERT_EQ(after.size(), 128u * 64);
+  ASSERT_EQ(before.size(), after.size());
+  const auto first_tiles  = first.Tiles();
+  const auto second_tiles = second.Tiles();
+  ASSERT_EQ(first_tiles.size(), 1u);
+  ASSERT_EQ(second_tiles.size(), 1u);
+  for (int x = 0; x < 128; ++x) {
+    const auto tip = [x](int center) {
+      return .3f * std::max(0.f, 1 - std::abs(x - center) / 16.f);
+    };
+    const float a = tip(60), b = tip(68);
+    const auto  i = 32 * 128 + x;
+    EXPECT_NEAR(first_tiles[0].asset.pixels[32 * 256 + x] / 255.f, a, .002f) << x;
+    EXPECT_NEAR(before[i] / 255.f, a + (1 - a) * a, .004f) << x;
+    EXPECT_NEAR(after[i] / 255.f, a + (1 - a) * std::max(a, b), .004f) << x;
+    EXPECT_EQ(after[i], second_tiles[0].asset.pixels[32 * 256 + x]) << x;
+  }
+  held.reset();
+  live.reset();
+  device_->BeginCoverageWork();
+  Add(draft, paint, {left});
+  const auto third = Coverage(draft);
+  Wait();
+  EXPECT_NEAR(Download(third).at(32 * 128 + 60) / 255.f, .657f, .004f);
+}
+
+TEST_F(BrushVulkanTest, OnePercentReachesFullCoverageAndFullStrengthKeepsItsSoftEdge) {
+  auto&                      draft = Start({32, 32});
+  const BrushCanonicalSample weak{8.5f, 8.5f, 2, .01f, 1};
+  const BrushCanonicalSample soft{24.5f, 8.5f, 4, 1, 0};
+  for (int pass = 0; pass < 255; ++pass) {
+    Add(draft, paint, {weak, soft, {8.5f, 24.5f, 2, 0, 1}});
+    draft.EndStroke();
+    if (pass % 16 == 15) {
+      Wait();
+      device_->BeginCoverageWork();
+    }
+  }
+  const auto full = Coverage(draft);
+  Add(draft, erase, {{8.5f, 8.5f, 2, .3f, 1}, {8.5f, 8.5f, 2, .3f, 1}});
+  const auto erased = Coverage(draft);
+  Wait();
+  const auto pixels = Download(full);
+  ASSERT_EQ(pixels.size(), 32u * 32);
+  EXPECT_EQ(pixels[8 * 32 + 8], 255);
+  EXPECT_EQ(pixels[8 * 32 + 24], 255);
+  EXPECT_NEAR(pixels[8 * 32 + 26] / 255.f, .5f, .002f);
+  EXPECT_EQ(pixels[24 * 32 + 8], 0);
+  EXPECT_NEAR(Download(erased).at(8 * 32 + 8) / 255.f, .7f, .002f);
+}
+
 TEST_F(BrushVulkanTest, WindingPathSkipsInterior) {
   auto&                 draft = Start();
   BrushCanonicalSampler sampler;
