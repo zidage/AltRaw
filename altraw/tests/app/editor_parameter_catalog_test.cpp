@@ -127,7 +127,17 @@ TEST(EditorParameterCatalogTest, EveryScalarFieldIsAKnownFieldKey) {
       "sharpen_threshold", "sharpen_detail", "sharpen_edge_masking", "grade_clarity",
       "grade_clarity_scale", "grade_clarity_midtone_emphasis", "grade_clarity_edge_protection",
       "grade_sharpen", "grade_sharpen_radius", "grade_sharpen_threshold", "grade_sharpen_detail",
-      "grade_sharpen_edge_masking"};
+      "grade_sharpen_edge_masking",
+      "grade_skin_retouch_mode",
+      "grade_skin_retouch_smoothing",
+      "grade_skin_retouch_texture",
+      "grade_skin_retouch_radius",
+      "grade_skin_retouch_hue_uniformity",
+      "grade_skin_retouch_saturation_uniformity",
+      "grade_skin_retouch_shadow_softening",
+      "grade_skin_retouch_rosiness",
+      "grade_skin_retouch_brightness",
+  };
   std::set<std::string> listed;
   for (const auto& entry : EditorParameterCatalog::Entries()) {
     if (!IsScalar(entry)) {
@@ -2062,9 +2072,14 @@ TEST(EditorParameterCatalogTest, EveryCatalogFieldCoversEveryFieldKey) {
   // The DCP profile reference is an editor field without a catalog entry, so alcedo-cli has no
   // parameter for it (dcp_camera_profile_plan.md, decision P-6).
   EXPECT_EQ(EditorParameterCatalog::Find("camera_profile_file"), nullptr);
+  // The panel applies a preset in one write. The catalog exposes its nine independent controls.
+  EXPECT_EQ(EditorParameterCatalog::Find("grade_skin_retouch"), nullptr);
+  EXPECT_EQ(ResolveEditorAdjustmentField("grade_skin_retouch"),
+            EditorAdjustmentField::GradeSkinRetouch);
   std::set<EditorAdjustmentField> adjustments;
   for (const auto& [key, adjustment] : EditorAdjustmentFieldKeys()) {
-    if (adjustment == EditorAdjustmentField::CameraProfileFile) {
+    if (adjustment == EditorAdjustmentField::CameraProfileFile ||
+        adjustment == EditorAdjustmentField::GradeSkinRetouch) {
       continue;
     }
     const auto* entry = EditorParameterCatalog::Find(key);

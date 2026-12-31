@@ -144,6 +144,18 @@ class RecordingSegmentationService final : public altraw::ai::SegmentationServic
       FillSkyResponse(response);
       return grpc::Status::OK;
     }
+    if (request->task() >= altraw::ai::SEGMENTATION_TASK_SKIN &&
+        request->task() <= altraw::ai::SEGMENTATION_TASK_CLOTHES) {
+      response->set_found(true);
+      response->set_mask_kind(altraw::ai::SEGMENTATION_TASK_MASK_KIND_ALPHA);
+      response->set_mask_width(256);
+      response->set_mask_height(256);
+      response->mutable_alpha_values()->Resize(256 * 256, 0.125f);
+      response->set_alpha_values(257, 0.5f);
+      response->mutable_mask_box()->set_x1(1);
+      response->mutable_mask_box()->set_y1(1);
+      return grpc::Status::OK;
+    }
     const bool person_task = request->task() == altraw::ai::SEGMENTATION_TASK_PERSON;
     response->set_found(true);
     response->set_mask_kind(altraw::ai::SEGMENTATION_TASK_MASK_KIND_ALPHA);
@@ -431,6 +443,30 @@ TEST_F(SegmentationClientTest, RunTaskCarriesTaskAndPersonIndex) {
   request = service_.TaskRequest();
   EXPECT_EQ(request.task(), altraw::ai::SEGMENTATION_TASK_PEOPLE);
   EXPECT_FALSE(request.has_person_index());
+}
+
+TEST_F(SegmentationClientTest, PortraitRequestsCarryDistinctNumbersAndReturnFullImageAlpha) {
+  using enum SegmentationTask;
+  int number = 6;
+  for (auto task : {kSkin, kFaceSkin, kBodySkin, kHair, kClothes}) {
+    const auto result  = client_->RunTask("portrait", task, std::nullopt, kTimeout);
+    const auto request = service_.TaskRequest();
+    EXPECT_EQ(request.session_id(), "portrait");
+    EXPECT_EQ(request.task(), number++);
+    EXPECT_FALSE(request.has_person_index());
+    ASSERT_TRUE(result.status.ok && result.found);
+    EXPECT_EQ(result.mask_kind, SegmentationTaskMaskKind::kAlpha);
+    EXPECT_EQ(result.mask_width, 256u);
+    EXPECT_EQ(result.mask_height, 256u);
+    EXPECT_EQ(result.mask_box.x0, 0);
+    EXPECT_EQ(result.mask_box.y0, 0);
+    EXPECT_EQ(result.mask_box.x1, 1);
+    EXPECT_EQ(result.mask_box.y1, 1);
+    ASSERT_EQ(result.alpha_values.size(), 256u * 256);
+    EXPECT_EQ(result.alpha_values[257], 0.5f);
+    EXPECT_EQ(result.alpha_values.back(), 0.125f);
+    EXPECT_TRUE(result.people.empty());
+  }
 }
 
 TEST_F(SegmentationClientTest, RunTaskMapsAlphaMaskBoxAndSubjectFraction) {

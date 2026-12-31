@@ -34,17 +34,15 @@ enum class AiMaskAlphaGain : std::uint8_t {
   /// The S3OD alpha of Subject, Background, People, and Person. It is almost binary; a gain of
   /// half the larger upscale factor (at least 1) keeps its edge about 4 session pixels wide.
   kHalfUpscaleFactor,
-  /// The alpha of the sky head. Its partial values at fine structures (sky between branches and
-  /// twigs) are the model output; a gain of 1 keeps them.
+  /// Keep fractional Sky and portrait probabilities at every scale.
   kOne,
 };
 
 /**
  * @brief An alpha grid in [0, 1] that covers @p box of the session image.
  *
- * Subject, Background, People, and Sky cover the full image; a Person grid covers its crop
- * rectangle. The Sky grid of the sky head is the image stretched to 1024 x 1024: each axis has its
- * own scale.
+ * Only a Person grid covers a crop. Sky (1024 x 1024) and portrait tasks (256 x 256)
+ * stretch each axis independently across the full image.
  */
 struct AiMaskAlphaGrid {
   std::uint32_t      width  = 0;

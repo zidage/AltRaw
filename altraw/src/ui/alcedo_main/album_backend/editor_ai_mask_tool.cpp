@@ -17,6 +17,7 @@
 #include "app/ai_mask_model_output_store.hpp"
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/graph/pipeline_document.hpp"
+#include "edit/mask/ai_mask_recipe.hpp"
 #include "sidecar_client/segmentation_client.hpp"
 #include "ui/alcedo_main/album_backend/editor_mask_creation_adapter.hpp"
 #include "ui/alcedo_main/album_backend/editor_node_controller.hpp"
@@ -46,22 +47,6 @@ constexpr int      kOpenStageCount        = 5;
 
 [[nodiscard]] auto PathText(const std::filesystem::path& path) -> QString {
   return QString::fromStdU16String(path.u16string());
-}
-
-[[nodiscard]] auto TaskKindFromName(const QString& name) -> std::optional<AiMaskTaskKind> {
-  if (name == QLatin1String("subject")) {
-    return AiMaskTaskKind::Subject;
-  }
-  if (name == QLatin1String("background")) {
-    return AiMaskTaskKind::Background;
-  }
-  if (name == QLatin1String("sky")) {
-    return AiMaskTaskKind::Sky;
-  }
-  if (name == QLatin1String("people")) {
-    return AiMaskTaskKind::People;
-  }
-  return std::nullopt;
 }
 
 [[nodiscard]] auto ElapsedMs(std::chrono::steady_clock::time_point start) -> qint64 {
@@ -179,7 +164,9 @@ auto EditorAiMaskTool::preview_error() const -> QVariantMap {
   return ErrorRecordVariant(ErrorRecordFromMessageOr(preview_.error, ErrorCategory::AiMaskFailed));
 }
 
-void EditorAiMaskTool::OpenFor(std::optional<MaskId> mask_id) {
+void EditorAiMaskTool::OpenNewMask(const NodeId& grade) { OpenFor({}, grade); }
+
+void EditorAiMaskTool::OpenFor(std::optional<MaskId> mask_id, std::optional<NodeId> grade) {
   if (active_ || shut_down_) {
     return;
   }
@@ -210,7 +197,7 @@ void EditorAiMaskTool::OpenFor(std::optional<MaskId> mask_id) {
   if (mask_id_.has_value()) {
     grade_id_ = session_->mask_creation()->edit_node_id();
   } else {
-    grade_id_ = SelectedGradeId();
+    grade_id_ = grade ? *grade : SelectedGradeId();
   }
   if (grade_id_.Empty()) {
     Refuse(tr("Select a Color Grade node first."));
@@ -218,8 +205,13 @@ void EditorAiMaskTool::OpenFor(std::optional<MaskId> mask_id) {
   }
   // AI Models plan, AM5: only a complete installed set of a supported version loads. Otherwise
   // the panel shows the state and opens the AI Models page; no sidecar starts, no edit opens.
-  const AiMaskModelSetReadiness model_set =
-      services_.model_set ? services_.model_set() : AiMaskModelSetReadiness{};
+  AiMaskModelSetReadiness model_set;
+  try {
+    if (services_.model_set) model_set = services_.model_set();
+  } catch (const std::exception& error) {
+    Fail(ErrorCategory::AiMaskFailed, QString::fromUtf8(error.what()));
+    return;
+  }
   if (model_set.availability != AiMaskModelSetAvailability::kReady) {
     model_set_availability_ = model_set.availability;
     qCInfo(altraw::diag::maskLog).noquote()
@@ -403,7 +395,7 @@ void EditorAiMaskTool::StartOnWorker(EditorAiMaskAnalysisResult analysis, StartR
   image.model_set_id         = models.model_set_id;
   image.geometry_fingerprint = request.geometry_fingerprint;
   try {
-    // The analysis image guides the upscale of the S3OD alpha grids (master plan D23).
+    // The analysis image guides each task grid at its native resolution.
     if (analysis.image.width == started.image_width &&
         analysis.image.height == started.image_height && !analysis.image.pixels.empty()) {
       image.guide = std::make_shared<const AiMaskCoverageGuide>(
@@ -482,7 +474,7 @@ void EditorAiMaskTool::setPromptTool(const QString& tool) {
 }
 
 void EditorAiMaskTool::addTask(const QString& task) {
-  const auto kind = TaskKindFromName(task);
+  const auto kind = AiMaskTaskFromName(task.toStdString());
   if (!kind.has_value()) {
     Fail(ErrorCategory::AiMaskFailed, tr("Unknown AI Mask task: %1").arg(task));
     return;
@@ -595,7 +587,11 @@ void EditorAiMaskTool::RunStep(AiMaskToolStage stage, SessionOperation operation
 }
 
 void EditorAiMaskTool::OnStepFinished(AiMaskStepResult result, SessionView view) {
+  model_set_availability_ = AiMaskModelSetAvailability::kReady;
   switch (result.status) {
+    case AiMaskStepStatus::UpdateRequired:
+      model_set_availability_ = AiMaskModelSetAvailability::kUpdateRequired;
+      break;
     case AiMaskStepStatus::Applied:
       view_ = std::move(view);
       break;
@@ -687,6 +683,7 @@ auto EditorAiMaskTool::StepResultText(const AiMaskStepResult& result) -> QString
       return QStringLiteral("Not found: %1").arg(ToQString(result.message));
     case AiMaskStepStatus::Failed:
       return QStringLiteral("Failed: %1").arg(ToQString(result.message));
+    case AiMaskStepStatus::UpdateRequired:
     case AiMaskStepStatus::Rejected:
       return QStringLiteral("Rejected: %1").arg(ToQString(result.message));
   }
@@ -698,6 +695,12 @@ auto EditorAiMaskTool::StepResultText(const AiMaskStepResult& result) -> QString
 void EditorAiMaskTool::PresentCandidate(const MaskCoverageCandidateSelection& candidate) {
   auto* backend = Backend();
   if (backend == nullptr || !lease_open_ || !candidate.pixels) {
+    return;
+  }
+  // A headless target presents image frames only. Its mask reads use render.preview after
+  // publication. Sending a viewport overlay here would report a failed preview and block Commit.
+  if (session_ && !session_->presentation_viewport_bound() &&
+      session_->presentation_target_frame_sink()) {
     return;
   }
   preview_.status = EditorMaskCoveragePreviewStatus::Pending;
@@ -766,7 +769,24 @@ void EditorAiMaskTool::retryPreview() {
 
 // ── Commit and Cancel ──────────────────────────────────────────────────────
 
-void EditorAiMaskTool::commit() {
+void EditorAiMaskTool::ApplyTasks(AiMaskRecipe recipe, AiMaskEdgeAdjustment edge) {
+  RunStep(AiMaskToolStage::RunningModel, [recipe = std::move(recipe),
+                                          edge](AiMaskEditSession& session) {
+    for (const auto& component : recipe.components) {
+      const auto task   = std::get<AiMaskTaskComponent>(component.content).task;
+      auto       result = session.AddTask(task, component.operation);
+      if (result.status != AiMaskStepStatus::Applied) {
+        result.message = std::string(AiMaskTaskName(task)) + ": " + result.message;
+        return result;
+      }
+    }
+    return edge == AiMaskEdgeAdjustment{} ? AiMaskStepResult{} : session.SetEdgeAdjustment(edge);
+  });
+}
+
+void EditorAiMaskTool::commit() { Commit({}); }
+
+void EditorAiMaskTool::Commit(std::optional<EditCommitAttribution> attribution) {
   if (!ready_ || busy()) {
     return;
   }
@@ -778,7 +798,7 @@ void EditorAiMaskTool::commit() {
   ClearMessages();
   SetStage(AiMaskToolStage::Committing);
   const auto serial = serial_;
-  PostToWorker([this, serial](Worker& worker) {
+  PostToWorker([this, serial, attribution = std::move(attribution)](Worker& worker) {
     auto payload =
         std::make_shared<std::optional<std::pair<MaskAsset, AiSegmentationMaskSource>>>();
     QString error;
@@ -793,7 +813,7 @@ void EditorAiMaskTool::commit() {
     }
     QMetaObject::invokeMethod(
         this,
-        [this, serial, payload, error] {
+        [this, serial, payload, error, attribution] {
           if (serial != serial_ || !active_) {
             return;
           }
@@ -804,6 +824,7 @@ void EditorAiMaskTool::commit() {
             return;
           }
           EditorAiMaskCommit commit;
+          commit.attribution = attribution;
           commit.grade_id   = grade_id_;
           commit.mask_id    = mask_id_;
           commit.asset      = std::move((*payload)->first);
@@ -816,6 +837,7 @@ void EditorAiMaskTool::commit() {
           }
           // The result of the queued Commit arrives through the session result observer.
           commit_operation_id_ = queued.operation_id;
+          emit commitSubmitted(queued.operation_id);
         },
         Qt::QueuedConnection);
   });

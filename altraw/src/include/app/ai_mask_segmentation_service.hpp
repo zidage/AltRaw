@@ -116,32 +116,22 @@ class AiMaskSegmentationService final : public IAiMaskSegmentationRunner {
   [[nodiscard]] auto IsClosed() const -> bool { return closed_; }
 
  private:
-  /// The models of the sidecar that a call of this service has used: the sidecar keeps them
-  /// loaded until Close() unloads them.
-  struct UsedModels {
-    bool encoder  = false;
-    bool decoder  = false;
-    bool head     = false;
-    bool subject  = false;
-    bool sky_head = false;
-  };
-
   [[nodiscard]] static auto LocalFailure(std::string message) -> SegmentationCallStatus;
   auto StartSession(const SegmentationRgb8Image& image, const std::string& image_key)
       -> SegmentationSessionResult;
   /// @p call plus `load` when a model of @p needed has not been used, plus `start` when
-  /// @p encodes and the session image has no embedding from an earlier call.
-  [[nodiscard]] auto Timeout(std::chrono::milliseconds call, const UsedModels& needed,
-                             bool encodes) const -> std::chrono::milliseconds;
-  void               MarkUsed(const UsedModels& needed, bool encodes);
+  /// the request needs an embedding and the session image has none.
+  [[nodiscard]] auto Timeout(std::chrono::milliseconds call, AiMaskModels needed) const
+      -> std::chrono::milliseconds;
+  /// Record successful loads or reconcile a failed call with the sidecar's resident models.
+  void FinishInference(const SegmentationCallStatus& status, AiMaskModels needed);
 
-  std::shared_ptr<SidecarMemory> memory_;
-  void                           FinishInference(const SegmentationCallStatus& status);
-  std::shared_ptr<void>     sidecar_lease_;
+  std::shared_ptr<SidecarMemory>                      memory_;
+  std::shared_ptr<void>                               sidecar_lease_;
   std::unique_ptr<sidecar_client::SegmentationClient> client_;
   AiMaskSegmentationTimeouts                          timeouts_;
   std::string                                         session_id_;
-  UsedModels                                          used_models_;
+  AiMaskModels                                        used_models_;
   /// True when a call has encoded the image of the current session.
   bool                                                image_encoded_ = false;
   bool                                                closed_        = false;

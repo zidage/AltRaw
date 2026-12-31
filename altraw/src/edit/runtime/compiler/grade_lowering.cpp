@@ -18,9 +18,10 @@ auto CompileAdjustmentAlgorithm(const OperatorTypeId& type) -> CompiledAdjustmen
   if (type == type_ids::Shadows() || type == type_ids::Highlights()) {
     return CompiledAdjustmentAlgorithm::LocalLaplacian;
   }
-  if (type == type_ids::Clarity() || type == type_ids::GradeClarity() ||
-      type == type_ids::Sharpen() || type == type_ids::GradeSharpen() ||
-      type == type_ids::Halation() || type == type_ids::FilmGrain()) {
+  if (type == type_ids::GradeSkinRetouch() || type == type_ids::Clarity() ||
+      type == type_ids::GradeClarity() || type == type_ids::Sharpen() ||
+      type == type_ids::GradeSharpen() || type == type_ids::Halation() ||
+      type == type_ids::FilmGrain()) {
     return CompiledAdjustmentAlgorithm::Neighborhood;
   }
   return CompiledAdjustmentAlgorithm::Pointwise;
@@ -105,7 +106,7 @@ auto LowerGrade(const ColorGradeNodeModel& grade, const GraphValueId& scene_inpu
     compiled.mask_output = compiled.mask_stack->union_output;
   }
 
-  // Fixed stage order: Basic Tone pointwise stage, the Local Laplacian stage, then the
+  // Fixed stage order: Detail, Basic Tone pointwise stage, the Local Laplacian stage, then the
   // Color pointwise stage. Stored document order never selects execution order.
   std::vector<OperatorTypeId> document_types;
   document_types.reserve(grade.AdjustmentCount());

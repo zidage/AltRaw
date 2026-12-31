@@ -4,10 +4,11 @@
 #pragma once
 
 #include <array>
+#include <bitset>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <mutex>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -16,6 +17,18 @@
 #include "vulkan/render_memory_manager.hpp"
 
 namespace altraw {
+
+/// Indices of the independently loaded segmentation models in the sidecar.
+enum AiMaskModel : std::size_t {
+  kSubjectModel,
+  kImageEncoder,
+  kPeopleHead,
+  kSkyHead,
+  kPromptDecoder,
+  kSelfieMulticlass,
+  kMaskModelCount
+};
+using AiMaskModels = std::bitset<kMaskModelCount>;
 
 /// Charges of one child process. Only its segmentation worker changes the mask state.
 /// The runtime keeps this owner through failed unloads, until the process exits.
@@ -33,7 +46,7 @@ class SidecarMemory {
   void               Unloaded();
   /// Acquire model growth and scratch before dispatch. An unavailable status keeps the
   /// possible partial load charged until a later confirmation.
-  void               BeginMask(std::optional<SegmentationTask> task);
+  void               BeginMask(AiMaskModels needed);
   void               FinishMask(const SegmentationStatus* failure = nullptr);
   /// Reserve the high-water size of the resident vision or multimodal session.
   [[nodiscard]] auto Semantic(const AiSidecarRuntimeModelInfo& model, size_t count, bool text)
@@ -43,9 +56,11 @@ class SidecarMemory {
 
  private:
   Resolve                             resolve_;
+  enum class PortraitProvider { NoneAvailable, DirectML, CoreML };
+  PortraitProvider                                  portrait_    = PortraitProvider::NoneAvailable;
   Manager*                            mask_device_ = nullptr;
-  std::array<Manager::Allocation, 5>  models_;
-  std::array<Manager::Reservation, 5> loading_;
+  std::array<Manager::Allocation, kMaskModelCount>  models_;
+  std::array<Manager::Reservation, kMaskModelCount> loading_;
   Manager::Reservation                workspace_;
   Manager::Allocation                 image_;
   std::vector<Manager::Allocation>    cached_;

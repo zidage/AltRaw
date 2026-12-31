@@ -76,6 +76,7 @@ set(EDIT_GRAPH_SRCS
     ${ALCEDO_SRC_ROOT}/edit/operators/models/adjustment_catalog.cpp
     ${ALCEDO_SRC_ROOT}/edit/operators/models/cat02_white_balance_model.cpp
     ${ALCEDO_SRC_ROOT}/edit/operators/models/clarity_model.cpp
+    ${ALCEDO_SRC_ROOT}/edit/operators/models/grade_skin_retouch_model.cpp
     ${ALCEDO_SRC_ROOT}/edit/operators/models/color_wheel_model.cpp
     ${ALCEDO_SRC_ROOT}/edit/operators/models/color_wheel_tone.cpp
     ${ALCEDO_SRC_ROOT}/edit/operators/models/curve_model.cpp

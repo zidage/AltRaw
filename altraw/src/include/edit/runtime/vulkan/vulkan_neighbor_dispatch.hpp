@@ -62,6 +62,12 @@ struct VulkanNeighborOps {
   using HorizontalScratch = ResourceLease<VulkanBackend>;
   using LutBinding        = VulkanLutBinding;
 
+  /// Filter both scales in linear AP1. The last pass can overwrite its own source pixel.
+  /// The destination must be a scene work buffer. The caller cancels on allocation or GPU error.
+  static void ExecuteSkinRetouch(VulkanRenderDevice& device, const FrameSceneBinding& src,
+                                 const FrameSceneBinding& dst, const NeighborWork& work,
+                                 std::uint32_t width, std::uint32_t height);
+
   static auto AcquireHorizontalScratch(VulkanRenderDevice& device, std::uint32_t width,
                                        std::uint32_t height) -> HorizontalScratch;
 

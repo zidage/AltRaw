@@ -149,11 +149,28 @@ Icon source: https://github.com/tabler/tabler-icons/blob/main/icons/outline/bran
 
 Icon source: https://github.com/tabler/tabler-icons/blob/main/icons/outline/exclamation-mark.svg
 
+AI Mask clothing selection uses the shirt outline with a white stroke.
+Icon source: https://github.com/tabler/tabler-icons/blob/main/icons/outline/shirt.svg
+
 20d) Lucide gpu
 Upstream: https://github.com/lucide-icons/lucide/blob/main/icons/gpu.svg
 Copyright (c) 2026 Lucide Icons and Contributors
 License: ISC
 License text file: third_party_licenses/Lucide-LICENSE.txt
+
+20e) UIX Icons
+Upstream: https://github.com/mdrakibshekh/uix-icons
+Source: https://api.iconify.design/uix/human-body.svg
+Copyright (c) 2026 Rakib Shekh, trading as Sigma Studio
+License: MIT
+License text file: third_party_licenses/UIX-Icons-LICENSE.txt
+AI Mask uses human-body with a white 2 px stroke. Body Skin uses a dashed head.
+
+20f) Google Material Symbols
+Upstream: https://github.com/google/material-design-icons
+Source: https://api.iconify.design/material-symbols/face-outline.svg
+License: Apache-2.0 (see LICENSE)
+AI Mask uses the face outline with a white fill.
 
 20) OpenMP / OpenGL
 Status: Referenced by CMake as system/runtime/toolchain components. They are not mirrored here from GitHub in this folder.
@@ -281,6 +298,21 @@ License
 License text file: third_party_licenses/ExifTool-Artistic-License.txt
 Usage note: scripts/build_nikon_lens_id_map.py converts the %nikonLensIDs table and the Z-mount
 LensID values of Nikon.pm into the lens names of id_map.json. No ExifTool code is used.
+
+36) OpenSkinRetouch (portrait model conversion and Skin Retouch)
+Shaders: https://github.com/alfred8huang/OpenSkinRetouch/tree/2dcebc41cc372f5a36db6771536753bc9ed47db0/shaders/glsl
+AltRaw adapts skin_filter_h.comp, skin_filter_v.comp and skin_retouch.comp to Slang. It uses
+linear AP1, local color references, packed RGB buffers and the existing Color Grade blend.
+Upstream: https://github.com/alfred8huang/OpenSkinRetouch/blob/2dcebc41cc372f5a36db6771536753bc9ed47db0/scripts/convert_mediapipe_skin_seg.py
+License: Apache-2.0 (see LICENSE)
+Changes: AltRaw pins the Google source, uses normalized NHWC float tensors for both formats,
+compiles a float32 Core ML model and compares all six classes with the Lite interpreter.
+The conversion tool does not include the upstream mask processing code.
+
+37) Google MediaPipe Selfie Multiclass (optional AI Mask model set v2)
+Upstream: https://huggingface.co/litert-community/MediaPipe-ImageSegmenter-Selfie-Multiclass
+License: Apache-2.0 (see LICENSE)
+AltRaw converts the weights to ONNX and Core ML. The installer does not include the weights.
 
 E) Redistribution reminder
 

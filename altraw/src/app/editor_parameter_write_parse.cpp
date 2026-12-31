@@ -1,8 +1,6 @@
 //  Copyright 2026 Yurun Zi
 //  SPDX-License-Identifier: Apache-2.0
 
-#include "app/editor_parameter_write.hpp"
-
 #include <array>
 #include <cmath>
 #include <exception>
@@ -20,6 +18,7 @@
 #include "app/dcp_camera_profile_binding.hpp"
 #include "app/editor_aldrt_fields.hpp"
 #include "app/editor_detail_fields.hpp"
+#include "app/editor_parameter_write.hpp"
 #include "edit/graph/aldrt_params.hpp"
 #include "edit/graph/develop_node_model.hpp"
 #include "edit/graph/drt_node_model.hpp"
@@ -28,6 +27,7 @@
 #include "edit/operators/models/cat02_white_balance_model.hpp"
 #include "edit/operators/models/color_wheel_model.hpp"
 #include "edit/operators/models/curve_model.hpp"
+#include "edit/operators/models/grade_skin_retouch_model.hpp"
 #include "edit/operators/models/hls_model.hpp"
 #include "edit/operators/models/sharpen_model.hpp"
 #include "edit/operators/models/tone_curve_presets.hpp"
@@ -725,6 +725,25 @@ auto ParseDetailWrite(const EditorDetailField& field, const nlohmann::json& para
       (params.contains(field.field_key) && params.at(std::string{field.field_key}).is_object())
           ? UnwrapObject(params, {field.field_key}, field.field_key)
           : RequireObject(params, field.field_key);
+  if (field.detail == EditorDetailAdjustment::SkinRetouch) {
+    // History stores all nine settings. A control write owns only the named scalar.
+    if (form == ParseForm::Value) return ParseSkinRetouch(object);
+    const auto spec = EditorDetailPropertySpecOf(field);
+    RejectUnknownKeys(object, {spec.model_key, field.field_key, "value"}, field.field_key);
+    if (object.size() != 1 || !object.begin()->is_number()) {
+      throw std::invalid_argument(std::string{field.field_key} + " requires one number");
+    }
+    const auto value = object.begin()->get<double>();
+    if (!std::isfinite(value) || value < spec.minimum || value > spec.maximum) {
+      std::ostringstream message;
+      message << field.field_key << " must be in [" << spec.minimum << ", " << spec.maximum << "]";
+      throw std::invalid_argument(message.str());
+    }
+    if (field.property == EditorDetailProperty::Mode && value != 0 && value != 1) {
+      throw std::invalid_argument("Skin Retouch mode must be 0 or 1");
+    }
+    return EditorScalarWrite{static_cast<float>(value)};
+  }
   const auto properties = field.detail == EditorDetailAdjustment::Clarity
                               ? std::span<const EditorDetailProperty>{kClarityDetailProperties}
                               : std::span<const EditorDetailProperty>{kSharpenDetailProperties};
@@ -1016,6 +1035,9 @@ auto ParseWriteOrThrow(std::string_view field, const nlohmann::json& params, Par
   }
   if (field == "vibrance") {
     return ParseScalarWrite(params, field, "vibrance");
+  }
+  if (field == GradeSkinRetouchModel::kInstanceSuffix) {
+    return ParseSkinRetouch(params);
   }
   if (const auto* detail = FindEditorDetailField(field); detail != nullptr) {
     return ParseDetailWrite(*detail, params, form);

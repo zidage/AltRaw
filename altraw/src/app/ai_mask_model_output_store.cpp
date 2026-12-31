@@ -28,20 +28,6 @@ auto CallFailure(const SegmentationCallStatus& status, std::string_view call) ->
                                      : status.error);
 }
 
-auto TaskText(AiMaskTaskKind task) -> std::string_view {
-  switch (task) {
-    case AiMaskTaskKind::Subject:
-      return "subject";
-    case AiMaskTaskKind::Background:
-      return "background";
-    case AiMaskTaskKind::Sky:
-      return "sky";
-    case AiMaskTaskKind::People:
-      return "people";
-  }
-  throw std::logic_error("AI Mask: unknown task kind");
-}
-
 auto SidecarTask(AiMaskTaskKind task) -> SegmentationTask {
   switch (task) {
     case AiMaskTaskKind::Subject:
@@ -52,6 +38,16 @@ auto SidecarTask(AiMaskTaskKind task) -> SegmentationTask {
       return SegmentationTask::kSky;
     case AiMaskTaskKind::People:
       return SegmentationTask::kPeople;
+    case AiMaskTaskKind::Skin:
+      return SegmentationTask::kSkin;
+    case AiMaskTaskKind::FaceSkin:
+      return SegmentationTask::kFaceSkin;
+    case AiMaskTaskKind::BodySkin:
+      return SegmentationTask::kBodySkin;
+    case AiMaskTaskKind::Hair:
+      return SegmentationTask::kHair;
+    case AiMaskTaskKind::Clothes:
+      return SegmentationTask::kClothes;
   }
   throw std::logic_error("AI Mask: unknown task kind");
 }
@@ -96,7 +92,7 @@ AiMaskModelOutputStore::AiMaskModelOutputStore(IAiMaskSegmentationRunner& runner
     : runner_(runner), extent_(extent), guide_(std::move(guide)) {}
 
 auto AiMaskModelOutputStore::TaskKey(AiMaskTaskKind task) -> std::string {
-  return nlohmann::json{{"task", TaskText(task)}}.dump();
+  return nlohmann::json{{"task", AiMaskTaskName(task)}}.dump();
 }
 
 auto AiMaskModelOutputStore::PersonKey(std::uint32_t person_index) -> std::string {
@@ -165,7 +161,7 @@ auto AiMaskModelOutputStore::EnsureTask(AiMaskTaskKind task) -> AiMaskStepResult
   if (task_outputs_.contains(key)) {
     return {};
   }
-  const auto result = runner_.RunTask(SidecarTask(task), std::nullopt);
+  auto result = runner_.RunTask(SidecarTask(task), std::nullopt);
   if (!result.status.ok) {
     return CallFailure(result.status, "task");
   }
@@ -173,13 +169,28 @@ auto AiMaskModelOutputStore::EnsureTask(AiMaskTaskKind task) -> AiMaskStepResult
     return {AiMaskStepStatus::NotFound,
             result.message.empty() ? "The task found nothing." : result.message};
   }
-  // The Sky alpha of the sky head keeps its partial values (SM3.E decision S9); the S3OD alpha
-  // of the other tasks keeps the D23 gain.
-  auto stored = StoreTaskResult(
-      key, result,
-      task == AiMaskTaskKind::Sky ? AiMaskAlphaGain::kOne : AiMaskAlphaGain::kHalfUpscaleFactor);
+  const bool portrait = IsPortraitTask(task);
+  if (portrait) {
+    const auto& box = result.mask_box;
+    if (result.mask_kind != SegmentationTaskMaskKind::kAlpha || result.mask_width != 256 ||
+        result.mask_height != 256 || result.alpha_values.size() != 256 * 256 || box.x0 != 0 ||
+        box.y0 != 0 || box.x1 != 1 || box.y1 != 1 || !result.people.empty()) {
+      return Failed("Expected one full-image 256 x 256 portrait alpha grid.");
+    }
+    bool present = false;
+    for (float value : result.alpha_values) {
+      if (!(value >= 0 && value <= 1)) return Failed("Invalid portrait alpha value.");
+      present |= value >= 0.5f;
+    }
+    if (!present) return Failed("The reported portrait selection has no foreground.");
+  }
+  // Only S3OD uses scale-dependent contrast.
+  auto stored = StoreTaskResult(key, result,
+                                portrait || task == AiMaskTaskKind::Sky
+                                    ? AiMaskAlphaGain::kOne
+                                    : AiMaskAlphaGain::kHalfUpscaleFactor);
   if (stored.status == AiMaskStepStatus::Applied && task == AiMaskTaskKind::People) {
-    people_ = result.people;
+    people_ = std::move(result.people);
   }
   return stored;
 }
@@ -189,7 +200,7 @@ auto AiMaskModelOutputStore::EnsurePerson(std::uint32_t person_index) -> AiMaskS
   if (task_outputs_.contains(key)) {
     return {};
   }
-  const auto result = runner_.RunTask(SegmentationTask::kPerson, person_index);
+  auto result = runner_.RunTask(SegmentationTask::kPerson, person_index);
   if (!result.status.ok) {
     return CallFailure(result.status, "person task");
   }
@@ -203,14 +214,14 @@ auto AiMaskModelOutputStore::EnsurePerson(std::uint32_t person_index) -> AiMaskS
   return StoreTaskResult(key, result, AiMaskAlphaGain::kHalfUpscaleFactor);
 }
 
-auto AiMaskModelOutputStore::StoreTaskResult(const std::string&            key,
-                                             const SegmentationTaskResult& result,
+auto AiMaskModelOutputStore::StoreTaskResult(const std::string& key, SegmentationTaskResult& result,
                                              AiMaskAlphaGain alpha_gain) -> AiMaskStepResult {
   AiMaskModelOutput output;
   switch (result.mask_kind) {
     case SegmentationTaskMaskKind::kAlpha:
-      output = AiMaskAlphaGrid{result.mask_width, result.mask_height, result.alpha_values,
-                               OrderedBox(result.mask_box), alpha_gain};
+      output =
+          AiMaskAlphaGrid{result.mask_width, result.mask_height, std::move(result.alpha_values),
+                          OrderedBox(result.mask_box), alpha_gain};
       break;
     case SegmentationTaskMaskKind::kNone:
       return Failed("the segmentation task returned no mask");

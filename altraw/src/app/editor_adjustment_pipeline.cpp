@@ -13,7 +13,7 @@ namespace altraw {
 namespace {
 
 // Every accepted field key, including the aliases that panels and older history rows use.
-constexpr std::array<std::pair<std::string_view, EditorAdjustmentField>, 53> kFieldKeys = {{
+constexpr std::array<std::pair<std::string_view, EditorAdjustmentField>, 63> kFieldKeys = {{
     {"exposure", EditorAdjustmentField::Exposure},
     {"contrast", EditorAdjustmentField::Contrast},
     {"white", EditorAdjustmentField::Whites},
@@ -58,6 +58,17 @@ constexpr std::array<std::pair<std::string_view, EditorAdjustmentField>, 53> kFi
     {"sharpen_threshold", EditorAdjustmentField::SharpenThreshold},
     {"sharpen_detail", EditorAdjustmentField::SharpenDetail},
     {"sharpen_edge_masking", EditorAdjustmentField::SharpenEdgeMasking},
+    {"grade_skin_retouch", EditorAdjustmentField::GradeSkinRetouch},
+    {"grade_skin_retouch_mode", EditorAdjustmentField::GradeSkinRetouchMode},
+    {"grade_skin_retouch_smoothing", EditorAdjustmentField::GradeSkinRetouchSmoothing},
+    {"grade_skin_retouch_texture", EditorAdjustmentField::GradeSkinRetouchTexture},
+    {"grade_skin_retouch_radius", EditorAdjustmentField::GradeSkinRetouchRadius},
+    {"grade_skin_retouch_hue_uniformity", EditorAdjustmentField::GradeSkinRetouchHueUniformity},
+    {"grade_skin_retouch_saturation_uniformity",
+     EditorAdjustmentField::GradeSkinRetouchSaturationUniformity},
+    {"grade_skin_retouch_shadow_softening", EditorAdjustmentField::GradeSkinRetouchShadowSoftening},
+    {"grade_skin_retouch_rosiness", EditorAdjustmentField::GradeSkinRetouchRosiness},
+    {"grade_skin_retouch_brightness", EditorAdjustmentField::GradeSkinRetouchBrightness},
     {"grade_clarity", EditorAdjustmentField::GradeClarity},
     {"grade_clarity_scale", EditorAdjustmentField::GradeClarityScale},
     {"grade_clarity_midtone_emphasis", EditorAdjustmentField::GradeClarityMidtoneEmphasis},

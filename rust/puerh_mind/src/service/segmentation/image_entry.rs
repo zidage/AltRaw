@@ -10,7 +10,7 @@
 //!   people and sky head, and the sky head;
 //! - the People list: the head output and one crop image per listed person (SM3.D decisions E4
 //!   and E5), with one alpha slot per person;
-//! - the Sky result (SM3.E) and the Subject alpha (C8).
+//! - the Sky result (SM3.E), Subject alpha (C8), and six portrait probabilities per pixel.
 //!
 //! So Subject and Background run S3OD on the pixels without the encoder, and a cached image keeps
 //! every result for a later session of the same key. The entry lifetime ends at the latest with an
@@ -25,6 +25,7 @@
 use std::sync::{Arc, Mutex};
 
 use super::backend::ImageFeatures;
+use super::task_masks::portrait::PortraitProbabilities;
 use super::task_masks::{PersonBox, PixelRect, SubjectAlpha, SubjectInputImage};
 use super::tensor::TensorF32;
 
@@ -102,6 +103,7 @@ pub struct ImageEntry {
     pub people: ResultSlot<PeopleResult>,
     pub sky: ResultSlot<SkyResult>,
     pub subject: ResultSlot<SubjectAlpha>,
+    pub portrait: ResultSlot<PortraitProbabilities>,
 }
 
 impl ImageEntry {
@@ -114,6 +116,7 @@ impl ImageEntry {
             people: Mutex::new(None),
             sky: Mutex::new(None),
             subject: Mutex::new(None),
+            portrait: Mutex::new(None),
         }
     }
 }

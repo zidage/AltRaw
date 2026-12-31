@@ -1102,11 +1102,13 @@ alcedo_register_test_target(ProjectPackageWriterTest app ci_core)
 add_executable(AiSidecarFakeRuntime ${ALCEDO_TEST_ROOT}/app/ai_sidecar_fake_runtime_main.cpp)
 alcedo_register_test_target(AiSidecarFakeRuntime app)
 
-add_executable(AiSidecarRuntimeServiceTest ${ALCEDO_TEST_ROOT}/app/ai_sidecar_runtime_service_test.cpp)
+add_executable(AiSidecarRuntimeServiceTest
+  ${ALCEDO_TEST_ROOT}/app/ai_sidecar_runtime_service_test.cpp
+  ${ALCEDO_TEST_ROOT}/app/portrait_mask_provider_test.cpp)
 target_include_directories(AiSidecarRuntimeServiceTest PUBLIC ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR})
 target_compile_definitions(AiSidecarRuntimeServiceTest PRIVATE
   ALCEDO_AI_SIDECAR_FAKE_RUNTIME_PATH="$<TARGET_FILE:AiSidecarFakeRuntime>")
-target_link_libraries(AiSidecarRuntimeServiceTest AiSidecarRuntimeService ProjectService AppDiagnostics
+target_link_libraries(AiSidecarRuntimeServiceTest AiSidecarRuntimeService AiMaskEditSession ProjectService AppDiagnostics
   GTest::gtest)
 add_dependencies(AiSidecarRuntimeServiceTest AiSidecarFakeRuntime)
 gtest_discover_tests(AiSidecarRuntimeServiceTest TEST_PREFIX "AiSidecarRuntimeServiceTest."
@@ -1130,9 +1132,11 @@ gtest_discover_tests(AiMaskSegmentationServiceTest TEST_PREFIX "AiMaskSegmentati
 alcedo_register_test_target(AiMaskSegmentationServiceTest app ci_core)
 
 # SM5.2: AI Mask edit session (session history, model outputs, composition, commit payload).
-add_executable(AiMaskEditSessionTest ${ALCEDO_TEST_ROOT}/app/ai_mask_edit_session_test.cpp)
-target_include_directories(AiMaskEditSessionTest PUBLIC ${ALCEDO_INCLUDE_DIR})
-target_link_libraries(AiMaskEditSessionTest AiMaskEditSession opencv_core opencv_imgproc
+add_executable(AiMaskEditSessionTest
+  ${ALCEDO_TEST_ROOT}/app/ai_mask_edit_session_test.cpp
+  ${ALCEDO_TEST_ROOT}/app/portrait_mask_session_test.cpp)
+target_include_directories(AiMaskEditSessionTest PUBLIC ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR})
+target_link_libraries(AiMaskEditSessionTest AiMaskEditSession Storage opencv_core opencv_imgproc
   GTest::gtest_main)
 gtest_discover_tests(AiMaskEditSessionTest TEST_PREFIX "AiMaskEditSessionTest."
   PROPERTIES LABELS "ci_core_flow")

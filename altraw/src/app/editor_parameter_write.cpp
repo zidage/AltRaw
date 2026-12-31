@@ -23,6 +23,7 @@
 #include "edit/operators/models/clarity_model.hpp"
 #include "edit/operators/models/color_wheel_model.hpp"
 #include "edit/operators/models/curve_model.hpp"
+#include "edit/operators/models/grade_skin_retouch_model.hpp"
 #include "edit/operators/models/hls_model.hpp"
 #include "edit/operators/models/i_operator_model.hpp"
 #include "edit/operators/models/lmt_model.hpp"
@@ -99,7 +100,7 @@ void ApplyDetailUpdate(IOperatorModel& base, const EditorDetailField& field, Upd
 }
 
 /**
- * @brief Write one Clarity or Sharpen field to its Model.
+ * @brief Write one Detail field to its Model.
  *
  * The write is the update of the adjustment (ClarityUpdate or SharpenUpdate), which can set any of
  * its values, or a scalar, which sets the value that @p field names (the slider of the field). The
@@ -108,6 +109,16 @@ void ApplyDetailUpdate(IOperatorModel& base, const EditorDetailField& field, Upd
 void ApplyDetailWrite(IOperatorModel& model, const EditorDetailField& field,
                       const EditorParameterWrite& write) {
   const auto* scalar = std::get_if<EditorScalarWrite>(&write);
+  if (field.detail == EditorDetailAdjustment::SkinRetouch) {
+    auto* retouch = dynamic_cast<GradeSkinRetouchModel*>(&model);
+    if (!retouch) throw std::invalid_argument("Expected Skin Retouch on the selected grade");
+    if (scalar) {
+      retouch->SetControlValue(EditorDetailPropertySpecOf(field).model_key, scalar->value);
+    } else {
+      retouch->ApplyUpdate(RequireWrite<SkinRetouchPayload>(write, field.field_key));
+    }
+    return;
+  }
   if (field.detail == EditorDetailAdjustment::Clarity) {
     ClarityUpdate update;
     if (scalar != nullptr) {
@@ -160,6 +171,14 @@ void ApplyDetailWrite(IOperatorModel& model, const EditorDetailField& field,
 
 void ApplyColorGradeWrite(IOperatorModel& model, std::string_view field,
                           const EditorParameterWrite& write) {
+  if (field == GradeSkinRetouchModel::kInstanceSuffix) {
+    auto* typed = dynamic_cast<GradeSkinRetouchModel*>(&model);
+    if (!typed) {
+      throw std::invalid_argument("Adjustment Model type does not match Skin Retouch");
+    }
+    typed->ApplyUpdate(RequireWrite<SkinRetouchPayload>(write, field));
+    return;
+  }
   if (field == "exposure") {
     ApplyScalarValue<ExposureModel>(model, field, RequireWrite<EditorScalarWrite>(write, field).value);
     return;

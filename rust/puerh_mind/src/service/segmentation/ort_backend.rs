@@ -7,7 +7,7 @@
 //! CPU memory arena setting (`DisableCpuMemArena`) to the CPU execution provider that ONNX Runtime
 //! always keeps for node placement.
 //!
-//! The DirectML sessions of the encoder, S3OD, and the sky head also switch off the DirectML memory
+//! The DirectML sessions of the encoder, S3OD, portrait model and sky head disable the memory
 //! arena (issue #532). With the arena, DirectML rounds each work buffer of a run up to a power of
 //! two and keeps it until the session closes: about 1 GB for each of these models (the sky head:
 //! 1,150 MB against 122 MB after its first run, SM3.E plan decision S7). Without the arena, the
@@ -35,15 +35,15 @@ use ort::{
 };
 
 use super::backend::{
-    HeadOutput, ImageFeatures, SegmentationBackend, SegmentationBackendFactory,
+    HeadOutput, ImageFeatures, PortraitModel, SegmentationBackend, SegmentationBackendFactory,
     SegmentationDecoder, SegmentationEncoder, SegmentationHead, SegmentationModelRole,
     SkyHeadModel, SubjectModel, SubjectOutput, UnsupportedDevice, features_of,
 };
 use super::model_set::{
     CENTER_LOGITS_SHAPE, CENTER_OFFSET_SHAPE, DECODER, ENCODER, HEAD, HIGH_RES_FEATS_0_SHAPE,
     HIGH_RES_FEATS_1_SHAPE, IMAGE_EMBED_SHAPE, LOG_SIZE_SHAPE, ModelSpec, PIXEL_VALUES_SHAPE,
-    PRESENCE_LOGITS_SHAPE, SKY_ALPHA_SHAPE, SKY_HEAD, SKY_LOGITS_SHAPE, SUBJECT,
-    SUBJECT_MASKS_SHAPE, SUBJECT_SCORES_SHAPE, spec,
+    PORTRAIT, PORTRAIT_INPUT, PORTRAIT_LOGITS, PRESENCE_LOGITS_SHAPE, SKY_ALPHA_SHAPE, SKY_HEAD,
+    SKY_LOGITS_SHAPE, SUBJECT, SUBJECT_MASKS_SHAPE, SUBJECT_SCORES_SHAPE, spec,
 };
 use super::ort_decoder::OrtDecoder;
 use super::tensor::TensorF32;
@@ -123,6 +123,7 @@ fn frees_work_buffers_after_run(role: SegmentationModelRole) -> bool {
         SegmentationModelRole::Encoder
             | SegmentationModelRole::Subject
             | SegmentationModelRole::SkyHead
+            | SegmentationModelRole::SelfieMulticlass
     )
 }
 
@@ -148,8 +149,15 @@ fn session_builder(
             .with_config_entry(DIRECTML_DISABLE_MEMORY_ARENA, "1")
             .map_err(|e| anyhow!("failed to switch off the DirectML memory arena: {e}"))?;
     }
+    let portrait = role == SegmentationModelRole::SelfieMulticlass;
+    if portrait && matches!(device, OrtSegmentationDevice::DirectMl(_)) {
+        // This graph runs entirely on DirectML. Reject any nodes assigned to the CPU.
+        builder = builder
+            .with_config_entry("session.disable_cpu_ep_fallback", "1")
+            .map_err(|e| anyhow!("failed to require DirectML for selfie_multiclass: {e}"))?;
+    }
     builder
-        .with_execution_providers(execution_providers(device)?)
+        .with_execution_providers(execution_providers(device, portrait)?)
         .map_err(|e| {
             anyhow!(
                 "failed to register the {} execution provider: {e}",
@@ -165,22 +173,28 @@ fn cpu_arena_off() -> ep::ExecutionProviderDispatch {
 #[cfg(windows)]
 fn execution_providers(
     device: OrtSegmentationDevice,
+    portrait: bool,
 ) -> Result<Vec<ep::ExecutionProviderDispatch>> {
     Ok(match device {
         OrtSegmentationDevice::Cpu => vec![cpu_arena_off().error_on_failure()],
-        OrtSegmentationDevice::DirectMl(ordinal) => vec![
-            ep::DirectML::default()
+        OrtSegmentationDevice::DirectMl(ordinal) => {
+            let directml = ep::DirectML::default()
                 .with_device_id(ordinal)
                 .build()
-                .error_on_failure(),
-            cpu_arena_off(),
-        ],
+                .error_on_failure();
+            if portrait {
+                vec![directml]
+            } else {
+                vec![directml, cpu_arena_off()]
+            }
+        }
     })
 }
 
 #[cfg(not(windows))]
 fn execution_providers(
     device: OrtSegmentationDevice,
+    _portrait: bool,
 ) -> Result<Vec<ep::ExecutionProviderDispatch>> {
     match device {
         OrtSegmentationDevice::Cpu => Ok(vec![cpu_arena_off().error_on_failure()]),
@@ -297,6 +311,12 @@ impl SegmentationBackend for OrtSegmentationBackend {
     fn load_subject_model(&self, directory: &Path) -> Result<Box<dyn SubjectModel>> {
         Ok(Box::new(OrtSubjectModel {
             session: load_session(directory, &SUBJECT, self.device)?,
+        }))
+    }
+
+    fn load_portrait(&self, directory: &Path) -> Result<Box<dyn PortraitModel>> {
+        Ok(Box::new(OrtPortrait {
+            session: load_session(directory, &PORTRAIT, self.device)?,
         }))
     }
 
@@ -481,6 +501,28 @@ impl SkyHeadModel for OrtSkyHead {
     }
 }
 
+struct OrtPortrait {
+    session: Session,
+}
+
+impl PortraitModel for OrtPortrait {
+    fn run(&mut self, pixels: &TensorF32) -> Result<TensorF32> {
+        pixels.expect_shape(PORTRAIT.inputs[0], &PORTRAIT_INPUT)?;
+        let view = TensorRef::from_array_view((pixels.shape(), pixels.data()))
+            .map_err(|e| anyhow!("failed to bind selfie_multiclass input: {e}"))?;
+        let outputs = self
+            .session
+            .run(vec![(PORTRAIT.inputs[0], view)])
+            .map_err(|e| anyhow!("failed to run selfie_multiclass: {e}"))?;
+        read_output(
+            &outputs,
+            PORTRAIT.role.as_str(),
+            PORTRAIT.onnx_outputs[0],
+            &PORTRAIT_LOGITS,
+        )
+    }
+}
+
 struct OrtSubjectModel {
     session: Session,
 }
@@ -551,7 +593,10 @@ mod tests {
     }
 
     #[test]
-    fn only_encoder_subject_and_sky_head_free_work_buffers_after_run() {
+    fn directml_frees_work_buffers_except_for_decoder_and_people_head() {
+        assert!(frees_work_buffers_after_run(
+            SegmentationModelRole::SelfieMulticlass
+        ));
         assert!(frees_work_buffers_after_run(SegmentationModelRole::Encoder));
         assert!(frees_work_buffers_after_run(SegmentationModelRole::Subject));
         assert!(frees_work_buffers_after_run(SegmentationModelRole::SkyHead));

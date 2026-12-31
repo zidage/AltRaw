@@ -18,6 +18,7 @@
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/operators/models/cat02_white_balance_model.hpp"
 #include "edit/operators/models/clarity_model.hpp"
+#include "edit/operators/models/grade_skin_retouch_model.hpp"
 #include "edit/operators/models/lmt_model.hpp"
 #include "edit/operators/models/scalar_operator_model.hpp"
 #include "edit/operators/models/sharpen_model.hpp"
@@ -296,14 +297,14 @@ auto ReadGradeWhiteBalance(const PipelineDocument& document, const EditorParamet
                      out);
 }
 
-/// One Clarity or Sharpen value, `{"<Model key>": value}`, read from the Model of the target owner:
+/// One Detail value, `{"<Model key>": value}`, read from the Model of the target owner:
 /// the DRT/Post finish for `clarity`, `sharpen` and their values, the target Color Grade for the
 /// `grade_` fields. A target of the other owner or a Model of another type is an error.
 auto ReadDetailValue(const PipelineDocument& document, const EditorParameterTarget& target,
                      EditorPanelFieldPresentation* out, std::string* error) -> bool {
   const auto* field = FindEditorDetailField(target.field_key);
   if (field == nullptr) {
-    return SetError(error, "Not a Clarity or Sharpen panel field: " + target.field_key);
+    return SetError(error, "Not a Detail panel field: " + target.field_key);
   }
   const IOperatorModel* model = nullptr;
   if (field->scope == EditorDetailScope::Grade) {
@@ -321,7 +322,11 @@ auto ReadDetailValue(const PipelineDocument& document, const EditorParameterTarg
     return SetError(error, "Adjustment Model type does not match field " + target.field_key);
   }
   float value = 0.0f;
-  if (field->detail == EditorDetailAdjustment::Clarity) {
+  if (field->detail == EditorDetailAdjustment::SkinRetouch) {
+    const auto* retouch = dynamic_cast<const GradeSkinRetouchModel*>(model);
+    if (!retouch) return SetError(error, "Expected Skin Retouch on the selected grade");
+    value = retouch->ControlValue(EditorDetailPropertySpecOf(*field).model_key);
+  } else if (field->detail == EditorDetailAdjustment::Clarity) {
     value = EditorDetailValueOf(*ReadClarityPayload(*model), field->property);
   } else {
     value = EditorDetailValueOf(*ReadSharpenPayload(*model), field->property);
@@ -569,7 +574,7 @@ auto EditorPanelAdapterTable::Production() -> EditorPanelAdapterTable {
     table.Add({"hls", "look", &ReadHls, true});
     table.Add({"color_wheel", "look", &ReadColorWheel, true});
     table.Add({"lut", "lut", &ReadLut, true});
-    // The Clarity and Sharpen values of the DRT/Post finish, then those of the Color Grade.
+    // The Detail values of the DRT/Post finish, then those of the Color Grade.
     for (const auto& detail : kEditorDetailFields) {
       if (detail.scope == EditorDetailScope::Post) {
         table.Add({detail.field_key, "look", &ReadDetailValue});

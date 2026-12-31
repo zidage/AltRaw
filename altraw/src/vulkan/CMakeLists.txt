@@ -124,6 +124,13 @@ alcedo_add_slang_kernels(AlcedoVulkanKernels
     INCLUDE_DIRS "${ALCEDO_SRC_ROOT}"
 )
 
+alcedo_add_slang_kernels(AlcedoVulkanKernels
+    GROUP skin_retouch
+    SOURCE "${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/shader/skin_retouch.slang"
+    KERNELS skin_filter_h skin_filter_v skin_retouch
+    INCLUDE_DIRS "${ALCEDO_INCLUDE_ROOT}" "${ALCEDO_SRC_ROOT}"
+)
+
 # #1492: Sharpen of a Color Grade and of the DRT/Post finish.
 alcedo_add_slang_kernels(AlcedoVulkanKernels
     GROUP sharpen

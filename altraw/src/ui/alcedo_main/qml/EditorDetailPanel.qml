@@ -5,13 +5,13 @@ import Alcedo.Main 1.0
 
 // Detail page of the adjustment stack (#1490; DESIGN.md "Detail page"), after Look. The view at
 // the top shows the edited photograph at 100 % or 200 % (EditorDetailView); the switch in its
-// corner sets the magnification. The view stays in place: only the Clarity and Sharpen controls
+// corner sets the magnification. The view stays in place: only the selected grade controls
 // below it scroll. The grip under the view sets its height, from kMinViewHeight to a square; the
 // inspector keeps the height and the magnification across images and restarts. The view renders
 // only while this page is open and the stack is expanded.
 //
-// Below it, Clarity and Sharpen of the selected Color Grade (#1495), the same EditorDetailControls
-// as the DRT/Post finish of the Post Processing page. Another node kind has no grade values: the
+// Skin Retouch belongs only to a Color Grade. Clarity and Sharpen share their controls with
+// the DRT/Post finish of the Post Processing page. Another node kind has no grade values: the
 // controls are off and show their defaults. Neither a slider edit nor a node change moves the
 // region of the view.
 Item {
@@ -224,12 +224,29 @@ Item {
                 }
             }
 
-            // Clarity and Sharpen of the selected Color Grade, under its mask and mix.
+            // Keep keyboard focus in view even when the two retouch sections are open.
+            Connections {
+                target: detailScroll.Window.window
+                function onActiveFocusItemChanged() {
+                    const item = detailScroll.Window.window.activeFocusItem
+                    let parentItem = item
+                    while (parentItem && parentItem !== gradeDetailControls)
+                        parentItem = parentItem.parent
+                    if (!parentItem)
+                        return
+                    const y = item.mapToItem(detailScroll.contentItem, 0, 0).y
+                    const top = Math.min(y, detailScroll.contentY)
+                    detailScroll.contentY = Math.max(0, top, y + item.height - detailScroll.height)
+                }
+            }
+
+            // Grade adjustments use the selected node's mask and mix.
             EditorDetailControls {
                 id: gradeDetailControls
                 objectName: "gradeDetailControls"
                 width: detailScroll.width
                 scope: "grade"
+                gradeSelected: root.gradeSelected
                 editorSession: root.editorSession
                 controlsEnabled: root.controlsEnabled && root.gradeSelected
                 targetName: root.gradeSelected

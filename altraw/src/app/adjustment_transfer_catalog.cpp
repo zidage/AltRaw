@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "app/pipeline_history_applier.hpp"
+#include "app/skin_retouch_presets.hpp"
 #include "app/transfer_scene_path.hpp"
 #include "color/color_encoding_catalog.hpp"
 #include "edit/graph/adjustment_ownership.hpp"
@@ -57,7 +58,7 @@ auto AdjustmentDisplayName(const OperatorTypeId& type) -> std::string {
 auto ColorGradeSectionFor(const OperatorTypeId& type) -> AdjustmentTransferItemSection {
   if (type == type_ids::Hls() || type == type_ids::Saturation() || type == type_ids::Vibrance() ||
       type == type_ids::ColorWheel() || type == type_ids::GradeSharpen() ||
-      type == type_ids::GradeClarity()) {
+      type == type_ids::GradeClarity() || type == type_ids::GradeSkinRetouch()) {
     return AdjustmentTransferItemSection::Look;
   }
   if (type == type_ids::Lmt()) {
@@ -102,6 +103,9 @@ auto PathTail(const std::string& path) -> std::string {
 auto AdjustmentDisplayValue(const IOperatorModel& model) -> std::string {
   const auto params = model.ToJson();
   const auto type   = model.Type();
+  if (type == type_ids::GradeSkinRetouch()) {
+    return SkinRetouchPresetName(ParseSkinRetouch(params));
+  }
   if (type == type_ids::Cat02WhiteBalance()) {
     if (!params.value("enabled", true)) {
       return BoolText(false);

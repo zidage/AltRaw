@@ -1,19 +1,21 @@
 //  Copyright 2026 Yurun Zi
 //  SPDX-License-Identifier: Apache-2.0
 
-// Grade Sharpen (#1492) and Grade Clarity (#1493) on the Vulkan backend (plan
-// node_detail_and_inspection_plan.md phases 2 to 4): the Detail stage at the head of its Color
+// Skin Retouch, Clarity and Sharpen on Vulkan. The Detail stage at the head of its Color
 // Grade, the mix and the mask applied once, consecutive masked Grades, the curve input histogram
 // after the stage, and region renders against the full render.
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <memory>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -29,17 +31,23 @@
 #include "edit/input/raw_input_loader.hpp"
 #include "edit/mask/mask_model.hpp"
 #include "edit/operators/models/clarity_model.hpp"
+#include "edit/operators/models/grade_skin_retouch_model.hpp"
 #include "edit/operators/models/scalar_operator_model.hpp"
 #include "edit/operators/models/sharpen_model.hpp"
 #include "edit/runtime/curve_input_histogram.hpp"
 #include "edit/runtime/graph_compiler.hpp"
+#include "edit/runtime/pipeline_point_sample.hpp"
+#include "edit/runtime/scene_memory.hpp"
 #include "edit/runtime/texture_format.hpp"
 #include "edit/runtime/vulkan/vulkan_develop_pass.hpp"
 #include "edit/runtime/vulkan/vulkan_geometry_camera_pass.hpp"
 #include "edit/runtime/vulkan/vulkan_primary_grade_pass.hpp"
 #include "edit/runtime/vulkan/vulkan_renderer.hpp"
+#include "gpu/transient_buffer_arena.hpp"
 #include "image/image_buffer.hpp"
 #include "multi_grade_runtime_test_support.hpp"
+#include "utils/diagnostics/error_record.hpp"
+#include "vulkan/vulkan_test_fault.hpp"
 #include "vulkan_pass_test_support.hpp"
 #include "vulkan_workspace_test_support.hpp"
 
@@ -123,7 +131,8 @@ struct GradeImages {
 auto RenderMaskedGrades(VulkanRenderDevice& device, const PipelineDocument& document,
                         const PreparedRawInput&                           input,
                         const std::vector<const std::vector<std::byte>*>& masks,
-                        CurveInputHistogramRecord* histogram = nullptr) -> GradeImages {
+                        CurveInputHistogramRecord*                        histogram = nullptr,
+                        PipelinePointSampleRecord* sample = nullptr) -> GradeImages {
   const auto plan = Compile(document, input);
   device.BeginRender();
   GradeImages images;
@@ -141,7 +150,7 @@ auto RenderMaskedGrades(VulkanRenderDevice& device, const PipelineDocument& docu
       device.Workspace().Device().UploadTexture2D(lease.Texture(), *masks[index],
                                                   device.CommandContext());
     }
-    images.result = ExecuteVulkanPrimaryGrade(device, plan, input, document, histogram);
+    images.result = ExecuteVulkanPrimaryGrade(device, plan, input, document, histogram, sample);
     device.EndRender();
     device.WaitIdle();
   } catch (...) {
@@ -170,6 +179,217 @@ auto MaxDifference(std::span<const float> a, std::span<const float> b) -> float 
 }
 
 class VulkanGradeDetailTest : public vulkan_workspace_test::VulkanWorkspaceFixture {};
+
+TEST_F(VulkanGradeDetailTest, InactiveRetouchPreservesLegacyPixelsAndBrightnessAddsOnePass) {
+  const auto  input    = MakeInput();
+  auto        legacy   = multi_grade_test::MakeIdentityGradeDocument();
+  const auto& type     = type_ids::GradeSkinRetouch();
+  const auto  id       = legacy.PrimaryGrade()->Id();
+  const auto  instance = *legacy.PrimaryGrade()->FindAdjustmentIdByType(type);
+  legacy.PrimaryGrade()->RemoveAdjustment(instance);
+  legacy.MarkTopologyChanged();
+  GradeSharpen(legacy).SetAmount(48);
+  auto               restored = PipelineDocument::FromJson(legacy.ToJson());
+  VulkanRenderDevice device;
+  const auto         original = RenderGrades(device, legacy, input);
+  ExpectFiniteImage("legacy", original.output, kWidth, kHeight);
+  ASSERT_EQ(original.result.detail_pass_count, 1U);
+  ASSERT_GT(MaxDifference(original.input, original.output), 1.0e-4f);
+  auto& retouch = multi_grade_test::GradeAdjustment<GradeSkinRetouchModel>(restored, id, type);
+  for (const auto& settings :
+       {SkinRetouchPayload{}, SkinRetouchPayload{SkinRetouchMode::FrequencySeparation, 0, 0, 64}}) {
+    retouch.ApplyUpdate(settings);
+    const auto image = RenderGrades(device, restored, input);
+    EXPECT_EQ(image.result.detail_pass_count, 1U);
+    EXPECT_EQ(image.output, original.output);
+  }
+  retouch.ApplyUpdate({.brightness = -1});
+  const auto active = RenderGrades(device, restored, input);
+  ExpectFiniteImage("brightness", active.output, kWidth, kHeight);
+  EXPECT_EQ(active.result.detail_pass_count, 2U);
+  EXPECT_GT(MaxDifference(active.output, original.output), 1.0e-5F);
+  restored.PrimaryGrade()->SetMix(0);
+  const auto bypass = RenderGrades(device, restored, input);
+  EXPECT_EQ(bypass.result.detail_pass_count, 0U);
+  EXPECT_EQ(bypass.output, bypass.input);
+  restored.PrimaryGrade()->SetMix(1);
+  restored.PrimaryGrade()->SetEnabled(false);
+  const auto hidden = Compile(restored, input);
+  EXPECT_EQ(hidden.FirstGrade(), nullptr);
+}
+
+auto Retouch(PipelineDocument& doc) -> GradeSkinRetouchModel& {
+  return multi_grade_test::GradeAdjustment<GradeSkinRetouchModel>(doc, doc.PrimaryGrade()->Id(),
+                                                                  type_ids::GradeSkinRetouch());
+}
+
+TEST_F(VulkanGradeDetailTest, RetouchMaskAndMixApplyOnce) {
+  const auto input = MakeInput();
+  const auto mask  = MakeMaskBytes(kWidth, kHeight);
+  for (const bool expose : {false, true}) {
+    auto       doc = multi_grade_test::MakeIdentityGradeDocument();
+    const auto id  = doc.PrimaryGrade()->Id();
+    Retouch(doc).ApplyUpdate({.smoothing = 80, .brightness = 35});
+    if (expose) {
+      multi_grade_test::GradeAdjustment<ExposureModel>(doc, id, type_ids::Exposure())
+          .SetValue(0.75F);
+    }
+    VulkanRenderDevice device;
+    const auto         full = RenderGrades(device, doc, input);
+    ASSERT_GT(MaxDifference(full.output, full.input), 0.001F);
+    MaskModel radial;
+    radial.id     = MaskId{"mask.radial"};
+    radial.source = RadialMaskSource{};
+    (void)grade_mask_test::AddMask(*doc.PrimaryGrade(), std::move(radial));
+    doc.MarkTopologyChanged();
+    doc.PrimaryGrade()->SetMix(0.4F);
+    CurveInputHistogramRecord histogram{id};
+    PipelinePointSampleRecord sample{PipelineSampleStage::GradeHlsInput, id, 0.25F, 0.5F};
+    const auto part = RenderMaskedGrades(device, doc, input, {&mask}, &histogram, &sample);
+    EXPECT_EQ(part.result.detail_pass_count, 1U);
+    EXPECT_EQ(part.result.pointwise_dispatch_count, 1U);
+    ExpectFiniteImage("partial", part.output, kWidth, kHeight);
+    ASSERT_TRUE(histogram.recorded);
+    ASSERT_TRUE(sample.recorded);
+    const auto point = PipelinePointSampleFromSums(sample, ReadPipelinePointSampleSums(device));
+    ASSERT_TRUE(point);
+    ASSERT_EQ(point->pixel_count, 25U);
+    for (unsigned c = 0; c < 3; ++c) {
+      double sum = 0;
+      for (unsigned y = kHeight / 2 - 2; y <= kHeight / 2 + 2; ++y)
+        for (unsigned x = kWidth / 4 - 2; x <= kWidth / 4 + 2; ++x)
+          sum += full.output[(y * kWidth + x) * 4 + c];
+      EXPECT_NEAR(point->rgb[c], sum / 25, 1e-5);
+    }
+    struct Rgb {
+      float r, g, b;
+    };
+    std::vector<Rgb> pixels(mask.size());
+    float            error = 0;
+    for (std::size_t i = 0; i < mask.size(); ++i) {
+      const auto j         = 4 * i;
+      pixels[i]            = {full.output[j], full.output[j + 1], full.output[j + 2]};
+      const float coverage = 0.4F * static_cast<float>(mask[i]) / 255;
+      for (unsigned c = 0; c < 4; ++c) {
+        const auto expected = std::lerp(full.input[j + c], full.output[j + c], coverage);
+        error               = std::max(error, std::abs(part.output[j + c] - expected));
+        if (coverage == 0) ASSERT_EQ(part.output[j + c], full.input[j + c]);
+      }
+    }
+    EXPECT_LT(error, 2.0e-6F);
+    EXPECT_EQ(ReadCurveInputHistogramCounts(device, id),
+              curve_histogram_test::ReferenceCounts(pixels, kWidth, kHeight));
+    const auto without_observations = RenderGrades(device, doc, input, &mask);
+    EXPECT_EQ(without_observations.output, part.output);
+  }
+}
+
+TEST_F(VulkanGradeDetailTest, RetouchScratchMatchesPlacement) {
+  constexpr unsigned    width = 97, height = 65;
+  constexpr std::size_t bytes   = width * height * 3 * sizeof(float);
+  constexpr auto        aligned = (bytes + 255U) & ~std::size_t{255};
+  const auto            input   = MakeInput(width, height);
+  for (const bool exact : {false, true}) {
+    auto               doc     = multi_grade_test::MakeIdentityGradeDocument();
+    auto&              retouch = Retouch(doc);
+    VulkanRenderDevice device;
+    auto&              arena = device.Workspace().TransientBuffers();
+    arena.SetAllocationPolicy(exact ? TransientAllocationPolicy::ExactRelease
+                                    : TransientAllocationPolicy::SessionPacked);
+    PipelineApplyRequest request;
+    request.role = exact ? ExecutorRole::Batch : ExecutorRole::Interactive;
+    if (exact) request.geometry.resolution.quality = RenderQuality::Export;
+    const auto forecast = [&] {
+      const auto plan = GraphCompiler::Compile(doc, input.CompileSource(), request.geometry);
+      return DescribeSceneMemory(plan, doc, request, VulkanInputRequirements);
+    };
+    retouch.ApplyUpdate({.radius = 64});
+    for (const float mix : {1.0F, 0.0F}) {
+      if (mix == 0) retouch.ApplyUpdate({.smoothing = 85});
+      doc.PrimaryGrade()->SetMix(mix);
+      const auto idle = forecast();
+      ASSERT_TRUE(idle.plan) << idle.reason;
+      for (const auto& event : idle.plan->events)
+        EXPECT_FALSE(event.plane && event.plane->owner.starts_with("Skin "));
+      const auto bypass = RenderGrades(device, doc, input);
+      EXPECT_EQ(bypass.output, bypass.input);
+      EXPECT_EQ(arena.Snapshot().requested_bytes, 0U);
+      EXPECT_EQ(arena.capacity_bytes(), 0U);
+    }
+    doc.PrimaryGrade()->SetMix(1);
+    const auto active = forecast();
+    ASSERT_TRUE(active.plan) << active.reason;
+    std::vector<std::size_t> ranges;
+    std::vector<std::size_t> releases;
+    const auto&              plan = *active.plan;
+    for (const auto& event : plan.events) {
+      if (event.plane && event.plane->owner.starts_with("Skin ")) {
+        ASSERT_TRUE(event.range);
+        EXPECT_EQ(event.plane->bytes, bytes);
+        EXPECT_EQ(event.plane->offset, exact ? 0 : ranges.size() * aligned);
+        const auto& range = plan.ranges[*event.range];
+        EXPECT_EQ(range.allocation.bytes, exact ? aligned : 16U << 20);
+        ranges.push_back(*event.range);
+      }
+      if (event.action == InputAction::LastUse && event.range &&
+          std::ranges::find(ranges, *event.range) != ranges.end()) {
+        EXPECT_EQ(ranges.size(), 4U);
+        releases.push_back(*event.range);
+      }
+    }
+    ASSERT_EQ(ranges.size(), 4U);
+    if (exact) {
+      ASSERT_EQ(releases.size(), 4U);
+      EXPECT_EQ(releases, (std::vector<std::size_t>{ranges[2], ranges[3], ranges[0], ranges[1]}));
+      for (unsigned i = 0; i < 4; ++i)
+        for (unsigned j = 0; j < i; ++j)
+          EXPECT_NE(plan.ranges[ranges[i]].backing, plan.ranges[ranges[j]].backing);
+    } else {
+      EXPECT_EQ(std::ranges::count(ranges, ranges.front()), 4);
+    }
+    const auto image = RenderGrades(device, doc, input);
+    ExpectFiniteImage("retouch", image.output, width, height);
+    EXPECT_GT(MaxDifference(image.output, image.input), 0.0001F);
+    const auto stats = arena.Snapshot();
+    EXPECT_EQ(stats.requested_bytes, 4 * bytes);
+    EXPECT_EQ(stats.padding_bytes, exact ? 0 : 3 * (aligned - bytes));
+    EXPECT_EQ(stats.used_bytes, 0U);
+    EXPECT_EQ(stats.slab_count, exact ? 0U : 1U);
+    EXPECT_EQ(arena.peak_capacity_bytes(), exact ? 4 * aligned : 16U << 20);
+    std::printf("Retouch exact %d requested %zu padding %zu peak %zu remaining %zu\n", exact,
+                stats.requested_bytes, stats.padding_bytes, arena.peak_capacity_bytes(),
+                stats.used_bytes);
+  }
+}
+
+TEST_F(VulkanGradeDetailTest, RetouchFeedsClarityThenSharpenAcrossGradeBoundaries) {
+  const auto input = MakeInput();
+  auto       doc   = multi_grade_test::MakeIdentityGradeDocument();
+  const auto first = doc.PrimaryGrade()->Id();
+  Retouch(doc).ApplyUpdate({.smoothing = 100, .radius = 6.5F, .rosiness = 60});
+  GradeClarity(doc, first).SetValue(70);
+  GradeSharpen(doc).SetAmount(60);
+  VulkanRenderDevice device;
+  const auto         combined = RenderGrades(device, doc, input);
+  EXPECT_EQ(combined.result.detail_pass_count, 3U);
+  ExpectFiniteImage("combined", combined.output, kWidth, kHeight);
+  GradeClarity(doc, first).SetValue(0);
+  GradeSharpen(doc).SetAmount(0);
+  multi_grade_test::AddCleanGradesBeforeDrt(doc, {"clarity", "sharpen"});
+  GradeClarity(doc, NodeId{"clarity"}).SetValue(70);
+  multi_grade_test::GradeAdjustment<GradeSharpenModel>(doc, NodeId{"sharpen"},
+                                                       type_ids::GradeSharpen())
+      .SetAmount(60);
+  const auto split = RenderGrades(device, doc, input);
+  EXPECT_EQ(split.output, combined.output);
+  auto& second = multi_grade_test::GradeAdjustment<GradeSkinRetouchModel>(
+      doc, NodeId{"clarity"}, type_ids::GradeSkinRetouch());
+  second.ApplyUpdate({.smoothing = 80, .brightness = -40});
+  const auto both = RenderGrades(device, doc, input);
+  ExpectFiniteImage("consecutive", both.output, kWidth, kHeight);
+  EXPECT_GT(MaxDifference(both.output, split.output), 0.001F);
+  EXPECT_EQ(RenderGrades(device, doc, input).output, both.output);
+}
 
 TEST_F(VulkanGradeDetailTest, GradeSharpenRunsFirstInItsGrade) {
   const auto input    = MakeInput();
@@ -324,6 +544,94 @@ auto RenderDisplay(VulkanRenderer& renderer, const PipelineDocument& document,
   result.pixels.assign(reinterpret_cast<const float*>(mat.data),
                        reinterpret_cast<const float*>(mat.data) + mat.total() * 4);
   return result;
+}
+
+TEST_F(VulkanGradeDetailTest, RetouchRenderRetriesOnceAndKeepsThePreviousHostFrameOnFailure) {
+  struct ClearFault {
+    ~ClearFault() { vulkan::ClearVulkanTestFault(); }
+  } clear_fault;
+  auto doc = multi_grade_test::MakeIdentityGradeDocument();
+  Retouch(doc).ApplyUpdate({.smoothing = 75, .rosiness = 20});
+  PipelineApplyRequest request;
+  request.role                = ExecutorRole::Batch;
+  request.decode_res          = DecodeRes::FULL;
+  request.require_host_output = true;
+  request.prepared_input      = std::make_shared<const PreparedRawInput>(MakeInput());
+  VulkanRenderer renderer(request.role);
+  const auto     render = [&] {
+    const auto snapshot = PipelineGraphSnapshot::Preview(doc.Freeze(), 1, PipelineLineageId::Next(),
+                                                             transaction_chain_hash_t{});
+    return renderer.RenderImage(*snapshot, nullptr, request).pixels;
+  };
+  const auto pixels = [](const auto& frame) {
+    const auto& mat = frame->GetCPUData();
+    return std::span(reinterpret_cast<const float*>(mat.data), mat.total() * 4);
+  };
+  vulkan::SetVulkanTestFault(ErrorCategory::OutOfDeviceMemory, 1);
+  const auto previous = render();
+  ASSERT_TRUE(previous);
+  EXPECT_FALSE(vulkan::ConsumeVulkanTestFault(ErrorCategory::OutOfDeviceMemory));
+  ExpectFiniteImage("recovered", pixels(previous), kWidth, kHeight);
+  const std::vector<float> saved(pixels(previous).begin(), pixels(previous).end());
+  Retouch(doc).ApplyUpdate({.brightness = 65});
+  renderer.ReleaseDeviceResources();
+  // A third attempt would succeed. Both injected failures must reach the allocator.
+  vulkan::SetVulkanTestFault(ErrorCategory::OutOfDeviceMemory, 2);
+  try {
+    (void)render();
+    FAIL() << "The second device failure must reach the caller";
+  } catch (const std::exception& error) {
+    EXPECT_EQ(ErrorRecordFromException(error).category, ErrorCategory::OutOfDeviceMemory)
+        << error.what();
+  }
+  EXPECT_FALSE(vulkan::ConsumeVulkanTestFault(ErrorCategory::OutOfDeviceMemory));
+  EXPECT_TRUE(std::ranges::equal(saved, pixels(previous)));
+  const auto next = render();
+  ASSERT_TRUE(next);
+  ExpectFiniteImage("next", pixels(next), kWidth, kHeight);
+  EXPECT_GT(MaxDifference(saved, pixels(next)), 0.001F);
+}
+
+TEST_F(VulkanGradeDetailTest, RetouchRegionMatchesFullFrame) {
+  constexpr unsigned w = 1024, h = 768;
+  const auto         input = std::make_shared<const PreparedRawInput>(MakeInput(w, h));
+  auto               doc   = multi_grade_test::MakeIdentityGradeDocument();
+  VulkanRenderer     renderer(ExecutorRole::Batch);
+  const auto         neutral = RenderDisplay(renderer, doc, input, {});
+  struct Region {
+    unsigned x, y, width, height;
+  };
+  for (auto mode : {SkinRetouchMode::NeutralGray, SkinRetouchMode::FrequencySeparation}) {
+    Retouch(doc).ApplyUpdate({mode, 100, 25, 64, 80, 70, 20, 15, 5});
+    const auto full = RenderDisplay(renderer, doc, input, {});
+    ExpectFiniteImage("full", full.pixels, w, h);
+    EXPECT_GT(MaxDifference(neutral.pixels, full.pixels), 0.001F);
+    float error = 0;
+    for (const Region region :
+         {Region{0, 0, 51, 37}, Region{w - 51, 0, 51, 37}, Region{0, h - 37, 51, 37},
+          Region{w - 51, h - 37, 51, 37}, Region{425, 347, 87, 73}, Region{512, 347, 93, 73},
+          Region{425, 420, 87, 49}}) {
+      RenderRequest request;
+      request.view.visible_rect_in_edit_space =
+          NormalizedRect{float(region.x) / w, float(region.y) / h, float(region.width) / w,
+                         float(region.height) / h};
+      request.view.viewport_extent = Extent2D{region.width, region.height};
+      const auto plan              = GraphCompiler::Compile(doc, input->CompileSource(), request);
+      EXPECT_LT(plan.geometry.render_extent.width, w);
+      EXPECT_GE(plan.geometry.render_extent.width, region.width + 140U);
+      const auto part = RenderDisplay(renderer, doc, input, request);
+      ASSERT_EQ(part.geometry.render_extent, (Extent2D{region.width, region.height}));
+      ExpectFiniteImage("region", part.pixels, region.width, region.height);
+      for (unsigned y = 0; y < region.height; ++y) {
+        const auto a = std::span(part.pixels).subspan(y * region.width * 4, region.width * 4);
+        const auto b =
+            std::span(full.pixels).subspan(((region.y + y) * w + region.x) * 4, region.width * 4);
+        error = std::max(error, MaxDifference(a, b));
+      }
+    }
+    std::printf("Retouch region max error %.9g\n", error);
+    EXPECT_LT(error, 1.0e-5F);
+  }
 }
 
 // A region render reads the pixels around its region that the neighborhood operations need, so it

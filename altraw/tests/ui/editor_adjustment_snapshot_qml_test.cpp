@@ -41,6 +41,7 @@
 
 #include "../support/landscape_layers.hpp"
 #include "app/editor_panel_projection.hpp"
+#include "app/skin_retouch_presets.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/operators/models/curve_model.hpp"
 #include "edit/operators/models/tone_curve_presets.hpp"
@@ -79,6 +80,10 @@ class SnapshotSession final : public QObject, public IEditorAdjustmentSubmitter 
       last_scalar_field_ = fieldKey;
       last_scalar_value_ = scalar->value;
     }
+    if (const auto* preset = std::get_if<SkinRetouchPayload>(&write)) {
+      EXPECT_EQ(fieldKey, QStringLiteral("grade_skin_retouch"));
+      last_preset_index_ = static_cast<int>(SkinRetouchPresetIndex(*preset));
+    }
     last_settled_ = settled;
     if (settled) {
       ++settled_count_;
@@ -95,6 +100,7 @@ class SnapshotSession final : public QObject, public IEditorAdjustmentSubmitter 
     return true;
   }
   auto canEdit() const -> bool override { return true; }
+  auto lastPresetIndex() const -> int { return last_preset_index_; }
   auto submitCount() const -> int { return submit_count_; }
   auto lastScalarField() const -> QString { return last_scalar_field_; }
   auto lastScalarValue() const -> float { return last_scalar_value_; }
@@ -108,6 +114,7 @@ class SnapshotSession final : public QObject, public IEditorAdjustmentSubmitter 
   QVariantMap snapshot_;
   quint64     revision_     = 0;
   QObject*    inspect_cards_ = nullptr;
+  int         last_preset_index_ = -1;
   int         submit_count_ = 0;
   QString     last_scalar_field_;
   float       last_scalar_value_ = 0.0f;
@@ -401,6 +408,60 @@ TEST(EditorAdjustmentSnapshotQmlTest, DetailControlsLoadThePostFinishAndTheSelec
   EXPECT_EQ(post_controls->property("targetName").toString(), QStringLiteral("Whole Image"));
   EXPECT_EQ(grade_controls->property("targetName").toString(), QStringLiteral("Skin"));
   EXPECT_EQ(session.submitCount(), 0);
+}
+
+TEST(EditorAdjustmentSnapshotQmlTest, DetailPresetFollowsAllControlsAndSubmitsOneCompleteEdit) {
+  auto snapshot = DetailSnapshot();
+  snapshot.insert("grade_skin_retouch_smoothing", QVariantMap{{"smoothing", 35}});
+  snapshot.insert("grade_skin_retouch_texture", QVariantMap{{"texture", 90}});
+  snapshot.insert("grade_skin_retouch_hue_uniformity", QVariantMap{{"hue_uniformity", 8}});
+  snapshot.insert("grade_skin_retouch_saturation_uniformity",
+                  QVariantMap{{"saturation_uniformity", 6}});
+  snapshot.insert("grade_skin_retouch_shadow_softening", QVariantMap{{"shadow_softening", 4}});
+  SnapshotSession              session(snapshot, 1);
+  FakeNodeController           node(QStringLiteral("colorGrade"), QStringLiteral("Portrait"));
+  AdjustmentSnapshotQmlHarness harness(&session, &node);
+  ASSERT_NE(harness.root(), nullptr) << harness.errors().toStdString();
+  auto* preset  = harness.root()->findChild<QObject*>("gradeRetouchPresetModel");
+  auto* post    = harness.root()->findChild<QObject*>("postRetouchPresetModel");
+  auto* mode    = harness.root()->findChild<QObject*>("gradeRetouchModeModel");
+  auto* texture = harness.root()->findChild<QObject*>("gradeRetouchTextureModel");
+  ASSERT_NE(preset, nullptr);
+  ASSERT_NE(post, nullptr);
+  ASSERT_NE(mode, nullptr);
+  ASSERT_NE(texture, nullptr);
+  EXPECT_FALSE(post->property("enabled").toBool());
+  EXPECT_TRUE(preset->property("enabled").toBool());
+  EXPECT_EQ(preset->property("currentIndex").toInt(), 1);
+  auto* grade = harness.root()->findChild<QObject*>("gradeDetailControls");
+  ASSERT_NE(grade, nullptr);
+  auto* combo = grade->findChild<QQuickItem*>("skinRetouchPreset");
+  ASSERT_NE(combo, nullptr);
+  EXPECT_EQ(combo->property("displayText").toString(), QStringLiteral("Natural"));
+  texture->setProperty("value", 80);
+  EXPECT_EQ(preset->property("currentIndex").toInt(), 4);
+  EXPECT_EQ(combo->property("displayText").toString(), QStringLiteral("Custom"));
+  texture->setProperty("value", 90);
+  EXPECT_EQ(combo->property("displayText").toString(), QStringLiteral("Natural"));
+  EXPECT_EQ(preset->property("currentIndex").toInt(), 1);
+  EXPECT_EQ(session.submitCount(), 0);
+  ASSERT_TRUE(QMetaObject::invokeMethod(preset, "selectIndex", Q_ARG(QVariant, QVariant(2))));
+  EXPECT_EQ(session.lastPresetIndex(), 2);
+  EXPECT_EQ(session.submitCount(), 1);
+  EXPECT_EQ(session.settledCount(), 1);
+  ASSERT_TRUE(QMetaObject::invokeMethod(mode, "selectIndex", Q_ARG(QVariant, QVariant(1))));
+  EXPECT_EQ(session.lastScalarField(), QStringLiteral("grade_skin_retouch_mode"));
+  EXPECT_EQ(session.lastScalarValue(), 1);
+  EXPECT_EQ(session.settledCount(), 2);
+  EXPECT_EQ(preset->property("currentIndex").toInt(), 4);
+  node.Select(QStringLiteral("drt"), QStringLiteral("Display Transform"));
+  QCoreApplication::processEvents();
+  EXPECT_FALSE(preset->property("enabled").toBool());
+  EXPECT_EQ(preset->property("currentIndex").toInt(), 0);
+  node.Select(QStringLiteral("colorGrade"), QStringLiteral("Portrait"));
+  QCoreApplication::processEvents();
+  EXPECT_EQ(preset->property("currentIndex").toInt(), 1);
+  EXPECT_EQ(session.settledCount(), 2);
 }
 
 TEST(EditorAdjustmentSnapshotQmlTest, GradeDetailDragIsOneSettledWriteOfTheGradeField) {

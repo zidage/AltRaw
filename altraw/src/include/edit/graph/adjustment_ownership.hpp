@@ -45,13 +45,13 @@ enum class AdjustmentParameterOwner : std::uint8_t {
 };
 
 /// Number of Color Grade catalog types.
-inline constexpr std::size_t kColorGradeAdjustmentTypeCount = 15;
+inline constexpr std::size_t kColorGradeAdjustmentTypeCount = 16;
 
 /**
- * @brief Color Grade catalog types in documented order: CAT02 through LMT, then Grade Sharpen and
- *        Grade Clarity.
+ * @brief Color Grade catalog types in documented order: CAT02 through LMT, then Sharpen,
+ *        Clarity and Skin Retouch.
  *
- * Grade Sharpen (#1492) and Grade Clarity (#1493) come last so that the instances of a document
+ * Supplied adjustments come last so that the instances of a document
  * written before them keep their positions. The DRT/Post Clarity, Sharpen, Halation, and Film Grain
  * are not included.
  */
@@ -59,14 +59,13 @@ inline constexpr std::size_t kColorGradeAdjustmentTypeCount = 15;
     -> std::array<OperatorTypeId, kColorGradeAdjustmentTypeCount>;
 
 /**
- * @brief Color Grade types that a document written before them may lack: Grade Sharpen and
- *        Grade Clarity.
+ * @brief Color Grade types that a document written before them may lack.
  *
  * Loading such a Grade supplies the missing type with its neutral Model
  * (@ref ColorGradeNodeModel::FromJson). Its JSON leaves the Model out while it is neutral
  * (@ref ColorGradeNodeModel::ToJson), so the record of the document keeps its bytes.
  */
-[[nodiscard]] auto ColorGradeSuppliedAdjustmentTypes() -> std::array<OperatorTypeId, 2>;
+[[nodiscard]] auto ColorGradeSuppliedAdjustmentTypes() -> std::array<OperatorTypeId, 3>;
 
 /// Whether @p type is one of @ref ColorGradeSuppliedAdjustmentTypes.
 [[nodiscard]] auto IsColorGradeSuppliedAdjustmentType(const OperatorTypeId& type) -> bool;
@@ -80,7 +79,7 @@ inline constexpr std::size_t kColorGradeAdjustmentTypeCount = 15;
 /**
  * @brief Fixed Color Grade execution order: Detail, Basic Tone, Local Tone, then Color.
  *
- * Detail reads the Grade input and runs first: Grade Clarity (#1493), then Grade Sharpen
+ * Detail reads the Grade input and runs first: Skin Retouch, Clarity, then Sharpen
  * (#1492), so Sharpen acts on the relief that Clarity leaves and the tone and color adjustments of
  * the Grade act on the Detail output. Basic Tone keeps CAT02 White Balance, Exposure,
  * Contrast, White, Black order. Shadows/Highlights form the Local Tone group compiled into the LLF
@@ -94,8 +93,7 @@ inline constexpr std::size_t kColorGradeAdjustmentTypeCount = 15;
 
 /** @brief Stage group of a Color Grade adjustment in @ref ColorGradeCompileOrder. */
 enum class ColorGradeCompileGroup : std::uint8_t {
-  /// Grade Clarity, then Grade Sharpen: the neighborhood stage on the Grade input, before Basic
-  /// Tone.
+  /// Skin Retouch, Clarity and Sharpen run on the Grade input before Basic Tone.
   Detail,
   /// White Balance, Exposure, Contrast, Whites, Blacks: the pointwise stage before the LLF.
   BasicTone,

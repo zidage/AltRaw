@@ -150,10 +150,12 @@ TEST(GpuDagModelGraph, ClarityJsonWrittenBeforeTheNewFieldsKeepsItsBytes) {
   EXPECT_TRUE(ReadClarityPayload(post).has_value());
 }
 
-TEST(GpuDagModelGraph, GradeClarityRunsFirstInTheDetailGroupBeforeGradeSharpen) {
+TEST(GpuDagModelGraph, GradeClarityRunsBetweenSkinRetouchAndSharpen) {
   const auto order = ColorGradeCompileOrder();
-  EXPECT_EQ(order[0], type_ids::GradeClarity());
-  EXPECT_EQ(order[1], type_ids::GradeSharpen());
+  EXPECT_EQ(order[0], type_ids::GradeSkinRetouch());
+  EXPECT_EQ(order[1], type_ids::GradeClarity());
+  EXPECT_EQ(order[2], type_ids::GradeSharpen());
+  EXPECT_EQ(ColorGradeCompileGroupOf(order[0]), ColorGradeCompileGroup::Detail);
   EXPECT_EQ(ColorGradeCompileGroupOf(type_ids::GradeClarity()), ColorGradeCompileGroup::Detail);
   EXPECT_EQ(ColorGradeCompileGroupOf(type_ids::GradeSharpen()), ColorGradeCompileGroup::Detail);
   EXPECT_EQ(ColorGradeCompileGroupOf(type_ids::Cat02WhiteBalance()),

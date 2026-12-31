@@ -29,6 +29,7 @@ use crate::service::segmentation::engine::{
 };
 use crate::service::segmentation::model_set::LOGIT_SIZE;
 use crate::service::segmentation::sam2::{PointLabel, PromptBox, PromptPoint, SegmentationPrompt};
+use crate::service::segmentation::task_masks::portrait::PortraitTask;
 
 /// Provider name in the response headers.
 const PROVIDER: &str = "local";
@@ -66,15 +67,15 @@ fn response_header(
     request: &AiRequestHeader,
     task_id: &str,
     started: Instant,
-    error: Option<&SegmentationError>,
+    result: Result<&str, &SegmentationError>,
 ) -> Option<AiResponseHeader> {
-    let (status, error_code, message) = match error {
-        None => (
+    let (status, error_code, message) = match result {
+        Ok(_) => (
             AiResponseStatus::AiStatusOk,
             AiErrorCode::AiErrorNone,
             String::new(),
         ),
-        Some(err) => {
+        Err(err) => {
             let (status, code) = match err {
                 SegmentationError::ModelNotReady(_) => (
                     AiResponseStatus::AiStatusProviderUnavailable,
@@ -113,7 +114,7 @@ fn response_header(
         error_code: error_code as i32,
         error_message: message,
         provider: PROVIDER.to_string(),
-        model_id: crate::service::segmentation::model_set::MODEL_SET_ID.to_string(),
+        model_id: result.unwrap_or_default().to_string(),
         elapsed_ms: started.elapsed().as_millis() as i64,
     })
 }
@@ -170,6 +171,11 @@ fn task_from_request(
         Ok(ProtoSegmentationTask::Sky) => SegmentationTask::Sky,
         Ok(ProtoSegmentationTask::People) => SegmentationTask::People,
         Ok(ProtoSegmentationTask::Person) => SegmentationTask::Person,
+        Ok(ProtoSegmentationTask::Skin) => SegmentationTask::Portrait(PortraitTask::Skin),
+        Ok(ProtoSegmentationTask::FaceSkin) => SegmentationTask::Portrait(PortraitTask::FaceSkin),
+        Ok(ProtoSegmentationTask::BodySkin) => SegmentationTask::Portrait(PortraitTask::BodySkin),
+        Ok(ProtoSegmentationTask::Hair) => SegmentationTask::Portrait(PortraitTask::Hair),
+        Ok(ProtoSegmentationTask::Clothes) => SegmentationTask::Portrait(PortraitTask::Clothes),
         Ok(ProtoSegmentationTask::Unspecified) | Err(_) => {
             return Err(SegmentationError::InvalidInput(format!(
                 "segmentation task {} is not a task mask",
@@ -202,7 +208,7 @@ impl SegmentationService for SegmentationServiceImpl {
                 &header,
                 "segmentation.load_models",
                 started,
-                result.as_ref().err(),
+                result.as_ref().copied(),
             ),
         }))
     }
@@ -219,7 +225,7 @@ impl SegmentationService for SegmentationServiceImpl {
                 &header,
                 "segmentation.unload_models",
                 started,
-                result.as_ref().err(),
+                result.as_ref().map(|_| ""),
             ),
         }))
     }
@@ -236,7 +242,7 @@ impl SegmentationService for SegmentationServiceImpl {
                 &header,
                 "segmentation.status",
                 started,
-                result.as_ref().err(),
+                result.as_ref().map(|value| value.model_set_id),
             ),
             ..Default::default()
         };
@@ -290,7 +296,7 @@ impl SegmentationService for SegmentationServiceImpl {
                 &header,
                 "segmentation.start_session",
                 started,
-                result.as_ref().err(),
+                result.as_ref().map(|value| value.model_set_id),
             ),
             ..Default::default()
         };
@@ -323,7 +329,7 @@ impl SegmentationService for SegmentationServiceImpl {
                 &header,
                 "segmentation.decode_prompt",
                 started,
-                result.as_ref().err(),
+                result.as_ref().map(|value| value.model_set_id),
             ),
             logit_size: LOGIT_SIZE as u32,
             ..Default::default()
@@ -359,7 +365,7 @@ impl SegmentationService for SegmentationServiceImpl {
                 &header,
                 "segmentation.end_session",
                 started,
-                result.as_ref().err(),
+                result.as_ref().map(|_| ""),
             ),
             ended: result.unwrap_or(false),
         }))
@@ -385,7 +391,7 @@ impl SegmentationService for SegmentationServiceImpl {
                 &header,
                 "segmentation.run_task",
                 started,
-                result.as_ref().err(),
+                result.as_ref().map(|value| value.model_set_id),
             ),
             ..Default::default()
         };
@@ -502,7 +508,7 @@ mod tests {
         use crate::service::segmentation::model_set::{HEAD_THRESHOLDS_FILE, MODEL_SET_FILE};
         use crate::service::segmentation::test_support::{FAKE_HEAD_THRESHOLDS, model_set_json};
 
-        for (model_set, reason) in [(None, "cannot be read"), (Some(2), "version 2")] {
+        for (model_set, reason) in [(None, "cannot be read"), (Some(3), "version 3")] {
             let directory = std::env::temp_dir().join(format!(
                 "alcedo-segmentation-server-model-set-{}",
                 uuid::Uuid::new_v4()
@@ -756,6 +762,104 @@ mod tests {
             .await
             .expect("transport ok")
             .into_inner()
+    }
+
+    #[tokio::test]
+    async fn portrait_error_returns_no_mask_and_explicit_retry_succeeds() {
+        use crate::service::segmentation::test_support::portrait_directory;
+        let v1 = loaded_service().await;
+        let id = start_with_key(&v1, "", true).await.session_id;
+        let missing = run_task(&v1, &id, ProtoSegmentationTask::Skin, None).await;
+        assert_eq!(
+            header_status(&missing.header).1,
+            AiErrorCode::AiErrorModelNotReady as i32
+        );
+        assert!(
+            missing
+                .header
+                .unwrap()
+                .error_message
+                .contains("selfie_multiclass")
+        );
+        assert!(!missing.found && missing.alpha_values.is_empty());
+
+        let factory = FakeFactory::new();
+        factory
+            .calls
+            .portrait_failures
+            .store(1, std::sync::atomic::Ordering::SeqCst);
+        let engine = SegmentationEngine::new(Arc::new(factory));
+        engine.load(&portrait_directory(), "fake").unwrap();
+        let service = SegmentationServiceImpl::new(Arc::new(engine));
+        let id = start_with_key(&service, "", true).await.session_id;
+        let failed = run_task(&service, &id, ProtoSegmentationTask::Skin, None).await;
+        assert_eq!(
+            header_status(&failed.header).1,
+            AiErrorCode::AiErrorInternal as i32
+        );
+        assert!(
+            failed
+                .header
+                .unwrap()
+                .error_message
+                .contains("fake portrait run failed")
+        );
+        assert!(!failed.found && failed.alpha_values.is_empty() && failed.mask_box.is_none());
+        let retry = run_task(&service, &id, ProtoSegmentationTask::Skin, None).await;
+        assert!(retry.found);
+        assert_eq!(retry.mask_area, 2);
+    }
+
+    #[tokio::test]
+    async fn portrait_requests_return_one_native_alpha_grid_and_report_the_loaded_role() {
+        use crate::service::segmentation::test_support::portrait_directory;
+        let service = service();
+        let load = service
+            .load_segmentation_models(Request::new(LoadSegmentationModelsRequest {
+                model_directory: portrait_directory().display().to_string(),
+                device: "fake".into(),
+                ..Default::default()
+            }))
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(load.header.unwrap().model_id, "alcedo-ai-mask-v2");
+        let session = start_with_key(&service, "portrait", true).await;
+        assert_eq!(session.header.unwrap().model_id, "alcedo-ai-mask-v2");
+        let id = &session.session_id;
+        for (number, task, peak) in [
+            (6, ProtoSegmentationTask::Skin, 2),
+            (7, ProtoSegmentationTask::FaceSkin, 3),
+            (8, ProtoSegmentationTask::BodySkin, 2),
+            (9, ProtoSegmentationTask::Hair, 1),
+            (10, ProtoSegmentationTask::Clothes, 4),
+        ] {
+            assert_eq!(task as i32, number);
+            let invalid = run_task(&service, id, task, Some(0)).await;
+            assert_eq!(
+                header_status(&invalid.header).1,
+                AiErrorCode::AiErrorInvalidInput as i32
+            );
+            assert!(invalid.alpha_values.is_empty());
+            let reply = run_task(&service, id, task, None).await;
+            assert_eq!(reply.header.unwrap().model_id, "alcedo-ai-mask-v2");
+            assert!(reply.found && reply.people.is_empty());
+            assert_eq!(reply.mask_kind, SegmentationTaskMaskKind::Alpha as i32);
+            assert_eq!((reply.mask_width, reply.mask_height), (256, 256));
+            assert_eq!(reply.alpha_values.len(), 256 * 256);
+            assert_eq!(reply.alpha_values[peak], 1.0);
+            assert_eq!(reply.mask_area, if number == 6 { 2 } else { 1 });
+            let b = reply.mask_box.unwrap();
+            assert_eq!((b.x0, b.y0, b.x1, b.y1), (0.0, 0.0, 1.0, 1.0));
+        }
+        let status = service
+            .get_segmentation_status(Request::new(GetSegmentationStatusRequest::default()))
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(status.model_set_id, "alcedo-ai-mask-v2");
+        assert_eq!(status.models.len(), 1);
+        assert_eq!(status.models[0].role, "selfie_multiclass");
     }
 
     #[tokio::test]

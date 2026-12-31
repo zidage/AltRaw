@@ -15,7 +15,7 @@ namespace altraw {
 class IOperatorModel;
 struct ResolvedRenderGeometry;
 
-/** @brief Backend-neutral Grade adjustment semantic. CUDA and Metal share this list. */
+/** @brief Grade behavior IDs shared with the Vulkan shaders. Append new values. */
 enum class AdjustmentBehavior : std::uint32_t {
   Cat02WhiteBalance,
   Exposure,
@@ -34,6 +34,7 @@ enum class AdjustmentBehavior : std::uint32_t {
   Sharpen,
   Halation,
   FilmGrain,
+  SkinRetouch,
 };
 
 struct alignas(16) GradeAdjustmentParams {
@@ -84,6 +85,9 @@ enum class DetailSignal : std::uint32_t {
  * This layout is shared verbatim with GPU neighborhood kernels. The horizontal pass writes the
  * filtered neighborhood to a scratch image. The vertical pass reads that scratch image while
  * retaining the unfiltered source image for the final operator formula.
+ *
+ * Skin Retouch uses sigma_x for the scaled small radius and radius for the full support.
+ * The grade parameter slot holds the mode and strengths.
  *
  * Sharpen (#1492) uses radius (its Gaussian support), amount (-1 to 1), threshold, sigma_x (the
  * coarse sigma in render pixels; the fine band uses half of it), detail, edge_masking, and signal.

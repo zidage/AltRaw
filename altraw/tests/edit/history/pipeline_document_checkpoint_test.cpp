@@ -21,6 +21,7 @@
 #include "app/pipeline_document_history.hpp"
 #include "app/pipeline_history_applier.hpp"
 #include "app/project_package_backend.hpp"
+#include "edit/graph/adjustment_ownership.hpp"
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/graph/develop_node_model.hpp"
 #include "edit/graph/drt_node_model.hpp"
@@ -38,6 +39,7 @@
 #include "edit/operators/models/builtin_type_ids.hpp"
 #include "edit/operators/models/color_wheel_model.hpp"
 #include "edit/operators/models/curve_model.hpp"
+#include "edit/operators/models/grade_skin_retouch_model.hpp"
 #include "edit/operators/models/lmt_model.hpp"
 #include "edit/operators/models/scalar_operator_model.hpp"
 #include "grade_owned_mask_support.hpp"
@@ -634,6 +636,45 @@ TEST(PipelineDocumentCheckpointFormat, RoundTripPreservesDefaultIdentityAndIndep
       root_id, std::nullopt, ComputeRootChainHash(root_id), document));
   EXPECT_TRUE(without_default.document.DefaultGradeId().Empty());
   EXPECT_EQ(without_default.document.ToJson(), document.ToJson());
+}
+
+TEST(PipelineDocumentCheckpointFormat, LegacyGradeKeepsNeutralRetouch) {
+  const auto bytes = LoadExpectedBytes("pipeline_checkpoint.json");
+  ASSERT_EQ(bytes.find("grade_skin_retouch"), std::string::npos);
+  auto       saved = DecodePipelineDocumentCheckpoint(nlohmann::json::parse(bytes));
+  const auto save  = [&] {
+    return EncodePipelineDocumentCheckpoint(saved.root_id, saved.head_commit_hash,
+                                             saved.transaction_chain_hash, saved.document);
+  };
+  const auto& type    = type_ids::GradeSkinRetouch();
+  auto*       primary = saved.document.PrimaryGrade();
+  auto*       look =
+      dynamic_cast<ColorGradeNodeModel*>(saved.document.Graph().FindNode(NodeId{"grade.look"}));
+  ASSERT_NE(look, nullptr);
+  for (const auto* grade : {primary, look}) {
+    const auto* model = grade->FindAdjustmentByType(type);
+    ASSERT_NE(model, nullptr);
+    EXPECT_TRUE(model->IsDefault());
+    EXPECT_EQ(ParseSkinRetouch(model->ToJson()), SkinRetouchPayload{});
+    ASSERT_NE(grade->FindAdjustmentIdByType(type), nullptr);
+    EXPECT_EQ(*grade->FindAdjustmentIdByType(type), MakeAdjustmentInstanceId(grade->Id(), type));
+  }
+  EXPECT_EQ(save().dump(), bytes);
+  const auto original = primary->ToJson();
+  auto&      retouch  = dynamic_cast<GradeSkinRetouchModel&>(*look->FindAdjustmentByType(type));
+  const SkinRetouchPayload values{
+      SkinRetouchMode::FrequencySeparation, 25, 61, 12.5f, 1, 2, 3, 4, -5};
+  retouch.ApplyUpdate(values);
+  const auto edited   = save();
+  const auto reopened = DecodePipelineDocumentCheckpoint(nlohmann::json::parse(edited.dump()));
+  EXPECT_EQ(reopened.document.PrimaryGrade()->ToJson(), original);
+  const auto* other =
+      dynamic_cast<const ColorGradeNodeModel*>(reopened.document.Graph().FindNode(look->Id()));
+  ASSERT_NE(other, nullptr);
+  EXPECT_EQ(ParseSkinRetouch(other->FindAdjustmentByType(type)->ToJson()), values);
+  EXPECT_EQ(other->ToJson(), look->ToJson());
+  retouch.ApplyUpdate({});
+  EXPECT_EQ(save().dump(), bytes);
 }
 
 TEST(PipelineDocumentCheckpointFormat, ModeAloneChangesRootAndSurvivesCheckpoint) {

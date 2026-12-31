@@ -8,6 +8,8 @@
 /// registers slot 0 of the detail viewport in the application. The edit frame comes from the last
 /// frame of the main display, as the main viewport gives it in the application.
 
+#include "ui/alcedo_main/album_backend/editor_detail_inspector.hpp"
+
 #include <gtest/gtest.h>
 
 #include <QSize>
@@ -16,10 +18,14 @@
 #include <cmath>
 #include <cstddef>
 
+#include "app/skin_retouch_presets.hpp"
 #include "json.hpp"
 #include "support/editor_slider_to_display_fixture.hpp"
-#include "ui/alcedo_main/album_backend/editor_detail_inspector.hpp"
+#include "ui/alcedo_main/album_backend/application_module_host.hpp"
+#include "ui/alcedo_main/album_backend/editor_adjustment_models.hpp"
+#include "ui/alcedo_main/album_backend/editor_history_commit_presentation.hpp"
 #include "ui/alcedo_main/album_backend/editor_session_controller.hpp"
+#include "ui/alcedo_main/album_backend/workspace_router.hpp"
 
 namespace altraw::ui::test {
 namespace {
@@ -167,6 +173,152 @@ TEST_F(EditorDetailInspectorTest, GradeSharpenDragIsOneHistoryStepAndKeepsTheReg
   EXPECT_EQ(session()->history_snapshot().commits.size(), commits_before + 1);
   EXPECT_EQ(inspector().region_rect(), region);
   EXPECT_TRUE(inspector().error_text().isEmpty()) << inspector().error_text().toStdString();
+}
+
+TEST_F(EditorDetailInspectorTest, RetouchReachesOneToOneInspectAndReturnsToTheFullFrame) {
+  ASSERT_TRUE(OpenImage(0));
+  ASSERT_TRUE(WaitForIdle());
+  const QSize edit = EditFrame();
+  ASSERT_FALSE(edit.isEmpty());
+  constexpr int kColumn = 3;
+  constexpr int kRow    = 4;
+  auto&         patch   = NewDisplay();
+  inspector().centerOn((kColumn + 0.5) / kDisplaySummaryGrid, (kRow + 0.5) / kDisplaySummaryGrid);
+  OpenView(patch,
+           QSizeF(static_cast<double>(edit.width()) / kDisplaySummaryGrid,
+                  static_cast<double>(edit.height()) / kDisplaySummaryGrid),
+           1.0);
+  WaitForViewFrame(patch, 0);
+  const auto before = *patch.last_frame();
+  ExpectShowsTheRegion(before);
+  ASSERT_TRUE(before.pixels.valid);
+  const auto count = patch.frame_count();
+  const auto trace = DragSlider({QStringLiteral("grade_skin_retouch_brightness"), 60, 4});
+  WaitForViewFrame(patch, count);
+  const auto changed = *patch.last_frame();
+  ExpectShowsTheRegion(changed);
+  ASSERT_TRUE(changed.pixels.valid);
+  EXPECT_EQ(ShownValue(changed, trace), 60);
+  EXPECT_GT(changed.pixels.MeanLevel(), before.pixels.MeanLevel());
+  inspector().setShown(false);
+  ASSERT_GT(main_display().frame_count(), trace.main_frames_before);
+  ASSERT_TRUE(WaitForIdle());
+  const auto full = *main_display().last_frame();
+  EXPECT_NE(full.role, FrameRole::DetailPatch);
+  EXPECT_EQ(ShownValue(full, trace), 60);
+  ASSERT_TRUE(full.pixels.valid);
+  const float full_cell =
+      full.pixels.cells[static_cast<std::size_t>(kRow * kDisplaySummaryGrid + kColumn)];
+  EXPECT_NEAR(changed.pixels.MeanLevel(), full_cell, 0.02F);
+}
+
+TEST_F(EditorDetailInspectorTest, RetouchFieldsFollowSelectedGrade) {
+  ASSERT_TRUE(OpenImage(0));
+  const auto first    = nodes().selected_node_id_string();
+  const auto initial  = session()->history_snapshot().commits.size();
+  const auto key      = QStringLiteral("grade_skin_retouch_smoothing");
+  auto&      strength = Slider(key);
+  const auto read     = [&] {
+    EXPECT_TRUE(session()->adjustment_snapshot().contains(key));
+    strength.loadFromSnapshot(session()->adjustment_snapshot());
+    return strength.value();
+  };
+  ASSERT_EQ(read(), 0);
+  const auto trace = DragSlider({key, 55, 8});
+  ASSERT_TRUE(WaitForIdle());
+  ASSERT_EQ(trace.FinalValue(), 55);
+  ASSERT_GT(main_display().frame_count(), trace.main_frames_before);
+  EXPECT_EQ(ShownValue(*main_display().last_frame(), trace), 55);
+  EXPECT_EQ(session()->history_snapshot().commits.size(), initial + 1);
+  ASSERT_TRUE(nodes().addCleanColorGrade());
+  ASSERT_TRUE(WaitForIdle());
+  const auto second = nodes().selected_node_id_string();
+  ASSERT_NE(first, second);
+  EXPECT_EQ(read(), 0);
+  const auto commits = session()->history_snapshot().commits.size();
+  nodes().selectDrt();
+  ASSERT_TRUE(WaitForIdle());
+  // The session retains values for hidden panels. A non-grade cannot be a retouch target.
+  EXPECT_FALSE(session()->submitWrite(key, EditorScalarWrite{17}, true));
+  ASSERT_TRUE(WaitForIdle());
+  nodes().selectNode(first);
+  ASSERT_TRUE(WaitForIdle());
+  EXPECT_EQ(read(), 55);
+  const auto element = session()->element_id();
+  const auto image   = session()->image_id();
+  host().workspace_router()->OpenLibrary();
+  host().workspace_router()->OpenEditor(element, image);
+  ASSERT_TRUE(WaitForIdle());
+  EXPECT_EQ(read(), 55);
+  nodes().selectNode(second);
+  ASSERT_TRUE(WaitForIdle());
+  EXPECT_EQ(read(), 0);
+  EXPECT_EQ(session()->history_snapshot().commits.size(), commits);
+}
+
+TEST_F(EditorDetailInspectorTest, RetouchPresetIsOneEditAndFollowsVersionAndPhoto) {
+  ASSERT_TRUE(OpenImage(0));
+  ASSERT_TRUE(WaitForIdle());
+  const auto                   version = session()->active_version_id();
+  const auto                   count   = session()->history_snapshot().commits.size();
+  EditorSkinRetouchPresetModel preset;
+  preset.setFieldKey(QStringLiteral("grade_skin_retouch"));
+  preset.setSubmitter(session());
+  const auto expect_values = [&](int index) {
+    const auto& values = kSkinRetouchPresets[index].values;
+    const auto& fields = session()->adjustment_snapshot();
+    EXPECT_EQ(fields.value("grade_skin_retouch_mode").toMap().value("mode", -1).toInt(),
+              static_cast<int>(values.mode));
+    EXPECT_EQ(
+        fields.value("grade_skin_retouch_smoothing").toMap().value("smoothing", -1).toDouble(),
+        values.smoothing);
+    EXPECT_EQ(fields.value("grade_skin_retouch_texture").toMap().value("texture", -1).toDouble(),
+              values.texture);
+    EXPECT_EQ(fields.value("grade_skin_retouch_radius").toMap().value("radius", -1).toDouble(),
+              values.radius);
+    EXPECT_EQ(fields.value("grade_skin_retouch_hue_uniformity")
+                  .toMap()
+                  .value("hue_uniformity", -1)
+                  .toDouble(),
+              values.hue_uniformity);
+  };
+  expect_values(0);
+  EXPECT_FALSE(preset.applyPreset(4));
+  ASSERT_TRUE(preset.applyPreset(2));
+  ASSERT_TRUE(WaitForIdle());
+  expect_values(2);
+  ASSERT_EQ(session()->history_snapshot().commits.size(), count + 1);
+  const auto& history = session()->history_snapshot().commits;
+  const auto  row     = std::find_if(history.begin(), history.end(), [](const auto& commit) {
+    return commit.field_key == "grade_skin_retouch";
+  });
+  ASSERT_NE(row, history.end());
+  const auto presentation = PresentEditorHistoryCommit(*row);
+  EXPECT_EQ(presentation.display_name, QStringLiteral("Skin Retouch"));
+  EXPECT_EQ(presentation.before_text, QStringLiteral("None"));
+  EXPECT_EQ(presentation.after_text, QStringLiteral("Soft"));
+  ASSERT_TRUE(preset.applyPreset(0));
+  ASSERT_TRUE(WaitForIdle());
+  expect_values(0);
+  session()->Undo();
+  ASSERT_TRUE(WaitForIdle());
+  expect_values(2);
+  session()->Redo();
+  ASSERT_TRUE(WaitForIdle());
+  expect_values(0);
+  ASSERT_TRUE(preset.applyPreset(1));
+  ASSERT_TRUE(WaitForIdle());
+  expect_values(1);
+  session()->CreateRootVersion(QStringLiteral("Untouched"));
+  ASSERT_TRUE(WaitForIdle());
+  EXPECT_NE(session()->active_version_id(), version);
+  expect_values(0);
+  session()->CheckoutVersion(version);
+  ASSERT_TRUE(WaitForIdle());
+  expect_values(1);
+  ASSERT_TRUE(OpenImage(1));
+  ASSERT_TRUE(WaitForIdle());
+  expect_values(0);
 }
 
 TEST_F(EditorDetailInspectorTest, PatchMatchesTheSameAreaOfTheFullFrame) {

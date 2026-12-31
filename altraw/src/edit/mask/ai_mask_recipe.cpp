@@ -3,6 +3,7 @@
 
 #include "edit/mask/ai_mask_recipe.hpp"
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <initializer_list>
@@ -84,34 +85,15 @@ auto ReadOperation(const nlohmann::json& json, const char* key, std::string_view
   Fail(std::string{owner} + " field " + key + " must be add or subtract");
 }
 
-auto TaskText(AiMaskTaskKind task) -> const char* {
-  switch (task) {
-    case AiMaskTaskKind::Subject:
-      return "subject";
-    case AiMaskTaskKind::Background:
-      return "background";
-    case AiMaskTaskKind::Sky:
-      return "sky";
-    case AiMaskTaskKind::People:
-      return "people";
-  }
-  Fail("AI Mask task is unknown");
-}
+constexpr std::array<std::string_view, 9> kTaskNames{
+    "subject", "background", "sky", "people", "skin", "face_skin", "body_skin", "hair", "clothes"};
+static_assert(kTaskNames.size() == static_cast<std::size_t>(AiMaskTaskKind::Clothes) + 1);
 
 auto ReadTask(const nlohmann::json& value) -> AiMaskTaskKind {
-  if (value == "subject") {
-    return AiMaskTaskKind::Subject;
+  if (value.is_string()) {
+    if (const auto task = AiMaskTaskFromName(value.get_ref<const std::string&>())) return *task;
   }
-  if (value == "background") {
-    return AiMaskTaskKind::Background;
-  }
-  if (value == "sky") {
-    return AiMaskTaskKind::Sky;
-  }
-  if (value == "people") {
-    return AiMaskTaskKind::People;
-  }
-  Fail("AI Mask component task must be subject, background, sky, or people");
+  Fail("AI Mask component task is unknown");
 }
 
 void RequireUnitCoordinate(float value, std::string_view name) {
@@ -161,7 +143,7 @@ void ValidatePromptGroup(const AiMaskPromptGroup& group) {
 }
 
 void ValidateTask(const AiMaskTaskComponent& task) {
-  (void)TaskText(task.task);
+  (void)AiMaskTaskName(task.task);
   if (task.task != AiMaskTaskKind::People && !task.person_toggles.empty()) {
     Fail("AI Mask person toggles need the people task");
   }
@@ -216,7 +198,7 @@ auto PromptStepFromJson(const nlohmann::json& json) -> AiMaskPromptStep {
 auto ComponentToJson(const AiMaskComponent& component) -> nlohmann::json {
   nlohmann::json json = {{"operation", OperationText(component.operation)}};
   if (const auto* task = std::get_if<AiMaskTaskComponent>(&component.content)) {
-    json["task"] = TaskText(task->task);
+    json["task"] = AiMaskTaskName(task->task);
     if (task->task == AiMaskTaskKind::People) {
       auto toggles = nlohmann::json::array();
       for (const auto& toggle : task->person_toggles) {
@@ -282,6 +264,19 @@ auto ComponentFromJson(const nlohmann::json& json) -> AiMaskComponent {
 }
 
 }  // namespace
+
+auto AiMaskTaskName(AiMaskTaskKind task) -> std::string_view {
+  const auto index = static_cast<std::size_t>(task);
+  if (index >= kTaskNames.size()) Fail("AI Mask task is unknown");
+  return kTaskNames[index];
+}
+
+auto AiMaskTaskFromName(std::string_view name) -> std::optional<AiMaskTaskKind> {
+  for (std::size_t i = 0; i < kTaskNames.size(); ++i) {
+    if (name == kTaskNames[i]) return static_cast<AiMaskTaskKind>(i);
+  }
+  return std::nullopt;
+}
 
 void ValidateAiMaskRecipe(const AiMaskRecipe& recipe) {
   if (recipe.components.empty()) {

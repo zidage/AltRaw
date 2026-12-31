@@ -8,6 +8,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <string_view>
 #include <tuple>
 #include <variant>
 
@@ -29,6 +30,7 @@
 #include "gpu/transient_buffer_arena.hpp"
 #include "vulkan/vulkan_local_tone_kernels.hpp"
 #include "vulkan/vulkan_sharpen_kernels.hpp"
+#include "vulkan/vulkan_skin_retouch_kernels.hpp"
 
 namespace altraw::memory {
 namespace {
@@ -494,7 +496,17 @@ class SceneTrace {
       if (op.kind == CompiledGradeStageKind::LocalLaplacian) LocalTone(schedule);
       if (op.kind == CompiledGradeStageKind::Neighborhood) {
         const auto behavior = static_cast<AdjustmentBehavior>(op.neighbor.behavior);
-        if (behavior == AdjustmentBehavior::Clarity) {
+        if (behavior == AdjustmentBehavior::SkinRetouch) {
+          namespace skin = vulkan::skin_retouch;
+          auto& scratch  = storage_.scratch;
+          skin::Run(
+              scratch,
+              [&](std::string_view name) {
+                return scratch.Plane(name, extent_, skin::kPixelBytes);
+              },
+              [](skin::Pass, skin::Scales, skin::Scales) {},
+              [&](const auto& mark) { scratch.RewindToMark(mark); });
+        } else if (behavior == AdjustmentBehavior::Clarity) {
           storage_.Clarity(op.neighbor);
           storage_.scratch.Rewind();
         } else {

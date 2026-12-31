@@ -12,8 +12,7 @@
 #include "edit/operators/models/clarity_model.hpp"
 #include "edit/operators/models/sharpen_model.hpp"
 
-// The editor fields of Clarity and Sharpen (node_detail_and_inspection_plan.md, section 5): one
-// scalar field for each value of the two Models, for the DRT/Post finish and for each Color Grade.
+// Detail fields for the DRT/Post finish and each Color Grade. Only grades have Skin Retouch.
 // Each field is its own adjustment item with its own history row, like the ALDRT values. The table
 // below is the single source of their field keys, owners, Model keys, ranges, and labels for the
 // catalog, the parse, the apply, the read-back, the panel projection, and the history labels.
@@ -25,7 +24,7 @@
 namespace altraw {
 
 /// The adjustment that an editor detail field controls.
-enum class EditorDetailAdjustment : std::uint8_t { Clarity, Sharpen };
+enum class EditorDetailAdjustment : std::uint8_t { SkinRetouch, Clarity, Sharpen };
 
 /// The owner of an editor detail field.
 enum class EditorDetailScope : std::uint8_t {
@@ -35,7 +34,7 @@ enum class EditorDetailScope : std::uint8_t {
   Grade,
 };
 
-/// One value of a Clarity or a Sharpen Model.
+/// One value of a Detail adjustment.
 enum class EditorDetailProperty : std::uint8_t {
   Amount,
   Radius,
@@ -45,6 +44,14 @@ enum class EditorDetailProperty : std::uint8_t {
   Scale,
   MidtoneEmphasis,
   EdgeProtection,
+  Mode,
+  Smoothing,
+  Texture,
+  HueUniformity,
+  SaturationUniformity,
+  ShadowSoftening,
+  Rosiness,
+  Brightness,
 };
 
 /// Model key, range, default, slider step, and history label of one value. The UI value is the
@@ -92,6 +99,31 @@ inline constexpr std::array<EditorDetailProperty, 5> kSharpenDetailProperties = 
                                                         EditorDetailScope      scope,
                                                         EditorDetailProperty   property)
     -> EditorDetailPropertySpec {
+  if (detail == EditorDetailAdjustment::SkinRetouch) {
+    if (scope != EditorDetailScope::Grade) return {};
+    switch (property) {
+      case EditorDetailProperty::Mode:
+        return {"mode", "Skin Retouch Mode", 0, 1};
+      case EditorDetailProperty::Smoothing:
+        return {"smoothing", "Skin Retouch Smoothing", 0, 100};
+      case EditorDetailProperty::Texture:
+        return {"texture", "Skin Retouch Texture", 0, 100, 72};
+      case EditorDetailProperty::Radius:
+        return {"radius", "Skin Retouch Radius", 1.5, 64, 8, 0.1, 1};
+      case EditorDetailProperty::HueUniformity:
+        return {"hue_uniformity", "Skin Retouch Hue Uniformity", 0, 100};
+      case EditorDetailProperty::SaturationUniformity:
+        return {"saturation_uniformity", "Skin Retouch Saturation Uniformity", 0, 100};
+      case EditorDetailProperty::ShadowSoftening:
+        return {"shadow_softening", "Skin Retouch Shadow Softening", 0, 100};
+      case EditorDetailProperty::Rosiness:
+        return {"rosiness", "Skin Retouch Rosiness", 0, 100};
+      case EditorDetailProperty::Brightness:
+        return {"brightness", "Skin Retouch Brightness", -100, 100};
+      default:
+        return {};
+    }
+  }
   if (detail == EditorDetailAdjustment::Clarity) {
     switch (property) {
       case EditorDetailProperty::Amount:
@@ -150,9 +182,8 @@ inline constexpr std::array<EditorDetailProperty, 5> kSharpenDetailProperties = 
   }
 }
 
-/// The 18 editor detail fields: the DRT/Post finish, then the Color Grade, each Clarity then
-/// Sharpen (the order of the Detail stage of a grade).
-inline constexpr std::array<EditorDetailField, 18> kEditorDetailFields = {{
+/// DRT/Post and Color Grade fields in the processing order of each owner.
+inline constexpr std::array<EditorDetailField, 27> kEditorDetailFields = {{
     {"clarity", EditorAdjustmentField::Clarity, EditorDetailScope::Post,
      EditorDetailAdjustment::Clarity, EditorDetailProperty::Amount},
     {"clarity_scale", EditorAdjustmentField::ClarityScale, EditorDetailScope::Post,
@@ -173,6 +204,29 @@ inline constexpr std::array<EditorDetailField, 18> kEditorDetailFields = {{
      EditorDetailAdjustment::Sharpen, EditorDetailProperty::Detail},
     {"sharpen_edge_masking", EditorAdjustmentField::SharpenEdgeMasking, EditorDetailScope::Post,
      EditorDetailAdjustment::Sharpen, EditorDetailProperty::EdgeMasking},
+    {"grade_skin_retouch_mode", EditorAdjustmentField::GradeSkinRetouchMode,
+     EditorDetailScope::Grade, EditorDetailAdjustment::SkinRetouch, EditorDetailProperty::Mode},
+    {"grade_skin_retouch_smoothing", EditorAdjustmentField::GradeSkinRetouchSmoothing,
+     EditorDetailScope::Grade, EditorDetailAdjustment::SkinRetouch,
+     EditorDetailProperty::Smoothing},
+    {"grade_skin_retouch_texture", EditorAdjustmentField::GradeSkinRetouchTexture,
+     EditorDetailScope::Grade, EditorDetailAdjustment::SkinRetouch, EditorDetailProperty::Texture},
+    {"grade_skin_retouch_radius", EditorAdjustmentField::GradeSkinRetouchRadius,
+     EditorDetailScope::Grade, EditorDetailAdjustment::SkinRetouch, EditorDetailProperty::Radius},
+    {"grade_skin_retouch_hue_uniformity", EditorAdjustmentField::GradeSkinRetouchHueUniformity,
+     EditorDetailScope::Grade, EditorDetailAdjustment::SkinRetouch,
+     EditorDetailProperty::HueUniformity},
+    {"grade_skin_retouch_saturation_uniformity",
+     EditorAdjustmentField::GradeSkinRetouchSaturationUniformity, EditorDetailScope::Grade,
+     EditorDetailAdjustment::SkinRetouch, EditorDetailProperty::SaturationUniformity},
+    {"grade_skin_retouch_shadow_softening", EditorAdjustmentField::GradeSkinRetouchShadowSoftening,
+     EditorDetailScope::Grade, EditorDetailAdjustment::SkinRetouch,
+     EditorDetailProperty::ShadowSoftening},
+    {"grade_skin_retouch_rosiness", EditorAdjustmentField::GradeSkinRetouchRosiness,
+     EditorDetailScope::Grade, EditorDetailAdjustment::SkinRetouch, EditorDetailProperty::Rosiness},
+    {"grade_skin_retouch_brightness", EditorAdjustmentField::GradeSkinRetouchBrightness,
+     EditorDetailScope::Grade, EditorDetailAdjustment::SkinRetouch,
+     EditorDetailProperty::Brightness},
     {"grade_clarity", EditorAdjustmentField::GradeClarity, EditorDetailScope::Grade,
      EditorDetailAdjustment::Clarity, EditorDetailProperty::Amount},
     {"grade_clarity_scale", EditorAdjustmentField::GradeClarityScale, EditorDetailScope::Grade,
@@ -267,10 +321,10 @@ inline constexpr std::array<EditorDetailField, 18> kEditorDetailFields = {{
   }
 }
 
-/// The operator type of the Model that @p field writes: Clarity or Sharpen of the DRT/Post finish,
-/// or Grade Clarity or Grade Sharpen of a Color Grade.
+/// The operator type of the Model that @p field writes.
 [[nodiscard]] inline auto EditorDetailOperatorType(const EditorDetailField& field)
     -> const OperatorTypeId& {
+  if (field.detail == EditorDetailAdjustment::SkinRetouch) return type_ids::GradeSkinRetouch();
   if (field.detail == EditorDetailAdjustment::Clarity) {
     return field.scope == EditorDetailScope::Grade ? type_ids::GradeClarity() : type_ids::Clarity();
   }

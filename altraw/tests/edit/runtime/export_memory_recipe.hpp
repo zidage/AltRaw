@@ -11,6 +11,7 @@
 #include "edit/graph/develop_node_model.hpp"
 #include "edit/graph/drt_node_model.hpp"
 #include "edit/graph/pipeline_document.hpp"
+#include "edit/operators/models/grade_skin_retouch_model.hpp"
 #include "edit/operators/models/scalar_operator_model.hpp"
 #include "edit/operators/models/sharpen_model.hpp"
 #include "export_serial_recipe.hpp"
@@ -26,6 +27,7 @@ struct Recipe {
   Branching        branches       = Branching::None;
   bool             film           = false;
   bool             output_sharpen = false;
+  bool             retouch        = false;
 };
 
 constexpr auto FilmMixer(int tile) -> Recipe {
@@ -73,6 +75,19 @@ inline auto Document(const Recipe& recipe, const std::string& version) -> Pipeli
     film.film_print_material = "kodak_2383";
     film.film_scene_light    = "reference";
     doc.Drt()->Params().ApplyUpdate(film);
+  }
+  if (recipe.retouch) {
+    auto& grade = *doc.PrimaryGrade();
+    dynamic_cast<GradeSkinRetouchModel&>(*grade.FindAdjustmentByType(type_ids::GradeSkinRetouch()))
+        .ApplyUpdate({.smoothing = 60, .texture = 75, .radius = 10});
+    auto source              = grade_mask_test::MakeAiSegmentationSource();
+    source.recipe.components = {
+        {AiMaskComponentOperation::Add, AiMaskTaskComponent{AiMaskTaskKind::Skin}}};
+    source.model_set_id      = "alcedo-ai-mask-v2";
+    source.descriptor.extent = {768, 1536};
+    grade_mask_test::AddMask(
+        grade, grade_mask_test::MakeAiSegmentationMask(MaskId{"skin"}, std::move(source)));
+    doc.MarkTopologyChanged();
   }
   if (recipe.output_sharpen) export_test::SetOutputSharpen(doc);
   return doc;

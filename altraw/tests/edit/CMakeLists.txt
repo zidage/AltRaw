@@ -359,7 +359,8 @@ if(ALCEDO_VULKAN_ENABLED)
   # its mix and mask, consecutive masked Grades, the curve input after it, and region renders
   # against the full render.
   add_executable(VulkanGradeDetailTest
-    ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_grade_detail_test.cpp)
+    ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_grade_detail_test.cpp
+    ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_skin_retouch_test.cpp)
   target_include_directories(VulkanGradeDetailTest PUBLIC ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR})
   target_link_libraries(VulkanGradeDetailTest PRIVATE
     GTest::gtest_main EditPipeline EditRuntimeVulkanPasses EditInput EditGraph Image)

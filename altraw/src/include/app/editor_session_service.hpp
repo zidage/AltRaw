@@ -216,6 +216,7 @@ struct EditorAiMaskCommit {
   std::optional<MaskId>    mask_id;
   MaskAsset                asset;
   AiSegmentationMaskSource source;
+  std::optional<EditCommitAttribution> attribution;
 };
 
 /// Narrow backend surface for EditorSessionController tests. Production uses

@@ -30,6 +30,7 @@
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/history/commit_graph.hpp"
 #include "edit/history/pipeline_edit_batch.hpp"
+#include "edit/mask/ai_mask_recipe.hpp"
 #include "edit/mask/mask_asset.hpp"
 #include "edit/mask/mask_model.hpp"
 #include "grade_owned_mask_support.hpp"
@@ -362,6 +363,45 @@ TEST_F(EditorAiMaskEditServiceTest, MainUndoRestoresThePreviousAiSource) {
   (void)service_->Undo();
   CompleteFrames();
   EXPECT_FALSE(WorkingMask(mask_id).has_value());
+}
+
+TEST_F(EditorAiMaskEditServiceTest, PortraitConfirmationRetriesThenRestoresAllTasksFromHistory) {
+  OpenInteractive();
+  const auto first = MakeAiMaskCommitPayload(10);
+  const auto id    = CommitNewAiMask(first);
+  ASSERT_EQ(OpenAiMaskEdit(id).result.kind, EditorSessionResultKind::Accepted);
+  auto portrait                = MakeAiMaskCommitPayload(40);
+  portrait.source.model_set_id = "alcedo-ai-mask-v2";
+  portrait.source.recipe.components.clear();
+  using enum AiMaskTaskKind;
+  for (auto kind : {Skin, FaceSkin, BodySkin, Hair, Clothes}) {
+    portrait.source.recipe.components.push_back(
+        {AiMaskComponentOperation::Add, AiMaskTaskComponent{kind, {}}});
+  }
+  portrait.source.edge      = {2.5f, -3};
+  const auto before         = Graph()->CommitCount();
+  mask_assets_->put_failure = "asset write failed";
+  ASSERT_EQ(Commit(id, portrait).kind, EditorSessionResultKind::Failed);
+  EXPECT_EQ(WorkingAiSource(id), first.source);
+  EXPECT_EQ(Graph()->CommitCount(), before);
+  EXPECT_TRUE(service_->ai_mask_edit_open());
+  mask_assets_->put_failure.clear();
+  const auto committed = Commit(id, portrait);
+  ASSERT_NE(committed.kind, EditorSessionResultKind::Failed) << committed.message;
+  EXPECT_EQ(Graph()->CommitCount(), before + 1);
+  EXPECT_FALSE(service_->ai_mask_edit_open());
+  EXPECT_EQ(WorkingAiSource(id), portrait.source);
+  (void)service_->Undo();
+  CompleteFrames();
+  EXPECT_EQ(WorkingAiSource(id), first.source);
+  (void)service_->Redo();
+  CompleteFrames();
+  EXPECT_EQ(WorkingAiSource(id), portrait.source);
+  const auto opened = OpenAiMaskEdit(id);
+  ASSERT_EQ(opened.result.kind, EditorSessionResultKind::Accepted);
+  ASSERT_TRUE(opened.stored_asset);
+  EXPECT_EQ(opened.stored_asset->pixels, portrait.asset.pixels);
+  EXPECT_EQ(opened.stored_source, portrait.source);
 }
 
 TEST_F(EditorAiMaskEditServiceTest, AssetPutFailureKeepsDocumentAndLease) {

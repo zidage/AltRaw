@@ -3721,8 +3721,40 @@ Original source files on disk will be kept.</source>
 <context>
     <name>EditorAiMaskPanel</name>
     <message>
+        <source>General</source>
+        <translation>通用</translation>
+    </message>
+    <message>
+        <source>Portrait</source>
+        <translation>人像</translation>
+    </message>
+    <message>
+        <source>Select All Skin</source>
+        <translation>选择全部皮肤</translation>
+    </message>
+    <message>
+        <source>Select Face Skin</source>
+        <translation>选择面部皮肤</translation>
+    </message>
+    <message>
+        <source>Select Body Skin</source>
+        <translation>选择身体皮肤</translation>
+    </message>
+    <message>
+        <source>Select Hair</source>
+        <translation>选择头发</translation>
+    </message>
+    <message>
+        <source>Select Clothes</source>
+        <translation>选择衣服</translation>
+    </message>
+    <message>
         <source>The AI Mask models are not installed. Download them on the AI Models page in Settings.</source>
         <translation>AI 蒙版模型尚未安装。请在“设置 > AI 模型”页面下载。</translation>
+    </message>
+    <message>
+        <source>Update AI Mask to use portrait selections.</source>
+        <translation>请更新 AI 蒙版模型以使用人像选择。</translation>
     </message>
     <message>
         <source>The installed AI Mask models are too old for this version of AltRaw. Update them on the AI Models page in Settings.</source>
@@ -6519,6 +6551,122 @@ Refresh the library afterwards; they are listed under the User category. Import 
 </context>
 <context>
     <name>EditorDetailControls</name>
+    <message>
+        <source>Skin Retouch</source>
+        <translation>皮肤修饰</translation>
+    </message>
+    <message>
+        <source>Preset</source>
+        <translation>预设</translation>
+    </message>
+    <message>
+        <source>None</source>
+        <translation>无</translation>
+    </message>
+    <message>
+        <source>Natural</source>
+        <translation>自然</translation>
+    </message>
+    <message>
+        <source>Soft</source>
+        <translation>柔和</translation>
+    </message>
+    <message>
+        <source>Even Skin Tone</source>
+        <translation>均匀肤色</translation>
+    </message>
+    <message>
+        <source>Custom</source>
+        <translation>自定义</translation>
+    </message>
+    <message>
+        <source>Smoothing Details</source>
+        <translation>磨皮细节</translation>
+    </message>
+    <message>
+        <source>Skin Tone and Light</source>
+        <translation>肤色与光影</translation>
+    </message>
+    <message>
+        <source>Neutral Gray</source>
+        <translation>中性灰</translation>
+    </message>
+    <message>
+        <source>Frequency Separation</source>
+        <translation>高低频分离</translation>
+    </message>
+    <message>
+        <source> px</source>
+        <translation> px</translation>
+    </message>
+    <message>
+        <source>Mode</source>
+        <translation>模式</translation>
+    </message>
+    <message>
+        <source>Skin Retouch Mode</source>
+        <translation>皮肤修饰 模式</translation>
+    </message>
+    <message>
+        <source>Smoothing</source>
+        <translation>磨皮强度</translation>
+    </message>
+    <message>
+        <source>Skin Retouch Smoothing</source>
+        <translation>皮肤修饰 磨皮强度</translation>
+    </message>
+    <message>
+        <source>Preserve Texture</source>
+        <translation>保留纹理</translation>
+    </message>
+    <message>
+        <source>Skin Retouch Texture</source>
+        <translation>皮肤修饰 保留纹理</translation>
+    </message>
+    <message>
+        <source>Skin Retouch Radius</source>
+        <translation>皮肤修饰 半径</translation>
+    </message>
+    <message>
+        <source>Hue Uniformity</source>
+        <translation>色相均匀度</translation>
+    </message>
+    <message>
+        <source>Skin Retouch Hue Uniformity</source>
+        <translation>皮肤修饰 色相均匀度</translation>
+    </message>
+    <message>
+        <source>Saturation Uniformity</source>
+        <translation>饱和度均匀度</translation>
+    </message>
+    <message>
+        <source>Skin Retouch Saturation Uniformity</source>
+        <translation>皮肤修饰 饱和度均匀度</translation>
+    </message>
+    <message>
+        <source>Shadow Softening</source>
+        <translation>阴影柔化</translation>
+    </message>
+    <message>
+        <source>Skin Retouch Shadow Softening</source>
+        <translation>皮肤修饰 阴影柔化</translation>
+    </message>
+    <message>
+        <source>Rosiness</source>
+        <translation>红润度</translation>
+    </message>
+    <message>
+        <source>Skin Retouch Rosiness</source>
+        <translation>皮肤修饰 红润度</translation>
+    </message>
+    <message>
+        <source>Brightness</source>
+        <translation>亮度</translation>
+    </message>
+    <message>
+        <source>Skin Retouch Brightness</source>
+        <translation>皮肤修饰 亮度</translation>
+    </message>
     <message>
         <source>Clarity</source>
         <translation>清晰度</translation>

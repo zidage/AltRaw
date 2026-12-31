@@ -5,7 +5,7 @@ import QtQuick.Layouts
 
 // AI Mask tool panel (SM9, issues #513 and #519). Fills the lower part of the Mask panel while
 // the AI Mask edit is open; the Range section of the Mask panel stays above it (#564). Every value and action is EditorAiMaskTool's; the panel keeps no session
-// state. Controls are icon buttons with tooltips: the four tasks, the People list, the prompt
+// state. Controls are icon buttons with tooltips: the general and portrait tasks, the People list, the prompt
 // tools Point / Box / Path with Add / Subtract, the click level, Feather, Expand, and the
 // temporary Undo / Redo. A running operation shows the grid beside the stage at the bottom.
 // Without a usable AI Mask model set the panel shows its state and "Open AI Models".
@@ -18,9 +18,9 @@ Rectangle {
     // Opens Settings (openAiModelSettings); null in panel tests without the application.
     property var host: null
     readonly property bool toolReady: !!(tool && tool.ready)
-    // The installed AI Mask model set stopped the Open; "" when it did not.
+    // A task can need an update while the original tools remain available.
     readonly property string modelSetState: tool && tool.modelSetState ? tool.modelSetState : ""
-    readonly property bool modelSetMissing: modelSetState.length > 0
+    readonly property bool modelSetMissing: !toolReady && modelSetState.length > 0
     readonly property bool canStep: toolReady && !tool.busy
     readonly property bool busy: !!(tool && tool.busy)
     readonly property color colText: appTheme.textColor
@@ -58,6 +58,8 @@ Rectangle {
         case "notInstalled":
             return qsTr("The AI Mask models are not installed. Download them on the AI Models page in Settings.")
         case "updateRequired":
+            if (root.toolReady)
+                return qsTr("Update AI Mask to use portrait selections.")
             return qsTr("The installed AI Mask models are too old for this version of AltRaw. Update them on the AI Models page in Settings.")
         case "needsNewerApplication":
             return qsTr("The AI Mask models need a newer version of AltRaw. Update AltRaw to use AI Mask.")
@@ -67,11 +69,11 @@ Rectangle {
         return ""
     }
 
-    // The tool closes: the Settings page installs the models, and the next Open reads them.
+    // Keep an active edit open. The next session reads the updated models.
     function openAiModels() {
         if (root.host && root.host.openAiModelSettings)
             root.host.openAiModelSettings()
-        if (root.tool)
+        if (root.tool && !root.toolReady)
             root.tool.cancel()
     }
 
@@ -106,6 +108,24 @@ Rectangle {
         fillHover: appTheme.controlHoveredFillColor
         fillPressed: appTheme.controlPressedFillColor
         fillSelected: appTheme.editorListSelectedFillColor
+    }
+
+    component TaskHeading: Label {
+        Layout.fillWidth: true
+        color: root.colMuted
+        font.family: appTheme.uiFontFamily
+        font.pixelSize: appTheme.fontSizeCaption
+        Accessible.role: Accessible.StaticText
+        Accessible.name: text
+    }
+
+    component TaskRow: Flow {
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        Layout.maximumWidth: Math.max(0, root.width - 2 * appTheme.spaceSm)
+        Layout.preferredHeight: implicitHeight
+        spacing: appTheme.spaceXs
+        enabled: root.canStep
     }
 
     component ToolNav: SlidingIconNav {
@@ -239,7 +259,7 @@ Rectangle {
         ColumnLayout {
             objectName: "editorAiMaskModelSet"
             Layout.fillWidth: true
-            visible: root.modelSetMissing
+            visible: root.modelSetState.length > 0
             spacing: appTheme.spaceSm
 
             RowLayout {
@@ -273,6 +293,7 @@ Rectangle {
                 Layout.fillWidth: true
                 buttonHeight: appTheme.iconButtonHitSizeCompact
                 font.pixelSize: appTheme.fontSizeBody
+                enabled: !root.busy
                 text: qsTr("Open AI Models")
                 onClicked: root.openAiModels()
             }
@@ -285,6 +306,7 @@ Rectangle {
         ScrollView {
             id: scroll
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
             Layout.fillHeight: true
             visible: !root.modelSetMissing
             clip: true
@@ -295,30 +317,26 @@ Rectangle {
                 spacing: appTheme.spaceSm
 
                 // Tasks: each runs once and adds a component with the Add / Subtract mode.
-                RowLayout {
+                TaskHeading { text: qsTr("General") }
+                TaskRow {
                     objectName: "editorAiMaskTasks"
-                    Layout.fillWidth: true
-                    spacing: appTheme.spaceXs
 
                     ToolIconButton {
                         objectName: "editorAiMaskSubject"
                         iconSrc: "qrc:/mask_icons/ai-subject.svg"
                         actionName: qsTr("Select Subject")
-                        enabled: root.canStep
                         onClicked: root.tool.addTask("subject")
                     }
                     ToolIconButton {
                         objectName: "editorAiMaskBackground"
                         iconSrc: "qrc:/mask_icons/ai-background.svg"
                         actionName: qsTr("Select Background")
-                        enabled: root.canStep
                         onClicked: root.tool.addTask("background")
                     }
                     ToolIconButton {
                         objectName: "editorAiMaskSky"
                         iconSrc: "qrc:/mask_icons/ai-sky.svg"
                         actionName: qsTr("Select Sky")
-                        enabled: root.canStep
                         onClicked: root.tool.addTask("sky")
                     }
                     ToolIconButton {
@@ -326,10 +344,8 @@ Rectangle {
                         iconSrc: "qrc:/mask_icons/ai-people.svg"
                         actionName: qsTr("Select People")
                         selected: !!(root.tool && root.tool.peopleActive)
-                        enabled: root.canStep
                         onClicked: root.tool.addTask("people")
                     }
-                    Item { Layout.fillWidth: true }
                 }
 
                 // Training data notice of the Sky model (#537; AI Models plan, decision A7 and
@@ -457,14 +473,56 @@ Rectangle {
                     }
                 }
 
+                TaskHeading { text: qsTr("Portrait") }
+                TaskRow {
+                    objectName: "editorAiMaskPortraitTasks"
+                    ToolIconButton {
+                        objectName: "editorAiMaskAllSkin"
+                        iconSrc: "qrc:/mask_icons/ai-skin.svg"
+                        actionName: qsTr("Select All Skin")
+                        onClicked: root.tool.addTask("skin")
+                    }
+                    ToolIconButton {
+                        objectName: "editorAiMaskFaceSkin"
+                        iconSrc: "qrc:/mask_icons/ai-face-skin.svg"
+                        actionName: qsTr("Select Face Skin")
+                        onClicked: root.tool.addTask("face_skin")
+                    }
+                    ToolIconButton {
+                        objectName: "editorAiMaskBodySkin"
+                        iconSrc: "qrc:/mask_icons/ai-body-skin.svg"
+                        actionName: qsTr("Select Body Skin")
+                        onClicked: root.tool.addTask("body_skin")
+                    }
+                    ToolIconButton {
+                        objectName: "editorAiMaskHair"
+                        iconSrc: "qrc:/mask_icons/ai-hair.svg"
+                        actionName: qsTr("Select Hair")
+                        onClicked: root.tool.addTask("hair")
+                    }
+                    ToolIconButton {
+                        objectName: "editorAiMaskClothes"
+                        iconSrc: "qrc:/mask_icons/ai-clothes.svg"
+                        actionName: qsTr("Select Clothes")
+                        onClicked: root.tool.addTask("clothes")
+                    }
+                }
+
                 Divider {}
 
-                // Prompt tools and the Add / Subtract mode.
-                RowLayout {
+                // Keep the full hit areas when the two tool strips need separate rows.
+                GridLayout {
+                    id: promptLayout
                     Layout.fillWidth: true
-                    spacing: appTheme.spaceSm
+                    Layout.minimumWidth: 0
+                    columns: root.width - 2 * appTheme.spaceSm >=
+                             prompts.implicitWidth + operation.implicitWidth + columnSpacing ? 2 : 1
+                    columnSpacing: appTheme.spaceSm
+                    rowSpacing: appTheme.spaceXs
 
                     ToolNav {
+                        id: prompts
+                        Layout.alignment: Qt.AlignLeft
                         objectName: "editorAiMaskPromptTools"
                         thumbObjectName: "editorAiMaskPromptToolThumb"
                         controlsEnabled: root.toolReady
@@ -482,8 +540,9 @@ Rectangle {
                         ]
                         onActivated: function (key) { root.tool.setPromptTool(key) }
                     }
-                    Item { Layout.fillWidth: true }
                     ToolNav {
+                        id: operation
+                        Layout.alignment: promptLayout.columns === 2 ? Qt.AlignRight : Qt.AlignLeft
                         objectName: "editorAiMaskMode"
                         thumbObjectName: "editorAiMaskModeThumb"
                         controlsEnabled: root.toolReady

@@ -68,7 +68,7 @@ auto IsColorGradeField(std::string_view field) -> bool {
          field == "curve" || field == "saturation" || field == "vibrance" ||
          field == "grade_white_balance" || field == "hls" || field == "HLS" ||
          field == "color_wheel" || field == "lut" || field == "ocio_lmt" ||
-         IsEditorGradeDetailField(field);
+         field == "grade_skin_retouch" || IsEditorGradeDetailField(field);
 }
 
 auto OperatorTypeForField(std::string_view field) -> const OperatorTypeId* {
@@ -82,6 +82,7 @@ auto OperatorTypeForField(std::string_view field) -> const OperatorTypeId* {
   if (field == "saturation") return &type_ids::Saturation();
   if (field == "vibrance") return &type_ids::Vibrance();
   if (field == "grade_white_balance") return &type_ids::Cat02WhiteBalance();
+  if (field == "grade_skin_retouch") return &type_ids::GradeSkinRetouch();
   if (field == "hls" || field == "HLS") return &type_ids::Hls();
   if (field == "color_wheel") return &type_ids::ColorWheel();
   if (field == "lut" || field == "ocio_lmt") return &type_ids::Lmt();

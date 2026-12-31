@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use anyhow::{Result, bail};
 
 use super::backend::{
-    DecoderOutput, DecoderPrompt, HeadOutput, ImageFeatures, SegmentationBackend,
+    DecoderOutput, DecoderPrompt, HeadOutput, ImageFeatures, PortraitModel, SegmentationBackend,
     SegmentationBackendFactory, SegmentationDecoder, SegmentationEncoder, SegmentationHead,
     SegmentationModelRole, SkyHeadModel, SubjectModel, SubjectOutput, UnsupportedDevice,
     features_of,
@@ -57,7 +57,7 @@ pub struct FakeCalls {
     pub load_failures: AtomicUsize,
     /// When set, each load sends one value on the sender and then waits for one value on the
     /// receiver, so a test can act while a load runs.
-    pub load_gate: Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
+    pub load_pause: Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
     pub encoder_runs: AtomicUsize,
     pub decoder_calls: Mutex<Vec<FakeDecoderCall>>,
     pub head_runs: AtomicUsize,
@@ -76,6 +76,10 @@ pub struct FakeCalls {
     /// When true, the fake decoder marks token 0 at the cell `plane - 1 - x`, where x is the first
     /// decoder coordinate, so masks of different prompts differ.
     pub mark_prompt_cell: std::sync::atomic::AtomicBool,
+    pub portrait_runs: AtomicUsize,
+    pub portrait_failures: AtomicUsize,
+    /// A malformed or custom output for the next inference only.
+    pub portrait_output: Mutex<Option<TensorF32>>,
     pub sky_head_runs: AtomicUsize,
     /// Number of the next sky head runs that fail.
     pub sky_head_failures: AtomicUsize,
@@ -159,7 +163,8 @@ impl FakeBackend {
             .lock()
             .expect("loaded roles")
             .push(role);
-        if let Some((started, release)) = self.calls.load_gate.lock().expect("load gate").as_ref() {
+        if let Some((started, release)) = self.calls.load_pause.lock().expect("load pause").as_ref()
+        {
             let _ = started.send(());
             let _ = release.recv();
         }
@@ -218,11 +223,38 @@ impl SegmentationBackend for FakeBackend {
         }))
     }
 
+    fn load_portrait(&self, _directory: &Path) -> Result<Box<dyn PortraitModel>> {
+        self.count_load(SegmentationModelRole::SelfieMulticlass)?;
+        Ok(Box::new(FakePortrait(self.calls.clone())))
+    }
+
     fn load_sky_head(&self, _directory: &Path) -> Result<Box<dyn SkyHeadModel>> {
         self.count_load(SegmentationModelRole::SkyHead)?;
         Ok(Box::new(FakeSkyHead {
             calls: self.calls.clone(),
         }))
+    }
+}
+
+struct FakePortrait(Arc<FakeCalls>);
+
+impl PortraitModel for FakePortrait {
+    fn run(&mut self, pixels: &TensorF32) -> Result<TensorF32> {
+        use super::model_set::{PORTRAIT_INPUT, PORTRAIT_LOGITS};
+        self.0.portrait_runs.fetch_add(1, Ordering::SeqCst);
+        pixels.expect_shape("portrait", &PORTRAIT_INPUT)?;
+        if take_failure(&self.0.portrait_failures) {
+            bail!("fake portrait run failed");
+        }
+        if let Some(output) = self.0.portrait_output.lock().unwrap().take() {
+            return Ok(output);
+        }
+        // One distinct peak per foreground class and equal logits everywhere else.
+        let mut logits = vec![0.0; PORTRAIT_LOGITS.iter().product()];
+        for class in 1..=4 {
+            logits[6 * class + class] = 1000.0;
+        }
+        TensorF32::new(PORTRAIT_LOGITS.to_vec(), logits)
     }
 }
 
@@ -378,12 +410,24 @@ pub fn model_set_json(version: u64) -> String {
 /// files are written once per process and directory: the tests run in parallel, and a second
 /// write would truncate a file while another test reads it.
 pub fn model_directory(name: &str) -> PathBuf {
+    fake_directory(name, &model_set_json(1))
+}
+
+/// A v2 installation with the same role name as the distributed package.
+pub fn portrait_directory() -> PathBuf {
+    fake_directory(
+        "portrait-v2",
+        r#"{"schema":1,"kind":"alcedo-ai-model-set","id":"alcedo-ai-mask","model_set_version":2,"models":[{"role":"selfie_multiclass"}]}"#,
+    )
+}
+
+fn fake_directory(name: &str, manifest: &str) -> PathBuf {
     static WRITTEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
     let directory = std::env::temp_dir().join(format!("alcedo-segmentation-fake-{name}"));
     let mut written = WRITTEN.lock().expect("written directories");
     if !written.iter().any(|entry| entry == name) {
         std::fs::create_dir_all(&directory).expect("create fake model directory");
-        std::fs::write(directory.join(MODEL_SET_FILE), model_set_json(1))
+        std::fs::write(directory.join(MODEL_SET_FILE), manifest)
             .expect("write fake model set file");
         std::fs::write(directory.join(HEAD_THRESHOLDS_FILE), FAKE_HEAD_THRESHOLDS)
             .expect("write fake head thresholds");

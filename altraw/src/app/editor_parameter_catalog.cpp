@@ -73,7 +73,7 @@ auto AldrtScalar(const EditorAldrtField& field) -> EditorParameterCatalogEntry {
                 range);
 }
 
-/// The scalar entry of one Clarity or Sharpen value: the Model value is the UI value, with the
+/// The scalar entry of one Detail value: the Model value is the UI value, with the
 /// range, default, and step of EditorDetailPropertySpecOf. The DRT/Post values show on the Post
 /// Processing panel, the Color Grade values on the Detail panel.
 auto DetailScalar(const EditorDetailField& field) -> EditorParameterCatalogEntry {
@@ -1580,8 +1580,8 @@ auto ModelEntry(std::string_view field, std::string_view alias, EditorAdjustment
 // Detail panels (the Display Transform panel: odt and the 7 ALDRT values; Post Processing and
 // Detail: the 9 Clarity and Sharpen values of the DRT/Post finish and of a Color Grade). The
 // exposure default is the neutral reset value; the product Default document starts at +1.5 EV.
-auto Table() -> const std::array<EditorParameterCatalogEntry, 48>& {
-  static const std::array<EditorParameterCatalogEntry, 48> entries = {
+auto Table() -> const std::array<EditorParameterCatalogEntry, 57>& {
+  static const std::array<EditorParameterCatalogEntry, 57> entries = {
       Scalar("exposure", {}, EditorAdjustmentField::Exposure, "tone", "exposure_ev",
              Conversion::Identity, kExposureRange),
       Scalar("contrast", {}, EditorAdjustmentField::Contrast, "tone", "contrast",
@@ -1633,15 +1633,14 @@ auto Table() -> const std::array<EditorParameterCatalogEntry, 48>& {
       AldrtScalar(kAldrtFields[4]),
       AldrtScalar(kAldrtFields[5]),
       AldrtScalar(kAldrtFields[6]),
-      ObjectEntry("color_temp", EditorAdjustmentField::ColorTemperature, "raw", kColorTempProperties,
-                  &ColorTempUiDefault, &ColorTempModelToUi, &ColorTempUiToModel,
-                  &ColorTempConstrain),
+      ObjectEntry("color_temp", EditorAdjustmentField::ColorTemperature, "raw",
+                  kColorTempProperties, &ColorTempUiDefault, &ColorTempModelToUi,
+                  &ColorTempUiToModel, &ColorTempConstrain),
       ObjectEntry("grade_white_balance", EditorAdjustmentField::GradeWhiteBalance, "look",
                   kGradeWhiteBalanceProperties, &GradeWhiteBalanceUiDefault,
                   &GradeWhiteBalanceModelToUi, &GradeWhiteBalanceUiToModel, nullptr),
-      WithValidate(WithAlias(ObjectEntry("hls", EditorAdjustmentField::Hls, "look",
-                                         kHlsProperties, &HlsUiDefault, &HlsModelToUi,
-                                         &HlsUiToModel, nullptr),
+      WithValidate(WithAlias(ObjectEntry("hls", EditorAdjustmentField::Hls, "look", kHlsProperties,
+                                         &HlsUiDefault, &HlsModelToUi, &HlsUiToModel, nullptr),
                              "HLS"),
                    &HlsValidate),
       WithValidate(ObjectEntry("color_wheel", EditorAdjustmentField::ColorWheel, "look",
@@ -1672,6 +1671,15 @@ auto Table() -> const std::array<EditorParameterCatalogEntry, 48>& {
       DetailScalar(kEditorDetailFields[15]),
       DetailScalar(kEditorDetailFields[16]),
       DetailScalar(kEditorDetailFields[17]),
+      DetailScalar(kEditorDetailFields[18]),
+      DetailScalar(kEditorDetailFields[19]),
+      DetailScalar(kEditorDetailFields[20]),
+      DetailScalar(kEditorDetailFields[21]),
+      DetailScalar(kEditorDetailFields[22]),
+      DetailScalar(kEditorDetailFields[23]),
+      DetailScalar(kEditorDetailFields[24]),
+      DetailScalar(kEditorDetailFields[25]),
+      DetailScalar(kEditorDetailFields[26]),
   };
   return entries;
 }
@@ -1875,6 +1883,10 @@ auto EditorParameterCatalog::ScalarModelToUi(const EditorParameterCatalogEntry& 
 
 auto EditorParameterCatalog::ValidateScalarUiValue(const EditorParameterCatalogEntry& entry,
                                                    double ui_value, std::string* error) -> bool {
+  if (entry.adjustment == EditorAdjustmentField::GradeSkinRetouchMode && ui_value != 0 &&
+      ui_value != 1) {
+    return SetError(error, "Skin Retouch mode must be 0 or 1");
+  }
   if (!std::isfinite(ui_value) || ui_value < entry.range.minimum ||
       ui_value > entry.range.maximum) {
     return SetError(error, std::string{entry.field} + " must be in " + RangeText(entry.range));
@@ -2009,6 +2021,10 @@ auto EditorParameterCatalog::ToUiValue(std::string_view field_key, const json& m
     return CompleteObject(*entry, *ui);
   }
   const auto* value = FindScalarModelValue(*entry, model_json);
+  if (entry->adjustment == EditorAdjustmentField::GradeSkinRetouchMode && value) {
+    if (*value == "neutral_gray") return json(0);
+    if (*value == "frequency_separation") return json(1);
+  }
   if (value == nullptr || !value->is_number() || !std::isfinite(value->get<double>())) {
     SetError(error, std::string{entry->field} + " Model JSON has no finite " +
                         std::string{entry->model_key} + " value");

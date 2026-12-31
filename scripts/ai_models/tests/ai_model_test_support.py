@@ -76,7 +76,9 @@ def write_test_model_set(work: Path, revision: str = "r1",
     definition["revision"] = revision
     work.mkdir(parents=True, exist_ok=True)
     # Bytes, not text: Windows text mode writes CRLF, and the fixture must not depend on the OS.
-    (work / "NOTICE.txt").write_bytes(b"Test notice\n")
+    notice = ((real_definition.parent / definition["notice"]).read_bytes()
+              if "notice_sha256" in definition else b"Test notice\n")
+    (work / "NOTICE.txt").write_bytes(notice)
     definition["notice"] = "NOTICE.txt"
     for index, license in enumerate(definition["licenses"]):
         source = work / "license_sources" / f"{index}.txt"

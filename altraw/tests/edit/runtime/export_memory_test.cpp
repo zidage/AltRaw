@@ -506,6 +506,25 @@ TEST(ExportMemory, ReleasingABackingRebuildsItsLaterBinding) {
   EXPECT_TRUE(saved);
 }
 
+TEST(ExportMemory, StoredSkinRetouchRequiresAllFourPlanesUnderPressure) {
+  constexpr Extent2D size{6000, 4000};
+  const Recipe       recipe{.name = "Portrait", .retouch = true};
+  const auto         trace = ExportTrace(size, recipe, {}, kIndependent);
+  Bytes              total = 0;
+  for (const auto& event : trace.events)
+    if (event.plane && event.plane->owner.starts_with("Skin ")) total += event.plane->bytes;
+  ASSERT_EQ(total, 4ULL * size.width * size.height * 3 * sizeof(float));
+  const auto refused = Simulate(trace, {2, 16}, true);
+  EXPECT_EQ(refused.status, DeviceLimit) << refused.reason;
+  EXPECT_TRUE(refused.actions.empty());
+  const auto roomy = Simulate(trace, {8, 32}, true);
+  ASSERT_EQ(roomy.status, Fits) << roomy.reason;
+  EXPECT_GE(roomy.peak.planned.bytes, total);
+  EXPECT_EQ(roomy.peak.swap.bytes, 0u);
+  std::cout << "Retouch simulation peak=" << roomy.peak.planned.bytes << " refused at "
+            << refused.stage << " / " << refused.owner << ": " << refused.reason << '\n';
+}
+
 TEST(ExportMemory, SameStepRestoreCanPrecedeLazyDestinationAllocation) {
   const Recipe    recipe{.name = "Parallel", .branches = Branching::ParallelPair};
   InputMemoryPlan trace;

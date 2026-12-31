@@ -9,6 +9,7 @@
 #include "edit/operators/models/clarity_model.hpp"
 #include "edit/operators/models/color_wheel_model.hpp"
 #include "edit/operators/models/curve_model.hpp"
+#include "edit/operators/models/grade_skin_retouch_model.hpp"
 #include "edit/operators/models/hls_model.hpp"
 #include "edit/operators/models/lmt_model.hpp"
 #include "edit/operators/models/scalar_operator_model.hpp"
@@ -48,6 +49,7 @@ BuiltinAdjustmentCatalog::BuiltinAdjustmentCatalog() {
   Register({type_ids::Sharpen(), "Sharpen", MakeFactory<SharpenModel>()});
   Register({type_ids::GradeSharpen(), "Sharpen", MakeFactory<GradeSharpenModel>()});
   Register({type_ids::GradeClarity(), "Clarity", MakeFactory<GradeClarityModel>()});
+  Register({type_ids::GradeSkinRetouch(), "Skin Retouch", MakeFactory<GradeSkinRetouchModel>()});
   Register({type_ids::Halation(), "Halation", MakeFactory<HalationModel>()});
   Register({type_ids::FilmGrain(), "Film Grain", MakeFactory<FilmGrainModel>()});
   Register({type_ids::Tint(), "Tint", MakeFactory<TintModel>()});
