@@ -116,6 +116,78 @@ class AutomationMaskCommandsTest : public AutomationGuiSessionFixture {
   int         file = 0;
 };
 
+TEST_F(AutomationMaskCommandsTest, InvalidAiTasksAndMissingModelsKeepTheGradeEditable) {
+  Acquire();
+  const auto id = Add();
+  Reject("masks.add_ai", {{"tasks", QJsonArray{}}});
+  Reject("masks.add_ai", {{"tasks", QJsonArray{QJsonObject{{"task", "eyes"}}}}});
+  Reject("masks.add_ai",
+         {{"tasks", QJsonArray{QJsonObject{{"task", "skin"}, {"operation", "subtract"}}}}});
+  const QJsonArray tasks{QJsonObject{{"task", "face_skin"}}};
+  Reject("masks.add_ai", {{"tasks", tasks}, {"expand_px", 51}});
+  Reject("masks.add_ai", {{"tasks", tasks}, {"feather_px", -1}});
+  const auto before = Head();
+  const auto reply  = Call("masks.add_ai", {{"node_id", grade}, {"tasks", tasks}});
+  ASSERT_TRUE(reply && reply->error);
+  EXPECT_EQ(reply->error->data.toObject().value("model_set_state"), "notInstalled");
+  EXPECT_EQ(Head(), before);
+  ASSERT_EQ(Rows().size(), 1);
+  EXPECT_FALSE(host_->ai_mask_tool()->active());
+  Write("masks.update", {{"mask_id", id}, {"opacity", 0.4}});
+}
+
+TEST_F(AutomationMaskCommandsTest, SkinPresetReplacesCustomValuesInOneAttributedEdit) {
+  Acquire();
+  const auto preset = [&](QString name) {
+    return Result("editor.skin_retouch_preset",
+                  {{"node_id", grade}, {"preset", name}, {"note", "portrait"}});
+  };
+  const auto read = [&] {
+    return Result("editor.get", {{"node_id", grade}}).value("values").toObject();
+  };
+  const auto    defaults   = read();
+  const QString brightness = "grade_skin_retouch_brightness";
+  Result("editor.set", {{"node_id", grade}, {"field", brightness}, {"value", -15}});
+  const auto before = Head();
+  ASSERT_EQ(read().value(brightness), -15);
+  const auto invalid =
+      Call("editor.skin_retouch_preset", {{"node_id", grade}, {"preset", "Custom"}});
+  ASSERT_TRUE(invalid && invalid->error);
+  EXPECT_EQ(Head(), before);
+  const auto answer  = preset("Soft");
+  const auto applied = Head();
+  EXPECT_EQ(answer.value("head_commit"), applied);
+  EXPECT_NE(before, applied);
+  const auto values = read();
+  EXPECT_EQ(values.value(brightness), 0);
+  EXPECT_EQ(values.value("grade_skin_retouch_smoothing"), 60);
+  EXPECT_EQ(values.value("grade_skin_retouch_texture"), 75);
+  EXPECT_EQ(values.value("grade_skin_retouch_radius"), 10);
+  EXPECT_EQ(values.value("grade_skin_retouch_hue_uniformity"), 12);
+  EXPECT_EQ(values.value("grade_skin_retouch_saturation_uniformity"), 10);
+  EXPECT_EQ(values.value("grade_skin_retouch_shadow_softening"), 8);
+  EXPECT_EQ(values.value("grade_skin_retouch_rosiness"), 0);
+  EXPECT_EQ(values.value("grade_skin_retouch_mode"), 0);
+  EXPECT_EQ(preset("Soft").value("head_commit"), applied);
+  int current = 0;
+  for (const auto& row : Result("editor.history").value("commits").toArray()) {
+    const auto commit = row.toObject();
+    if (commit.value("position") != "current") continue;
+    ++current;
+    EXPECT_EQ(commit.value("author"), "agent");
+    EXPECT_EQ(commit.value("note"), "portrait");
+    EXPECT_EQ(commit.value("parent_hash"), before);
+  }
+  EXPECT_EQ(current, 1);
+  Result("editor.undo");
+  EXPECT_EQ(Head(), before);
+  EXPECT_EQ(read().value(brightness), -15);
+  Result("editor.redo");
+  EXPECT_EQ(read(), values);
+  preset("None");
+  EXPECT_EQ(read(), defaults);
+}
+
 TEST_F(AutomationMaskCommandsTest, MaskSchemaMatchesOwnerLimits) {
   Acquire();
   QJsonObject fields;
@@ -347,6 +419,40 @@ TEST_F(AutomationMaskCommandsTest, UndoRestoresTheGroupedExpression) {
 }
 
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
+TEST_F(AutomationMaskCommandsTest, ManualRetouchNeedsNoModel) {
+  Acquire();
+  const QJsonObject paint{{"mode", "paint"},
+                          {"size", 0.48},
+                          {"feather", 0.02},
+                          {"flow", 1},
+                          {"points", QJsonArray{Point(0.5, 0.5)}}};
+  const auto        id = Write("masks.add", {{"kind", "brush"}, {"strokes", QJsonArray{paint}}});
+  const auto        coverage = Preview(320, "mask", id);
+  const auto        before   = Preview(320);
+  Result("editor.set",
+         {{"node_id", grade}, {"field", "grade_skin_retouch_brightness"}, {"value", 90}});
+  const auto after = Preview(320);
+  ASSERT_FALSE(before.isNull());
+  ASSERT_EQ(before.size(), after.size());
+  ASSERT_EQ(before.size(), coverage.size());
+  int changed = 0, excluded = 0;
+  for (int y = 0; y < after.height(); ++y) {
+    for (int x = 0; x < after.width(); ++x) {
+      if (coverage.pixelColor(x, y).red() == 0) {
+        ++excluded;
+        ASSERT_EQ(before.pixel(x, y), after.pixel(x, y));
+      } else if (before.pixel(x, y) != after.pixel(x, y)) {
+        ++changed;
+      }
+    }
+  }
+  EXPECT_GT(changed, 100);
+  EXPECT_GT(excluded, 1000);
+  Result("editor.undo");
+  EXPECT_EQ(Preview(320), before);
+  EXPECT_EQ(Preview(320, "mask", id), coverage);
+}
+
 TEST_F(AutomationMaskCommandsTest, BrushEraseAndUndoRestoreCoverage) {
   Acquire();
   const QJsonObject paint{

@@ -3,7 +3,7 @@
 # Portrait masks and Skin Retouch in Color Grade
 
 Planned on 2026-12-31 for [Feature #1584](https://github.com/zidage/AltRaw/issues/1584).
-This standalone plan uses AltRaw revision `6cf9d0cc6`. SR1 through SR6 are complete. SR7 is planned.
+This standalone plan uses AltRaw revision `6cf9d0cc6`. SR1 through SR7 are complete. See SR7 for platform coverage and selection errors.
 
 ## Product decisions
 
@@ -189,7 +189,7 @@ Split work within the plan if a phase risks 2,000 lines. Observe the repository 
 | SR4 | Grade parameters and document compatibility before dispatch | Source audit | 800–1,150 | Complete |
 | SR5 | Color filtering, scheduling and memory as one render change | SR4 | 1,300–1,750 | Complete |
 | SR6 | Editor controls and history after both owners work | SR3, SR5 | 900–1,300 | Complete |
-| SR7 | End-to-end portrait, export and failure evidence | SR6 | 450–850 | Planned |
+| SR7 | End-to-end portrait, export and failure evidence | SR6 | 450–850 | Complete |
 
 Each phase uses the named command groups in [Verification commands](#verification-commands).
 Each empty record uses the [completion template](#completion-template).
@@ -857,11 +857,122 @@ portrait actions. SR6 does not publish the v2 package.
 **Success** — Saved edit → reopen → render and export with the same selection and grade.
 **Failure** — Missing stored asset or refused export → report the specific error. Keep the saved edit intact.
 
-- [ ] Run P, R, M, D, V and U. Add `BodyOnlyRetouchChangesSkinWithoutFace` and
+- [x] Run P, R, M, D, V and U. Add `BodyOnlyRetouchChangesSkinWithoutFace` and
       `ManualRetouchNeedsNoModel` to the relevant owner tests.
-- [ ] Complete the matrix below. Record the portrait review separately from automated tests.
+- [x] Complete the matrix below. Record the portrait review separately from automated tests.
 
-**Completion record** — _Pending._
+##### SR7 completion record (2026-12-31)
+
+**Status.** Complete in Windows Debug on `docs/skin-retouch`, based on `afbc409ad`. 13 files (+617/−21).
+This phase adds CLI access first so that the checks use the same editor, assets, history and
+Vulkan export path as the panel. It changes no saved format, model, preset values or shader.
+
+- Read `nodes.graph`. Insert a serial grade on the edge from the primary grade to DRT with
+  `nodes.insert`. Use its returned `node_id` for the commands below. The test RAWs start at
+  +1.5 EV on the primary grade. Masking that grade also restricted the exposure and darkened
+  the background and excluded features. A new grade starts at zero exposure.
+- Call `masks.add_ai` with `node_id`, `tasks: [{"task":"face_skin"}]`, `feather_px: 2` and
+  `expand_px: -1`. Each step can add or subtract. Begin with Add. One worker uses one image.
+  A failed step discards the candidate. A successful command returns the inserted mask ID
+  and history head after the frame arrives. Read the recipe and edge values with `masks.list`.
+  Use `masks.add` and `masks.set_operation` to subtract a Brush.
+- Call `editor.skin_retouch_preset` with that grade and `preset` set to `Natural`, `Soft`,
+  `Even Skin Tone` or `None`. This replaces all nine fields in one attributed edit.
+  Use `editor.batch_set` with `grouped: true` to adjust the `grade_skin_retouch_*` fields.
+  Use `render.preview` for the overlay, coverage, full frame and region. Save the project
+  and call `export.run` with `resize_mode: "original"`.
+- The first headless attempt failed with “No viewport coverage channel is bound” and kept
+  the history empty. A frame sink with no viewport now leaves coverage display to
+  `render.preview`. The GUI still sends candidates to its viewport.
+
+**Executed paths**
+
+```text
+masks.add_ai → EditorAiMaskTool → AiMaskEditSession → CommitAiMaskEdit
+  → stored asset and history → frame → CLI mask ID → project.save → reopen → export.run
+Body Skin then Hair on the handshake → Hair absent → cancel → unchanged head and empty list
+  → explicit Body Skin retry → stored selection
+```
+
+**Portrait review.** Local [Signature Edits RAWs](https://www.signatureedits.com/free-raw-photos/)
+and [Unsplash photographs](https://unsplash.com/license) stayed outside Git. The review covered
+ten RAWs and seven JPEGs. Four RAWs have saved corrections. Other samples exercised selection,
+lighting and exclusions. The following are observations on these photos.
+
+- **Selections.** On SE002, Skin covered the face, neck, arms and hands. Face Skin included
+  brows, eyes and lips. Body Skin separated the arms and chest. Hair picked up the braids.
+  Clothes picked up the dress and part of the turquoise wrap. The wrap and fingertips showed
+  incomplete boundaries. Checked each overlay before and after subtracting a brush. Exposure
+  also worked on Hair and Clothes. Face Skin included part of the yellow leaf on SE163.
+  A handshake without faces produced Body Skin and a false Face Skin response on the hands.
+  Small backlit heads merged at the 256-pixel grid. The restaurant scene missed some distant
+  faces. On SE347 the face paint broke up coverage. On the empty lake all five tasks returned
+  no class reaching 0.5 and kept the previous head. Feather did not correct classification.
+- **Tone and texture.** Used Soft on SE076, Natural on SE086 and SE163 and Even Skin Tone
+  on SE002. Smoothing / Texture / Brightness were 64/87/13, 48/86/11, 46/89/31 and 56/83/14
+  respectively. Subtracted brows, eyes and lips and the leaf on SE163. At 1440 pixels the
+  cheek transitions softened, freckles remained visible and the studio highlights retained
+  shape. SE379 retained two distinct complexions beside the colored blanket. No visible
+  seams or abrupt clothing color transfer appeared on the corrected samples. Low fractional
+  coverage extends beyond obvious skin. Every zero code in the four 8-bit mask renders matched
+  the original preview pixel exactly. These photos do not establish accuracy for all skin tones.
+
+**Reopen and export.** Set `ALCEDO_MIND_BINARY` to a nonexistent file in a new host.
+A new Skin request returned “Semantic runtime binary was not found” and left the masks and
+head intact. Reopened the four edits from one packed project. Decoded 1440-pixel
+previews, a 1305 × 1920 region on SE076 and all four full-size quality-97 JPEGs matched
+their own pre-close renders pixel for pixel. Sizes were 2640 × 3960, 5488 × 3662,
+5788 × 3862 and 3662 × 5488. The two four-image export waits took 7.98 s and 8.76 s.
+The v1 installation returned `updateRequired` for Skin and then ran Subject successfully.
+
+**Measurements.** NVIDIA GeForce RTX 3080 Laptop GPU, 8192 MiB, driver 610.62,
+Vulkan 1.4.341 and DirectML device 0. First Skin took 1224 ms including 1211 ms load.
+A separate five-task SE002 recipe logged one 623 ms run including 609 ms load, then
+four tasks with no additional model run. The entire CLI call took 7.84 s including coverage and commit. A separate
+live provider test reported 0 ms model time on the warm read. Separate mask edits unload
+the model. Presets took 346–435 ms and grouped adjustments 292–371 ms across four calls each,
+including CLI launch, commit and presentation. These are not shader timings.
+
+- At 1536 × 1024 the four scratch planes used the planned 75,497,472 bytes. Queue reuse
+  needed no swap. Forecast was 158,355,344 bytes and live peak was 132,140,944.
+  A constrained export reported `DeviceLimit` at Sensor upload / RGB samples with a deficit
+  of 18,878,576 bytes. The retained edit exported after explicit retry.
+- The 6000 × 4000 simulator counted 1,152,000,000 bytes of scratch. With pressure on
+  2 GiB VRAM / 16 GiB RAM it refused PrimaryColorGrade / Skin small with Device heap limit.
+  With 8 GiB / 32 GiB the planned peak was 1,952,814,336 bytes with no swap.
+
+**Verification.** Built the P, M, D, V and U groups with the Windows commands below.
+Also built `AutomationMaskCommandsTest`, `AutomationEditorCommandsTest`, `VulkanExportTest`,
+`EditorDetailInspectorTest`, `EditorAiMaskModelSetTest`, `EditorAiMaskPanelQmlTest`,
+`EditorComparisonServiceTest` and `AiSidecarRuntimeServiceTest`. Selected the corresponding
+CTest prefixes, limiting the last two to `EditorAiMaskEditServiceTest` and
+`PortraitProviderFeedsOneSessionAndReusesCachedImage`. Set `ALCEDO_SEMANTIC_LIVE_RUNTIME_PATH`
+and `ALTRAW_PORTRAIT_MODELS` to the local Debug sidecar and v2 installation.
+
+- Python package checks passed 20/20. Rust segmentation passed 102 with one ignored provider
+  comparison. Both commands exited 0. The live Windows provider ran separately.
+- CTest discovered 499 distinct cases. The first run took 396.10 s and exited 8. The
+  inspector assertion expected InteractivePrimary even after QualityBase arrived. It now
+  compares the 100% patch with its corresponding full-frame cell and rejects DetailPatch
+  on the main display. The simulation fixture now matches its normalized bounds to a
+  768 × 1536 asset. A separate export timing test measured 8.010 ms against 8 ms. Its
+  unchanged rerun measured maxima of 7.002, 7.023 and 6.955 ms. An earlier preset test
+  read the head before submitting the edit. It now sequences the two calls explicitly.
+  The three failed cases and all CLI mask cases passed on rerun (13/13 in 45.72 s, exit 0).
+  Final results were 496 passed, one Release-only mixer measurement skipped and two
+  existing Vulkan measurements disabled.
+- `ManualRetouchNeedsNoModel` exercised a Brush without a model. The body-only Vulkan case
+  checked selected skin, unchanged exclusions, the missing asset key and explicit recovery.
+  The grade tests covered inactive scratch, middle-band reduction, fine detail, alpha,
+  scene range, fractional coverage, region boundaries and failure recovery. Editor and
+  document tests covered preset replacement, Undo, Redo, versions, paste and photo switches.
+- Builds, discovery and `alcedo_main --verify-qml-imports` exited 0. Left the first-run
+  privacy choice untouched. Opened a copy of the saved project in `alcedo_studio_test_host`
+  with `--reuse-project`. The native editor showed the SE002 serial grade with the AI and
+  subtractive Brush rows, exposure 0.00, Custom, Smoothing 56 and Preserve Texture 83.
+  The 100% Detail view showed the pores and nose highlight.
+- Skipped synthetic offscreen input and the full suite. Linux Vulkan, macOS MoltenVK and
+  Core ML were unavailable on this Windows host. No v2 package was published.
 
 ## Acceptance matrix
 

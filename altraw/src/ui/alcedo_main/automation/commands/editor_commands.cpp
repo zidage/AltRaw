@@ -33,6 +33,7 @@
 #include "app/editor_parameter_write.hpp"
 #include "app/editor_session_service.hpp"
 #include "app/editor_session_types.hpp"
+#include "app/skin_retouch_presets.hpp"
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/graph/graph_ids.hpp"
 #include "edit/history/edit_commit_attribution.hpp"
@@ -1036,6 +1037,65 @@ auto RegisterAutomationEditorCommands(AutomationCommandRegistry& registry,
                });
   };
   RegisterOrFail(registry, std::move(set), &ok, error);
+
+  // Use the complete Grade payload so that a preset also resets custom tone and mode values.
+  QJsonArray names;
+  for (const auto& preset : kSkinRetouchPresets) names.append(QString::fromUtf8(preset.name));
+  AutomationCommandSpec retouch;
+  retouch.method = "editor.skin_retouch_preset";
+  retouch.description =
+      "Apply all nine Skin Retouch values to one Grade in one Undo step. "
+      "Read or adjust individual grade_skin_retouch_* fields with editor.get "
+      "and editor.set. None restores the defaults.";
+  retouch.changes_state = true;
+  retouch.params_schema =
+      AutomationClosedParamsSchema({{"node_id", grade_schema},
+                                    {"preset", QJsonObject{{"type", "string"}, {"enum", names}}},
+                                    {"note", NoteSchema()}},
+                                   {"node_id", "preset"});
+  retouch.result_schema = AutomationClosedParamsSchema(
+      {{"node_id", grade_schema}, {"preset", text_schema}, {"head_commit", head_schema}},
+      {"node_id", "preset", "head_commit"});
+  retouch.handler = [host](const QJsonObject& params, AutomationReply reply) {
+    auto*                 editor = OpenEditor(host, reply);
+    std::optional<NodeId> grade;
+    if (!editor || !ReadGradeId(*editor, params, reply, grade)) return;
+    const auto name   = params.value("preset").toString();
+    const auto preset = std::ranges::find_if(
+        kSkinRetouchPresets, [&](const auto& p) { return name == QLatin1String(p.name); });
+    if (preset == kSkinRetouchPresets.end()) {
+      SendAutomationParamError(reply, "/preset", "Unknown Skin Retouch preset.");
+      return;
+    }
+    QPointer<AutomationCommandWait> wait      = new AutomationCommandWait(std::move(reply), host);
+    auto                            operation = OperationWait::Begin(
+        editor, wait,
+        [wait, editor, name, node = Text(grade->Value())](std::optional<OperationFailure> failure) {
+          if (!wait) return;
+          AfterQueuedChanges(wait, [wait, editor, name, node, failure] {
+            if (!wait) return;
+            QJsonObject result{{"node_id", node},
+                                                          {"preset", name},
+                                                          {"head_commit", HeadValue(editor->history_snapshot())}};
+            if (failure) {
+              auto data = AutomationOwnerErrorData(failure->message_);
+              data["head_commit"] = result.value("head_commit");
+              data["committed"]   = failure->committed_;
+              wait->SendError(failure->code_, failure->message_, data);
+            } else {
+              wait->SendResult(result);
+            }
+          });
+        });
+    const auto result = editor->RequestGradeFields(*grade, {{"grade_skin_retouch", preset->values}},
+                                                   AgentAttribution(params));
+    if (EditorSessionResultIsFailure(result.kind)) {
+      operation->Fail({AutomationErrorCode::Rejected, QString::fromStdString(result.message)});
+      return;
+    }
+    operation->Start(result.operation_id);
+  };
+  RegisterOrFail(registry, std::move(retouch), &ok, error);
 
   AutomationCommandSpec batch;
   batch.method      = QStringLiteral("editor.batch_set");

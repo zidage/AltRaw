@@ -26,6 +26,7 @@
 #include "app/editor_mask_coverage_preview.hpp"
 #include "app/editor_session_service.hpp"
 #include "edit/graph/graph_ids.hpp"
+#include "edit/history/edit_commit_attribution.hpp"
 #include "edit/mask/ai_mask_recipe.hpp"
 #include "edit/mask/mask_asset.hpp"
 #include "edit/mask/mask_id.hpp"
@@ -135,6 +136,13 @@ class EditorAiMaskTool final : public QObject {
 
   /// Opens a new AI Mask on the selected Color Grade.
   Q_INVOKABLE void   open();
+  /// Open a new mask on an explicit Grade without changing the selected node.
+  void                      OpenNewMask(const NodeId& grade);
+  /// Run task components in order on the same worker image. Stop on the first refused step.
+  /// The caller must cancel the candidate on failure. Only call for a fresh, ready edit.
+  void                      ApplyTasks(AiMaskRecipe recipe, AiMaskEdgeAdjustment edge);
+  /// Queue a commit with the caller's history attribution. Emits commitSubmitted on acceptance.
+  void                      Commit(std::optional<EditCommitAttribution> attribution);
   /// Opens the AI Mask that the Mask list selects (decision M15: stored coverage, no model call).
   /// Only a user action opens it: the "Edit AI Mask" button or the header AI Mask button; a row
   /// selection only selects the Mask (#564).
@@ -199,6 +207,7 @@ class EditorAiMaskTool final : public QObject {
 
  signals:
   void toolChanged();
+  void commitSubmitted(std::uint64_t operation_id);
   /// The coverage preview state changed. Separate from toolChanged, so a Feather or Expand
   /// preview during a slider drag does not rebind the slider values.
   void previewChanged();
@@ -278,7 +287,7 @@ class EditorAiMaskTool final : public QObject {
 
   using SessionOperation = std::function<AiMaskStepResult(AiMaskEditSession& session)>;
 
-  void OpenFor(std::optional<MaskId> mask_id);
+  void               OpenFor(std::optional<MaskId> mask_id, std::optional<NodeId> grade = {});
   /// Shows the tool with @p notice and no open edit, so Close dismisses it.
   void               ShowNotice(QString notice);
   /// Stops an Open that cannot start with @p notice (#1304): a missing precondition, not an

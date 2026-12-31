@@ -164,7 +164,9 @@ auto EditorAiMaskTool::preview_error() const -> QVariantMap {
   return ErrorRecordVariant(ErrorRecordFromMessageOr(preview_.error, ErrorCategory::AiMaskFailed));
 }
 
-void EditorAiMaskTool::OpenFor(std::optional<MaskId> mask_id) {
+void EditorAiMaskTool::OpenNewMask(const NodeId& grade) { OpenFor({}, grade); }
+
+void EditorAiMaskTool::OpenFor(std::optional<MaskId> mask_id, std::optional<NodeId> grade) {
   if (active_ || shut_down_) {
     return;
   }
@@ -195,7 +197,7 @@ void EditorAiMaskTool::OpenFor(std::optional<MaskId> mask_id) {
   if (mask_id_.has_value()) {
     grade_id_ = session_->mask_creation()->edit_node_id();
   } else {
-    grade_id_ = SelectedGradeId();
+    grade_id_ = grade ? *grade : SelectedGradeId();
   }
   if (grade_id_.Empty()) {
     Refuse(tr("Select a Color Grade node first."));
@@ -695,6 +697,12 @@ void EditorAiMaskTool::PresentCandidate(const MaskCoverageCandidateSelection& ca
   if (backend == nullptr || !lease_open_ || !candidate.pixels) {
     return;
   }
+  // A headless target presents image frames only. Its mask reads use render.preview after
+  // publication. Sending a viewport overlay here would report a failed preview and block Commit.
+  if (session_ && !session_->presentation_viewport_bound() &&
+      session_->presentation_target_frame_sink()) {
+    return;
+  }
   preview_.status = EditorMaskCoveragePreviewStatus::Pending;
   QPointer<EditorAiMaskTool> self(this);
   const auto                 submitted =
@@ -761,7 +769,24 @@ void EditorAiMaskTool::retryPreview() {
 
 // ── Commit and Cancel ──────────────────────────────────────────────────────
 
-void EditorAiMaskTool::commit() {
+void EditorAiMaskTool::ApplyTasks(AiMaskRecipe recipe, AiMaskEdgeAdjustment edge) {
+  RunStep(AiMaskToolStage::RunningModel, [recipe = std::move(recipe),
+                                          edge](AiMaskEditSession& session) {
+    for (const auto& component : recipe.components) {
+      const auto task   = std::get<AiMaskTaskComponent>(component.content).task;
+      auto       result = session.AddTask(task, component.operation);
+      if (result.status != AiMaskStepStatus::Applied) {
+        result.message = std::string(AiMaskTaskName(task)) + ": " + result.message;
+        return result;
+      }
+    }
+    return edge == AiMaskEdgeAdjustment{} ? AiMaskStepResult{} : session.SetEdgeAdjustment(edge);
+  });
+}
+
+void EditorAiMaskTool::commit() { Commit({}); }
+
+void EditorAiMaskTool::Commit(std::optional<EditCommitAttribution> attribution) {
   if (!ready_ || busy()) {
     return;
   }
@@ -773,7 +798,7 @@ void EditorAiMaskTool::commit() {
   ClearMessages();
   SetStage(AiMaskToolStage::Committing);
   const auto serial = serial_;
-  PostToWorker([this, serial](Worker& worker) {
+  PostToWorker([this, serial, attribution = std::move(attribution)](Worker& worker) {
     auto payload =
         std::make_shared<std::optional<std::pair<MaskAsset, AiSegmentationMaskSource>>>();
     QString error;
@@ -788,7 +813,7 @@ void EditorAiMaskTool::commit() {
     }
     QMetaObject::invokeMethod(
         this,
-        [this, serial, payload, error] {
+        [this, serial, payload, error, attribution] {
           if (serial != serial_ || !active_) {
             return;
           }
@@ -799,6 +824,7 @@ void EditorAiMaskTool::commit() {
             return;
           }
           EditorAiMaskCommit commit;
+          commit.attribution = attribution;
           commit.grade_id   = grade_id_;
           commit.mask_id    = mask_id_;
           commit.asset      = std::move((*payload)->first);
@@ -811,6 +837,7 @@ void EditorAiMaskTool::commit() {
           }
           // The result of the queued Commit arrives through the session result observer.
           commit_operation_id_ = queued.operation_id;
+          emit commitSubmitted(queued.operation_id);
         },
         Qt::QueuedConnection);
   });

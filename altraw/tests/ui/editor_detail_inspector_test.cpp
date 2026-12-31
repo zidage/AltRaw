@@ -175,6 +175,43 @@ TEST_F(EditorDetailInspectorTest, GradeSharpenDragIsOneHistoryStepAndKeepsTheReg
   EXPECT_TRUE(inspector().error_text().isEmpty()) << inspector().error_text().toStdString();
 }
 
+TEST_F(EditorDetailInspectorTest, RetouchReachesOneToOneInspectAndReturnsToTheFullFrame) {
+  ASSERT_TRUE(OpenImage(0));
+  ASSERT_TRUE(WaitForIdle());
+  const QSize edit = EditFrame();
+  ASSERT_FALSE(edit.isEmpty());
+  constexpr int kColumn = 3;
+  constexpr int kRow    = 4;
+  auto&         patch   = NewDisplay();
+  inspector().centerOn((kColumn + 0.5) / kDisplaySummaryGrid, (kRow + 0.5) / kDisplaySummaryGrid);
+  OpenView(patch,
+           QSizeF(static_cast<double>(edit.width()) / kDisplaySummaryGrid,
+                  static_cast<double>(edit.height()) / kDisplaySummaryGrid),
+           1.0);
+  WaitForViewFrame(patch, 0);
+  const auto before = *patch.last_frame();
+  ExpectShowsTheRegion(before);
+  ASSERT_TRUE(before.pixels.valid);
+  const auto count = patch.frame_count();
+  const auto trace = DragSlider({QStringLiteral("grade_skin_retouch_brightness"), 60, 4});
+  WaitForViewFrame(patch, count);
+  const auto changed = *patch.last_frame();
+  ExpectShowsTheRegion(changed);
+  ASSERT_TRUE(changed.pixels.valid);
+  EXPECT_EQ(ShownValue(changed, trace), 60);
+  EXPECT_GT(changed.pixels.MeanLevel(), before.pixels.MeanLevel());
+  inspector().setShown(false);
+  ASSERT_GT(main_display().frame_count(), trace.main_frames_before);
+  ASSERT_TRUE(WaitForIdle());
+  const auto full = *main_display().last_frame();
+  EXPECT_NE(full.role, FrameRole::DetailPatch);
+  EXPECT_EQ(ShownValue(full, trace), 60);
+  ASSERT_TRUE(full.pixels.valid);
+  const float full_cell =
+      full.pixels.cells[static_cast<std::size_t>(kRow * kDisplaySummaryGrid + kColumn)];
+  EXPECT_NEAR(changed.pixels.MeanLevel(), full_cell, 0.02F);
+}
+
 TEST_F(EditorDetailInspectorTest, RetouchFieldsFollowSelectedGrade) {
   ASSERT_TRUE(OpenImage(0));
   const auto first    = nodes().selected_node_id_string();

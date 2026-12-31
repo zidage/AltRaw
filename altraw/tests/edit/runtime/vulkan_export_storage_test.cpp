@@ -23,6 +23,7 @@
 #include "edit/graph/drt_node_model.hpp"
 #include "edit/graph/pipeline_graph_snapshot.hpp"
 #include "edit/input/raw_input_loader.hpp"
+#include "edit/operators/models/grade_skin_retouch_model.hpp"
 #include "edit/runtime/frame_allocations.hpp"
 #include "edit/runtime/graph_compiler.hpp"
 #include "edit/runtime/scene_memory.hpp"
@@ -32,6 +33,7 @@
 #include "edit/runtime/vulkan/vulkan_memory_transfer.hpp"
 #include "edit/runtime/vulkan/vulkan_renderer.hpp"
 #include "export_serial_recipe.hpp"
+#include "gpu/transient_buffer_arena.hpp"
 #include "image/image_buffer.hpp"
 #include "mixer_test_support.hpp"
 #include "multi_grade_runtime_test_support.hpp"
@@ -49,6 +51,62 @@ auto ExportRequest() -> PipelineApplyRequest {
   request.geometry.resolution.quality = RenderQuality::Export;
   request.require_host_output         = true;
   return request;
+}
+
+TEST_F(ExportStorage, RetouchRefusalPreservesTheEditForFullSizeExport) {
+  constexpr unsigned w = 1536, h = 1024;
+  auto               doc = CreateDefaultPipelineDocument();
+  gpu_dag_test::EnsureTestCameraProfile(doc);
+  auto& model = multi_grade_test::GradeAdjustment<GradeSkinRetouchModel>(
+      doc, doc.PrimaryGrade()->Id(), type_ids::GradeSkinRetouch());
+  model.ApplyUpdate({.smoothing = 60, .texture = 75, .radius = 10, .brightness = 15});
+  auto request           = ExportRequest();
+  request.prepared_input = std::make_shared<PreparedRawInput>(RawInputLoader::FromDirectRgb(
+      gpu_dag_test::MakeF32RgbaPlane(w, h), gpu_dag_test::FullSensor(w, h)));
+  const auto  snapshot = PipelineGraphSnapshot::Preview(doc.Freeze(), 1, PipelineLineageId::Next(),
+                                                        transaction_chain_hash_t{});
+  const auto& input    = *request.prepared_input;
+  const auto  plan     = GraphCompiler::Compile(doc, input.CompileSource(), request.geometry);
+  VulkanRenderer renderer(ExecutorRole::Batch);
+  auto&          ws      = renderer.Device().Workspace();
+  auto&          backend = ws.Device();
+  backend.SetMemoryLimitBytes(w * h * 4);
+  try {
+    (void)renderer.Render(*snapshot, nullptr, request);
+    FAIL() << "A single plane exceeds this limit";
+  } catch (const std::runtime_error& e) {
+    EXPECT_NE(std::string(e.what()).find("DeviceLimit"), std::string::npos) << e.what();
+    std::cout << "Retouch refusal " << e.what() << '\n';
+  }
+  EXPECT_EQ(backend.MallocCount(), 0u);
+  EXPECT_EQ(backend.SubmitCount(), 0u);
+  backend.SetMemoryLimitBytes(0);
+  std::size_t      parameters = 0;
+  const BoundScene bound(
+      ws.Parameters(), plan, doc, nullptr, nullptr, nullptr, false,
+      VulkanDrtSceneEncoding(doc) == SceneEncoding::AcesccAp1, [](const auto&) { return false; },
+      &parameters);
+  const auto  selected  = SelectVulkanExport(ws, bound, plan, doc, request, input);
+  const auto& placement = selected.placement;
+  ASSERT_EQ(placement.status, RenderPlacement::Fits) << placement.reason;
+  EXPECT_EQ(placement.mode, RenderAllocationMode::QueueReuse);
+  EXPECT_EQ(placement.peak.swap.bytes, 0u);
+  std::size_t bytes = 0;
+  for (const auto& event : selected.trace.events)
+    if (event.plane && event.plane->owner.starts_with("Skin ")) bytes += event.plane->bytes;
+  ASSERT_EQ(bytes, 4ULL * w * h * 3 * sizeof(float));
+  const auto limit = backend.AllocationTotals().live_bytes + placement.peak.additional.bytes;
+  const auto image = renderer.Render(*snapshot, nullptr, request);
+  ASSERT_TRUE(image && image->cpu_data_valid_);
+  const auto& pixels = image->GetCPUData();
+  ASSERT_EQ(pixels.size(), cv::Size(w, h));
+  ASSERT_EQ(pixels.type(), CV_32FC4);
+  EXPECT_TRUE(cv::checkRange(pixels, true, nullptr, -0.1, 1.1));
+  EXPECT_LE(backend.PeakLiveBytes(), limit);
+  EXPECT_EQ(backend.FrameSwapPeak(), 0u);
+  std::cout << "Retouch export scratch=" << bytes
+            << " capacity=" << ws.TransientBuffers().peak_capacity_bytes() << " forecast=" << limit
+            << " live=" << backend.PeakLiveBytes() << '\n';
 }
 
 TEST_F(ExportStorage, DelayedCompletionKeepsTheAllocationCharged) {

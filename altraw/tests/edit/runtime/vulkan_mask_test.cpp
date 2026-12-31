@@ -30,8 +30,10 @@
 #include "ai_mask_raster_test_support.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/input/raw_input_loader.hpp"
+#include "edit/mask/ai_mask_recipe.hpp"
 #include "edit/mask/mask_model.hpp"
 #include "edit/operators/models/builtin_type_ids.hpp"
+#include "edit/operators/models/grade_skin_retouch_model.hpp"
 #include "edit/operators/models/scalar_operator_model.hpp"
 #include "edit/runtime/frame_scene_binding.hpp"
 #include "edit/runtime/graph_compiler.hpp"
@@ -825,6 +827,52 @@ auto RenderMaskedGrades(VulkanRenderDevice& device, const ExecutionPlan& plan,
   }
   device.PublishResults();
   return output;
+}
+
+TEST_F(VulkanMaskTest, BodyOnlyRetouchChangesSkinWithoutFace) {
+  constexpr auto extent = ai_mask_test::kAnalysisExtent;
+  const auto     asset  = ai_mask_test::MakeEllipseAsset(extent, ai_mask_test::kAssetRect);
+  auto           ai     = ai_mask_test::MakeAiMask(asset, extent, "body");
+  auto&          source = std::get<AiSegmentationMaskSource>(ai.source);
+  source.recipe.components.front().content = AiMaskTaskComponent{AiMaskTaskKind::BodySkin};
+  source.model_set_id                      = "alcedo-ai-mask-v2";
+  auto doc                                 = MakeDocument();
+  AddMask(doc, std::move(ai));
+  const auto         input  = MakeInput(extent.width, extent.height);
+  const auto         reader = std::make_shared<ai_mask_test::InMemoryMaskAssetReader>();
+  VulkanRenderDevice device;
+  device.Workspace().SetMaskAssets(reader);
+  auto& retouch = dynamic_cast<GradeSkinRetouchModel&>(
+      *doc.PrimaryGrade()->FindAdjustmentByType(type_ids::GradeSkinRetouch()));
+  retouch.ApplyUpdate({.smoothing = 70, .brightness = 45});
+  const auto plan = Compile(doc, input);
+  try {
+    (void)RenderMaskedGrades(device, plan, input, doc);
+    FAIL() << "A missing stored asset must stop the render";
+  } catch (const std::runtime_error& ex) {
+    EXPECT_NE(std::string(ex.what()).find(asset.key.Value()), std::string::npos) << ex.what();
+  }
+  reader->Put(asset);
+  const auto after = RenderMaskedGrades(device, plan, input, doc);
+  retouch.ApplyUpdate({});
+  const auto before = RenderMaskedGrades(device, Compile(doc, input), input, doc);
+  ExpectFiniteImage("body", after, extent.width, extent.height);
+  ExpectInRange("body", after, -1, 1);
+  ASSERT_EQ(before.size(), after.size());
+  int changed = 0;
+  for (unsigned y = 0; y < extent.height; ++y) {
+    for (unsigned x = 0; x < extent.width; ++x) {
+      const auto i = 4 * (y * extent.width + x);
+      ASSERT_EQ(after[i + 3], before[i + 3]);
+      for (unsigned c = 0; c < 3; ++c) {
+        if (x < 18 || x >= 46 || y < 10 || y >= 32)
+          ASSERT_EQ(after[i + c], before[i + c]);
+        else if (std::abs(after[i + c] - before[i + c]) > 0.001f)
+          ++changed;
+      }
+    }
+  }
+  EXPECT_GT(changed, 100);
 }
 
 TEST_F(VulkanMaskTest, NestedRelationSeparatesAnAbsentInputFromZeroCoverage) {

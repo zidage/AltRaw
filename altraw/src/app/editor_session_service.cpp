@@ -4180,7 +4180,7 @@ auto EditorSessionService::CommitAiMaskEdit(EditorAiMaskCommit commit) -> Editor
         }
         return published.accepted;
       },
-      &error);
+      &error, commit.attribution);
   RefreshMaskCreationReadState();
   if (!applied) {
     return fail(error.empty() ? "The AI Mask could not be published" : std::move(error));
@@ -4206,7 +4206,8 @@ auto EditorSessionService::CommitAiMaskEdit(EditorAiMaskCommit commit) -> Editor
     unchanged.message  = "The AI Mask is unchanged";
     return Emit(std::move(unchanged));
   }
-  return PublishTypedNodeHistorySuccess("AI Mask committed");
+  return PublishTypedNodeHistorySuccess("AI Mask committed", {},
+                                        commit.mask_id ? MaskId{} : published.mask_id);
 }
 
 auto EditorSessionService::CancelAiMaskEdit() -> EditorSessionResult {

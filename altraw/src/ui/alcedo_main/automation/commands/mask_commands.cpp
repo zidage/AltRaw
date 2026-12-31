@@ -1,6 +1,7 @@
 //  Copyright 2026 Yurun Zi
 //  SPDX-License-Identifier: Apache-2.0
 
+#include <QByteArray>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -21,12 +22,14 @@
 #include "app/editor_session_service.hpp"
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/history/edit_commit_attribution.hpp"
+#include "edit/mask/ai_mask_recipe.hpp"
 #include "edit/mask/analytic_mask_edit.hpp"
 #include "edit/mask/linear_gradient_mask_geometry.hpp"
 #include "edit/mask/mask_expression.hpp"
 #include "edit/mask/mask_model.hpp"
 #include "edit/mask/radial_mask_geometry.hpp"
 #include "json.hpp"
+#include "ui/alcedo_main/album_backend/editor_ai_mask_tool.hpp"
 #include "ui/alcedo_main/automation/automation_command_support.hpp"
 #include "ui/alcedo_main/automation/automation_editor_commands.hpp"
 #include "ui/alcedo_main/automation/automation_editor_operation.hpp"
@@ -176,6 +179,11 @@ auto Geometry(const MaskSource& source, Extent2D extent) -> QJsonObject {
   const auto& bounds = ai.descriptor.reference_bounds;
   return {{"reference_bounds",
            QJsonObject{{"x", bounds.x}, {"y", bounds.y}, {"w", bounds.w}, {"h", bounds.h}}},
+          {"recipe",
+           QJsonDocument::fromJson(QByteArray::fromStdString(AiMaskRecipeToJson(ai.recipe).dump()))
+               .array()},
+          {"feather_px", ai.edge.feather_px},
+          {"expand_px", ai.edge.expand_px},
           {"analysis_width", static_cast<qint64>(ai.analysis_extent.width)},
           {"analysis_height", static_cast<qint64>(ai.analysis_extent.height)}};
 }
@@ -343,15 +351,14 @@ void ReadEdit(EditorMaskEdit& edit, const MaskModel* mask, const QJsonObject& pa
 }
 
 /// Keep owner refusal separate from failure to present an already committed edit.
-void Submit(ui::ApplicationModuleHost* host, ui::EditorSessionController* editor,
-            EditorMaskEdit edit, const QString& note, AutomationReply reply) {
-  QPointer<AutomationCommandWait> wait      = new AutomationCommandWait(std::move(reply), host);
-  auto                            operation = OperationWait::BeginMask(
+auto WaitForMask(ui::EditorSessionController* editor, QPointer<AutomationCommandWait> wait,
+                 QString grade, QString id = {}, ui::EditorAiMaskTool* tool = nullptr) {
+  return OperationWait::BeginMask(
       editor, wait,
-      [wait, editor, grade = Text(edit.grade.Value()), id = Text(edit.mask.Value())](
-          std::optional<OperationFailure> failure, MaskId inserted) {
+      [wait, editor, grade, id, tool](std::optional<OperationFailure> failure, MaskId inserted) {
         if (!wait) return;
         if (failure && !failure->committed_) {
+          if (tool) tool->cancel();
           wait->SendOwnerError(failure->code_, failure->message_);
           return;
         }
@@ -366,6 +373,13 @@ void Submit(ui::ApplicationModuleHost* host, ui::EditorSessionController* editor
             wait->SendResult(result);
         });
       });
+}
+
+/// Submit an ordinary mask edit with its history note.
+void Submit(ui::ApplicationModuleHost* host, ui::EditorSessionController* editor,
+            EditorMaskEdit edit, const QString& note, AutomationReply reply) {
+  auto* wait        = new AutomationCommandWait(std::move(reply), host);
+  auto  operation   = WaitForMask(editor, wait, Text(edit.grade.Value()), Text(edit.mask.Value()));
   const auto result = host->editor_session_service()->EditMask(
       std::move(edit), {std::string(kEditCommitAuthorAgent), note.toStdString()});
   if (EditorSessionResultIsFailure(result.kind)) {
@@ -373,6 +387,72 @@ void Submit(ui::ApplicationModuleHost* host, ui::EditorSessionController* editor
     return;
   }
   operation->Start(result.operation_id);
+}
+
+/// Open one candidate, run all components on its worker, then publish one asset and commit.
+/// A queued connection lets the tool finish its stage before the next operation starts.
+void AddAiMask(ui::ApplicationModuleHost* host, const NodeId& grade, const QJsonObject& params,
+               AutomationReply reply) {
+  auto* tool = host->ai_mask_tool();
+  if (!tool || tool->active()) {
+    SendAutomationOwnerError(reply, AutomationErrorCode::Rejected,
+                             "AI Mask is unavailable or already open.");
+    return;
+  }
+  AiMaskRecipe recipe;
+  for (const auto& item : params.value("tasks").toArray()) {
+    const auto step     = item.toObject();
+    const auto task     = AiMaskTaskFromName(step.value("task").toString().toStdString());
+    const bool subtract = step.value("operation") == "subtract";
+    if (!task || (subtract && recipe.components.empty())) {
+      SendAutomationParamError(reply, "/tasks", "Start with an additive AI Mask task.");
+      return;
+    }
+    recipe.components.push_back(
+        {subtract ? AiMaskComponentOperation::Subtract : AiMaskComponentOperation::Add,
+         AiMaskTaskComponent{*task}});
+  }
+  const AiMaskEdgeAdjustment edge{static_cast<float>(params.value("feather_px").toDouble()),
+                                  params.value("expand_px").toInt()};
+  const auto                 note = params.value("note").toString().toStdString();
+  auto*                      wait = new AutomationCommandWait(std::move(reply), tool);
+  auto  operation = WaitForMask(host->editor_session(), wait, Text(grade.Value()), {}, tool);
+  auto* steps     = new QObject(wait);
+  QObject::connect(tool, &ui::EditorAiMaskTool::commitSubmitted, steps,
+                   [steps, operation](std::uint64_t id) {
+                     steps->deleteLater();
+                     operation->Start(id);
+                   });
+  QObject::connect(
+      tool, &ui::EditorAiMaskTool::busyChanged, steps,
+      [wait, tool, recipe = std::move(recipe), edge, note, applied = false,
+       ended = false]() mutable {
+        if (ended || tool->busy()) return;
+        const auto state  = tool->model_set_state();
+        const auto error  = tool->error();
+        QString    reason = error.value("detail").toString();
+        if (reason.isEmpty()) reason = tool->notice_text();
+        if (!state.isEmpty()) reason = "AI Mask model set: " + state;
+        if (!tool->ready() || !reason.isEmpty() || !error.isEmpty() || wait->IsAnswered()) {
+          if (reason.isEmpty()) reason = "The AI Mask edit did not finish.";
+          auto data = AutomationOwnerErrorData(reason);
+          if (!state.isEmpty()) data["model_set_state"] = state;
+          ended = true;
+          tool->cancel();
+          wait->SendError(
+              error.isEmpty() ? AutomationErrorCode::Rejected : AutomationErrorCode::Failed, reason,
+              data);
+          return;
+        }
+        if (!applied) {
+          applied = true;
+          tool->ApplyTasks(std::move(recipe), edge);
+        } else {
+          tool->Commit(EditCommitAttribution{std::string(kEditCommitAuthorAgent), note});
+        }
+      },
+      Qt::QueuedConnection);
+  tool->OpenNewMask(grade);
 }
 
 /// Read and write through the same explicit Grade lookup. Never use the selected mask.
@@ -402,6 +482,10 @@ void Dispatch(ui::ApplicationModuleHost* host, std::optional<Action> action,
   if (extent.Empty()) {
     SendAutomationOwnerError(reply, AutomationErrorCode::NotReady,
                              "The reference image size is unavailable.");
+    return;
+  }
+  if (action == Action::Add && params.contains("tasks")) {
+    AddAiMask(host, node, params, std::move(reply));
     return;
   }
   if (!action) {
@@ -435,12 +519,13 @@ auto ListSchema() -> QJsonObject {
       AutomationClosedParamsSchema({{"x", kNumber}, {"y", kNumber}}, {"x", "y"});
   geometry["reference_bounds"] = AutomationClosedParamsSchema(
       {{"x", kNumber}, {"y", kNumber}, {"w", kNumber}, {"h", kNumber}}, {"x", "y", "w", "h"});
-  for (const auto* key : {"analysis_width", "analysis_height", "feather_px"})
+  for (const auto* key : {"analysis_width", "analysis_height", "feather_px", "expand_px"})
     geometry.insert(key, kNumber);
   for (const auto* key : {"center", "start", "end"})
     geometry.insert(key, geometry.value("translation_px"));
   for (const auto* key : {"radius_x", "radius_y", "inner_feather", "outer_feather"})
     geometry.insert(key, kNumber);
+  geometry["recipe"] = ListOf(QJsonObject{{"type", "object"}});
   fields["geometry"] = AutomationClosedParamsSchema(geometry);
   const auto row = AutomationClosedParamsSchema(fields, QJsonArray::fromStringList(fields.keys()));
   auto       expression = ListOf(AutomationClosedParamsSchema(
@@ -488,7 +573,26 @@ auto RegisterAutomationMaskCommands(AutomationCommandRegistry& registry,
   auto fields        = Fields();
   fields["geometry"] = GeometrySchema();
   fields["strokes"]  = StrokesSchema();
-  return add("masks.list",
+  QJsonArray tasks;
+  for (int i = 0; i <= static_cast<int>(AiMaskTaskKind::Clothes); ++i)
+    tasks.append(Text(AiMaskTaskName(static_cast<AiMaskTaskKind>(i))));
+  auto steps        = ListOf(AutomationClosedParamsSchema(
+      {{"task", QJsonObject{{"type", "string"}, {"enum", tasks}}},
+              {"operation", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"add", "subtract"}}}}},
+      {"task"}));
+  steps["minItems"] = 1;
+  return add("masks.add_ai",
+             "Commit one AI Mask from ordered tasks on a single analysis image. Default operation "
+             "is add. Start with add. Portrait tasks need model set v2. A missing class cancels "
+             "the entire candidate. Feather and Expand use analysis pixels.",
+             Action::Add,
+             {{"tasks", steps},
+              {"feather_px", Bounded("Gaussian sigma.", 0, kAiMaskMaximumFeatherPx)},
+              {"expand_px", QJsonObject{{"type", "integer"},
+                                        {"minimum", -kAiMaskMaximumExpandPx},
+                                        {"maximum", kAiMaskMaximumExpandPx}}}},
+             {"tasks"}) &&
+         add("masks.list",
              "Read stored masks, operand order and postfix expression. Null means implicit Add.",
              {}) &&
          add("masks.add",
