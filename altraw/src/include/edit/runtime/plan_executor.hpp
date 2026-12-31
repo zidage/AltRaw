@@ -22,6 +22,7 @@
 #include "edit/runtime/develop_demosaic.hpp"
 #include "edit/runtime/develop_transient.hpp"
 #include "edit/runtime/execution_plan.hpp"
+#include "edit/runtime/frame_allocations.hpp"
 #include "edit/runtime/frame_scene_binding.hpp"
 #include "edit/runtime/gpu_node_pass_stats.hpp"
 #include "edit/runtime/gpu_work_sample.hpp"
@@ -37,6 +38,7 @@
 
 #include "edit/runtime/vulkan/vulkan_memory_transfer.hpp"
 #endif
+#include "edit/runtime/render_cancelled.hpp"
 #include "edit/runtime/render_progress.hpp"
 #include "edit/runtime/result_persistence.hpp"
 #include "edit/runtime/runtime_invalidation.hpp"
@@ -61,6 +63,8 @@ class PlanExecutor {
   /**
    * @brief Execute compiled passes that miss the result cache.
    *
+   * @param allocations Optional frame scope. Without it the mode lasts through execution and
+   * cancellation.
    * @param device Interactive or batch device that owns workspace and stats.
    * @param publish_on_success When true, publishes unpublished writes after EndRender.
    *        Product present paths pass false and publish after the sink succeeds.
@@ -101,7 +105,9 @@ class PlanExecutor {
       PipelinePointSampleRecord*                           point_sample = nullptr,
       const std::function<void(Device&, const GpuPassDesc&, std::span<const FrameSceneBinding>,
                                const FrameSceneBinding&)>& join         = {},
-      const PipelineApplyRequest*                          request      = nullptr) -> GraphValueId {
+      const PipelineApplyRequest*                          request      = nullptr,
+      FrameAllocations<Backend>*                           allocations  = nullptr) -> GraphValueId {
+    FrameAllocations<Backend> recording;
     try {
       const int  grade_count = static_cast<int>(plan.grade_nodes.size());
       const int  group_count = DevelopGroupCount(grade_count);
@@ -160,6 +166,11 @@ class PlanExecutor {
           !exact_release && persistence == ResultPersistenceScope::AllCurrentResults;
       const bool decode_in_drt =
           PassEncoder<Backend, GpuPassKind::DiffusionFilter>::DecodeInDrt(document);
+      // The export trace includes the parameter buffer. Creating it here would spend the
+      // queue budget before placement and charge the same bytes a second time.
+      const bool defer_parameters = request && request->role == ExecutorRole::Batch &&
+                                    request->geometry.resolution.quality == RenderQuality::Export;
+      std::size_t      parameter_bytes = 0;
       const BoundScene bound(
           workspace.Parameters(), plan, document, histogram, point_sample,
           probe ? &probe->probe : nullptr, retain_masks, decode_in_drt,
@@ -170,16 +181,19 @@ class PlanExecutor {
             return BindOrMiss(workspace, invalidation, id,
                               id == plan.sensor_linear_output ? sensor_extent : geometry_extent,
                               completed, stats, mask ? TextureFormat::R8 : kResultFormat);
-          });
+          },
+          defer_parameters ? &parameter_bytes : nullptr);
       if (!join && bound.Runs(plan, GpuPassKind::SceneJoin))
         throw std::runtime_error("Missing scene join encoder");
 #ifdef HAVE_VULKAN
       std::optional<VulkanMemoryTransfer> moves;
       if constexpr (std::is_same_v<Backend, VulkanBackend>) {
         if (request)
-          moves.emplace(workspace, device.CommandContext(), bound, plan, document, *request, input);
+          moves.emplace(workspace, device.CommandContext(), bound, plan, document, *request, input,
+                        allocations ? *allocations : recording);
       }
 #endif
+      if (parameter_bytes) workspace.Parameters().Reserve(parameter_bytes);
       report_group(DevelopGroup::Sensor, 0);
       bool sensor_developed = false;
       {
@@ -248,6 +262,12 @@ class PlanExecutor {
         workspace.TransientBuffers().ReleaseDeviceMemory();
       }
 
+#ifdef HAVE_VULKAN
+      const auto recheck = [&](ExportBoundary boundary) {
+        if (moves) moves->Recheck(boundary);
+      };
+      recheck(ExportBoundary::Geometry);
+#endif
       report_group(DevelopGroup::LensAndGeometry, 1);
       if (!geometry_with_color) {
         diag::PreviewPassInterval geometry_pass(plan.geometry_output.producer.Value(),
@@ -274,6 +294,9 @@ class PlanExecutor {
         workspace.ReleaseConsumedImage(plan.sensor_linear_output);
       }
 
+#ifdef HAVE_VULKAN
+      recheck(ExportBoundary::Color);
+#endif
       report_group(DevelopGroup::Color, 2);
       {
         // CameraToAp1 for RAW input, DisplayToAp1 for raster input; both write develop_output.
@@ -311,6 +334,9 @@ class PlanExecutor {
         // back to the device before the scene-work images come.
         workspace.Textures().ReleaseUnleased();
       }
+#ifdef HAVE_VULKAN
+      recheck(ExportBoundary::Scene);
+#endif
       workspace.EnsureSceneWorkImages(geometry_extent);
       auto& pool       = workspace.SceneWork();
       bool  keep_spare = !exact_release;
@@ -489,6 +515,9 @@ class PlanExecutor {
               workspace.Textures().ReleaseUnleased();
               workspace.TransientBuffers().Reset();
             }
+#ifdef HAVE_VULKAN
+            recheck(ExportBoundary::Display);
+#endif
             stats.drt_entry_scene_members   = pool.MemberCount();
             stats.drt_entry_scene_bytes     = pool.CurrentBytes();
             stats.drt_entry_retired_members = before - pool.MemberCount();
@@ -556,6 +585,9 @@ class PlanExecutor {
         workspace.Textures().ReleaseUnleased();
       }
 
+#ifdef HAVE_VULKAN
+      recheck(ExportBoundary::Readback);
+#endif
       if (probe && probe->target) ++stats.mask_display_dispatches;
       stats.result_content_hits += workspace.Images().ContentHitCount() - hits_before;
       stats.result_content_misses += workspace.Images().ContentMissCount() - misses_before;
@@ -576,7 +608,7 @@ class PlanExecutor {
       if constexpr (requires(Device& d) { d.ReleaseNeuralDemosaicWorkspace(); }) {
         device.ReleaseNeuralDemosaicWorkspace();
       }
-      device.ReportError(ex.what());
+      if (!dynamic_cast<const RenderCancelled*>(&ex)) device.ReportError(ex.what());
       throw;
     } catch (...) {
       device.CancelRender();

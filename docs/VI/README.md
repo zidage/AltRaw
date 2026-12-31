@@ -840,16 +840,10 @@ a recommendation row, a recent search, and a photo click.
 ## Inline warnings and error details (#1755)
 
 - AlertBadge.qml uses the parent surface, a compact warning triangle and a plain text caption.
-- ErrorDetails.qml aligns Show Details under the caption in an inline message. It centers
-  this control in the viewport. A new error closes the details and resets the scroll position.
-- InlineActionButton.qml uses a 24 px target with regular body text. A flat disclosure
-  reserves space for its longer label and rotates the chevron when open.
-- InlineActionRow.qml places the disclosure on the left and the actions on the right.
-  At narrower widths the actions move together to the next line, then stack if needed.
-- ExportInspectorPanel.qml loads ExportDenoiseError.qml for the failed queue item.
-  Check Show Details and Turn Off AI Denoise under the warning, with Manage for a
-  missing model. Open and copy the diagnostic. The buttons and file icon stay in place.
-  Check both English and Chinese labels at the minimum inspector width.
+- ErrorDetails.qml aligns Show Details under the caption in an inline message. A new
+  error closes the details and resets the scroll position.
+- ExportInspectorPanel.qml shows the AI Denoise error in the affected row. The user can
+  select the row to expand the original message and copy it.
 
 ## Viewport render alert (#1056)
 

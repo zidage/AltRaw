@@ -1032,6 +1032,62 @@
 <context>
     <name>Alcedo</name>
     <message>
+        <source>Not enough memory</source>
+        <translation>Not enough memory</translation>
+    </message>
+    <message>
+        <source>Free some system memory and try again.</source>
+        <translation>Free some system memory and try again.</translation>
+    </message>
+    <message>
+        <source>Not enough GPU memory</source>
+        <translation>Not enough GPU memory</translation>
+    </message>
+    <message>
+        <source>Free some GPU memory and try again.</source>
+        <translation>Free some GPU memory and try again.</translation>
+    </message>
+    <message>
+        <source>Memory is in use</source>
+        <translation>Memory is in use</translation>
+    </message>
+    <message>
+        <source>Wait for the other task to finish and try again.</source>
+        <translation>Wait for the other task to finish and try again.</translation>
+    </message>
+    <message>
+        <source>Swap limit reached</source>
+        <translation>Swap limit reached</translation>
+    </message>
+    <message>
+        <source>There is not enough swap space for this photo.</source>
+        <translation>There is not enough swap space for this photo.</translation>
+    </message>
+    <message>
+        <source>Cannot determine memory use</source>
+        <translation>Cannot determine memory use</translation>
+    </message>
+    <message>
+        <source>The memory requirements for this photo are incomplete.</source>
+        <translation>The memory requirements for this photo are incomplete.</translation>
+    </message>
+    <message>
+        <source>Cannot restore the image</source>
+        <translation>Cannot restore the image</translation>
+    </message>
+    <message>
+        <source>There is not enough GPU memory to restore this photo from system memory.</source>
+        <translation>There is not enough GPU memory to restore this photo from system memory.</translation>
+    </message>
+    <message>
+        <source>There is not enough GPU memory to sharpen this photo.</source>
+        <translation>There is not enough GPU memory to sharpen this photo.</translation>
+    </message>
+    <message>
+        <source>There is not enough GPU memory to process this photo.</source>
+        <translation>There is not enough GPU memory to process this photo.</translation>
+    </message>
+    <message>
         <source>Edit in Photoshop is not available while an export runs.</source>
         <translation>Edit in Photoshop is not available while an export runs.</translation>
     </message>
@@ -4415,6 +4471,14 @@ Original source files on disk will be kept.</source>
 </context>
 <context>
     <name>ExportInspectorPanel</name>
+    <message>
+        <source>Succeeded %1</source>
+        <translation>Succeeded %1</translation>
+    </message>
+    <message>
+        <source>Failed %1</source>
+        <translation>Failed %1</translation>
+    </message>
     <message>
         <location filename="../qml/ExportInspectorPanel.qml" line="+36"/>
         <source>Processed</source>

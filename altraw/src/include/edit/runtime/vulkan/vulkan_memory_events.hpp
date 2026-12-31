@@ -16,6 +16,8 @@ struct VulkanMemoryEvent {
   Kind          kind;
   std::uint64_t bytes;
   std::uint64_t live;
+  std::uint32_t heap      = 0;      ///< Actual Vulkan heap for Allocate.
+  bool          dedicated = false;  ///< VMA assigned a whole device block to this resource.
 };
 
 /// Optional render-thread diagnostics. The caller owns the fixed storage and reads it after
@@ -30,12 +32,16 @@ class VulkanMemoryEvents {
   VulkanMemoryEvents(const VulkanMemoryEvents&)                           = delete;
   auto        operator=(const VulkanMemoryEvents&) -> VulkanMemoryEvents& = delete;
 
+  /// Avoid allocator queries when the render thread has no diagnostic reader.
+  [[nodiscard]] static auto Active() noexcept -> bool { return current_ != nullptr; }
+
   /// Record on the calling thread only. Overflow invalidates this measurement.
-  static void Record(VulkanMemoryEvent::Kind kind, std::uint64_t bytes,
-                     std::uint64_t live) noexcept {
+  static void Record(VulkanMemoryEvent::Kind kind, std::uint64_t bytes, std::uint64_t live,
+                     std::uint32_t heap = 0, bool dedicated = false) noexcept {
     if (!current_) return;
     const auto index = current_->count_++;
-    if (index < current_->storage_.size()) current_->storage_[index] = {kind, bytes, live};
+    if (index < current_->storage_.size())
+      current_->storage_[index] = {kind, bytes, live, heap, dedicated};
   }
 
   /// Count includes any events lost due to insufficient storage.

@@ -28,6 +28,7 @@
 #include "app/pipeline_service.hpp"
 #include "edit/graph/drt_node_model.hpp"
 #include "edit/runtime/drt_display.hpp"
+#include "edit/runtime/render_cancelled.hpp"
 #include "image/image.hpp"
 #include "image/image_buffer.hpp"
 #include "io/image/image_loader.hpp"
@@ -303,8 +304,8 @@ auto ExportService::RunExportRenderTask(const QueuedExport&          queued,
       return true;
     };
     render_task.on_complete_ = [this, executor_index](bool, std::string) {
-      if (executor_index->has_value()) {
-        executors_.Return(**executor_index);
+      if (const auto index = std::exchange(*executor_index, std::nullopt)) {
+        executors_.Return(*index);
       }
     };
     render_task.options_.is_blocking_ = true;
@@ -321,7 +322,13 @@ auto ExportService::RunExportRenderTask(const QueuedExport&          queued,
     // Schedule the render task
     render_scheduler_.ScheduleTask(std::move(render_task));
 
-    const auto rendered_image = render_future.get();
+    std::shared_ptr<ImageBuffer> rendered_image;
+    try {
+      rendered_image = render_future.get();
+    } catch (const RenderCancelled&) {
+      result.failed_stage_ = "cancelled";
+      return result;
+    }
     if (downloaded) {
       downloaded();
     }

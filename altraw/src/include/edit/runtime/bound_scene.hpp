@@ -29,6 +29,8 @@ namespace altraw {
 
 /// One recording's parameter decisions and physical bindings. The plan and workspace outlive
 /// this object. No GPU work image is acquired until an encoder uses its assigned slot.
+/// For an export, pass the address of the required parameter size. This binds host slots
+/// only. The caller must reserve that size on the device after placement, before encoding.
 class BoundScene {
  public:
   template <class Backend>
@@ -36,7 +38,8 @@ class BoundScene {
              const PipelineDocument& document, const CurveInputHistogramRecord* histogram,
              const PipelinePointSampleRecord* sample, const MaskCoverageProbe* probe,
              bool retain_masks, bool decode_in_drt,
-             const std::function<bool(const CompiledPassOutput&)>& bind) {
+             const std::function<bool(const CompiledPassOutput&)>& bind,
+             std::size_t* deferred_parameter_bytes = nullptr) {
     std::size_t bytes = 0;
     for (const auto& grade : plan.grade_nodes) {
       for (const auto& adjustment : grade.adjustments) {
@@ -106,7 +109,10 @@ class BoundScene {
       if (kind == FrameReadKind::MaskCandidate && reads.roots[i].source != plan.geometry_output)
         candidate_ = work_.root_values[i];
     }
-    if (!grades_.empty()) arena.Reserve(bytes);
+    if (deferred_parameter_bytes)
+      *deferred_parameter_bytes = grades_.empty() ? 0 : bytes;
+    else if (!grades_.empty())
+      arena.Reserve(bytes);
   }
 
   /// Only outputs with a persistent image representation can replace scheduled work.

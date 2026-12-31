@@ -468,6 +468,18 @@ auto RenderMemoryManager::Inspect(uint32_t heap) const -> RenderMemoryUsage {
 
 auto RenderMemoryManager::TryReserve(std::string owner, std::span<const RenderMemoryDemand> demand,
                                      Block* allowance) -> Result {
+  return Admit(std::move(owner), demand, allowance, false);
+}
+
+auto RenderMemoryManager::RecheckFrame(Reservation& frame, std::string stage,
+                                       std::span<const RenderMemoryDemand> demand) -> Result {
+  auto result = Admit(std::move(stage), demand, frame.Pending(), true);
+  if (result.reservation) frame = std::move(result.reservation);
+  return result;
+}
+
+auto RenderMemoryManager::Admit(std::string owner, std::span<const RenderMemoryDemand> demand,
+                                Block* allowance, bool replace) -> Result {
   Result result{.owner = std::move(owner)};
   if (result.owner.empty() || demand.empty()) return result;
   auto block              = std::make_shared<Block>();
@@ -489,6 +501,10 @@ auto RenderMemoryManager::TryReserve(std::string owner, std::span<const RenderMe
   // A physical block draws from its own request before competing for extra headroom.
   // No other claimant can see an intermediate counter. Apply the debit only on success.
   const bool draws = allowance && allowance->adapter == adapter_ && !allowance->committed;
+  if (replace) {
+    if (!draws) return result;
+    block->owner = allowance->owner;
+  }
   // A busy result requires that the entire request fits without the temporary claims.
   result.status    = MemoryStatus::Fits;
   const auto check = [&](uint64_t bytes, Capacity capacity, MemoryStatus shortage,
@@ -554,8 +570,8 @@ auto RenderMemoryManager::TryReserve(std::string owner, std::span<const RenderMe
   // All potentially throwing operations finish before publishing the first counter.
   host.pending.push_back(block.get());
   if (draws) {
-    const auto debit = [](Commitments& total, Growth& remaining, uint64_t amount) {
-      const auto n = (std::min)(remaining.bytes, amount);
+    const auto debit = [replace](Commitments& total, Growth& remaining, uint64_t amount) {
+      const auto n = replace ? remaining.bytes : (std::min)(remaining.bytes, amount);
       total.pending -= n;
       remaining.bytes -= n;
     };

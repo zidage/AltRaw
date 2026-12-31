@@ -9,6 +9,7 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <iostream>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -21,8 +22,10 @@
 #include "edit/runtime/frame_memory_usage.hpp"
 #include "edit/runtime/graph_compiler.hpp"
 #include "edit/runtime/scene_memory.hpp"
+#include "edit/runtime/vulkan/vulkan_drt_pass.hpp"
 #include "edit/runtime/vulkan/vulkan_pass_encoder.hpp"
 #include "edit/runtime/vulkan/vulkan_scene_view.hpp"
+#include "export_serial_recipe.hpp"
 #include "mixer_test_support.hpp"
 #include "multi_grade_runtime_test_support.hpp"
 #include "utils/diagnostics/error_record.hpp"
@@ -431,6 +434,97 @@ TEST_F(VulkanMoves, RestoreRefusesNewGrowthAtTheLimitAndReleasesRam) {
   g.device.CancelRender();
   EXPECT_EQ(Limits().committed, start.committed);
   EXPECT_EQ(Limits().held_swap, start.held_swap);
+}
+
+/// Inspect the same bound frame against the active adapter before any recording or reservation.
+TEST_F(VulkanMoves, BoundExportRebuildsIndependentRequirementsAfterQueuePressure) {
+  auto doc = CreateDefaultPipelineDocument();
+  gpu_dag_test::EnsureTestCameraProfile(doc);
+  export_test::AddSerialExposures(doc, 8);
+  export_test::SetOutputSharpen(doc);
+  const auto input = RawInputLoader::FromDirectRgb(gpu_dag_test::MakeF32RgbaPlane(1152, 960),
+                                                   gpu_dag_test::FullSensor(1152, 960));
+  PipelineApplyRequest request;
+  request.role                        = ExecutorRole::Batch;
+  request.require_host_output         = true;
+  request.geometry.resolution.quality = RenderQuality::Export;
+  const auto         plan = GraphCompiler::Compile(doc, input.CompileSource(), request.geometry);
+  VulkanRenderDevice device;
+  auto&              ws      = device.Workspace();
+  auto&              backend = ws.Device();
+  backend.SetKeepFreedMemory(true);
+  const BoundScene bound(ws.Parameters(), plan, doc, nullptr, nullptr, nullptr, false,
+                         VulkanDrtSceneEncoding(doc) == SceneEncoding::AcesccAp1,
+                         [](const auto&) { return false; });
+  const auto select = [&] { return SelectVulkanExport(ws, bound, plan, doc, request, input); };
+  const auto cold   = select();
+  ASSERT_EQ(cold.placement.status, RenderPlacement::Fits) << cold.placement.reason;
+  ASSERT_EQ(cold.placement.mode, RenderAllocationMode::QueueReuse);
+  const auto independent =
+      DescribePreparedFrame(plan, doc, input, request, VulkanInputRequirements, false, true,
+                            *DefaultLutResourceResolver(), {}, RenderAllocationMode::Independent);
+  ASSERT_TRUE(independent.plan) << independent.reason;
+  const auto exact = PlanVulkanScene(*independent.plan, {}, &backend);
+  ASSERT_EQ(exact.status, RenderPlacement::Fits) << exact.reason;
+  ASSERT_LT(exact.peak.additional.bytes, cold.placement.peak.additional.bytes);
+  bool released = false;
+  backend.KeepMemoryOutsideTheDevice([&] { released = true; });
+  EXPECT_EQ(select().placement.mode, RenderAllocationMode::QueueReuse);
+  EXPECT_FALSE(released);
+  const auto base = backend.AllocationTotals().live_bytes;
+  backend.SetMemoryLimitBytes(base + exact.peak.additional.bytes);
+  const auto selected = select();
+  EXPECT_TRUE(released);
+  EXPECT_EQ(selected.trace.mode, RenderAllocationMode::Independent);
+  EXPECT_EQ(selected.placement.mode, selected.trace.mode);
+  EXPECT_EQ(selected.placement.status, RenderPlacement::Fits) << selected.placement.reason;
+  EXPECT_EQ(selected.placement.peak.additional.bytes, exact.peak.additional.bytes);
+  EXPECT_TRUE(selected.placement.actions.empty());
+  EXPECT_TRUE(selected.trace.banded_upload_bound && selected.trace.banded_download_bound);
+  backend.SetMemoryLimitBytes(base + 1);
+  const auto refused = select();
+  EXPECT_EQ(refused.placement.status, RenderPlacement::DeviceLimit);
+  EXPECT_TRUE(refused.placement.actions.empty());
+  EXPECT_GT(refused.placement.deficit, 0u);
+  EXPECT_EQ(backend.SubmitCount(), 0u);
+  EXPECT_EQ(backend.AllocationTotals().live_bytes, base);
+  EXPECT_EQ(vulkan::VulkanContext::Instance().RenderMemory().InspectDeviceLocal().pending, 0u);
+  std::cout << "Serial queue/independent growth " << cold.placement.peak.additional.bytes << '/'
+            << exact.peak.additional.bytes << '\n';
+}
+
+TEST_F(VulkanMoves, OneKeptBlockCanFundOnlyOneCompatibleQueueAllocation) {
+  VulkanRenderDevice device;
+  auto&              backend = device.Workspace().Device();
+  backend.SetKeepFreedMemory(true);
+  const InputAllocation allocation{InputStorage::Buffer, 1u << 20};
+  const auto            req = VulkanInputRequirements(allocation);
+  ASSERT_FALSE(req.dedicated);
+  backend.CreateBuffer(allocation.bytes).Reset();
+  const auto kept = backend.KeptMemoryBytes();
+  ASSERT_GE(kept, req.bytes);
+
+  InputMemoryPlan trace;
+  trace.mode = RenderAllocationMode::QueueReuse;
+  for (std::size_t id : {0u, 1u}) {
+    trace.ranges.push_back({"Work", allocation, req, req.bytes, id});
+    trace.events.push_back({"Grade", Acquire, id, {}, id});
+  }
+  const auto inspect = [&] { return PlanVulkanScene(trace, {}, &backend); };
+  const auto warm    = inspect();
+  ASSERT_EQ(warm.status, RenderPlacement::Fits) << warm.reason;
+  EXPECT_EQ(warm.peak.additional.bytes, req.bytes);
+  for (auto& range : trace.ranges) range.allocation.cache_priority = true;
+  EXPECT_EQ(inspect().peak.additional.bytes, req.bytes * 2);
+  for (auto& range : trace.ranges) range.allocation.cache_priority = false;
+  trace.mode = RenderAllocationMode::Independent;
+  EXPECT_EQ(inspect().peak.additional.bytes, req.bytes * 2);
+  EXPECT_EQ(backend.KeptMemoryBytes(), kept);
+  EXPECT_EQ(backend.KeptMemoryReuseCount(), 0u);
+  trace.mode = RenderAllocationMode::QueueReuse;
+  backend.ReleaseKeptMemory();
+  EXPECT_EQ(inspect().peak.additional.bytes, req.bytes * 2);
+  EXPECT_EQ(backend.KeptMemoryBytes(), 0u);
 }
 
 TEST_F(VulkanMoves, UnchangedFrameAddsNoCopyOrWait) {

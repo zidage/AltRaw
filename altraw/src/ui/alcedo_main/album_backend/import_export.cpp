@@ -787,6 +787,7 @@ void ImportExportHandler::StartExportRun(const QString& outputDirUrlOrPath, bool
     return;
   }
 
+  editor_export_error_.clear();
   if (UsesExportQueue(kind)) {
     export_item_statuses_.clear();
     export_item_errors_.clear();
@@ -855,9 +856,20 @@ void ImportExportHandler::FailExportBeforeRender(int queuedCount, int skippedCou
   ExportResult failed;
   failed.failed_stage_ = "release_editor_gpu_resources";
   failed.message_      = "Releasing the editor GPU resources failed: " + error;
-  // No photo of the run renders: one record for the error notice (#1304).
+  // The run already owns its rows, but no worker will publish their terminal status.
+  const auto record    = ExportErrorRecord(false, failed.failed_stage_, failed.message_);
+  if (UsesExportQueue(export_run_kind_)) {
+    const auto error_row = ErrorRecordVariant(record);
+    for (auto it = export_item_statuses_.begin(); it != export_item_statuses_.end(); ++it) {
+      it.value() = QStringLiteral("failed");
+      export_item_errors_.insert(it.key(), error_row);
+    }
+  } else if (export_run_kind_ == ExportRunKind::Editor) {
+    editor_export_error_ = ErrorRecordVariant(record);
+  }
   if (error_records_ != nullptr) {
-    error_records_->Report(ExportErrorRecord(false, failed.failed_stage_, failed.message_));
+    error_records_->Report(record, ExportRunIsHandoff() ? FunctionErrorDisplay::ServiceMessage
+                                                        : FunctionErrorDisplay::ReportingPath);
   }
   FinishExport(std::make_shared<std::vector<ExportResult>>(
                    static_cast<std::size_t>(std::max(queuedCount, 0)), failed),
@@ -919,6 +931,8 @@ void ImportExportHandler::RenderQueuedExport(int skippedCount) {
                                           progress.task_failed_stage_, progress.task_message_);
                     if (publish_item_state) {
                       self->export_item_errors_.insert(status_key, ErrorRecordVariant(record));
+                    } else if (self->export_run_kind_ == ExportRunKind::Editor) {
+                      self->editor_export_error_ = ErrorRecordVariant(record);
                     }
                     if (self->export_error_details_.size() < 8 && !record.detail.empty()) {
                       self->export_error_details_ << QString::fromStdString(record.detail);
@@ -1219,7 +1233,6 @@ void ImportExportHandler::ResumeEditor() {
 void ImportExportHandler::FinishExport(const std::shared_ptr<std::vector<ExportResult>>& results,
                                        int skippedCount) {
   export_inflight_ = false;
-  ResumeEditor();
   editor_cancel_.reset();
   int cancelled = 0;
   int ok   = 0;
@@ -1263,6 +1276,8 @@ void ImportExportHandler::FinishExport(const std::shared_ptr<std::vector<ExportR
         PL_TEXT("Export complete. Written %1/%2 image(s), failed %3. Skipped %4 invalid item(s).",
                 ok, total, fail, skippedCount);
   }
+  // A synchronous resume can notify the panel immediately. Publish the final counts first.
+  ResumeEditor();
   emit ExportStateChanged();
   emit exportStateChanged();
   emit ExportFinished(ok, fail, skippedCount);

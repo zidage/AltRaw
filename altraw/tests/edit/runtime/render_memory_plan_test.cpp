@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <barrier>
 #include <cstdint>
 #include <limits>
@@ -68,6 +69,113 @@ TEST(RenderMemory, ExportAndMaskCannotSpendTheSameHeadroom) {
   EXPECT_EQ(gpu.Reserve("request", {{0, 13}}).status, MemoryStatus::DeviceLimit);
   external.reset();
   gpu.ExpectHeap(0, 0, 64, 12);
+}
+
+TEST(RenderMemory, CompetingClaimReportsTheHolderBeforeNewGrowth) {
+  SimulatedAdapter         gpu;
+  auto                     frame = gpu.manager.ReserveLocal("Export", 90);
+  const RenderMemoryDemand first{0, 60}, next{0, 90};
+  auto live = gpu.manager.TryReserve("Develop", {&first, 1}, frame.Pending()).reservation.Commit();
+  ASSERT_TRUE(live);
+  gpu.ExpectHeap(0, 30, 60, 10);
+  live.reset();
+  gpu.ExpectHeap(0, 30, 0, 70);
+  auto       preview = gpu.manager.ReserveLocal("Preview", 40);
+  const auto check  = [&] { return gpu.manager.RecheckFrame(frame, "Export / Scene", {&next, 1}); };
+  const auto denied = check();
+  EXPECT_EQ(denied.status, MemoryStatus::Busy);
+  EXPECT_EQ(denied.owner, "Export / Scene");
+  EXPECT_EQ(denied.holder, "Preview");
+  EXPECT_EQ(denied.heap, 0u);
+  EXPECT_EQ(denied.deficit, 30u);
+  gpu.ExpectHeap(0, 70, 0, 30);
+  gpu.Report(0, 109, 4);
+  const auto reduced = check();
+  EXPECT_EQ(reduced.status, MemoryStatus::DeviceLimit);
+  EXPECT_TRUE(reduced.holder.empty());
+  EXPECT_EQ(reduced.deficit, 1u);
+  gpu.ExpectHeap(0, 70, 0, 19);
+  gpu.Report(0, 120, 4);
+  preview = {};
+  ASSERT_EQ(check().status, MemoryStatus::Fits);
+  gpu.ExpectHeap(0, 90, 0, 10);
+  EXPECT_EQ(gpu.Reserve("Preview", {{0, 11}}).holder, "Export");
+  auto image = gpu.manager.TryReserve("Scene", {&next, 1}, frame.Pending()).reservation.Commit();
+  ASSERT_TRUE(image);
+  gpu.ExpectHeap(0, 0, 90, 10);
+  image.reset();
+  frame = {};
+  gpu.ExpectHeap(0, 0, 0, 100);
+}
+
+TEST(RenderMemory, RecheckChargesSharedRamOnceAndKeepsSavedSwapThroughRestore) {
+  auto             host = RenderMemoryManager::CreateHost(64);
+  SimulatedAdapter gpu(host), other(host);
+  other.limits.unified = true;
+  const std::array initial{RenderMemoryDemand{0, 80}, RenderMemoryDemand{1, 48, 1, HostUse::Swap}};
+  auto             frame = gpu.manager.TryReserve("Export", initial).reservation;
+  ASSERT_TRUE(frame);
+  const RenderMemoryDemand copy{1, 32, 1, HostUse::Swap};
+  auto saved = gpu.manager.TryReserve("Download", {&copy, 1}, frame.Pending()).reservation.Commit();
+  ASSERT_TRUE(saved);
+  auto             mask = other.manager.ReserveLocal("AI Mask", 64);
+  const std::array remaining{RenderMemoryDemand{0, 50},
+                             RenderMemoryDemand{{}, 17, 1, HostUse::Normal},
+                             RenderMemoryDemand{1, 16, 1, HostUse::Swap}};
+  const auto       check   = [&] { return gpu.manager.RecheckFrame(frame, "Restore", remaining); };
+  const auto       blocked = check();
+  EXPECT_EQ(blocked.status, MemoryStatus::Busy);
+  EXPECT_EQ(blocked.holder, "AI Mask");
+  EXPECT_EQ(blocked.deficit, 1u);
+  gpu.ExpectHeap(0, 80, 0, 20);
+  gpu.ExpectHost(80, 32, 16, 32, 16, 16);
+  gpu.limits.host.available = 64;
+  const auto refused        = check();
+  EXPECT_EQ(refused.status, MemoryStatus::HostLimit);
+  EXPECT_EQ(refused.deficit, 1u);
+  EXPECT_TRUE(refused.holder.empty());
+  gpu.limits.host.available.reset();
+  EXPECT_EQ(check().status, MemoryStatus::Unresolved);
+  gpu.limits.host.available = 128;
+  mask                      = {};
+  SetSwapLimit(*host, 16);
+  ASSERT_EQ(check().status, MemoryStatus::Fits);
+  gpu.ExpectHeap(0, 50, 0, 50);
+  gpu.ExpectHost(33, 32, 16, 32, 63, 0);
+  SetSwapLimit(*host, 0);
+  const RenderMemoryDemand extra{1, 17, 1, HostUse::Swap};
+  const auto               excess = gpu.manager.RecheckFrame(frame, "Next copy", {&extra, 1});
+  EXPECT_EQ(excess.status, MemoryStatus::SwapLimit);
+  EXPECT_EQ(excess.deficit, 1u);
+  // The lower policy preserves existing claims. Giving one back rules out new swap.
+  const RenderMemoryDemand readback{{}, 12, 1, HostUse::Normal};
+  ASSERT_EQ(gpu.manager.RecheckFrame(frame, "Readback", {&readback, 1}).status, MemoryStatus::Fits);
+  gpu.ExpectHeap(0, 0, 0, 100);
+  gpu.ExpectHost(12, 32, 0, 32, 84, 0);
+  saved.reset();
+  EXPECT_EQ(gpu.manager.RecheckFrame(frame, "Next copy", {&copy, 1}).status,
+            MemoryStatus::SwapLimit);
+  frame = {};
+  // The simulated OS still reports 128 available. Keep the 32-unit host reserve.
+  gpu.ExpectHost(0, 0, 0, 0, 96, 0);
+}
+
+TEST(RenderMemory, UnifiedFrameCannotReplaceMissingHostCapacityWithSwap) {
+  SimulatedAdapter gpu;
+  gpu.limits.unified        = true;
+  auto frame                = gpu.manager.ReserveLocal("Export", 90);
+  gpu.limits.host.available = 92;
+  const RenderMemoryDemand scene{0, 60};
+  ASSERT_EQ(gpu.manager.RecheckFrame(frame, "Scene", {&scene, 1}).status, MemoryStatus::Fits);
+  gpu.ExpectHost(60, 0, 0, 0, 0, 0);
+  --*gpu.limits.host.available;
+  const auto refusal = gpu.manager.RecheckFrame(frame, "Scene", {&scene, 1});
+  EXPECT_EQ(refusal.status, MemoryStatus::HostLimit);
+  EXPECT_EQ(refusal.deficit, 1u);
+  const RenderMemoryDemand swap{{}, 1, 1, HostUse::Swap};
+  EXPECT_EQ(gpu.manager.RecheckFrame(frame, "Copy", {&swap, 1}).status, MemoryStatus::SwapLimit);
+  frame = {};
+  gpu.ExpectHost(0, 0, 0, 0, 59, 0);
 }
 
 TEST(RenderMemory, DifferentAdaptersShareOnlyTheHostLimit) {

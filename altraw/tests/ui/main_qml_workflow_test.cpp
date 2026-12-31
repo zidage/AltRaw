@@ -20,7 +20,6 @@
 #include <QVariantList>
 #include <QVariantMap>
 #include <QuickQanava>
-#include <algorithm>
 #include <filesystem>
 #include <sstream>
 #include <vector>
@@ -111,85 +110,6 @@ TEST_F(MainQmlWorkflowTests, InlineErrorShowsPlainDetailsAndClosesThemForAnother
   EXPECT_FALSE(text->property("visible").toBool());
   notice->setProperty("text", QString{});
   EXPECT_FALSE(notice->property("visible").toBool());
-}
-
-TEST_F(MainQmlWorkflowTests, InlineExportActionsKeepTheirPositionAndWrapAsAGroup) {
-  if (QQuickStyle::name() != QStringLiteral("Basic")) {
-    QQuickStyle::setStyle(QStringLiteral("Basic"));
-  }
-  QQmlApplicationEngine engine;
-  engine.rootContext()->setContextProperty(QStringLiteral("appTheme"), &AppTheme::Instance());
-  engine.loadData(R"(
-    import QtQuick
-    Window {
-      visible: true
-      width: 440
-      height: 360
-      ExportDenoiseError {
-        objectName: "error"
-        width: parent.width
-        text: "AI Denoise failed"
-        detail: "DirectML <device>"
-        modelMissing: false
-        turnOffEnabled: true
-      }
-    }
-  )",
-                  MainQmlUrl().resolved(QUrl(QStringLiteral("InlineExportTest.qml"))));
-  ASSERT_FALSE(engine.rootObjects().empty());
-  auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().front());
-  ASSERT_NE(window, nullptr);
-  auto* row = window->findChild<QQuickItem*>(QStringLiteral("error"));
-  ASSERT_NE(row, nullptr);
-  auto* toggle = row->findChild<QQuickItem*>(QStringLiteral("exportQueueDetailsToggle"));
-  auto* off    = row->findChild<QQuickItem*>(QStringLiteral("exportQueueTurnOffAiDenoiseButton"));
-  auto* manage = row->findChild<QQuickItem*>(QStringLiteral("exportQueueManageAiModelsButton"));
-  auto* well   = row->findChild<QQuickItem*>(QStringLiteral("viewportRenderAlertDetail"));
-  ASSERT_NE(toggle, nullptr);
-  ASSERT_NE(off, nullptr);
-  ASSERT_NE(manage, nullptr);
-  ASSERT_NE(well, nullptr);
-  const auto position = [row](QQuickItem* item) { return item->mapToItem(row, QPointF{}); };
-  const auto right    = [&](QQuickItem* item) { return position(item).x() + item->width(); };
-  ASSERT_TRUE(QTest::qWaitFor([&] { return off->isVisible() && right(off) == row->width(); }));
-  EXPECT_FALSE(manage->isVisible());
-  EXPECT_EQ(toggle->height(), 24);
-  EXPECT_EQ(off->height(), 24);
-  EXPECT_EQ(position(toggle).y(), position(off).y());
-  EXPECT_EQ(right(off), row->width());
-  const auto before = position(off);
-  ASSERT_TRUE(QMetaObject::invokeMethod(toggle, "click"));
-  ASSERT_TRUE(QTest::qWaitFor(
-      [&] { return well->isVisible() && position(well).y() >= before.y() + off->height(); }));
-  EXPECT_EQ(position(off), before);
-
-  row->setProperty("detail", QStringLiteral("A model is missing"));
-  row->setProperty("modelMissing", true);
-  row->setProperty("turnOffEnabled", false);
-  ASSERT_TRUE(QTest::qWaitFor([&] { return manage->isVisible() && manage->width() > 0; }));
-  EXPECT_FALSE(well->isVisible());
-  EXPECT_FALSE(off->isEnabled());
-  const auto indent = position(toggle).x();
-  window->setWidth(qCeil(indent + manage->width() + off->width()) + AppTheme::Instance().spaceSm());
-  ASSERT_TRUE(QTest::qWaitFor([&] { return position(manage).y() > position(toggle).y(); }));
-  EXPECT_EQ(position(manage).y(), position(off).y());
-  EXPECT_LE(right(manage), position(off).x());
-  EXPECT_EQ(right(off), row->width());
-
-  window->setWidth(qCeil(indent + std::max(manage->width(), off->width())) +
-                   AppTheme::Instance().spaceSm());
-  ASSERT_TRUE(QTest::qWaitFor([&] { return position(off).y() > position(manage).y(); }));
-  EXPECT_EQ(right(manage), row->width());
-  EXPECT_EQ(right(off), row->width());
-  row->setProperty("detail", QString{});
-  EXPECT_FALSE(toggle->isVisible());
-  row->setProperty("turnOffEnabled", true);
-  QSignalSpy turn_off(row, SIGNAL(turnOffRequested()));
-  QSignalSpy show_models(row, SIGNAL(manageRequested()));
-  ASSERT_TRUE(QMetaObject::invokeMethod(off, "click"));
-  ASSERT_TRUE(QMetaObject::invokeMethod(manage, "click"));
-  EXPECT_EQ(turn_off.count(), 1);
-  EXPECT_EQ(show_models.count(), 1);
 }
 
 TEST_F(MainQmlWorkflowTests, BasicStyleProductionWindowLoadsLibraryAndFileDropArea) {

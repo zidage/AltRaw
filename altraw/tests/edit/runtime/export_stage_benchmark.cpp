@@ -25,6 +25,10 @@
 //   [--film-print]: the display transform is the film print (Kodak Portra 400 on Kodak 2383).
 //   [--grade-sharpen]: each Color Grade has Sharpen on.   [--post-sharpen]: DRT/Post Sharpen on.
 //   [--grades <n>]: the document has n Color Grades (default 1).
+//   [--serial-sharpen]: use the SerialSharp edits from the export memory simulation.
+//   [--film-mixer | --parallel-pair | --film-sharpen]: other simulation recipes.
+//   [--middle-limit-mib <n>]: apply a limit on pass two of three, then remove it.
+//   [--device-limit-mib <n>]: cap backend allocations before placement. Zero removes the cap.
 //   [--hash]: prints the FNV-1a hash of the host pixels of each export, to compare two builds.
 // A photo whose render fails writes its error and the run goes on (#1615). The memory columns are
 // the largest live bytes of the pipeline backend in the export render, with and without the kept
@@ -45,7 +49,9 @@
 #include <memory>
 #include <mutex>
 #include <numeric>
+#include <opencv2/core.hpp>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -63,12 +69,15 @@
 #include "edit/runtime/executor_role.hpp"
 #include "edit/runtime/pipeline_apply_request.hpp"
 #include "edit/runtime/render_progress.hpp"
+#include "export_memory_recipe.hpp"
 #include "image/image_buffer.hpp"
 #include "image/metadata_extractor.hpp"
+#include "io/image/export_color_profile_config.hpp"
 #include "io/image/export_recipe.hpp"
 #include "io/image/image_writer.hpp"
 #include "utils/logging/log.hpp"
 #ifdef HAVE_VULKAN
+#include "edit/runtime/vulkan/vulkan_memory_events.hpp"
 #include "edit/runtime/vulkan/vulkan_renderer.hpp"
 #include "vulkan/vulkan_context.hpp"
 #endif
@@ -91,10 +100,14 @@ auto ReadBytes(const std::filesystem::path& path) -> std::vector<std::uint8_t> {
 /// (Exposure, Contrast, Shadows, Highlights, Saturation).
 /// The installed model version of AI Denoise for the documents; empty: AI Denoise off.
 std::string g_ai_denoise_version;
+/// Optional live allocation limit on the Vulkan backend, in bytes.
+std::size_t                        g_device_limit  = 0;
+std::size_t                        g_middle_limit  = 0;
 /// The edits of --film-print, --grade-sharpen, --post-sharpen, and --grades.
 bool        g_film_print    = false;
 bool        g_grade_sharpen = false;
 bool        g_post_sharpen  = false;
+std::optional<export_test::Recipe> g_recipe;
 int         g_grades        = 1;
 bool        g_hash          = false;
 
@@ -121,8 +134,14 @@ auto        MakeDocument(const std::vector<std::uint8_t>& bytes, const std::file
   }
   RawRuntimeColorContext imported;
   MetadataExtractor::PopulateRuntimeContextFromOpenLibRaw(*raw, imported);
-  auto document = std::make_shared<PipelineDocument>(CreateDefaultPipelineDocument());
+  auto document = std::make_shared<PipelineDocument>(
+      g_recipe ? export_test::Document(*g_recipe, g_ai_denoise_version)
+               : CreateDefaultPipelineDocument());
   BindImportedCameraProfile(*document, imported);
+  if (g_recipe) return document;
+  if (!g_ai_denoise_version.empty()) {
+    document->Develop()->Params().ApplyAiDenoiseUpdate(DevelopAiDenoise{g_ai_denoise_version});
+  }
   auto* grade = document->PrimaryGrade();
   if (grade == nullptr) {
     throw std::runtime_error("the Default document has no Color Grade");
@@ -139,9 +158,6 @@ auto        MakeDocument(const std::vector<std::uint8_t>& bytes, const std::file
   set(type_ids::Shadows(), "shadows", 40.0);
   set(type_ids::Highlights(), "highlights", -30.0);
   set(type_ids::Saturation(), "saturation", 15.0);
-  if (!g_ai_denoise_version.empty()) {
-    document->Develop()->Params().ApplyAiDenoiseUpdate(DevelopAiDenoise{g_ai_denoise_version});
-  }
   const nlohmann::json sharpen{{"amount", 40.0}, {"radius", 3.0}};
   const auto           sharpen_grade = [&](ColorGradeNodeModel& node) {
     auto* adjustment = node.FindAdjustmentByType(type_ids::GradeSharpen());
@@ -184,8 +200,17 @@ auto        MakeDocument(const std::vector<std::uint8_t>& bytes, const std::file
   return document;
 }
 
-/// The host times of one render: its start, the progress events, and its end.
+/// Cumulative backend counters at a group boundary. Read the samples after the timed render.
+struct GroupMemory {
+  int           group;
+  bool          independent;
+  std::size_t   live, kept;
+  std::uint64_t allocations, reuses, waits;
+};
+
+/// The host times of one render, from the first progress event through completion.
 struct RenderTimes {
+  std::vector<GroupMemory>         groups;
   Clock::time_point                start;
   std::optional<Clock::time_point> read_raw;
   std::optional<Clock::time_point> sensor;
@@ -230,26 +255,40 @@ void ResetPeak(PipelineExecutor& executor, RenderTimes& times) {
 #endif
 }
 
-auto MakeRequest(const PipelineDocument& document, bool host_output, RenderTimes& times)
-    -> PipelineApplyRequest {
+auto MakeRequest(PipelineExecutor& executor, const PipelineDocument& document, bool host_output,
+                 RenderTimes& times) -> PipelineApplyRequest {
   PipelineApplyRequest request;
   request.role                         = ExecutorRole::Batch;
   request.decode_res                   = DecodeRes::FULL;
   request.geometry.resolution.max_edge = 0;
   request.geometry.resolution.quality  = RenderQuality::Export;
   request.require_host_output          = host_output;
-  if (const auto* drt = document.Drt()) {
+  if (g_recipe) {
+    request.output_color = ExportColorProfileConfig{};
+  } else if (const auto* drt = document.Drt()) {
     request.output_color = ExportColorProfileFromDrt(drt->Params().Params());
   }
-  request.progress = [&times](const RenderProgress& progress) {
+  request.progress = [&executor, &times](const RenderProgress& progress) {
     const auto now = Clock::now();
     switch (progress.step) {
       case RenderStep::ReadRaw:
         times.read_raw = now;
+        if (g_device_limit || g_middle_limit) {
+          auto* renderer = executor.DebugVulkanBatchRenderer();
+          if (!renderer) throw std::runtime_error("Missing export renderer");
+          renderer->Device().Workspace().Device().SetMemoryLimitBytes(g_device_limit);
+        }
         break;
       case RenderStep::AiDenoise:
         break;
       case RenderStep::Develop:
+        if (auto* renderer = executor.DebugVulkanBatchRenderer()) {
+          const auto& backend = renderer->Device().Workspace().Device();
+          times.groups.push_back({static_cast<int>(progress.group), backend.ManagedAllocations(),
+                                  backend.AllocationTotals().live_bytes, backend.KeptMemoryBytes(),
+                                  backend.MallocCount(), backend.KeptMemoryReuseCount(),
+                                  backend.WaitCount()});
+        }
         switch (progress.group) {
           case DevelopGroup::Sensor:
             times.sensor = now;
@@ -294,6 +333,19 @@ void ReadSplit(PipelineExecutor& executor, RenderTimes& times) {
     times.arena_peak_mib =
         static_cast<double>(renderer->Device().Workspace().TransientBuffers().peak_capacity_bytes()) /
         kMiB;
+    times.groups.push_back({-1, backend.ManagedAllocations(), backend.AllocationTotals().live_bytes,
+                            backend.KeptMemoryBytes(), backend.MallocCount(),
+                            backend.KeptMemoryReuseCount(), backend.WaitCount()});
+    for (const auto& sample : times.groups) {
+      std::printf(
+          "[memory] group=%d independent=%d live=%zu kept=%zu allocations=%llu reuses=%llu "
+          "waits=%llu\n",
+          sample.group, sample.independent, sample.live, sample.kept,
+          static_cast<unsigned long long>(sample.allocations),
+          static_cast<unsigned long long>(sample.reuses),
+          static_cast<unsigned long long>(sample.waits));
+    }
+    times.groups.clear();
     times.mallocs     = backend.MallocCount() - times.mallocs_start;
     times.kept_reuses = backend.KeptMemoryReuseCount() - times.reuses_start;
   }
@@ -306,14 +358,19 @@ void ReadSplit(PipelineExecutor& executor, RenderTimes& times) {
 auto RenderOnce(PipelineExecutor& executor, const PipelineGraphSnapshot& snapshot,
                 const std::shared_ptr<ImageBuffer>& encoded, const PipelineDocument& document,
                 bool host_output, RenderTimes& times) -> std::shared_ptr<ImageBuffer> {
-  auto             request = MakeRequest(document, host_output, times);
+  auto             request = MakeRequest(executor, document, host_output, times);
   std::unique_lock lock(executor.GetRenderLock());
   ResetPeak(executor, times);
+  times.groups.reserve(32);
   times.start = Clock::now();
   std::shared_ptr<ImageBuffer> pixels;
   if (host_output) {
     auto result = executor.ApplyImage(snapshot, encoded, request);
     pixels      = std::move(result.pixels);
+    if (g_recipe && pixels && pixels->cpu_data_valid_ &&
+        (static_cast<unsigned>(pixels->GetCPUData().cols) != result.geometry.render_extent.width ||
+         static_cast<unsigned>(pixels->GetCPUData().rows) != result.geometry.render_extent.height))
+      throw std::runtime_error("Readback extent differs from the render");
   } else {
     pixels = executor.Apply(snapshot, encoded, request);
   }
@@ -325,6 +382,29 @@ auto RenderOnce(PipelineExecutor& executor, const PipelineGraphSnapshot& snapsho
     }
     times.width  = pixels->GetCPUData().cols;
     times.height = pixels->GetCPUData().rows;
+    if (g_recipe) {
+      const auto& rgba = pixels->GetCPUData();
+      if (rgba.empty() || rgba.type() != CV_32FC4 || !cv::checkRange(rgba, true))
+        throw std::runtime_error("Expected finite RGBA float output");
+      double low, high;
+      cv::minMaxLoc(rgba.reshape(1), &low, &high);
+      std::printf("[bench] %s %dx%d RGBA range %.6f to %.6f\n", g_recipe->name.data(), times.width,
+                  times.height, low, high);
+      // Post adds the weighted luma band to each SDR component without clipping.
+      // These recipes use 60% output sharpening or none.
+      const double margin = g_recipe->output_sharpen ? 0.601 : 0.001;
+      if (low < -margin || high > 1.0 + margin)
+        throw std::runtime_error("SDR output exceeds the recipe's sharpening range");
+      bool varied = false;
+      for (int y = 0; y < rgba.rows; ++y) {
+        const auto* row = rgba.ptr<cv::Vec4f>(y);
+        for (int x = 0; x < rgba.cols; ++x) {
+          if (row[x][3] != 1.0f) throw std::runtime_error("Expected opaque camera output");
+          varied |= row[x] != rgba.at<cv::Vec4f>(0, 0);
+        }
+      }
+      if (!varied) throw std::runtime_error("Expected image detail in the camera sample");
+    }
     if (g_hash) {
       std::printf("[bench] hash %016llx\n",
                   static_cast<unsigned long long>(PixelHash(pixels->GetCPUData())));
@@ -403,12 +483,28 @@ auto ParseOptions(int argc, char** argv) -> Options {
       options.gpu_debug_log = true;
     } else if (word == "--pipeline-cache-folder") {
       options.pipeline_cache_folder = next();
+    } else if (word == "--device-limit-mib" || word == "--middle-limit-mib") {
+      const auto mib = std::stoll(next());
+      if (mib < 0 || mib > 1048576) throw std::invalid_argument("Invalid device limit");
+      (word == "--device-limit-mib" ? g_device_limit : g_middle_limit) =
+          static_cast<std::size_t>(mib) << 20;
     } else if (word == "--film-print") {
       g_film_print = true;
     } else if (word == "--grade-sharpen") {
       g_grade_sharpen = true;
     } else if (word == "--post-sharpen") {
       g_post_sharpen = true;
+    } else if (word == "--serial-sharpen" || word == "--film-mixer" || word == "--parallel-pair" ||
+               word == "--film-sharpen") {
+      if (g_recipe) throw std::invalid_argument("Select one simulation recipe");
+      if (word == "--film-mixer") g_recipe = export_test::FilmMixer(0);
+      if (word == "--parallel-pair")
+        g_recipe = export_test::Recipe{.name     = "Parallel",
+                                       .branches = export_test::Branching::ParallelPair};
+      if (word == "--film-sharpen")
+        g_recipe = export_test::Recipe{.name = "FilmSharp", .film = true, .output_sharpen = true};
+      if (word == "--serial-sharpen")
+        g_recipe = export_test::Recipe{.name = "SerialSharp", .serial = 8, .output_sharpen = true};
     } else if (word == "--hash") {
       g_hash = true;
     } else if (word == "--grades") {
@@ -417,6 +513,10 @@ auto ParseOptions(int argc, char** argv) -> Options {
       throw std::invalid_argument("unknown argument " + word);
     }
   }
+  if (g_recipe && (g_film_print || g_grade_sharpen || g_post_sharpen || g_grades != 1))
+    throw std::invalid_argument("The simulation recipe specifies all grades and display edits");
+  if (g_middle_limit && (g_device_limit || options.repeat != 3))
+    throw std::invalid_argument("--middle-limit-mib requires three passes and no fixed limit");
   if (options.list.empty() || options.out.empty()) {
     throw std::invalid_argument("--list and --out are required");
   }
@@ -445,6 +545,20 @@ auto ReadList(const std::filesystem::path& list) -> std::vector<Photo> {
     photos.push_back({line.substr(0, tab), std::filesystem::u8path(line.substr(tab + 1))});
   }
   return photos;
+}
+
+/// Sum completed swap bands, including any that finished before a refusal.
+/// Ordinary upload and final image readback use separate event kinds.
+void ReportTransfers(const VulkanMemoryEvents& events, std::span<const VulkanMemoryEvent> storage) {
+  if (events.Count() > storage.size()) throw std::runtime_error("Incomplete transfer measurements");
+  std::uint64_t downloads = 0, restores = 0;
+  for (const auto& event : storage.first(events.Count())) {
+    if (event.kind == VulkanMemoryEvent::Kind::Download) downloads += event.bytes;
+    if (event.kind == VulkanMemoryEvent::Kind::Restore) restores += event.bytes;
+  }
+  std::printf("[memory] swap_download=%llu swap_restore=%llu\n",
+              static_cast<unsigned long long>(downloads),
+              static_cast<unsigned long long>(restores));
 }
 
 auto Run(const Options& options) -> int {
@@ -496,8 +610,10 @@ auto Run(const Options& options) -> int {
   std::printf("[bench] backend %s, executor %.1f ms, %zu photos x %d\n", kBackend,
               Ms(executor_start, Clock::now()), photos.size(), options.repeat);
 
+  std::vector<VulkanMemoryEvent> storage(g_recipe ? 16384 : 0);
   int index = 0;
   for (int pass = 0; pass < options.repeat; ++pass) {
+    if (g_middle_limit) g_device_limit = pass == 1 ? g_middle_limit : 0;
     for (const auto& photo : photos) {
       const auto   read_start = Clock::now();
       auto         bytes      = ReadBytes(photo.path);
@@ -510,12 +626,15 @@ auto Run(const Options& options) -> int {
       RenderTimes                  export_times;
       RenderTimes                  no_download;
       std::shared_ptr<ImageBuffer> pixels;
+      std::optional<VulkanMemoryEvents> events;
+      if (g_recipe) events.emplace(storage);
       try {
         pixels = RenderOnce(executor, *snapshot, encoded, *document, true, export_times);
         if (options.split_render) {
           (void)RenderOnce(executor, *snapshot, encoded, *document, false, no_download);
         }
       } catch (const std::exception& error) {
+        if (events) ReportTransfers(*events, storage);
         ReadSplit(executor, export_times);
         std::printf("[bench] %3d %-6s %-28s FAILED peak live %.0f used %.0f arena %.0f MiB: %s\n",
                     index, photo.input_class.c_str(), photo.path.filename().string().c_str(),
@@ -526,10 +645,12 @@ auto Run(const Options& options) -> int {
         continue;
       }
 
+      if (events) ReportTransfers(*events, storage);
       double jpeg_ms = -1.0;
       double tiff_ms = -1.0;
       if (options.encode) {
-        const auto color = ExportColorProfileFromDrt(document->Drt()->Params().Params());
+        const auto color = g_recipe ? ExportColorProfileConfig{}
+                                    : ExportColorProfileFromDrt(document->Drt()->Params().Params());
         jpeg_ms          = Encode(photo.path, pixels, color, options.encode_dir / "bench.jpg",
                                   ImageFormatType::JPEG);
         tiff_ms          = Encode(photo.path, pixels, color, options.encode_dir / "bench.tif",

@@ -24,12 +24,14 @@ Item {
     // A second action left of the main one. Empty = no button.
     property string secondaryText: ""
     property bool secondaryEnabled: true
-    property alias detailsOpen: diagnostics.detailsOpen
+    property bool detailsOpen: false
 
     signal primaryClicked()
     signal secondaryClicked()
 
     visible: title.length > 0
+    // Each new error starts with its detail closed; the same error rendered again keeps it.
+    onDetailChanged: detailsOpen = false
 
     BlurredOverlay {
         anchors.fill: parent
@@ -88,12 +90,53 @@ Item {
             font.pixelSize: appTheme.fontSizeTitle
         }
 
-        ErrorDetails {
-            id: diagnostics
-            Layout.fillWidth: true
+        AbstractButton {
+            id: detailsToggle
+            objectName: "viewportRenderAlertDetailsToggle"
+            Layout.alignment: Qt.AlignHCenter
             Layout.topMargin: appTheme.spaceMd
             visible: root.detail.length > 0
-            centered: true
+            hoverEnabled: true
+            padding: 0
+            text: root.detailsOpen ? qsTr("Hide Details") : qsTr("Show Details")
+            Accessible.name: text
+            onClicked: root.detailsOpen = !root.detailsOpen
+
+            readonly property color inkColor: hovered || visualFocus
+                                              ? appTheme.textColor
+                                              : appTheme.viewportAlertSecondaryTextColor
+
+            contentItem: Row {
+                spacing: appTheme.spaceXs
+
+                Label {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: detailsToggle.text
+                    color: detailsToggle.inkColor
+                    font.family: appTheme.uiFontFamily
+                    font.pixelSize: appTheme.fontSizeBody
+                }
+
+                IconImage {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: appTheme.layerIconGlyphSize
+                    height: appTheme.layerIconGlyphSize
+                    sourceSize: Qt.size(appTheme.iconSourceSizeCompact, appTheme.iconSourceSizeCompact)
+                    source: "qrc:/panel_icons/chevron-right.svg"
+                    color: detailsToggle.inkColor
+                    rotation: root.detailsOpen ? 90 : 0
+                    Behavior on rotation {
+                        enabled: !appTheme.reduceMotion
+                        NumberAnimation { duration: appTheme.motionFadeMs; easing.type: Easing.OutCubic }
+                    }
+                }
+            }
+        }
+
+        RenderErrorDetail {
+            Layout.fillWidth: true
+            Layout.topMargin: appTheme.spaceSm
+            visible: root.detailsOpen && root.detail.length > 0
             detail: root.detail
         }
 

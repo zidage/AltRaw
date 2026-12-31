@@ -22,6 +22,16 @@
 
 namespace altraw {
 
+/// Only full-resolution batch exports choose between queue storage and independent blocks.
+enum class RenderAllocationMode { Default, QueueReuse, Independent };
+
+/// The provider can finish before device storage is selected. Keep its inference costs in both
+/// modes.
+struct ExportMemoryOptions {
+  RenderAllocationMode mode                      = RenderAllocationMode::QueueReuse;
+  bool                 release_completed_session = false;
+};
+
 enum class InputStorage { Buffer, Rgba32f, Rgba16f, R32f, R8, Upload, Download, Host, Provider };
 enum class InputAction {
   Acquire,
@@ -100,6 +110,12 @@ struct InputMemoryEvent {
   bool                          discardable = false;
 };
 
+/// Positions immediately after owner releases and before the next group starts.
+/// A fused operation can have the same entry as the following group.
+struct ExportMemoryBoundaries {
+  std::optional<std::size_t> geometry, color, scene, readback;
+};
+
 /// Ordered input requirements for one bound request. The event indices identify peak contributors.
 /// Staging is included in host. Provider bytes stay separate until adapter placement.
 struct InputMemoryPlan {
@@ -108,12 +124,14 @@ struct InputMemoryPlan {
   std::vector<InputMemoryEvent>        events;
   /// The cold report outlives the compiler plan. Index its node IDs by FrameWork step.
   std::vector<NodeId>                  step_nodes;
+  ExportMemoryBoundaries               boundaries;
   std::size_t                          device_peak = 0;
   std::size_t                          host_peak   = 0;
   std::optional<DenoiseMemoryEstimate> denoise;
   bool banded_download_bound = false;  ///< Band widths depend on submission times.
   bool                                 banded_upload_bound = false;
   std::size_t                          ap1                 = 0;
+  RenderAllocationMode                 mode                = RenderAllocationMode::Default;
 };
 
 /// No partial plan escapes an unsupported allocation or a missing provider measurement.
@@ -139,6 +157,7 @@ struct DraftRasterExtent {
     const DenoiseModelSession* denoise = nullptr, std::string_view version = {},
     std::uint64_t kept_bytes = 0, bool weights_loaded = false,
     const LutResourceResolver* through_scene = nullptr, const MaskAssetReader* masks = nullptr,
-    std::optional<DraftRasterExtent> draft = {}) -> InputMemoryResult;
+    std::optional<DraftRasterExtent> draft = {}, ExportMemoryOptions options = {})
+    -> InputMemoryResult;
 
 }  // namespace altraw

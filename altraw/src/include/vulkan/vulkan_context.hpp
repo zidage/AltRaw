@@ -40,13 +40,22 @@ class VulkanBlockRequest {
   auto        Check(VkResult status) const -> VkResult;
   /// The enclosing renderer holds the pending peak through download or cancellation.
   static void ReserveFrame(uint64_t local, uint64_t host, uint64_t swap);
+  /// On the render thread, drain completed frees and reserve only the unexecuted growth.
+  /// The label must outlive the frame. Refusal throws before the next command or allocation.
+  static void RecheckFrame(const char* stage, uint64_t local, uint64_t host, uint64_t swap);
+  /// Current render operation for allocation diagnostics on the calling thread.
+  [[nodiscard]] static auto        CurrentStage() noexcept -> const char*;
   const char* operation;
   RenderMemoryManager::Reservation frame;
   [[nodiscard]] auto               Parent() const -> VulkanBlockRequest* { return previous_; }
   bool                             swap;
   std::exception_ptr               error;
 
+  /// Stage of the enclosing frame, if a frame is active.
+  [[nodiscard]] auto               Stage() const noexcept -> const char* { return stage_; }
+
  private:
+  const char*         stage_ = nullptr;
   VulkanBlockRequest* previous_;
 };
 

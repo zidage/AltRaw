@@ -19,6 +19,7 @@
 #include "edit/runtime/curve_input_histogram.hpp"
 #include "edit/runtime/develop_demosaic.hpp"
 #include "edit/runtime/drt_display.hpp"
+#include "edit/runtime/frame_allocations.hpp"
 #include "edit/runtime/frame_presenter.hpp"
 #include "edit/runtime/grade_thumbnails.hpp"
 #include "edit/runtime/graph_compiler.hpp"
@@ -528,6 +529,7 @@ auto Renderer<Backend>::RenderImageOnce(const PipelineGraphSnapshot&        snap
                    : request.geometry.resolution.quality == RenderQuality::Export ? "Export"
                                                                                   : "Batch render");
   }
+  FrameAllocations<Backend>    allocations;
   GradeThumbnailBatch<Backend> batch;
   GraphValueId output_id;
   try {
@@ -538,7 +540,7 @@ auto Renderer<Backend>::RenderImageOnce(const PipelineGraphSnapshot&        snap
                     : TransientAllocationPolicy::ExactRelease,
         persistence, probe.has_value() ? &*probe : nullptr,
         histogram.has_value() ? &*histogram : nullptr, progress.Active() ? &progress : nullptr,
-        point_sample.has_value() ? &*point_sample : nullptr, &request);
+        point_sample.has_value() ? &*point_sample : nullptr, &request, &allocations);
   } catch (...) {
     // PlanExecutor has already cancelled the render and reported the error.
     release_batch_resources_after_failure();

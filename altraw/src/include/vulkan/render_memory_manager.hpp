@@ -140,6 +140,10 @@ class RenderMemoryManager {
   /// Check incremental backing on every affected heap and RAM together. Failure changes no claim.
   [[nodiscard]] auto TryReserve(std::string owner, std::span<const RenderMemoryDemand> demand,
                                 Block* allowance = nullptr) -> Result;
+  /// Replace a frame's unspent allowance with the remaining growth at an execution boundary.
+  /// The caller owns the pending reservation. Failure preserves it and all other clients' claims.
+  [[nodiscard]] auto RecheckFrame(Reservation& frame, std::string stage,
+                                  std::span<const RenderMemoryDemand> demand) -> Result;
   /// Claim the selected local heap and normal RAM in one operation. Throws the diagnostic on
   /// refusal.
   [[nodiscard]] auto ReserveLocal(std::string owner, uint64_t device_bytes, uint64_t host_bytes = 0)
@@ -156,6 +160,9 @@ class RenderMemoryManager {
   [[nodiscard]] auto DeviceLocalBudget() const noexcept -> RenderHeapBudget;
 
  private:
+  /// Draw only the acquired bytes, or replace the entire pending amount under the host lock.
+  auto Admit(std::string owner, std::span<const RenderMemoryDemand> demand, Block* allowance,
+             bool replace) -> Result;
   std::shared_ptr<Adapter> adapter_;
 };
 

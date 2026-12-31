@@ -1272,7 +1272,9 @@ if(TARGET AlbumBackendLib)
   alcedo_register_test_target(RenderMemoryServiceTest app)
 endif()
 
-add_executable(ExportServiceTest ${ALCEDO_TEST_ROOT}/app/export_service_test.cpp)
+add_executable(ExportServiceTest
+  ${ALCEDO_TEST_ROOT}/app/export_service_test.cpp
+  ${ALCEDO_TEST_ROOT}/app/export_transfer_test.cpp)
 target_include_directories(ExportServiceTest PUBLIC ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR})
 target_link_libraries(ExportServiceTest StorageInvariantsTestSupport ExportService ProjectService ImportService GTest::gtest_main ImageWriter ${ALCEDO_TEST_OPENCV_MIN_DEPS})
 target_compile_definitions(ExportServiceTest PRIVATE

@@ -646,8 +646,10 @@ void EditorSessionController::SyncRenderError() {
     const bool ai_denoise = category == altraw::ErrorCategory::AiDenoiseModelNotInstalled ||
                             category == altraw::ErrorCategory::AiDenoiseRunFailed ||
                             category == altraw::ErrorCategory::AiDenoiseSensorNotSupported;
-    error_records_->Report(*current, ai_denoise ? FunctionErrorDisplay::ReportingPath
-                                                : FunctionErrorDisplay::ServiceMessage);
+    error_records_->Report(*current,
+                           (ai_denoise || render_error_.contains(QStringLiteral("memoryError")))
+                               ? FunctionErrorDisplay::ReportingPath
+                               : FunctionErrorDisplay::ServiceMessage);
   }
 }
 

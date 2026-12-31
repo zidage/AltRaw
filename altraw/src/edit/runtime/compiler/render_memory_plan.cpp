@@ -88,6 +88,16 @@ void FindGaps(Schedule& s) {
   auto                append = [&](Id range, Id end, bool idle) {
     const auto& prev = last[range];
     if (prev.after >= end || !s.costs[prev.binding].backing.releasable) return;
+    // Only Advance at step entry can synchronize earlier readers. Encoder-owned
+    // releases (including Film and Post) stay in the trace at their actual completion.
+    if (!prev.value || !s.points[prev.after].boundary) return;
+    if (idle && trace.ranges[prev.binding].allocation.storage != Buffer) return;
+    if (end < n && trace.events[end].action == Reuse) {
+      const auto& write = trace.events[end];
+      if (!write.step) return;
+      // A queue handoff to a different resource is not a write to the old scene slot.
+      if (trace.mode == RenderAllocationMode::QueueReuse && write.range != prev.binding) return;
+    }
     if (!idle && !s.costs[prev.binding].backing.copy) return;
     const auto index = s.gaps.size();
     s.gaps.push_back({prev.after, end, prev.binding, prev.value, idle});
@@ -107,17 +117,14 @@ void FindGaps(Schedule& s) {
       if (e.action == Reuse || e.action == Release || e.discardable) {
         // The pool can decide to keep a dead member much later than its final reader.
         // One return covers both intervals. Reacquire only at the next actual reuse.
-        if (e.discardable && prev.movable && prev.dead && prev.after <= i) {
+        if (e.discardable) {
+          if (!prev.dead) prev.after = after;
           prev.idle = true;
           continue;
         }
-        if (prev.idle || (prev.movable && prev.dead && !e.discardable)) append(root, i, true);
+        if (prev.idle || (prev.movable && prev.dead)) append(root, i, true);
         prev         = {};
         prev.binding = id;
-        if (e.discardable) {
-          prev.after = i + 1;
-          prev.idle  = true;
-        }
         continue;
       }
       if (e.action == Retain) continue;
@@ -156,7 +163,14 @@ void Schedule::Build() {
     result.event  = i;
     const auto& e = t.events[i];
     auto&       p = points[i];
-    p.boundary    = !i || !e.step || e.step != t.events[i - 1].step || e.action == DisplayEntry;
+    // DisplayEntry follows ReleaseExcept inside the DRT encoder. Advance has
+    // already run by then. Download and Develop have no transfer entry at all.
+    p.boundary    = e.step && (!i || e.step != t.events[i - 1].step);
+    if (e.movable && (e.action != Bind || !e.value || !e.step))
+      throw std::invalid_argument("Missing movable scene binding");
+    if (e.discardable && e.action != Retain) throw std::invalid_argument("Invalid idle return");
+    if (i && e.step && t.events[i - 1].step && *e.step < *t.events[i - 1].step)
+      throw std::invalid_argument("Scene step out of order");
     const auto [it, added] = stages.try_emplace(e.stage, stages.size());
     if (added) result.stages.push_back({e.stage});
     p.stage = it->second;
@@ -192,7 +206,8 @@ void Schedule::Build() {
         current = id;
       } else if (current != id || e.action == Acquire)
         throw std::invalid_argument("Inactive allocation");
-      if (e.action == Read || e.action == Write || e.action == LastUse || e.action == Bind)
+      if (e.action == Read || e.action == Write || e.action == LastUse || e.action == Bind ||
+          e.action == Alias)
         pending[root] = i + 1;
       if ((e.action == Release || e.discardable) && pending[root] > completed &&
           r.allocation.storage != InputStorage::Host)
@@ -259,7 +274,7 @@ namespace {
 /// Minimize the extra RAM required first, then traffic and synchronized copies.
 struct Cost {
   Bytes excess = 0, traffic = 0;
-  Id    copies                         = 0;
+  Id    copies = 0, splits = 0;
   auto  operator<=>(const Cost&) const = default;
 };
 using Locations = std::vector<Id>;
@@ -369,6 +384,8 @@ auto Search::Run() -> std::optional<std::vector<RenderMemoryAction>> {
         locations.insert(it, j);
       next.traffic = Sum(cost.traffic, trace.ranges[gap.range].allocation.bytes);
       ++next.copies;
+      // One Advance synchronizes all moves at the same step.
+      if (!node.action) ++next.splits;
       Offer(
           {i, std::move(locations), next, id,
            RenderMemoryAction{i, gap.range, restore ? Restore : RenderMove::Download, gap.value}});
@@ -423,7 +440,7 @@ void Schedule::Solve() {
     return;
   }
   if (!pressure) {
-    Replay(trim);
+    ReplayRequiredMoves(trim);
     return;
   }
   auto path = Search(*this).Run();
@@ -440,7 +457,7 @@ void Schedule::Solve() {
     return std::pair{a.before, a.move == ReleaseIdle ? 0 : a.move == Reacquire ? 2 : 1};
   };
   std::ranges::merge(*path, trim, std::back_inserter(actions), {}, order, order);
-  Replay(actions, true);
+  ReplayRequiredMoves(actions, true);
 }
 
 }  // namespace altraw::placement
