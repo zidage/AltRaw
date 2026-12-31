@@ -3,7 +3,7 @@
 # Portrait masks and Skin Retouch in Color Grade
 
 Planned on 2026-12-31 for [Feature #1584](https://github.com/zidage/AltRaw/issues/1584).
-This standalone plan uses AltRaw revision `6cf9d0cc6`. SR1 is complete. SR2–SR7 are planned.
+This standalone plan uses AltRaw revision `6cf9d0cc6`. SR1 and SR2 are complete. SR3–SR7 are planned.
 
 ## Product decisions
 
@@ -279,11 +279,99 @@ and SR3. Portrait review and render timings belong to SR7.
 **Failure** — Missing role or failed inference → task error → no cached partial result. A new explicit request can retry.
 A v1 installation must still run the original tasks.
 
-- [ ] Run R. `five_portrait_tasks_share_one_run` counts one call and no SAM, S3OD or head calls.
-- [ ] `failed_portrait_run_leaves_slot_empty` checks recovery. `skin_sums_before_quantization` checks fractional probabilities.
-- [ ] Record real provider runs with the pinned artifacts. Separate model tests from tests with a fake provider.
+- [x] Run R. `five_portrait_tasks_share_one_run` counts one call and no SAM, S3OD or head calls.
+- [x] `failed_portrait_run_leaves_slot_empty` checks recovery. `skin_sums_before_quantization` checks fractional probabilities.
+- [x] Record real provider runs with the pinned artifacts. Separate model tests from tests with a fake provider.
 
-**Completion record** — _Pending._
+##### SR2 completion record (2026-12-31)
+
+**Complete.** Branch `docs/skin-retouch`, starting at `6eabcd6e5`, PR #1765.
+The sidecar accepts model sets 1 and 2. It checks the original files at load.
+Only a portrait request needs the v2 role and opens its model. A failed portrait load
+leaves the other tasks available. The host still selects v1 until SR3.
+
+**Success path.** `RunSegmentationTask` (values 6–10) → validate the task and index →
+`SegmentationEngine::portrait_task` → `result_of(ImageEntry::portrait)` → on a miss,
+sample full-image RGB8 at the output pixel centers and normalize to [-1, 1] →
+load and run Selfie Multiclass → validate NHWC float32 logits → stable softmax in place →
+share six interleaved probabilities per cell → project one task → return one
+256 × 256 float alpha grid with bounds (0, 0, 1, 1). An image retains 1,572,864 bytes of
+probabilities. A found mask returns 262,144 bytes of alpha before protocol overhead.
+One cell at or above 0.5 establishes presence. The reply retains all fractional values.
+An absent task returns success with a message and no grid. It keeps the probabilities.
+
+**Failure path.** Reject a person index before inference. A missing role or failed model load
+returns `AI_ERROR_MODEL_NOT_READY`. A provider error, wrong shape or nonfinite score returns
+`AI_ERROR_INTERNAL`. Neither error publishes a grid. The next explicit request can try again.
+Eviction after session end and model unload both release the probabilities.
+
+**Executed checks.** Group R ran with four Cargo build jobs. All commands below exited with 0.
+Windows passed 101 regular unit tests. macOS passed 104, including three Core ML adapter tests.
+Each run listed one ignored provider test, which passed separately on each host.
+On Windows, `segmentation_port_check_matches_reference_masks` passed on DirectML in 145.22 s
+with 14 photos and 76 prompts. Set `ALCEDO_SEGMENTATION_MODEL_DIR` to the v1 directory
+and `ALCEDO_SEGMENTATION_PORT_REFERENCE_DIR` to `build/tmp/sm3e_coreml/port_reference` for R.
+The test used a v1 descriptor and six files checked against the v1 digests.
+On macOS this separate legacy comparison returned without checking images because the reference
+directory was absent. The counts above exclude that comparison.
+
+| Check | Evidence |
+| --- | --- |
+| `five_portrait_tasks_share_one_run` | Five concurrent requests across two sessions and a later key-only session. One fake load and one run. Zero encoder, decoder, S3OD, people head or sky head calls. |
+| `failed_portrait_run_leaves_slot_empty` | Failed load, failed inference, transposed grid and last-cell NaN leave no result. Retry succeeds. |
+| `skin_sums_before_quantization` | All five formulas preserve fractional inputs and suppress hair only for skin. |
+| `half_alpha_is_present_and_smaller_values_remain_fractional` | One cell at 0.5 suffices. A 1/6 cell survives. An absent task shares the result. |
+| `eviction_and_unload_release_portrait_probabilities` | Weak references expire. A new entry needs another run. |
+| `missing_portrait_role_keeps_original_tasks_available` | Subject still works on v1 and a v2 descriptor without the role. Version 3 fails the existing range tests. |
+| `portrait_requests_return_one_native_alpha_grid_and_report_the_loaded_role` | RPC numbers, person index rejection, grid size, bounds, class locations, model identity and residency. |
+| `portrait_error_returns_no_mask_and_explicit_retry_succeeds` | RPC error codes and messages, empty output on error, complete result on retry. |
+| `portrait_input_samples_both_axes_at_pixel_centers_in_rgb_order` | Every channel and position in both orientations, a single pixel and invalid input. |
+
+**Real providers.** Extract the two SR1 v2 r1 archives. Set `ALTRAW_PORTRAIT_MODELS` to the
+absolute directory with `model_set.json`. Use the [SR1 converter](../../../../scripts/ai_models/convert_selfie_multiclass.py)
+and its pinned Lite source to create the reference files beside that directory.
+Run this in the Windows conversion environment from the repository root. Copy only the two
+reference grids to the same relative location on macOS.
+
+```python
+import sys
+from pathlib import Path
+import numpy as np
+sys.path.insert(0, "scripts/ai_models")
+from convert_selfie_multiclass import probabilities, reference_model
+
+infer = reference_model(Path("build/artifacts/ai-mask-v2-r1/selfie.tflite"))
+y, x = np.indices((256, 256))
+for w, h in [(307, 173), (173, 307)]:
+    u, v = (2*x+1)*w//512, (2*y+1)*h//512
+    rgb = np.stack((u+2*v, u//17*31+v, 3*u-v), axis=-1) % 256
+    scores = infer((rgb[None].astype(np.float32) - 127.5) / 127.5)
+    probabilities(scores).tofile(f"build/tmp/skin_retouch/{w}x{h}.f32")
+```
+
+Run `cargo test --manifest-path rust/puerh_mind/Cargo.toml portrait_provider_matches_lite -- --ignored --nocapture`.
+The Mac used the same crate sources in a temporary directory with `--locked`.
+`portrait_provider_matches_lite_in_both_orientations` compared all 786,432 probabilities per host.
+The limit was 0.0001. Both providers returned no mask for the landscape pattern.
+The portrait pattern had 38 Skin cells and 29 Body Skin cells at or above 0.5.
+Both providers reported only `selfie_multiclass`. Four more tasks per image reused the same
+allocation and reported zero model time. The exact run count comes from the fake backend.
+
+| Debug run | Max absolute error | First image including load | Next image | Cached task wall time |
+| --- | ---: | ---: | ---: | ---: |
+| Windows DirectML adapter 0, CPU assignment disabled | 6.55652e-6 | 623 ms | 26 ms | 2.16–2.88 ms |
+| Apple M4, macOS 27.0.1, Core ML All | 1.50204e-5 | 223 ms | 76 ms | 2.00–2.12 ms |
+
+These are single process runs with possible driver caches. The first runs took 1,363 ms on Windows and 1,755 ms on macOS.
+The initial Mac build needed regenerated protocol bindings and exclusive access to the Core ML
+handle under its model mutex. The macOS archive extractor gave files mode 000.
+Restoring owner read access in the temporary directory allowed the test to read the original bytes.
+
+**Scope and size.** The Rust and protocol changes add 847 lines and remove 78 across 12 files.
+The existing engine and server modules have 2,733 and 1,137 lines, including inline tests.
+The projection code and its unit tests occupy a separate 140-line module. The engine tests
+for portrait masks occupy 264 lines. SR3 covers host admission and provider allocations.
+SR7 covers portrait review and render measurements. No editor or Vulkan tests ran here.
 
 ### SR3 Reuse the AI Mask session
 

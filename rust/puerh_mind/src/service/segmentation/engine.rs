@@ -14,7 +14,7 @@
 //! that needs it (issue #1647): Subject and Background need only S3OD; a point or box prompt
 //! needs the encoder and the decoder; Sky needs the encoder and the sky head; People needs the
 //! encoder, the people and sky head, and S3OD. So the first mask does not wait for models that it
-//! does not use, and these models take no GPU memory.
+//! does not use. Portrait tasks share one Selfie Multiclass run directly on the image pixels.
 //!
 //! The task masks (SM3.C, SM3.D, and SM3.E plans) run the people and sky head, the decoder, S3OD,
 //! and the sky head with the rules of [`super::task_masks`] and keep their results in the image
@@ -32,9 +32,9 @@ use std::time::Instant;
 use tracing::info;
 
 use super::backend::{
-    DecoderPrompt, HeadOutput, ImageFeatures, SegmentationBackend, SegmentationBackendFactory,
-    SegmentationDecoder, SegmentationEncoder, SegmentationHead, SegmentationModelRole,
-    SkyHeadModel, SubjectModel,
+    DecoderPrompt, HeadOutput, ImageFeatures, PortraitModel, SegmentationBackend,
+    SegmentationBackendFactory, SegmentationDecoder, SegmentationEncoder, SegmentationHead,
+    SegmentationModelRole, SkyHeadModel, SubjectModel,
 };
 use super::image_embedding_cache::ImageEmbeddingCache;
 use super::image_entry::{
@@ -42,10 +42,11 @@ use super::image_entry::{
 };
 use super::model_set::{
     HEAD_THRESHOLDS_FILE, MASK_INPUT_SHAPE, MAX_IMAGE_EDGE, MODEL_SET_FILE, MODEL_SET_ID,
-    MODEL_SET_MAXIMUM_VERSION, MODEL_SET_MINIMUM_VERSION, SKY_ALPHA_SIZE,
-    model_set_version_from_json,
+    MODEL_SET_MAXIMUM_VERSION, MODEL_SET_MINIMUM_VERSION, ModelSet, PORTRAIT_SIZE, SKY_ALPHA_SIZE,
+    model_set_from_json,
 };
 use super::sam2::{self, DecodedMasks, SegmentationPrompt};
+use super::task_masks::portrait::{self, PortraitProbabilities, PortraitTask};
 use super::task_masks::{self, HeadThresholds, SubjectAlpha, SubjectInputImage};
 use super::tensor::TensorF32;
 
@@ -127,6 +128,7 @@ pub struct SegmentationStatus {
 /// A started session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartedSession {
+    pub model_set_id: &'static str,
     pub session_id: String,
     /// Time of the start in the engine (the copy of the pixels; no model runs); 0 for a cache
     /// hit.
@@ -142,6 +144,7 @@ pub struct StartedSession {
 /// The masks of one decode request.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DecodeResult {
+    pub model_set_id: &'static str,
     pub masks: DecodedMasks,
     /// Time of the model work of this request: the model loads and the image encoding that it
     /// needs, and the decoder run.
@@ -157,6 +160,7 @@ pub enum SegmentationTask {
     People,
     /// The S3OD alpha of the crop of one person of the People list (SM3.D decision E2).
     Person,
+    Portrait(PortraitTask),
 }
 
 /// A task request: the task and, for `Person` only, the index into the People list (SM3.D
@@ -192,7 +196,7 @@ pub enum TaskMaskValues {
     /// Subject, Background, People, and Person: S3OD alpha in [0, 1] on the unpadded S3OD grid;
     /// inside where >= 0.5. The grid covers `mask_box` of the session image (SM3.D decision E10):
     /// the whole image, or the crop rectangle of a person. Sky: the sky head alpha on the
-    /// 1024 x 1024 grid of the stretched image; `mask_box` is the whole image (SM3.E plan).
+    /// 1024 x 1024 grid of the stretched image. Portrait tasks cover the whole image at 256 x 256.
     Alpha { values: Vec<f32>, mask_box: MaskBox },
 }
 
@@ -223,6 +227,7 @@ pub struct PersonListEntry {
 /// `None` exactly when the task finds nothing; `message` then says why.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct TaskResult {
+    pub model_set_id: &'static str,
     pub mask: Option<TaskMask>,
     pub message: String,
     pub presence: f32,
@@ -243,6 +248,7 @@ type ModelSlot<T> = Mutex<Option<Box<T>>>;
 /// The checked model directory, the backend of its device, and the models that requests have
 /// loaded so far.
 struct LoadedModelSet {
+    set: ModelSet,
     directory: PathBuf,
     device: String,
     backend: Box<dyn SegmentationBackend>,
@@ -254,6 +260,7 @@ struct LoadedModelSet {
     head: ModelSlot<dyn SegmentationHead>,
     subject: ModelSlot<dyn SubjectModel>,
     sky_head: ModelSlot<dyn SkyHeadModel>,
+    portrait: ModelSlot<dyn PortraitModel>,
 }
 
 impl LoadedModelSet {
@@ -341,7 +348,7 @@ fn result_of<T>(
 /// version (AI Models plan, AM5). A missing or invalid file, or a version outside
 /// [`MODEL_SET_MINIMUM_VERSION`, `MODEL_SET_MAXIMUM_VERSION`], is not ready; a directory that a
 /// developer filled without the file is not accepted.
-fn check_model_set_version(directory: &Path) -> Result<u64, SegmentationError> {
+fn check_model_set(directory: &Path) -> Result<ModelSet, SegmentationError> {
     let path = directory.join(MODEL_SET_FILE);
     let text = std::fs::read_to_string(&path).map_err(|err| {
         SegmentationError::ModelNotReady(format!(
@@ -349,12 +356,13 @@ fn check_model_set_version(directory: &Path) -> Result<u64, SegmentationError> {
             path.display()
         ))
     })?;
-    let version = model_set_version_from_json(&text).map_err(|err| {
+    let set = model_set_from_json(&text).map_err(|err| {
         SegmentationError::ModelNotReady(format!(
             "the AI Mask model set file {} is not valid: {err:#}",
             path.display()
         ))
     })?;
+    let version = set.version;
     if !(MODEL_SET_MINIMUM_VERSION..=MODEL_SET_MAXIMUM_VERSION).contains(&version) {
         return Err(SegmentationError::ModelNotReady(format!(
             "AI Mask model set version {version} in {} is not supported: this sidecar runs \
@@ -362,7 +370,7 @@ fn check_model_set_version(directory: &Path) -> Result<u64, SegmentationError> {
             path.display()
         )));
     }
-    Ok(version)
+    Ok(set)
 }
 
 /// Reads the head thresholds of the model directory (SM3.C plan, decision C6).
@@ -539,13 +547,15 @@ impl SegmentationEngine {
     /// Checks the model set in @p directory for @p device and makes it the loaded set (SM3.C plan,
     /// decision C6; SM3.E plan; issue #1647). The directory must hold a `model_set.json` of a
     /// supported version (AI Models plan, AM5), the head thresholds, and the files of the
-    /// encoder, the decoder, the people and sky head, S3OD, and the sky head. No model loads here:
+    /// encoder, the decoder, the people and sky head, S3OD, and the sky head. The portrait file
+    /// is checked at first use, so missing portrait data affects only those tasks. No model loads here:
     /// each model loads at the first request that needs it.
     ///
     /// The same directory and device again keep the loaded models, the sessions, and the cache.
     /// Another directory or device ends all sessions, clears the cache, and unloads the old models
     /// before it checks. A failed check leaves no model set and returns the error.
-    pub fn load(&self, directory: &Path, device: &str) -> Result<(), SegmentationError> {
+    /// Returns the identity of the checked set for the response header.
+    pub fn load(&self, directory: &Path, device: &str) -> Result<&'static str, SegmentationError> {
         if directory.as_os_str().is_empty() || !directory.is_absolute() {
             return Err(SegmentationError::InvalidInput(format!(
                 "segmentation model directory {:?} is not an absolute path",
@@ -563,16 +573,17 @@ impl SegmentationEngine {
             && loaded.device == device_label
             && loaded.backend.backend_name() == backend.backend_name()
         {
-            return Ok(());
+            return Ok(loaded.set.id());
         }
         self.clear_embeddings()?;
         if models.take().is_some() {
             info!("unloaded segmentation models");
         }
 
-        check_model_set_version(directory)?;
+        let set = check_model_set(directory)?;
+        let id = set.id();
         let thresholds = read_head_thresholds(directory)?;
-        for role in SegmentationModelRole::ALL {
+        for role in SegmentationModelRole::V1_ROLES {
             backend
                 .check_model_file(directory, role)
                 .map_err(|err| SegmentationError::ModelNotReady(format!("{err:#}")))?;
@@ -582,6 +593,7 @@ impl SegmentationEngine {
             directory.display()
         );
         *models = Some(LoadedModelSet {
+            set,
             directory: directory.to_path_buf(),
             device: device_label,
             backend,
@@ -592,8 +604,9 @@ impl SegmentationEngine {
             head: Mutex::new(None),
             subject: Mutex::new(None),
             sky_head: Mutex::new(None),
+            portrait: Mutex::new(None),
         });
-        Ok(())
+        Ok(id)
     }
 
     /// Ends all sessions, clears the cache, and unloads the models. Waits for running model
@@ -615,7 +628,7 @@ impl SegmentationEngine {
         Ok(match models.as_ref() {
             Some(loaded) => SegmentationStatus {
                 loaded: true,
-                model_set_id: MODEL_SET_ID,
+                model_set_id: loaded.set.id(),
                 model_directory: loaded.directory.display().to_string(),
                 device: loaded.device.clone(),
                 backend: loaded.backend.backend_name().to_string(),
@@ -686,7 +699,7 @@ impl SegmentationEngine {
     ) -> Result<StartedSession, SegmentationError> {
         validate_start_request(&request)?;
         let models = self.models.read().map_err(|_| poisoned("model set"))?;
-        models.as_ref().ok_or_else(not_loaded)?;
+        let model_set_id = models.as_ref().ok_or_else(not_loaded)?.set.id();
         self.check_session_capacity()?;
 
         let key = request.image_key;
@@ -697,6 +710,7 @@ impl SegmentationEngine {
                 let session_id = self.insert_session(entry)?;
                 info!("started segmentation session {session_id} from the cached image {key:?}");
                 return Ok(StartedSession {
+                    model_set_id,
                     session_id,
                     start_ms: 0,
                     from_cache: true,
@@ -730,6 +744,7 @@ impl SegmentationEngine {
         let session_id = self.insert_session(entry)?;
         info!("started segmentation session {session_id} ({width}x{height}) in {start_ms} ms");
         Ok(StartedSession {
+            model_set_id,
             session_id,
             start_ms,
             from_cache: false,
@@ -820,6 +835,7 @@ impl SegmentationEngine {
         let (encoded, _) = Self::encoded_image(loaded, &entry)?;
         let masks = Self::decode_features(loaded, &encoded.features, prompt)?;
         Ok(DecodeResult {
+            model_set_id: loaded.set.id(),
             masks,
             decoder_ms: elapsed_ms(started),
         })
@@ -862,7 +878,8 @@ impl SegmentationEngine {
     /// Each result is computed once per image entry with the models that it needs (issue #1647):
     /// Subject and Background run S3OD on the pixels; Sky runs the encoder and the sky head;
     /// People runs the encoder, the people and sky head, and S3OD; Person runs S3OD on a person
-    /// crop. Later requests read the results from the entry. A task that finds nothing is a
+    /// crop. Portrait tasks share the six probabilities of each pixel. Later requests read
+    /// the results from the entry. A task that finds nothing is a
     /// successful result without a mask. An invalid task, person index, or session fails before
     /// any model work.
     pub fn run_task(
@@ -876,6 +893,7 @@ impl SegmentationEngine {
         let entry = self.session_entry(session_id)?;
         let started = Instant::now();
         let (mut result, computed) = match (request.task, request.person_index) {
+            (SegmentationTask::Portrait(task), _) => Self::portrait_task(loaded, &entry, task)?,
             (SegmentationTask::Sky, _) => Self::sky_task(loaded, &entry)?,
             (SegmentationTask::People, _) => Self::people_task(loaded, &entry)?,
             (SegmentationTask::Person, Some(index)) => Self::person_task(loaded, &entry, index)?,
@@ -884,6 +902,7 @@ impl SegmentationEngine {
                 Self::subject_task(loaded, &entry, request.task)?
             }
         };
+        result.model_set_id = loaded.set.id();
         if computed {
             result.model_ms = elapsed_ms(started);
             info!(
@@ -892,6 +911,52 @@ impl SegmentationEngine {
             );
         }
         Ok(result)
+    }
+
+    /// Only a complete, validated probability grid enters the image slot. An unavailable
+    /// portrait role does not prevent use of the original tasks.
+    fn portrait_task(
+        loaded: &LoadedModelSet,
+        entry: &ImageEntry,
+        task: PortraitTask,
+    ) -> Result<(TaskResult, bool), SegmentationError> {
+        if !loaded.set.has_portrait {
+            return Err(SegmentationError::ModelNotReady(format!(
+                "{} lacks selfie_multiclass, required from AI Mask v2",
+                loaded.set.id()
+            )));
+        }
+        let (probabilities, computed) = result_of(&entry.portrait, || {
+            let pixels = portrait::pixel_values(&entry.rgb8, entry.width, entry.height)
+                .map_err(inference)?;
+            let logits = loaded.with_model(
+                &loaded.portrait,
+                SegmentationModelRole::SelfieMulticlass,
+                |backend, directory| backend.load_portrait(directory),
+                |model| model.run(&pixels).map_err(inference),
+            )?;
+            PortraitProbabilities::from_logits(logits).map_err(inference)
+        })?;
+        let values = probabilities.alpha(task);
+        let mut result = TaskResult {
+            mask_area: task_masks::alpha_area(&values),
+            presence: values.iter().copied().fold(0.0, f32::max),
+            presence_threshold: task_masks::ALPHA_INSIDE,
+            ..Default::default()
+        };
+        if result.mask_area == 0 {
+            result.message = format!("No {task:?} alpha reaches {}.", result.presence_threshold);
+        } else {
+            result.mask = Some(TaskMask {
+                width: PORTRAIT_SIZE as u32,
+                height: PORTRAIT_SIZE as u32,
+                values: TaskMaskValues::Alpha {
+                    values,
+                    mask_box: MaskBox::FULL_IMAGE,
+                },
+            });
+        }
+        Ok((result, computed))
     }
 
     fn sky_task(
@@ -1145,6 +1210,7 @@ impl SegmentationEngine {
 
 #[cfg(test)]
 mod tests {
+    mod portrait;
     use std::sync::atomic::Ordering;
 
     use super::super::model_set::{
@@ -1284,7 +1350,7 @@ mod tests {
 
     #[test]
     fn load_rejects_a_missing_model_file_and_loads_no_model() {
-        for role in SegmentationModelRole::ALL {
+        for role in SegmentationModelRole::V1_ROLES {
             let mut factory = FakeFactory::new();
             factory.missing_role = Some(role);
             let (engine, calls) = engine_with(factory);
@@ -1499,7 +1565,7 @@ mod tests {
         let session = start(&engine).expect("start");
         let (started_sender, started) = std::sync::mpsc::channel();
         let (release, release_receiver) = std::sync::mpsc::channel();
-        *calls.load_gate.lock().expect("load gate") = Some((started_sender, release_receiver));
+        *calls.load_pause.lock().expect("load pause") = Some((started_sender, release_receiver));
         let engine = Arc::new(engine);
         let subject = {
             let engine = engine.clone();
@@ -2004,13 +2070,13 @@ mod tests {
     fn load_rejects_model_set_version_outside_the_supported_range() {
         assert_eq!(
             (MODEL_SET_MINIMUM_VERSION, MODEL_SET_MAXIMUM_VERSION),
-            (1, 1)
+            (1, 2)
         );
         let (engine, calls) = engine_with(FakeFactory::new());
-        let directory = directory_with_model_set(Some(&model_set_json(2)));
-        let err = engine.load(&directory, "fake").expect_err("version 2");
+        let directory = directory_with_model_set(Some(&model_set_json(3)));
+        let err = engine.load(&directory, "fake").expect_err("version 3");
         assert!(
-            matches!(&err, SegmentationError::ModelNotReady(message) if message.contains("version 2") && message.contains("versions 1 to 1")),
+            matches!(&err, SegmentationError::ModelNotReady(message) if message.contains("version 3") && message.contains("versions 1 to 2")),
             "{err}"
         );
         assert!(!engine.status().expect("status").loaded);

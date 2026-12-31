@@ -5,16 +5,19 @@ use serde_json::Value;
 
 use super::backend::SegmentationModelRole;
 
-/// Identity of the model set and the directory name that SM9 and SM2 use.
+/// Identity of the original model set.
 pub const MODEL_SET_ID: &str = "alcedo-ai-mask-v1";
+pub const MODEL_SET_V2_ID: &str = "alcedo-ai-mask-v2";
 /// Package ID of the AI Mask model set in `model_set.json` (AI Models plan, decisions P1 and P3).
 pub const MODEL_SET_PACKAGE_ID: &str = "alcedo-ai-mask";
 /// The file that identifies an installed model set and its version (AI Models plan, AM1).
 pub const MODEL_SET_FILE: &str = "model_set.json";
-/// AI Mask model set versions that this sidecar can run (AI Models plan, decision P1). The host
-/// declares the same range (`kAiMaskModelSetMinimumVersion`, `kAiMaskModelSetMaximumVersion`).
+/// AI Mask model set versions that this sidecar can run.
 pub const MODEL_SET_MINIMUM_VERSION: u64 = 1;
-pub const MODEL_SET_MAXIMUM_VERSION: u64 = 1;
+pub const MODEL_SET_MAXIMUM_VERSION: u64 = 2;
+pub const PORTRAIT_SIZE: usize = 256;
+pub const PORTRAIT_INPUT: [usize; 4] = [1, PORTRAIT_SIZE, PORTRAIT_SIZE, 3];
+pub const PORTRAIT_LOGITS: [usize; 4] = [1, PORTRAIT_SIZE, PORTRAIT_SIZE, 6];
 /// Side of the square encoder input. Prompt coordinates are normalized coordinates times this.
 pub const IMAGE_SIZE: usize = 1024;
 /// Side of the square decoder logits and of the mask input.
@@ -63,8 +66,7 @@ pub const SUBJECT_SCORES_SHAPE: [usize; 2] = [1, SUBJECT_MASK_COUNT];
 pub const SKY_ALPHA_SIZE: usize = IMAGE_SIZE;
 pub const SKY_ALPHA_SHAPE: [usize; 4] = [1, 1, SKY_ALPHA_SIZE, SKY_ALPHA_SIZE];
 
-/// File and tensor names of one model. ONNX and Core ML models have the same input names; the
-/// decoder output names differ.
+/// File and tensor names of one model. Selfie Multiclass has a distinct Core ML input name.
 #[derive(Debug)]
 pub struct ModelSpec {
     pub role: SegmentationModelRole,
@@ -149,10 +151,37 @@ pub const SKY_HEAD: ModelSpec = ModelSpec {
     coreml_outputs: &["sky_alpha"],
 };
 
-/// The model set version of the `model_set.json` text @p text (AI Models plan, AM1 completion
+pub const PORTRAIT_COREML_INPUT: &str = "image";
+pub const PORTRAIT: ModelSpec = ModelSpec {
+    role: SegmentationModelRole::SelfieMulticlass,
+    onnx_file: "selfie_multiclass.onnx",
+    coreml_directory: "selfie_multiclass.mlmodelc",
+    inputs: &["input_29"],
+    onnx_outputs: &["Identity"],
+    coreml_outputs: &["logits"],
+};
+
+/// The version and optional portrait role declared by an installed model set.
+pub struct ModelSet {
+    pub version: u64,
+    pub has_portrait: bool,
+}
+
+impl ModelSet {
+    /// Status identity for a supported version.
+    pub fn id(&self) -> &'static str {
+        if self.version == 2 {
+            MODEL_SET_V2_ID
+        } else {
+            MODEL_SET_ID
+        }
+    }
+}
+
+/// Reads the version and portrait capability of `model_set.json` (AI Models plan, AM1 completion
 /// record): `schema` 1, `kind` `alcedo-ai-model-set`, `id` [`MODEL_SET_PACKAGE_ID`], and a
 /// positive integer `model_set_version`. Other fields are allowed. The caller checks the range.
-pub fn model_set_version_from_json(text: &str) -> Result<u64> {
+pub fn model_set_from_json(text: &str) -> Result<ModelSet> {
     let value: Value = serde_json::from_str(text).map_err(|err| anyhow!("not JSON: {err}"))?;
     let object = value
         .as_object()
@@ -167,7 +196,19 @@ pub fn model_set_version_from_json(text: &str) -> Result<u64> {
         bail!("id is not {MODEL_SET_PACKAGE_ID}");
     }
     match object.get("model_set_version").and_then(Value::as_u64) {
-        Some(version) if version > 0 => Ok(version),
+        Some(version) if version > 0 => Ok(ModelSet {
+            version,
+            has_portrait: version == 2
+                && object
+                    .get("models")
+                    .and_then(Value::as_array)
+                    .is_some_and(|models| {
+                        models.iter().any(|model| {
+                            model.get("role").and_then(Value::as_str)
+                                == Some(PORTRAIT.role.as_str())
+                        })
+                    }),
+        }),
         _ => bail!("model_set_version is not a positive integer"),
     }
 }
@@ -179,5 +220,6 @@ pub fn spec(role: SegmentationModelRole) -> &'static ModelSpec {
         SegmentationModelRole::Head => &HEAD,
         SegmentationModelRole::Subject => &SUBJECT,
         SegmentationModelRole::SkyHead => &SKY_HEAD,
+        SegmentationModelRole::SelfieMulticlass => &PORTRAIT,
     }
 }

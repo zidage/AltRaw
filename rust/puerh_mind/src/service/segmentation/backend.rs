@@ -31,10 +31,12 @@ pub enum SegmentationModelRole {
     Subject,
     /// Sky head on the encoder outputs and the encoder input (the Sky alpha, SM3.E).
     SkyHead,
+    /// Six classes from the whole image, independent of SAM and S3OD.
+    SelfieMulticlass,
 }
 
 impl SegmentationModelRole {
-    pub const ALL: [SegmentationModelRole; 5] = [
+    pub const V1_ROLES: [SegmentationModelRole; 5] = [
         Self::Encoder,
         Self::Decoder,
         Self::Head,
@@ -49,6 +51,7 @@ impl SegmentationModelRole {
             Self::Head => "head",
             Self::Subject => "subject",
             Self::SkyHead => "sky_head",
+            Self::SelfieMulticlass => "selfie_multiclass",
         }
     }
 }
@@ -169,6 +172,12 @@ pub trait SkyHeadModel: Send {
     ) -> Result<TensorF32>;
 }
 
+/// A loaded Selfie Multiclass model. Both providers use row-major NHWC float32.
+pub trait PortraitModel: Send {
+    /// Returns six logits per pixel for one normalized 256 x 256 RGB image.
+    fn run(&mut self, pixels: &TensorF32) -> Result<TensorF32>;
+}
+
 /// The models of one platform and one device.
 pub trait SegmentationBackend: Send + Sync {
     /// Short name of the runtime and device class, for example `onnxruntime-directml`.
@@ -191,6 +200,8 @@ pub trait SegmentationBackend: Send + Sync {
     /// Loads the sky head from @p directory and runs it once, with the same error rules as the
     /// encoder.
     fn load_sky_head(&self, directory: &Path) -> Result<Box<dyn SkyHeadModel>>;
+    /// Loads the portrait model without a warm-up inference. Reports missing or invalid files.
+    fn load_portrait(&self, directory: &Path) -> Result<Box<dyn PortraitModel>>;
 }
 
 /// A device value that the platform does not support.

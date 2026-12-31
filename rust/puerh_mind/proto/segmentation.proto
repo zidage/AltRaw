@@ -12,9 +12,9 @@ import "ai_common.proto";
 // load request checks the model set; each model loads at the first request that needs it (issue
 // #1647): Subject and Background need only S3OD, a decode request needs the encoder and the
 // decoder, Sky needs the encoder and the sky head, and People needs the encoder, the people and
-// sky head, and S3OD. A request that loads a model takes that much longer. A model that fails to
-// load fails the request with AI_ERROR_MODEL_NOT_READY and the load error; the next request that
-// needs it loads it again.
+// sky head, and S3OD. The five portrait tasks share one Selfie Multiclass run per cached
+// image and require model set v2. A failed load returns AI_ERROR_MODEL_NOT_READY with the
+// load error. The next request for that model loads it again.
 //
 // A segmentation session holds one image. The host keeps the selection (points, box, previous
 // logits) and sends all of it with each decode request.
@@ -36,7 +36,7 @@ import "ai_common.proto";
 // Coordinates are normalized to [0, 1] on each axis of the image of the session.
 
 service SegmentationService {
-  // Checks the model set: model_set.json, the head thresholds, and the five model files. Loads no
+  // Checks the model set: model_set.json, the head thresholds, and the original model files. Loads no
   // model; each model loads at its first use. A request with the loaded directory and device does
   // nothing. A request with another directory or device ends all sessions, unloads the models,
   // and checks again.
@@ -83,7 +83,7 @@ message GetSegmentationStatusRequest {
 
 // A model that a request loaded.
 message SegmentationModelResidency {
-  string role = 1;    // "encoder", "decoder", "head", "subject", or "sky_head"
+  string role = 1;    // "encoder", "decoder", "head", "subject", "sky_head", or "selfie_multiclass"
   string device = 2;  // device label, for example "directml:0" or "coreml-native:cpuonly"
   int64 load_ms = 3;
 }
@@ -186,6 +186,11 @@ enum SegmentationTask {
   SEGMENTATION_TASK_PEOPLE = 4;
   // The S3OD alpha of the crop of one person of the People list (person_index).
   SEGMENTATION_TASK_PERSON = 5;
+  SEGMENTATION_TASK_SKIN = 6;
+  SEGMENTATION_TASK_FACE_SKIN = 7;
+  SEGMENTATION_TASK_BODY_SKIN = 8;
+  SEGMENTATION_TASK_HAIR = 9;
+  SEGMENTATION_TASK_CLOTHES = 10;
 }
 
 enum SegmentationTaskMaskKind {
@@ -193,9 +198,10 @@ enum SegmentationTaskMaskKind {
   // The R8 union mask of the Sky without the sky head (removed with issue #538).
   reserved 1;
   reserved "SEGMENTATION_TASK_MASK_KIND_BINARY";
-  // Subject, Background, People, Person, and Sky: alpha_values in [0, 1]; inside where >= 0.5. The grid covers mask_box of the session image: the image resized to a
-  // long edge of 1024 (Subject, Background, People), the person crop resized to a long edge of
-  // 1024 (Person), or the image stretched to 1024 x 1024 (Sky; the two axes have their own scale).
+  // All tasks return alpha_values in [0, 1]. Values >= 0.5 are inside the mask.
+  // The grid covers mask_box. Subject, Background and People resize the long edge to 1024.
+  // Person resizes the crop to the same long edge. Sky stretches the image to 1024 x 1024.
+  // Portrait tasks stretch the image to 256 x 256.
   SEGMENTATION_TASK_MASK_KIND_ALPHA = 2;
 }
 
@@ -237,8 +243,9 @@ message RunSegmentationTaskResponse {
   // ALPHA: the normalized rectangle of the session image that the alpha grid covers; (0, 0, 1, 1)
   // except for Person, where it is the crop rectangle.
   SegmentationBox mask_box = 16;
-  // Sky: the share of the sky alpha values >= 0.5 and the "sky found" share. People and Person:
-  // the person presence of the people and sky head and its threshold.
+  // Sky: the share of the sky alpha values >= 0.5 and the "sky found" share.
+  // Portrait tasks: maximum task alpha and the 0.5 threshold.
+  // People and Person: the person presence of the people and sky head and its threshold.
   float presence = 8;
   float presence_threshold = 9;
   repeated SegmentationPerson people = 11;  // People and Person: the full list

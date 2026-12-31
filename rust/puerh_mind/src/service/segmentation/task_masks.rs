@@ -10,6 +10,8 @@
 //! plan. The MVP Sky (the people and sky head regions and the union of their decoder masks, SM3.C
 //! C4 and C5) was removed when the sky head ran on every backend (issue #538).
 
+pub mod portrait;
+
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 

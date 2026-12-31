@@ -23,7 +23,7 @@ use anyhow::{Result, anyhow, bail};
 use coreml::{ComputeUnits, DataType, FeatureProvider, Model, ModelConfiguration, MultiArray};
 
 use super::backend::{
-    DecoderOutput, DecoderPrompt, HeadOutput, ImageFeatures, SegmentationBackend,
+    DecoderOutput, DecoderPrompt, HeadOutput, ImageFeatures, PortraitModel, SegmentationBackend,
     SegmentationBackendFactory, SegmentationDecoder, SegmentationEncoder, SegmentationHead,
     SegmentationModelRole, SkyHeadModel, SubjectModel, SubjectOutput, UnsupportedDevice,
     features_of,
@@ -31,8 +31,9 @@ use super::backend::{
 use super::model_set::{
     CENTER_LOGITS_SHAPE, CENTER_OFFSET_SHAPE, DECODER, ENCODER, HEAD, HIGH_RES_FEATS_0_SHAPE,
     HIGH_RES_FEATS_1_SHAPE, IMAGE_EMBED_SHAPE, LOG_SIZE_SHAPE, ModelSpec, PIXEL_VALUES_SHAPE,
-    PRESENCE_LOGITS_SHAPE, SKY_ALPHA_SHAPE, SKY_HEAD, SKY_LOGITS_SHAPE, SUBJECT,
-    SUBJECT_MASKS_SHAPE, SUBJECT_SCORES_SHAPE, spec,
+    PORTRAIT, PORTRAIT_COREML_INPUT, PORTRAIT_INPUT, PORTRAIT_LOGITS, PRESENCE_LOGITS_SHAPE,
+    SKY_ALPHA_SHAPE, SKY_HEAD, SKY_LOGITS_SHAPE, SUBJECT, SUBJECT_MASKS_SHAPE,
+    SUBJECT_SCORES_SHAPE, spec,
 };
 use super::tensor::TensorF32;
 
@@ -65,7 +66,8 @@ impl CoreMlSegmentationDevice {
                 SegmentationModelRole::Encoder
                 | SegmentationModelRole::Head
                 | SegmentationModelRole::Subject
-                | SegmentationModelRole::SkyHead,
+                | SegmentationModelRole::SkyHead
+                | SegmentationModelRole::SelfieMulticlass,
             ) => ComputeUnits::All,
             (Self::PerModel, SegmentationModelRole::Decoder) => ComputeUnits::CpuOnly,
             (Self::CpuOnly, _) => ComputeUnits::CpuOnly,
@@ -176,6 +178,12 @@ impl SegmentationBackend for CoreMlSegmentationBackend {
     fn load_subject_model(&self, directory: &Path) -> Result<Box<dyn SubjectModel>> {
         Ok(Box::new(CoreMlSubjectModel {
             model: self.load_model(directory, SegmentationModelRole::Subject)?,
+        }))
+    }
+
+    fn load_portrait(&self, directory: &Path) -> Result<Box<dyn PortraitModel>> {
+        Ok(Box::new(CoreMlPortrait {
+            model: self.load_model(directory, PORTRAIT.role)?,
         }))
     }
 
@@ -429,6 +437,38 @@ impl SkyHeadModel for CoreMlSkyHead {
     }
 }
 
+struct CoreMlPortrait {
+    model: Model,
+}
+
+// SAFETY: Like CoreMlEncoder, this wrapper owns the MLModel exclusively. The portrait
+// model mutex serializes prediction, and no borrowed arrays escape the call.
+unsafe impl Send for CoreMlPortrait {}
+
+impl PortraitModel for CoreMlPortrait {
+    fn run(&mut self, pixels: &TensorF32) -> Result<TensorF32> {
+        pixels.expect_shape(PORTRAIT_COREML_INPUT, &PORTRAIT_INPUT)?;
+        let mut inputs = FeatureProvider::new();
+        insert_tensor(&mut inputs, PORTRAIT_COREML_INPUT, pixels)?;
+        let outputs = self
+            .model
+            .predict(&inputs)
+            .map_err(|e| anyhow!("failed to run selfie_multiclass: {e}"))?;
+        let name = PORTRAIT.coreml_outputs[0];
+        let array = outputs
+            .get_multi_array(name)
+            .ok_or_else(|| anyhow!("missing Core ML selfie_multiclass output {name}"))?;
+        if !matches!(array.data_type(), DataType::Float32) || array.shape() != PORTRAIT_LOGITS {
+            bail!(
+                "expected Core ML {name} Float32 {PORTRAIT_LOGITS:?}, got {:?} {:?}",
+                array.data_type(),
+                array.shape()
+            );
+        }
+        read_multi_array(name, &array)
+    }
+}
+
 struct CoreMlSubjectModel {
     model: Model,
 }
@@ -529,6 +569,7 @@ mod tests {
             SegmentationModelRole::Head,
             SegmentationModelRole::Subject,
             SegmentationModelRole::SkyHead,
+            SegmentationModelRole::SelfieMulticlass,
         ] {
             assert_eq!(device.compute_units_label(role), "coreml-native:all");
         }
