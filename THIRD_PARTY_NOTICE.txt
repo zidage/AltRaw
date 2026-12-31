@@ -282,6 +282,18 @@ License text file: third_party_licenses/ExifTool-Artistic-License.txt
 Usage note: scripts/build_nikon_lens_id_map.py converts the %nikonLensIDs table and the Z-mount
 LensID values of Nikon.pm into the lens names of id_map.json. No ExifTool code is used.
 
+36) OpenSkinRetouch (reference for the portrait model conversion tool)
+Upstream: https://github.com/alfred8huang/OpenSkinRetouch/blob/2dcebc41cc372f5a36db6771536753bc9ed47db0/scripts/convert_mediapipe_skin_seg.py
+License: Apache-2.0 (see LICENSE)
+Changes: AltRaw pins the Google source, uses normalized NHWC float tensors for both formats,
+compiles a float32 Core ML model and compares all six classes with the Lite interpreter.
+The conversion tool does not include the upstream mask processing code.
+
+37) Google MediaPipe Selfie Multiclass (optional AI Mask model set v2)
+Upstream: https://huggingface.co/litert-community/MediaPipe-ImageSegmenter-Selfie-Multiclass
+License: Apache-2.0 (see LICENSE)
+AltRaw converts the weights to ONNX and Core ML. The installer does not include the weights.
+
 E) Redistribution reminder
 
 - Keep this notice, the root LICENSE, the root NOTICE, and all files in third_party_licenses/ when redistributing source/binaries.

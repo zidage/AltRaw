@@ -11,8 +11,8 @@ The formats are those that the C++ installer reads (AI Models plan, AM1 completi
   ``artifacts`` keyed by platform (``url``, ``size``, ``sha256``, ``file_count``,
   ``unpacked_bytes``, ``inventory_sha256``).
 
-A model set definition (``ai_mask_model_set_v1.json``, ``ai_denoise_model_set_v1.json``) pins the
-size and SHA-256 of every model file. A feed lists every package: a preparation builds one
+A model set definition pins the size and SHA-256 of every model file. AI Mask v2 also pins the
+notice. A feed lists every package: a preparation builds one
 definition and carries the other entries of the verified base feed (``merge_feed_entries``).
 Requires py7zr (``pip install py7zr``) and cryptography.
 """
@@ -37,6 +37,7 @@ import py7zr
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DEFINITION = Path(__file__).resolve().parent / "ai_mask_model_set_v1.json"
+PORTRAIT_DEFINITION = DEFAULT_DEFINITION.with_name("ai_mask_model_set_v2.json")
 DENOISE_DEFINITION = Path(__file__).resolve().parent / "ai_denoise_model_set_v1.json"
 DEFAULT_PUBLIC_BASE = "https://static.aoraw.org"
 DEFAULT_PREFIX = "ai-models/v1"
@@ -118,6 +119,10 @@ def load_definition(path: Path) -> dict:
     _require(bool(_REVISION_PATTERN.match(definition["revision"])),
              "revision must be r1, r2, ...")
     base = path.resolve().parent
+    if definition["id"] == "alcedo-ai-mask" and version == 2:
+        _require(isinstance(definition.get("notice_sha256"), str) and
+                 bool(_SHA256_PATTERN.fullmatch(definition["notice_sha256"])),
+                 "AI Mask v2 requires a pinned notice SHA-256")
     definition["notice"] = base / definition["notice"]
     license_names = set()
     for license in definition["licenses"]:
@@ -202,6 +207,11 @@ def stage_package(definition: dict, platform: str, source_dir: Path, staging: Pa
     The copies are checked again, so a source change during the copy cannot enter the archive.
     """
     _require(not staging.exists(), f"staging directory exists: {staging}")
+    notice = definition["notice"].read_bytes()
+    _require(bool(notice.strip()), "empty model notice")
+    if "notice_sha256" in definition:
+        _require(hashlib.sha256(notice).hexdigest() == definition["notice_sha256"],
+                 "model notice differs from its pinned SHA-256")
     staging.mkdir(parents=True)
     for pin in definition["platforms"][platform]:
         source = source_dir / pin["path"]
@@ -213,7 +223,7 @@ def stage_package(definition: dict, platform: str, source_dir: Path, staging: Pa
             shutil.copyfile(source, target)
         check_source_file(target, pin)
     (staging / MODEL_SET_FILE_NAME).write_bytes(model_set_bytes(definition, platform))
-    (staging / NOTICE_FILE_NAME).write_bytes(definition["notice"].read_bytes())
+    (staging / NOTICE_FILE_NAME).write_bytes(notice)
     for license in definition["licenses"]:
         target = staging / license["file"]
         target.parent.mkdir(parents=True, exist_ok=True)

@@ -3,7 +3,7 @@
 # Portrait masks and Skin Retouch in Color Grade
 
 Planned on 2026-12-31 for [Feature #1584](https://github.com/zidage/AltRaw/issues/1584).
-This standalone plan uses AltRaw revision `6cf9d0cc6`. No phase has implementation evidence.
+This standalone plan uses AltRaw revision `6cf9d0cc6`. SR1 is complete. SR2–SR7 are planned.
 
 ## Product decisions
 
@@ -165,7 +165,7 @@ Keep the existing history, reset, version, copy and paste rules. A grade change 
 
 Read [AGENTS.md](../../../../AGENTS.md) and all applicable skills again before implementation.
 Use one feature issue and one implementation branch and PR across phases. Commit each phase separately.
-Keep #1584 open when the documentation merges. Only the completed implementation closes it.
+Use #1765 for the implementation. Keep #1584 open until all phases are complete.
 
 Estimates count changed lines in source, tests, resources, build files and documentation.
 Exclude generated output and temporary evidence. Recheck the totals before each phase.
@@ -173,7 +173,7 @@ Split work within the plan if a phase risks 2,000 lines. Observe the repository 
 
 | Phase | Result and reason for the boundary | Requires | Lines | Status |
 | --- | --- | --- | ---: | --- |
-| SR1 | Reproducible model artifacts and package checks before inference | Source audit | 650–950 | Planned |
+| SR1 | Reproducible model artifacts and package checks before inference | Source audit | 650–950 | Complete |
 | SR2 | One cached inference and its provider tests before client changes | SR1 | 1,100–1,500 | Planned |
 | SR3 | Task requests, accounting and stored masks before UI exposure | SR2 | 900–1,300 | Planned |
 | SR4 | Grade parameters and document compatibility before dispatch | Source audit | 800–1,150 | Planned |
@@ -199,10 +199,69 @@ Each empty record uses the [completion template](#completion-template).
 **Success** — Source digest → conversion → package preparation → verified local archives.
 **Failure** — A digest, shape or notice error stops preparation. Preserve the previous package and feed.
 
-- [ ] Run P. Add `PortraitPackagePreservesExistingRoles` and `ChangedPortraitWeightsRejectArchive` to the package tests.
-- [ ] Record reproducible artifact identities, probability checks and both platform results.
+- [x] Run P. Add `PortraitPackagePreservesExistingRoles` and `ChangedPortraitWeightsRejectArchive` to the package tests.
+- [x] Record reproducible artifact identities, probability checks and both platform results.
 
-**Completion record** — _Pending._
+##### SR1 completion record (2026-12-31)
+
+**Complete.** PR #1765 continues on `docs/skin-retouch` from the plan at
+`b3560610b`. The [rebuild instructions](../../../../scripts/ai_models/selfie_multiclass.md)
+pin the source, tools, tensor names, normalization and commands.
+The [v2 definition](../../../../scripts/ai_models/ai_mask_model_set_v2.json) adds
+`selfie_multiclass` to the six v1 roles. It pins the notice and each compiled file.
+The default definition and installed version range still select v1.
+
+**Success path.** Check the Google digest and labels → export ONNX → check the ONNX digest
+before tracing on macOS → compile Core ML → compare each artifact with Lite on its host →
+`stage_package` → `build_package` → `verify_package_archive` → unsigned local feed with both versions.
+
+**Failure path.** A wrong source, tensor or probability stops conversion before the output rename.
+A bad notice or model file stops preparation before the manifest write. A changed archived weight
+fails inventory verification even when the archive descriptor matches the edited archive.
+The signed base feed and its packages stay unchanged.
+
+The first exports agreed numerically but differed in bytes. Ordering constants by first use
+removed unstable ONNX names. Deterministic protobuf serialization and removal of the converter's
+unordered metadata stabilized the compiled Core ML files. Three exports on each host gave
+the same final hashes. The ONNX file is 16,434,985 bytes with SHA-256
+`ea5da7b4efd8343a1cf61aeea38c7a285f34aedcc81700858d387bbb71535105`.
+The compiled directory is 16,632,293 bytes with directory SHA-256
+`ff03780b175a2ad9b649862a7cdccd89845d4268fd7056ee298e49c10ad6899b`.
+
+**Maximum absolute probability error** over 131,072 positions per class, limit 0.0001.
+All outputs were finite float32 NHWC logits. Each comparison applied one stable softmax.
+
+| Host and provider | Background | Hair | Body skin | Face skin | Clothes | Others |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Windows i7-12700H, ONNX Runtime 1.21.0 CPU | 7.81e-6 | 7.45e-7 | 5.96e-6 | 4.51e-7 | 3.22e-6 | 1.39e-6 |
+| Windows, ONNX Runtime DirectML 1.21.0 | 5.60e-6 | 5.59e-7 | 3.98e-6 | 5.81e-7 | 3.01e-6 | 1.01e-6 |
+| Apple M4, macOS 27.0.1, compiled Core ML ALL | 1.51e-5 | 1.15e-6 | 1.23e-5 | 1.23e-6 | 8.23e-6 | 5.33e-6 |
+
+For the extra DirectML check, run the converter's `verify` with `reference_model` and the
+same ONNX file in a sequential DirectML session. Disable memory patterns and CPU assignment
+(`session.disable_cpu_ep_fallback=1`). This checks the exported file independently of the Rust client.
+
+**Executed checks.** The commands in [group P](#verification-commands) and the rebuild instructions
+exited with 0. All listed tests passed with no skips.
+
+| Suite | Passed / discovered | Evidence |
+| --- | ---: | --- |
+| `test_ai_model_packages.py` | 20/20 | Both required tests, missing notice digest, changed notice, inventory and base feed |
+| `test_selfie_multiclass.py` | 4/4 Windows and 4/4 macOS | All 15 class swaps, BGR, unit range, swapped axes, bad shape, type, scores and source |
+| `AiModelPackageManifestTest` | 9/9 | Windows debug, versions, signature and supported selection |
+| `AiModelPackageServiceTest` | 26/26 | Windows debug, install, repair and retained installation |
+
+Local preparation used signed base sequence `20261123220131` and output sequence
+`20261231110200` with py7zr 1.1.0. Both archive checks include extraction and file hashes.
+
+| v2 r1 archive | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Windows x86-64 | 334611630 | `6ef9db5d62c143e50c0982f34e7d20a290507d321181160644b02f47f78d43b6` |
+| macOS arm64 | 406265763 | `c0dbbe1125959c30db399650a39034d911ebfc398cb36c7fb1b6d77bcbf971ff` |
+
+**Scope.** The change adds 813 lines and removes 11 across ten files. Each stays below 1,000 lines.
+No weights entered Git. No feed was published. Runtime caching and memory measurements belong to SR2
+and SR3. Portrait review and render timings belong to SR7.
 
 ### SR2 Run one inference per cached image
 

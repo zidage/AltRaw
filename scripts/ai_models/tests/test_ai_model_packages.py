@@ -136,6 +136,54 @@ class AiModelPackagePreparationTest(unittest.TestCase):
                     self.assertIn("point_encoder.mlmodelc/analytics/coremldata.bin", paths)
             self.assertFalse((output / "staging").exists())
 
+    def test_ChangedPortraitWeightsRejectArchive(self) -> None:
+        for platform, relative in [("windows-x86_64", "selfie_multiclass.onnx"),
+                                   ("macos-arm64", "selfie_multiclass.mlmodelc/weights/weight.bin")]:
+            with self.subTest(platform=platform), TemporaryDirectory() as work:
+                definition, sources = write_test_model_set(
+                    work / "source", real_definition=ai_model_packages.PORTRAIT_DEFINITION)
+                path = sources[platform] / relative
+                data = path.read_bytes()
+                path.write_bytes(bytes([data[0] ^ 1]) + data[1:])
+                code, output, printed = self.prepare(work, sources=sources, definition=definition)
+                self.assertEqual(code, 1)
+                self.assertIn(f"{relative} differs from its pinned", printed)
+                self.assertFalse((output / "manifest.json").exists())
+
+                # Change the same weight after preparation and update only the archive digest.
+                manifest = build_test_feed(work, work / "valid",
+                                           definitions=(ai_model_packages.PORTRAIT_DEFINITION,))
+                [entry] = manifest["packages"]
+                archive = archive_path(work / "valid/packages", manifest, platform)
+                files = extracted_files(archive, work)
+                files[relative] = path.read_bytes()
+                changed = repack(files, work, "changed")
+                sha256, size = ai_model_packages.hash_file(changed)
+                entry["artifacts"][platform].update(sha256=sha256, size=size)
+                with self.assertRaisesRegex(AiModelPackageError, "inventory: " + re.escape(relative)):
+                    verify_package_archive(changed, entry, platform, work / "verify")
+
+    def test_ChangedPortraitNoticeStopsPreparationBeforeArchiving(self) -> None:
+        with TemporaryDirectory() as work:
+            definition, sources = write_test_model_set(
+                work / "source", real_definition=ai_model_packages.PORTRAIT_DEFINITION)
+            definition.with_name("NOTICE.txt").write_bytes(b"Missing portrait attribution\n")
+            code, output, printed = self.prepare(work, sources=sources, definition=definition)
+            self.assertEqual(code, 1)
+            self.assertIn("notice differs from its pinned SHA-256", printed)
+            self.assertFalse((output / "manifest.json").exists())
+            self.assertFalse((output / "packages").exists())
+
+    def test_PortraitDefinitionRequiresNoticeDigest(self) -> None:
+        with TemporaryDirectory() as work:
+            definition, _ = write_test_model_set(
+                work, real_definition=ai_model_packages.PORTRAIT_DEFINITION)
+            document = json.loads(definition.read_bytes())
+            del document["notice_sha256"]
+            definition.write_bytes(json.dumps(document).encode())
+            with self.assertRaisesRegex(AiModelPackageError, "requires a pinned notice"):
+                ai_model_packages.load_definition(definition)
+
     def test_ChangedSourceByteStopsPreparationWithoutManifest(self) -> None:
         cases = {
             "onnx byte": ("windows-x86_64", "point_encoder.onnx"),
@@ -365,6 +413,42 @@ class AiModelFeedWithMoreThanOnePackageTest(unittest.TestCase):
             "--sequence", sequence, "--output-dir", str(output), "--base-feed", str(base),
             "--public-key-file", str(key_file)])
         return code, output, printed
+
+    def test_PortraitPackagePreservesExistingRoles(self) -> None:
+        old = ai_model_packages.load_definition(ai_model_packages.DEFAULT_DEFINITION)
+        new = ai_model_packages.load_definition(ai_model_packages.PORTRAIT_DEFINITION)
+        self.assertEqual(new["licenses"], old["licenses"])
+        self.assertEqual(new["models"][:-1], old["models"])
+        self.assertEqual(new["models"][-1]["role"], "selfie_multiclass")
+        self.assertEqual(new["models"][-1]["licenses"], ["Apache-2.0"])
+        with TemporaryDirectory() as work:
+            previous, base, key = self.write_base_feed(work)
+            code, output, printed = self.prepare_over(
+                work, base, key, ai_model_packages.PORTRAIT_DEFINITION)
+            self.assertEqual(code, 0, printed)
+            manifest = ai_model_packages.parse_feed((output / "manifest.json").read_bytes())
+            v1, v2 = manifest["packages"]
+            self.assertEqual(v1, previous["packages"][0])
+            self.assertEqual((v2["id"], v2["model_set_version"]), (v1["id"], 2))
+            self.assertEqual(v2["licenses"], v1["licenses"])
+            for platform, extension in [("windows-x86_64", "onnx"), ("macos-arm64", "mlmodelc")]:
+                self.assertEqual(new["platforms"][platform][:-1], old["platforms"][platform])
+                archive = output / "packages" / Path(v2["artifacts"][platform]["url"]).name
+                verify_package_archive(archive, v2, platform, work / "verify")
+                files = extracted_files(archive, work)
+                models = json.loads(files["model_set.json"])["models"]
+                self.assertEqual(models[:-1], json.loads(
+                    ai_model_packages.model_set_bytes(old, platform))["models"])
+                path = f"selfie_multiclass.{extension}"
+                self.assertEqual(models[-1], {"role": "selfie_multiclass", "path": path,
+                                              "licenses": ["Apache-2.0"]})
+                self.assertIn(path if extension == "onnx" else path + "/weights/weight.bin", files)
+                self.assertEqual(files["NOTICE.txt"], new["notice"].read_bytes())
+                self.assertIn(path.encode(), files["NOTICE.txt"])
+                self.assertIn(b"Google MediaPipe", files["NOTICE.txt"])
+                self.assertIn(b"licenses/SAM2-Apache-2.0.txt", files["NOTICE.txt"])
+                old_archive = archive_path(base / "packages", previous, platform)
+                verify_package_archive(old_archive, v1, platform, work / "verify")
 
     def test_FeedOverBaseCarriesTheBaseEntryUnchanged(self) -> None:
         with TemporaryDirectory() as work:
