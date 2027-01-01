@@ -9,6 +9,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -21,6 +22,7 @@
 #include "edit/runtime/grade_lut.hpp"
 #include "edit/runtime/mixer_dispatch.hpp"
 #include "edit/runtime/neighbor_executor.hpp"
+#include "edit/runtime/skin_retouch_cache.hpp"
 #include "edit/runtime/texture_format.hpp"
 #include "edit/runtime/vulkan/vulkan_kernel_dispatch.hpp"
 #include "edit/runtime/vulkan/vulkan_local_tone_pass.hpp"
@@ -121,6 +123,15 @@ struct VulkanGradeOps : VulkanNeighborOps {
   using Texture                             = VulkanBackend::Texture2D;
 
   static constexpr const char* kErrorPrefix = "ExecuteVulkanPrimaryGrade";
+
+  static auto                  CachedDetail(VulkanRenderDevice& device, const NeighborWork& work)
+      -> std::optional<FrameSceneBinding> {
+    if (static_cast<AdjustmentBehavior>(work.params.behavior) != AdjustmentBehavior::SkinRetouch)
+      return {};
+    const auto cache = device.Workspace().References().Skin(work.owner);
+    if (cache.action != SkinReuse::Read) return {};
+    return FrameSceneBinding::CachedImage(cache.Id(work.owner, 2));
+  }
 
   static auto BindingWidth(VulkanRenderDevice& device, const FrameSceneBinding& binding)
       -> std::uint32_t {

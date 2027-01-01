@@ -179,11 +179,10 @@ class GradeExecutor {
     const GraphValueId* mask_id =
         compiled_grade.mask_stack.has_value() ? &compiled_grade.mask_output : nullptr;
 
-    bool wrote_dest = false;
+    auto src = scene;
     for (std::size_t index = 0; index < schedule.ops.size(); ++index) {
       const auto& op   = schedule.ops[index];
       const bool  last = index + 1 == schedule.ops.size();
-      const auto  src  = wrote_dest ? dest_binding : scene;
       if (op.kind == CompiledGradeStageKind::Neighborhood) {
         diag::PreviewSubStageInterval neighborhood(diag::PreviewSubStageKind::Neighborhood);
         GpuWorkSample<Device> gpu(device);
@@ -203,25 +202,37 @@ class GradeExecutor {
             last && needs_mix && (retouch || (reads_detail_output_before_mix && last_detail));
         const float         stage_mix  = last && !separate_mix ? mix : 1.0f;
         const GraphValueId* stage_mask = last && needs_mix && !separate_mix ? mask_id : nullptr;
-        NeighborExecutor<Ops>::ExecuteGrade(device, src, dest_binding, scene, lut, work, stage_mix,
-                                            stage_mask, width, height);
-        ++result.detail_pass_count;
-        wrote_dest = true;
+        // A later write can consume a cached detail image directly, including a separate Mix.
+        bool                read_detail = false;
+        if constexpr (requires { Ops::CachedDetail(device, work); }) {
+          if (!last || separate_mix) {
+            if (const auto cached = Ops::CachedDetail(device, work)) {
+              src         = *cached;
+              read_detail = true;
+            }
+          }
+        }
+        if (!read_detail) {
+          NeighborExecutor<Ops>::ExecuteGrade(device, src, dest_binding, scene, lut, work,
+                                              stage_mix, stage_mask, width, height);
+          ++result.detail_pass_count;
+          src = dest_binding;
+        }
         if (last_detail && histogram_after_detail) {
-          RecordCurveInputHistogram(device, *grade, dest_binding,
+          RecordCurveInputHistogram(device, *grade, src,
                                     BasicToneCommandOffsets(arena, *grade, compiled_grade),
                                     *histogram);
         }
         if (last_detail && sample_after_detail) {
-          Ops::RecordPointSample(device, dest_binding,
-                                 HlsInputCommandOffsets(arena, *grade, compiled_grade),
+          Ops::RecordPointSample(device, src, HlsInputCommandOffsets(arena, *grade, compiled_grade),
                                  *point_sample);
         }
         if (separate_mix) {
           diag::PreviewSubStageInterval pointwise(diag::PreviewSubStageKind::Pointwise);
           GpuWorkSample<Device>         mix_gpu(device);
-          Ops::DispatchPointwiseWithMix(device, dest_binding, dest_binding, scene, lut, grade->Id(),
-                                        0U, 0U, mix, mask_id, width, height);
+          Ops::DispatchPointwiseWithMix(device, src, dest_binding, scene, lut, grade->Id(), 0U, 0U,
+                                        mix, mask_id, width, height);
+          src = dest_binding;
           ++result.pointwise_dispatch_count;
         }
       } else if (op.kind == CompiledGradeStageKind::LocalLaplacian) {
@@ -240,7 +251,7 @@ class GradeExecutor {
         result.local_tone_sampled_canonical_reference = tone.sampled_canonical_reference;
         result.local_tone_transient_bytes             = tone.transient_bytes;
         ++result.local_tone_pass_count;
-        wrote_dest = true;
+        src = dest_binding;
         if (histogram_after_local_tone) {
           RecordCurveInputHistogram(device, *grade, dest_binding, {}, *histogram);
         }
@@ -273,7 +284,7 @@ class GradeExecutor {
                                  height);
         }
         ++result.pointwise_dispatch_count;
-        wrote_dest = true;
+        src = dest_binding;
       }
     }
 

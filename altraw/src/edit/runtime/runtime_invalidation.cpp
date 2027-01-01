@@ -21,6 +21,7 @@
 #include "edit/runtime/film_print_plan.hpp"
 #include "edit/runtime/grade_lut.hpp"
 #include "edit/runtime/result_content_key.hpp"
+#include "edit/runtime/skin_retouch_cache.hpp"
 
 namespace altraw {
 namespace {
@@ -48,9 +49,8 @@ auto AdjustmentChangeOrigin(const CompiledGradeNode& compiled, const AdjustmentI
     if (adjustment.instance_id != id) {
       continue;
     }
-    if (adjustment.type == type_ids::GradeClarity() ||
-        adjustment.type == type_ids::GradeSkinRetouch())
-      return ClarityReferenceId(compiled.node_id);
+    if (adjustment.type == type_ids::GradeSkinRetouch()) return SkinCache{}.Id(compiled.node_id, 2);
+    if (adjustment.type == type_ids::GradeClarity()) return ClarityReferenceId(compiled.node_id);
     if (adjustment.algorithm == CompiledAdjustmentAlgorithm::LocalLaplacian) {
       return LocalToneResultId(compiled.node_id);
     }
@@ -98,7 +98,17 @@ void RuntimeInvalidationState::BindCompiledPlan(const ExecutionPlan& plan) {
       const auto source = LocalToneSourceId(pass.owner);
       const auto result = LocalToneResultId(pass.owner);
       const auto clarity = ClarityReferenceId(pass.owner);
-      AddEdge(compiler::ImageInput(pass), clarity);
+      const auto input   = compiler::ImageInput(pass);
+      for (const bool grid : {false, true}) {
+        const SkinCache cache{.grid = grid};
+        const auto      adjusted = cache.Id(pass.owner, 2);
+        for (unsigned i : {0U, 1U}) {
+          const auto scale = cache.Id(pass.owner, i);
+          AddEdge(input, scale);
+          AddEdge(scale, adjusted);
+        }
+        AddEdge(adjusted, clarity);
+      }
       AddEdge(clarity, source);
       AddEdge(source, result);
       AddEdge(result, pass.outputs.at(0).value);
@@ -188,7 +198,10 @@ void RuntimeInvalidationState::CollectGradeChanges(const ExecutionPlan&       pl
       if (!ObserveRevision(last_adjustment_revision_, key, grade->AdjustmentAt(index).Revision())) {
         continue;
       }
-      origins.push_back(AdjustmentChangeOrigin(compiled, key.instance));
+      const auto origin = AdjustmentChangeOrigin(compiled, key.instance);
+      origins.push_back(origin);
+      if (origin.output_port.Value() == kSkinViewPorts[2])
+        origins.push_back(SkinCache{.grid = true}.Id(compiled.node_id, 2));
     }
     if (!compiled.mask_stack.has_value()) {
       continue;
@@ -314,11 +327,13 @@ void RuntimeInvalidationState::CollectStructureChanges(const ExecutionPlan& plan
     if (pass.kind == GpuPassKind::PrimaryColorGrade || pass.kind == GpuPassKind::GradeAdjust) {
       // A mask enters only the final Mix. Its membership cannot change the LLF input.
       const auto& scene = compiler::ImageInput(pass);
-      changed(ClarityReferenceId(pass.owner), ContentHash{}
-                                                  .MixText(scene.producer.Value())
-                                                  .MixText(scene.output_port.Value())
-                                                  .Key()
-                                                  .hash);
+      const auto  key   = ContentHash{}
+                           .MixText(scene.producer.Value())
+                           .MixText(scene.output_port.Value())
+                           .Key()
+                           .hash;
+      for (const bool grid : {false, true})
+        for (unsigned i : {0U, 1U}) changed(SkinCache{.grid = grid}.Id(pass.owner, i), key);
     }
   }
   // Only a changed topology can remove a parameter slot. Ordinary frames update stamps in place.
@@ -486,7 +501,8 @@ auto RuntimeInvalidationState::MakeImageRepresentation(const GraphValueId& id, I
     repr.identity = display_identity_;
   } else if (id.output_port.Value() == kClarityPort) {
     repr.identity = id.producer == display_output_.producer ? post_identity_ : canonical_identity_;
-  } else if (IsLocalTonePort(id) || IsDiffusionScatterPort(id) || IsFilmPrintResultPort(id)) {
+  } else if (id.output_port.Value().starts_with("skin.grid.") || IsLocalTonePort(id) ||
+             IsDiffusionScatterPort(id) || IsFilmPrintResultPort(id)) {
     repr.identity = canonical_identity_;
   } else {
     repr.identity = frame_identity_;

@@ -12,9 +12,12 @@
 #include <vector>
 
 #include "decoders/processor/nn/vulkan_demosaicnet.hpp"
+#include "edit/runtime/adjustment_runtime.hpp"
+#include "edit/runtime/content_key.hpp"
 #include "edit/runtime/render_cancelled.hpp"
 #include "edit/runtime/result_content_key.hpp"
 #include "edit/runtime/scene_memory.hpp"
+#include "edit/runtime/skin_retouch_cache.hpp"
 #include "edit/runtime/vulkan/vulkan_allocation_layout.hpp"
 #include "edit/runtime/vulkan/vulkan_memory_events.hpp"
 #include "edit/runtime/vulkan/vulkan_repair_index.hpp"
@@ -42,6 +45,58 @@ auto SwapLayout(const InputAllocation& a) -> std::optional<VulkanSwapLayout> {
   if ((image.usage & usage) != usage || (caps.FormatFeatures(image.format) & features) != features)
     return {};
   return VulkanSwapRequirements(a.bytes, a.extent.width);
+}
+
+// The full-grid reference recording has a separate identity from the inspector and main
+// view. Keep the exact geometry in the key even when two grids have the same dimensions.
+void PlanSkinReuse(VulkanMemoryTransfer::Workspace& workspace, const BoundScene& bound,
+                   const ExecutionPlan& plan, const PipelineApplyRequest& request) {
+  auto& decisions = workspace.References().skin;
+  decisions.clear();
+  if (request.role != ExecutorRole::Interactive) return;
+  const bool grid = workspace.References().reference_only;
+  if (!grid && request.submission.metadata.frame_role == FrameRole::QualityBase) return;
+  auto&      images   = workspace.Images();
+  auto&      validity = workspace.ResultInvalidation();
+  const auto extent   = plan.geometry.render_extent;
+  const auto done     = workspace.Device().CompletedSubmission();
+  for (const auto& step : bound.Work().steps) {
+    const auto& pass = plan.passes[step.pass];
+    if (pass.kind != GpuPassKind::PrimaryColorGrade && pass.kind != GpuPassKind::GradeAdjust)
+      continue;
+    const auto& schedule = bound.Grade(pass.owner);
+    if (schedule.alias_to_input || schedule.ops.empty()) continue;
+    const auto& first = schedule.ops.front();
+    if (first.kind != CompiledGradeStageKind::Neighborhood ||
+        static_cast<AdjustmentBehavior>(first.neighbor.behavior) != AdjustmentBehavior::SkinRetouch)
+      continue;
+    auto& cache      = decisions[pass.owner];
+    cache.grid       = grid;
+    cache.filter_key = ContentHash{}
+                           .MixKey(HashResolvedRenderGeometry(plan.geometry))
+                           .MixF32(first.neighbor.sigma_x)
+                           .Key()
+                           .hash;
+    const auto valid = [&](unsigned index) {
+      const auto id     = cache.Id(pass.owner, index);
+      const auto needed = validity.MakeImageRepresentation(id, {extent.width, extent.height},
+                                                           TextureFormat::Rgba32f);
+      return images.PublishedAuxiliary(id) == cache.filter_key &&
+             images.FindValidResult(id, validity.RequiredRevision(id), needed, done);
+    };
+    cache.action = valid(2)               ? SkinReuse::Read
+                   : valid(0) && valid(1) ? SkinReuse::Apply
+                                          : SkinReuse::Build;
+  }
+  // The previous submission has completed. Release obsolete planes before memory admission.
+  images.DropStalePublished([&](const GraphValueId& id, auto revision, const auto&) {
+    const auto& ports = grid ? kSkinGridPorts : kSkinViewPorts;
+    const auto  it    = std::ranges::find(ports, id.output_port.Value());
+    if (it == ports.end()) return true;
+    const auto choice = workspace.References().Skin(id.producer).action;
+    if (choice == SkinReuse::None) return validity.HasCurrentRevision(id, revision);
+    return choice == SkinReuse::Read || (choice == SkinReuse::Apply && it != ports.begin() + 2);
+  });
 }
 
 /// Reuse the executor's cache decisions. No lookup here can change the active binding.
@@ -239,6 +294,7 @@ VulkanMemoryTransfer::VulkanMemoryTransfer(Workspace& workspace, VulkanCommandCo
     placement_    = std::move(selected.placement);
     Reserve(allocations);
   } else {
+    PlanSkinReuse(workspace, bound, plan, request);
     const auto inspect = [&] {
       trace_ = RequireTrace(InspectScene(workspace, bound, plan, document, request, input));
       return PlanWithKeptMemory(
@@ -278,6 +334,22 @@ VulkanMemoryTransfer::VulkanMemoryTransfer(Workspace& workspace, VulkanCommandCo
       if (idle_scratch) workspace.TransientBuffers().ReleaseExcept(trace_.retained_slab_used);
       textures.ReleaseUnused();
       pool.Trim(0);
+      placement_ = inspect();
+      target     = detail_target();
+    }
+    // Compare retention with transient storage before submitting any work. Never require
+    // a transfer to keep optional filter results.
+    auto& skin = workspace.References().skin;
+    if (request.role == ExecutorRole::Interactive &&
+        (placement_.status == RenderPlacement::DeviceLimit ||
+         placement_.status == RenderPlacement::UsesSwap || target)) {
+      const auto keep = [](const GraphValueId& id, auto, const auto&...) {
+        return !id.output_port.Value().starts_with("skin.");
+      };
+      workspace.Images().DropStalePublished(keep);
+      workspace.Images().DropStaleSetAside(keep);
+      skin.clear();
+      textures.ReleaseUnused();
       placement_ = inspect();
       target     = detail_target();
     }

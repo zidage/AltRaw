@@ -26,6 +26,7 @@
 #include "edit/runtime/local_tone_plan.hpp"
 #include "edit/runtime/mask_composition.hpp"
 #include "edit/runtime/result_persistence.hpp"
+#include "edit/runtime/skin_retouch_cache.hpp"
 #include "edit/runtime/vulkan/vulkan_drt_pass.hpp"
 #include "gpu/transient_buffer_arena.hpp"
 #include "vulkan/vulkan_local_tone_kernels.hpp"
@@ -526,14 +527,25 @@ class SceneTrace {
         const auto behavior = static_cast<AdjustmentBehavior>(op.neighbor.behavior);
         if (behavior == AdjustmentBehavior::SkinRetouch) {
           namespace skin = vulkan::skin_retouch;
-          auto& scratch  = storage_.scratch;
-          skin::Run(
-              scratch,
-              [&](std::string_view name) {
-                return scratch.Plane(name, extent_, skin::kPixelBytes);
-              },
-              [](skin::Pass, skin::Scales, skin::Scales) {},
-              [&](const auto& mark) { scratch.RewindToMark(mark); });
+          const auto action = bindings_->references ? bindings_->references->Skin(pass.owner).action
+                                                    : SkinReuse::None;
+          if (action != SkinReuse::Read) {
+            if (action == SkinReuse::Build) {
+              storage_.textures.Take("Skin low", Rgba32f, extent_);
+              storage_.textures.Take("Skin broad", Rgba32f, extent_);
+            }
+            if (action != SkinReuse::None)
+              storage_.textures.Take("Skin adjusted", Rgba32f, extent_);
+            auto& scratch = storage_.scratch;
+            skin::Run(
+                scratch,
+                [&](std::string_view name) {
+                  return scratch.Plane(name, extent_, skin::kPixelBytes);
+                },
+                [](skin::Pass, skin::Scales, skin::Scales) {},
+                [&](const auto& mark) { scratch.RewindToMark(mark); }, action != SkinReuse::None,
+                action == SkinReuse::Apply);
+          }
         } else if (behavior == AdjustmentBehavior::Clarity) {
           storage_.Clarity(pass.owner, op.neighbor);
           storage_.scratch.Rewind();
@@ -706,7 +718,8 @@ auto DescribeSceneMemory(const ExecutionPlan& plan, const PipelineDocument& docu
           if (!handle) return false;
           leases.emplace(output.value, *handle);
           return true;
-        });
+        },
+        nullptr, bindings.references);
     trace.stage = "Geometry";
     if (fused ? bound.Writes(plan.develop_output)
               : bound.Runs(plan, GpuPassKind::GeometryResample)) {

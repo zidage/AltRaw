@@ -39,7 +39,8 @@ class BoundScene {
              const PipelinePointSampleRecord* sample, const MaskCoverageProbe* probe,
              bool retain_masks, bool decode_in_drt,
              const std::function<bool(const CompiledPassOutput&)>& bind,
-             std::size_t* deferred_parameter_bytes = nullptr) {
+             std::size_t*             deferred_parameter_bytes = nullptr,
+             const SpatialReferences* references               = nullptr) {
     std::size_t bytes = 0;
     for (const auto& grade : plan.grade_nodes) {
       for (const auto& adjustment : grade.adjustments) {
@@ -90,7 +91,7 @@ class BoundScene {
     const auto reads =
         GraphCompiler::BindFrameReads(plan, document,
                                       {histogram ? &curve : nullptr, sample ? &point : nullptr,
-                                       probe, retain_masks, bind_grade, decode_in_drt},
+                                       probe, retain_masks, bind_grade, decode_in_drt, references},
                                       bind);
     cached_relation_ = reads.cached_relation;
     work_ = ScheduleFrameWork(plan, reads);

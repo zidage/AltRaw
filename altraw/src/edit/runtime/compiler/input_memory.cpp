@@ -300,7 +300,8 @@ void TraceDevelop(InputTrace& t, const PipelineDocument& doc, const PreparedRawI
   const BoundScene bound(
       arena, plan, doc, histogram ? &*histogram : nullptr, record ? &*record : nullptr, probe,
       !exact && persistence == ResultPersistenceScope::AllCurrentResults,
-      VulkanDrtSceneEncoding(doc) == SceneEncoding::AcesccAp1, [](const auto&) { return false; });
+      VulkanDrtSceneEncoding(doc) == SceneEncoding::AcesccAp1, [](const auto&) { return false; },
+      nullptr, bindings.references);
   const auto decoded = Sensor(t, plan, input, doc, weights_loaded);
   const auto sensor  = Lens(t, plan, input, doc, decoded);
   t.plan.boundaries.geometry = t.plan.events.size();

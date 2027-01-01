@@ -11,6 +11,10 @@
 
 [[vk::binding(0, 0)]] [vk::image_format("rgba32f")] RWTexture2D<float4> source_image;
 
+[[vk::binding(1, 0)]] [vk::image_format("rgba32f")] RWTexture2D<float4> low_image;
+[[vk::binding(2, 0)]] [vk::image_format("rgba32f")] RWTexture2D<float4> broad_image;
+[[vk::binding(3, 0)]] [vk::image_format("rgba32f")] RWTexture2D<float4> adjusted_image;
+
 struct Scales {
   uint64_t small;
   uint64_t large;
@@ -25,7 +29,7 @@ struct Push {
   uint width;
   uint height;
   float radius;
-  uint pad;
+  uint cache;
 };
 
 static uint Index(Push p, int2 xy) { return uint(xy.y) * p.width + uint(xy.x); }
@@ -48,10 +52,22 @@ static void StoreRgb(uint64_t address, uint index, float3 c) {
   rgb[2] = c.z;
 }
 
+// Share decoded guide samples between adjacent pixels. The largest offset at radius 64
+// is 137.6 pixels. Include the second interpolation endpoint and clamp at the frame edge.
+// Four columns of 32 pixels with this border fit in 16 KiB even on small workgroups.
+groupshared float guideR[4 * (32 + 2 * 139)];
+groupshared float guideG[4 * (32 + 2 * 139)];
+groupshared float guideB[4 * (32 + 2 * 139)];
+
+static float3 Guide(int i) {
+  return float3(guideR[i], guideG[i], guideB[i]);
+}
+
 // Accumulate differences from the center to preserve a constant field exactly.
 // Split the offset before adding the integer position so crops use identical fractions.
 // Frame geometry includes the complete support on both axes around the output region.
-static float3 Filter(Push p, int2 xy, float3 center, float3 lab, bool vertical, bool broad) {
+static float3 Filter(Push p, int2 xy, float3 center, float3 lab, int tile,
+                     bool vertical, bool broad) {
   const int taps = broad ? 6 : 5;
   const float radius = broad ? 2.15f * p.radius : p.radius;
   const float spatial = broad ? 0.58f : 0.55f;
@@ -71,8 +87,9 @@ static float3 Filter(Push p, int2 xy, float3 center, float3 lab, bool vertical, 
     const int2 a = clamp(pos, int2(0), edge);
     const int2 b = clamp(pos + axis, int2(0), edge);
     const float f = frac(offset);
-    const float3 guide = lerp(AcesccToLinearAp1(Scene(p, a).rgb),
-                              AcesccToLinearAp1(Scene(p, b).rgb), f);
+    const int stride = vertical ? 4 : 1;
+    const int tap = tile + stride * int(floor(offset));
+    const float3 guide = lerp(Guide(tap), Guide(tap + stride), f);
     const float3 d = LinearAp1ToOkLab(guide) - lab;
     const float diff = d.x * d.x + 1.96f * dot(d.yz, d.yz);
     const float w = exp(-0.5f * (distance * distance / (spatial * spatial)
@@ -85,23 +102,49 @@ static float3 Filter(Push p, int2 xy, float3 center, float3 lab, bool vertical, 
   return base + sum / total;
 }
 
-static void FilterScales(Push p, int2 xy, bool vertical, Scales output) {
-  const float3 center = AcesccToLinearAp1(Scene(p, xy).rgb);
+static void FilterScales(Push p, int2 xy, uint lane, bool vertical, Scales output) {
+  const int stride = vertical ? 4 : 1;
+  const int border = int(ceil(2.15f * p.radius)) + 1;
+  const int2 start = vertical ? xy - int2(int(lane) % 4, int(lane) / 4 + border)
+                              : xy - int2(int(lane) + border, 0);
+  for (int i = int(lane); i < 128 + 2 * border * stride; i += 128) {
+    const int2 pos = start + (vertical ? int2(i % 4, i / 4) : int2(i, 0));
+    const int2 edge = int2(p.width, p.height) - 1;
+    const float3 c = AcesccToLinearAp1(Scene(p, clamp(pos, int2(0), edge)).rgb);
+    guideR[i] = c.r;
+    guideG[i] = c.g;
+    guideB[i] = c.b;
+  }
+  GroupMemoryBarrierWithGroupSync();
+  if (xy.x >= int(p.width) || xy.y >= int(p.height)) return;
+  const int tile = int(lane) + border * stride;
+  const float3 center = Guide(tile);
   const float3 guide = LinearAp1ToOkLab(center);
-  StoreRgb(output.small, Index(p, xy), Filter(p, xy, center, guide, vertical, false));
-  StoreRgb(output.large, Index(p, xy), Filter(p, xy, center, guide, vertical, true));
+  float* values = (float*)p.values;
+  // A later change of strength can read both cached scales.
+  const bool fine = values[1] != 0.0f || p.cache != 0;
+  float3 low = center;
+  if (fine) low = Filter(p, xy, center, guide, tile, vertical, false);
+  const float3 broad = Filter(p, xy, center, guide, tile, vertical, true);
+  if (vertical && p.cache != 0) {
+    low_image[xy] = float4(low, 0);
+    broad_image[xy] = float4(broad, 0);
+  } else {
+    if (fine) StoreRgb(output.small, Index(p, xy), low);
+    StoreRgb(output.large, Index(p, xy), broad);
+  }
 }
 
 [shader("compute")]
-[numthreads(8, 8, 1)]
-void skin_filter_h(uint3 id: SV_DispatchThreadID, uniform Push p) {
-  if (id.x < p.width && id.y < p.height) FilterScales(p, int2(id.xy), false, p.rows);
+[numthreads(128, 1, 1)]
+void skin_filter_h(uint3 id: SV_DispatchThreadID, uint lane: SV_GroupIndex, uniform Push p) {
+  FilterScales(p, int2(id.xy), lane, false, p.rows);
 }
 
 [shader("compute")]
-[numthreads(8, 8, 1)]
-void skin_filter_v(uint3 id: SV_DispatchThreadID, uniform Push p) {
-  if (id.x < p.width && id.y < p.height) FilterScales(p, int2(id.xy), true, p.filtered);
+[numthreads(4, 32, 1)]
+void skin_filter_v(uint3 id: SV_DispatchThreadID, uint lane: SV_GroupIndex, uniform Push p) {
+  FilterScales(p, int2(id.xy), lane, true, p.filtered);
 }
 
 static const float kMinChroma = 1.0e-5f;
@@ -192,11 +235,13 @@ void skin_retouch(uint3 id: SV_DispatchThreadID, uniform Push p) {
   const uint index = Index(p, int2(id.xy));
   float4 pixel = Scene(p, int2(id.xy));
   const float3 original = AcesccToLinearAp1(pixel.rgb);
-  const float3 low = LoadRgb(p.filtered.small, index);
-  const float3 broad = LoadRgb(p.filtered.large, index);
+  float* values = (float*)p.values;
+  float3 low = original;
+  if (values[1] != 0.0f)
+    low = p.cache != 0 ? low_image[id.xy].rgb : LoadRgb(p.filtered.small, index);
+  const float3 broad = p.cache != 0 ? broad_image[id.xy].rgb : LoadRgb(p.filtered.large, index);
   const float3 reference = Lch(LinearAp1ToOkLab(broad));
   const float weight = ColorWeight(original, reference);
-  float* values = (float*)p.values;
   const float a = weight * values[1];
   const float texture = values[2];
   // Express the two reconstructions as changes from the input. Neutral Gray uses a twice.
@@ -209,5 +254,6 @@ void skin_retouch(uint3 id: SV_DispatchThreadID, uniform Push p) {
   const float3 adjusted = AdjustColor(lab, reference, weight, values);
   if (any(adjusted != lab)) color = OkLabToLinearAp1(adjusted);
   if (any(color != original)) pixel.rgb = LinearAp1ToAcescc(color);
+  if (p.cache != 0) adjusted_image[id.xy] = pixel;
   ((float4*)p.destination)[index] = pixel;
 }

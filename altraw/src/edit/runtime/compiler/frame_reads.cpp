@@ -108,7 +108,11 @@ auto compiler::ResolveReads(const ExecutionPlan& plan, const PipelineDocument& d
                             const ResolvedRenderGeometry* region) -> FrameReads {
   FrameReads frame;
   frame.decode_in_drt = observations.decode_in_drt;
-  frame.roots.push_back({FrameReadKind::Display, plan.display_output, plan.drt.node_id});
+  // A spatial prepass ends at the last missing reference. Only Post Clarity requires DRT.
+  const auto* refs    = observations.references;
+  const bool  prepass = refs && refs->reference_only;
+  if (!prepass || refs->Builds(plan.drt.node_id))
+    frame.roots.push_back({FrameReadKind::Display, plan.display_output, plan.drt.node_id});
   AddObservations(plan, observations, frame.roots);
   // Each root reads the same output rectangle on this request's grid. Symmetric expansion
   // makes the union at a shared value exactly the largest incoming margin.
@@ -147,6 +151,7 @@ auto compiler::ResolveReads(const ExecutionPlan& plan, const PipelineDocument& d
     if (pass.kind == GpuPassKind::PrimaryColorGrade || pass.kind == GpuPassKind::GradeAdjust) {
       // These reads occur inside the encoder, before the final mix.
       const bool observed =
+          (prepass && refs->Builds(pass.owner)) ||
           (observations.histogram && observations.histogram->grade_id == pass.owner) ||
           (observations.sample &&
            observations.sample->stage == PipelineSampleStage::GradeHlsInput &&

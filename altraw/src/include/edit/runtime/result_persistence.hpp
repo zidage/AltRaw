@@ -66,7 +66,8 @@ enum class ResultPersistenceScope : std::uint8_t {
       return id == sensor_linear || id.output_port.Value() == kFilmScanPrescanPort ||
              id.output_port.Value() == kLocalToneSourcePort ||
              id.output_port.Value() == kLocalToneResultPort ||
-             id.output_port.Value() == kClarityPort;
+             id.output_port.Value() == kClarityPort ||
+             id.output_port.Value().starts_with("skin.grid.");
   }
   return true;
 }

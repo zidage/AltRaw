@@ -1311,6 +1311,10 @@ set(ALCEDO_TEST_HOST_SOURCES
     "${ALCEDO_INCLUDE_ROOT}/ui/alcedo_main/language_manager.hpp"
 )
 add_executable(alcedo_studio_test_host ${ALCEDO_TEST_HOST_SOURCES})
+if(ALCEDO_VULKAN_ENABLED)
+    # The test host uses the same shader bindings and push constants as the editor.
+    add_dependencies(alcedo_studio_test_host AlcedoVulkanKernels)
+endif()
 set_target_properties(alcedo_studio_test_host PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${ALCEDO_BINARY_ROOT}"
 )
