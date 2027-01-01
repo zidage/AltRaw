@@ -13,6 +13,7 @@
 #include "edit/graph/develop_node_model.hpp"
 #include "edit/graph/drt_node_model.hpp"
 #include "edit/graph/pipeline_document.hpp"
+#include "edit/operators/models/builtin_type_ids.hpp"
 #include "edit/operators/models/dirty_field_mask.hpp"
 #include "edit/runtime/compiled_mask_stack.hpp"
 #include "edit/runtime/content_key.hpp"
@@ -35,11 +36,11 @@ auto SensorFieldMask() -> DirtyFieldMask {
 /**
  * @brief First value that a changed adjustment @p id of @p compiled invalidates.
  *
- * Compiled order is Basic Tone, the Local Laplacian stage, then Color
+ * Compiled order is Skin Retouch, Clarity, Sharpen, Basic Tone, Local Laplacian and Color
  * (ColorGradeCompileOrder). A Basic Tone adjustment changes the canonical LLF
  * source, a Shadows or Highlights adjustment the LLF result, and a Color adjustment
  * (Curve through LMT) only the Grade output, so the LLF maps stay valid. An instance
- * missing from the compiled list conservatively invalidates the LLF source chain.
+ * missing from the compiled list invalidates the complete detail chain.
  */
 auto AdjustmentChangeOrigin(const CompiledGradeNode& compiled, const AdjustmentInstanceId& id)
     -> GraphValueId {
@@ -47,6 +48,9 @@ auto AdjustmentChangeOrigin(const CompiledGradeNode& compiled, const AdjustmentI
     if (adjustment.instance_id != id) {
       continue;
     }
+    if (adjustment.type == type_ids::GradeClarity() ||
+        adjustment.type == type_ids::GradeSkinRetouch())
+      return ClarityReferenceId(compiled.node_id);
     if (adjustment.algorithm == CompiledAdjustmentAlgorithm::LocalLaplacian) {
       return LocalToneResultId(compiled.node_id);
     }
@@ -55,12 +59,12 @@ auto AdjustmentChangeOrigin(const CompiledGradeNode& compiled, const AdjustmentI
     }
     return LocalToneSourceId(compiled.node_id);
   }
-  return LocalToneSourceId(compiled.node_id);
+  return ClarityReferenceId(compiled.node_id);
 }
 
 auto IsLocalTonePort(const GraphValueId& id) -> bool {
   const auto port = id.output_port.Value();
-  return port == "local_tone.source.0" || port == "local_tone.result.0";
+  return port == kLocalToneSourcePort || port == kLocalToneResultPort;
 }
 
 }  // namespace
@@ -93,7 +97,9 @@ void RuntimeInvalidationState::BindCompiledPlan(const ExecutionPlan& plan) {
     if (pass.kind == GpuPassKind::PrimaryColorGrade || pass.kind == GpuPassKind::GradeAdjust) {
       const auto source = LocalToneSourceId(pass.owner);
       const auto result = LocalToneResultId(pass.owner);
-      AddEdge(compiler::ImageInput(pass), source);
+      const auto clarity = ClarityReferenceId(pass.owner);
+      AddEdge(compiler::ImageInput(pass), clarity);
+      AddEdge(clarity, source);
       AddEdge(source, result);
       AddEdge(result, pass.outputs.at(0).value);
     } else if (pass.kind == GpuPassKind::DiffusionFilter) {
@@ -101,6 +107,8 @@ void RuntimeInvalidationState::BindCompiledPlan(const ExecutionPlan& plan) {
       AddEdge(compiler::ImageInput(pass), scatter);
       AddEdge(scatter, pass.outputs.at(0).value);
     } else if (pass.kind == GpuPassKind::Drt) {
+      AddEdge(compiler::ImageInput(pass), ClarityReferenceId(pass.owner));
+      AddEdge(ClarityReferenceId(pass.owner), plan.display_output);
       for (const auto& result :
            {FilmHalationResultId(pass.owner), FilmFlareResultId(pass.owner),
             FilmLoupeFlareResultId(pass.owner), FilmScanPrescanResultId(pass.owner)}) {
@@ -227,6 +235,7 @@ void RuntimeInvalidationState::CollectDrtChanges(const ExecutionPlan&       plan
   if (revision != last_drt_revision_) {
     changed            = true;
     last_drt_revision_ = revision;
+    origins.push_back(ClarityReferenceId(drt->Id()));
   }
   const auto diffusion_revision =
       drt->Params().FieldsRevision(DirtyFieldMask{DrtDirty::Diffusion});
@@ -265,9 +274,11 @@ void RuntimeInvalidationState::CollectDrtChanges(const ExecutionPlan&       plan
   }
   for (std::size_t index = 0; index < drt->AdjustmentCount(); ++index) {
     const AdjustmentKey key{drt->Id(), drt->AdjustmentIdAt(index)};
-    changed =
-        ObserveRevision(last_adjustment_revision_, key, drt->AdjustmentAt(index).Revision()) ||
-        changed;
+    if (ObserveRevision(last_adjustment_revision_, key, drt->AdjustmentAt(index).Revision())) {
+      changed = true;
+      if (drt->AdjustmentAt(index).Type() == type_ids::Clarity())
+        origins.push_back(ClarityReferenceId(drt->Id()));
+    }
   }
   if (changed) {
     origins.push_back(plan.display_output);
@@ -303,11 +314,11 @@ void RuntimeInvalidationState::CollectStructureChanges(const ExecutionPlan& plan
     if (pass.kind == GpuPassKind::PrimaryColorGrade || pass.kind == GpuPassKind::GradeAdjust) {
       // A mask enters only the final Mix. Its membership cannot change the LLF input.
       const auto& scene = compiler::ImageInput(pass);
-      changed(LocalToneSourceId(pass.owner), ContentHash{}
-                                                 .MixText(scene.producer.Value())
-                                                 .MixText(scene.output_port.Value())
-                                                 .Key()
-                                                 .hash);
+      changed(ClarityReferenceId(pass.owner), ContentHash{}
+                                                  .MixText(scene.producer.Value())
+                                                  .MixText(scene.output_port.Value())
+                                                  .Key()
+                                                  .hash);
     }
   }
   // Only a changed topology can remove a parameter slot. Ordinary frames update stamps in place.
@@ -365,7 +376,15 @@ void RuntimeInvalidationState::CaptureFrameRepresentations(const ExecutionPlan& 
   canonical_identity_ = HashCanonicalReferenceIdentity(plan, input).hash;
   frame_identity_     = HashFrameImageIdentity(plan, input, document_epoch_).hash;
   display_identity_   = frame_identity_;
+  post_identity_      = canonical_identity_;
   if (const auto& profile = plan.output_color_override) {
+    post_identity_ = ContentHash{}
+                         .MixU64(canonical_identity_)
+                         .MixU32(static_cast<std::uint32_t>(profile->encoding_space))
+                         .MixU32(static_cast<std::uint32_t>(profile->encoding_eotf))
+                         .MixF32(profile->peak_luminance)
+                         .Key()
+                         .hash;
     display_identity_ = ContentHash{}
                             .MixU64(frame_identity_)
                             .MixU32(static_cast<std::uint32_t>(profile->encoding_space))
@@ -416,6 +435,7 @@ void RuntimeInvalidationState::Clear() {
   sensor_identity_    = 0;
   frame_identity_     = 0;
   canonical_identity_ = 0;
+  post_identity_      = 0;
 }
 
 auto RuntimeInvalidationState::RequiredRevision(const GraphValueId& id) const -> RuntimeRevision {
@@ -464,6 +484,8 @@ auto RuntimeInvalidationState::MakeImageRepresentation(const GraphValueId& id, I
     repr.identity = sensor_identity_;
   } else if (id == display_output_) {
     repr.identity = display_identity_;
+  } else if (id.output_port.Value() == kClarityPort) {
+    repr.identity = id.producer == display_output_.producer ? post_identity_ : canonical_identity_;
   } else if (IsLocalTonePort(id) || IsDiffusionScatterPort(id) || IsFilmPrintResultPort(id)) {
     repr.identity = canonical_identity_;
   } else {

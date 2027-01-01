@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "edit/geometry/render_request.hpp"
 #include "edit/geometry/resolved_render_geometry.hpp"
 #include "edit/geometry/types.hpp"
 #include "edit/graph/graph_ids.hpp"
@@ -391,6 +392,8 @@ struct ExecutionPlan {
   /// The geometry that the passes render: @ref output_geometry, enlarged around a region by the
   /// support of its neighborhood operations (GraphCompiler::BindFrameGeometry, #1492).
   ResolvedRenderGeometry         geometry{};
+  bool                           full_edit         = true;
+  DocumentGeometryUse            document_geometry = DocumentGeometryUse::ApplyCropAndRotation;
   /// The geometry of the requested render, which the frame presents and returns.
   ResolvedRenderGeometry         output_geometry{};
   /// @ref output_geometry in render pixels of @ref geometry: the part of the display output that

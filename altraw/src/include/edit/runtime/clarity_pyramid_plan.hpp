@@ -6,7 +6,9 @@
 #include <array>
 #include <cstdint>
 
+#include "edit/geometry/resolved_render_geometry.hpp"
 #include "edit/runtime/adjustment_runtime.hpp"
+#include "edit/runtime/content_key.hpp"
 
 namespace altraw {
 
@@ -114,5 +116,29 @@ struct ClarityPyramidPlan {
 
 /// The extent of pyramid level @p level of an image of @p extent pixels along one axis.
 [[nodiscard]] auto ClarityLevelExtent(std::uint32_t extent, int level) -> std::uint32_t;
+
+/// Full edit grid of the reference recording. Each reduction removes one octave.
+[[nodiscard]] auto SpatialReferenceExtent(Extent2D edit) -> Extent2D;
+
+/// A level stores pairs of 32-bit correction and gain values in one R32F image.
+/// At a band starting below level one, the pair instead holds the band sum and gain.
+struct ClarityReference {
+  Extent2D           extent{};
+  int                level         = 1;
+  unsigned           source_detail = 0;
+  int                local_level   = 1;
+  int                guide_levels  = 0;
+  bool               from_band     = false;
+  bool               build         = false;
+  float              scale_x = 1, scale_y = 1, offset_x = 0, offset_y = 0;
+  std::uint32_t      support = 0, alignment = 1;
+
+  [[nodiscard]] auto Storage() const -> ImageExtent { return {extent.width * 2, extent.height}; }
+};
+
+/// Map even pyramid samples through the full edit grid. The remaining filters alone read
+/// neighboring render pixels. The mapping includes the center of the first source texel.
+[[nodiscard]] auto PlanClarityReference(const GradeNeighborParams&    params,
+                                        const ResolvedRenderGeometry& geometry) -> ClarityReference;
 
 }  // namespace altraw

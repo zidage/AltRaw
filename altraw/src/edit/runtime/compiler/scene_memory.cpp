@@ -61,6 +61,7 @@ class SceneTrace {
 
   void Run(const SceneMemoryBindings& bindings, const std::map<GraphValueId, Bytes>& leases = {}) {
     bindings_        = &bindings;
+    storage_.references = bindings.references;
     t_.stage         = "Scene input";
     if (!bound_.Writes(plan_.sensor_linear_output))
       storage_.scratch.BindRetained(bindings.slab_capacity);
@@ -432,25 +433,41 @@ class SceneTrace {
     }
   }
 
-  void LocalTone(const GradeSchedule& schedule) {
+  void LocalTone(const NodeId& owner, const GradeSchedule& schedule) {
     const auto& g = plan_.geometry;
-    const auto  decision =
-        DecideLocalTone(persist_, {}, CoversFullEditSpace(g),
-                        std::max(extent_.width, extent_.height), extent_.width, extent_.height, g);
+    const auto* refs     = bindings_->references;
+    const auto  decision = refs && refs->tone.contains(owner)
+                               ? refs->tone.at(owner)
+                               : DecideLocalTone(true, {}, CoversFullEditSpace(g),
+                                                 std::max(extent_.width, extent_.height),
+                                                 extent_.width, extent_.height, g);
     const auto samples =
         local_tone_mapping::BuildSamples(ClampedLocalToneShadow(schedule.shadows_slider),
                                          ClampedLocalToneHighlight(schedule.highlights_slider))
             .size();
     storage_.Upload("Local tone samples",
                     samples * vulkan::local_tone_kernels::kSampleFloats * sizeof(float));
+    const Extent2D grid{decision.mask_extent.width, decision.mask_extent.height};
+    const auto     read = [&](std::string_view name) {
+      const auto id = t_.Allocate(name, Size(grid, 4), R32f, grid, true);
+      t_.Event(Read, id);
+    };
+    if (decision.action == LocalToneAction::SampleCanonical) {
+      read("Local tone source");
+      read("Local tone reference");
+      storage_.scratch.Plane("Local tone source copy", grid, sizeof(float));
+      storage_.scratch.Plane("Local tone result copy", grid, sizeof(float));
+    }
+    if (decision.reuse_source) read("Local tone source");
     for (int level = 0; level < decision.pyramid_level_count; ++level) {
       const Extent2D area{static_cast<unsigned>(decision.widths[level]),
                           static_cast<unsigned>(decision.heights[level])};
       storage_.scratch.Plane("Local tone layers", area, (level ? samples + 1 : 1) * sizeof(float));
       storage_.scratch.Plane("Local tone result", area, sizeof(float));
     }
-    if (decision.persist_canonical) {
-      storage_.textures.Take("Local tone source", R32f, decision.mask_extent);
+    if (decision.persist_canonical && decision.action != LocalToneAction::SampleCanonical) {
+      if (!decision.reuse_source)
+        storage_.textures.Take("Local tone source", R32f, decision.mask_extent);
       storage_.textures.Take("Local tone reference", R32f, decision.mask_extent);
     }
     storage_.scratch.Rewind();
@@ -504,7 +521,7 @@ class SceneTrace {
     storage_.DummyImages();
     for (Id i = 0; i < schedule.ops.size(); ++i) {
       const auto& op = schedule.ops[i];
-      if (op.kind == CompiledGradeStageKind::LocalLaplacian) LocalTone(schedule);
+      if (op.kind == CompiledGradeStageKind::LocalLaplacian) LocalTone(pass.owner, schedule);
       if (op.kind == CompiledGradeStageKind::Neighborhood) {
         const auto behavior = static_cast<AdjustmentBehavior>(op.neighbor.behavior);
         if (behavior == AdjustmentBehavior::SkinRetouch) {
@@ -518,7 +535,7 @@ class SceneTrace {
               [](skin::Pass, skin::Scales, skin::Scales) {},
               [&](const auto& mark) { scratch.RewindToMark(mark); });
         } else if (behavior == AdjustmentBehavior::Clarity) {
-          storage_.Clarity(op.neighbor);
+          storage_.Clarity(pass.owner, op.neighbor);
           storage_.scratch.Rewind();
         } else {
           storage_.Upload("Detail parameters", sizeof(GradeNeighborParams));

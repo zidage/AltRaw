@@ -24,11 +24,13 @@
 #include "edit/history/pipeline_document_checkpoint.hpp"
 #include "edit/history/pipeline_edit_batch.hpp"
 #include "edit/input/raw_input_loader.hpp"
+#include "edit/operators/models/clarity_model.hpp"
 #include "edit/operators/models/grade_skin_retouch_model.hpp"
 #include "edit/operators/models/sharpen_model.hpp"
 #include "edit/runtime/ai_mask_coverage_work.hpp"
 #include "edit/runtime/compiled_mask_stack.hpp"
 #include "edit/runtime/graph_compiler.hpp"
+#include "edit/runtime/local_tone_cache_ids.hpp"
 #include "edit/runtime/render_memory_plan.hpp"
 #include "edit/runtime/scene_work_image_pool.hpp"
 #include "edit/runtime/vulkan/vulkan_renderer.hpp"
@@ -78,6 +80,33 @@ auto Entry(const InputMemoryPlan& p) -> const InputMemoryEvent& {
 
 auto Count(const InputMemoryPlan& p, std::string_view owner) {
   return std::ranges::count(p.ranges, owner, &InputRange::owner);
+}
+
+TEST(SceneMemory, IndependentClarityBranchesShareTheLargestMarginAndSerialReadsAdd) {
+  auto               doc = Mixer(2);
+  constexpr Extent2D size{7952, 5304};
+  RenderRequest      request;
+  request.view.visible_rect_in_edit_space = {.4f, .4f, .2f, .18f};
+  const auto compile                      = [&] {
+    return GraphCompiler::Compile(doc, {DevelopInputKind::DirectRgb, size, size, size}, request);
+  };
+  const auto set = [&](const char* name) {
+    multi_grade_test::GradeAdjustment<GradeClarityModel>(doc, NodeId{name},
+                                                         type_ids::GradeClarity())
+        .ApplyUpdate({38.f, 98.f, 70.f, 60.f});
+  };
+  set("branch0");
+  const auto one = compile().frame_reads.margin;
+  EXPECT_GT(one, 0);
+  EXPECT_LT(one, 512);
+  set("branch1");
+  EXPECT_EQ(compile().frame_reads.margin, one);
+  set("grade.primary");
+  const auto plan = compile();
+  EXPECT_EQ(plan.frame_reads.margin, 2 * one);
+  EXPECT_LT(plan.geometry.render_extent.width, size.width / 2);
+  EXPECT_LT(plan.geometry.render_extent.height, size.height * 2 / 3);
+  EXPECT_EQ(plan.source.develop_output_extent, size);
 }
 
 TEST(SceneMemory, FlatMixersReuseSlotsAtTwoFourAndEightInputs) {
@@ -503,9 +532,9 @@ auto CompileTrace(const PipelineDocument& doc, Extent2D full, bool region) -> In
 
 /// Give staging its own heap. Only the producers identified by the compiler may move.
 auto Simulate(const InputMemoryPlan& trace, std::uint64_t device, std::uint64_t swap,
-              bool shared = false) -> RenderMemoryPlan {
+              bool shared = false, std::uint64_t resident = 0) -> RenderMemoryPlan {
   vulkan::test::SimulatedAdapter gpu(vulkan::RenderMemoryManager::CreateHost(swap));
-  gpu.limits.heaps[0] = {device, device, 0, 0, shared};
+  gpu.limits.heaps[0] = {device, device, resident, 0, shared};
   gpu.limits.heaps[1] = {32 * gib, 32 * gib, 0, 0, true};
   gpu.limits.host     = {64 * gib, 64 * gib, 0};
   gpu.limits.unified  = shared;
@@ -530,6 +559,73 @@ auto Simulate(const InputMemoryPlan& trace, std::uint64_t device, std::uint64_t 
     EXPECT_FALSE(p.reason.empty());
   }
   return p;
+}
+
+TEST(SceneMemory, SpatialHitsReadResidentPlanesAndToneSliderRebuildsOnlyTheResult) {
+  auto       doc = multi_grade_test::MakeIdentityGradeDocument();
+  const auto id  = doc.PrimaryGrade()->Id();
+  multi_grade_test::GradeAdjustment<ShadowsModel>(doc, id, type_ids::Shadows()).SetValue(60);
+  multi_grade_test::GradeAdjustment<GradeClarityModel>(doc, id, type_ids::GradeClarity())
+      .SetValue(80);
+  constexpr Extent2D size{2049, 1359};
+  const auto         plan =
+      GraphCompiler::Compile(doc, {DevelopInputKind::DirectRgb, size, size, size}, {});
+  PipelineApplyRequest request;
+  request.submission.metadata.frame_role = FrameRole::QualityBase;
+  std::uint64_t cold_bytes               = 0;
+  for (auto state : {LocalToneAction::RebuildSourceAndResult, LocalToneAction::RebuildResult,
+                     LocalToneAction::SampleCanonical}) {
+    SpatialReferences refs;
+    refs.Resolve(plan, doc, [&](const GraphValueId& value, ImageExtent, unsigned) {
+      return state == LocalToneAction::SampleCanonical ||
+             (state == LocalToneAction::RebuildResult && value != LocalToneResultId(id));
+    });
+    ASSERT_EQ(refs.tone.at(id).action, state);
+    ASSERT_FALSE(refs.needs_full_input);
+    SceneMemoryBindings bindings;
+    bindings.references = &refs;
+    const auto result   = DescribeSceneMemory(plan, doc, request, Requirements, bindings);
+    ASSERT_TRUE(result.plan) << result.reason;
+    const auto& trace = *result.plan;
+    // Existing planes already count towards driver usage at placement.
+    const auto& ref   = refs.clarity.at(id);
+    const auto& tone  = refs.tone.at(id);
+    const auto  bytes = [](ImageExtent e) { return e.width * e.height * sizeof(float); };
+    const auto  resident =
+        (ref.build ? 0 : bytes(ref.Storage())) + (tone.reuse_source                           ? 1
+                                                  : state == LocalToneAction::SampleCanonical ? 2
+                                                                                              : 0) *
+                                                     bytes(tone.mask_extent);
+    const auto placement = Simulate(trace, 8 * gib, 0, true, resident);
+    ASSERT_EQ(placement.status, RenderPlacement::Fits) << placement.reason;
+    const auto required = placement.peak.additional.bytes + resident;
+    EXPECT_EQ(required, placement.peak.without_swap.bytes);
+    ASSERT_GT(required, 0);
+    EXPECT_EQ(Simulate(trace, required, 0, true, resident).status, RenderPlacement::Fits);
+    EXPECT_EQ(Simulate(trace, required - 1, 0, true, resident).status,
+              RenderPlacement::DeviceLimit);
+    if (state == LocalToneAction::RebuildSourceAndResult) cold_bytes = required;
+    if (state == LocalToneAction::SampleCanonical) EXPECT_LT(required, cold_bytes);
+    const auto planes = [&](std::string_view name) {
+      return std::ranges::count_if(trace.events, [&](const auto& event) {
+        return event.plane && event.plane->owner == name;
+      });
+    };
+    EXPECT_EQ(Count(trace, "Clarity reference"), 1);
+    EXPECT_EQ(Count(trace, "Local tone source"), 1);
+    EXPECT_EQ(Count(trace, "Local tone reference"), 1);
+    const bool hit = state == LocalToneAction::SampleCanonical;
+    EXPECT_EQ(planes("Local tone source copy"), hit);
+    EXPECT_EQ(planes("Local tone result copy"), hit);
+    EXPECT_EQ(planes("Local tone layers") == 0, hit);
+    EXPECT_EQ(planes("Local tone result") == 0, hit);
+    EXPECT_EQ(ref.build, state == LocalToneAction::RebuildSourceAndResult);
+    if (!ref.build)
+      EXPECT_TRUE(std::ranges::none_of(trace.events, [&](const auto& event) {
+        return event.plane && event.plane->owner == "Clarity" &&
+               event.plane->extent.width < ClarityLevelExtent(size.width, ref.local_level + 2);
+      }));
+  }
 }
 
 TEST(SceneMemory, ResolutionAndLimitSweepPreservesAllBounds) {

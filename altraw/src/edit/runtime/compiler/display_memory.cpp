@@ -280,7 +280,7 @@ struct DisplayOps {
                              unsigned) {
     const auto output = d.Post("Clarity", src, dst);
     d.storage.DummyImages();
-    d.storage.Clarity(work.params);
+    d.storage.Clarity(work.owner, work.params);
     d.WriteDestination(dst, output);
     d.storage.scratch.Rewind();
   }

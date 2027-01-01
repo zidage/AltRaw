@@ -36,7 +36,9 @@
 #include "edit/operators/models/sharpen_model.hpp"
 #include "edit/runtime/curve_input_histogram.hpp"
 #include "edit/runtime/graph_compiler.hpp"
+#include "edit/runtime/local_tone_cache_ids.hpp"
 #include "edit/runtime/pipeline_point_sample.hpp"
+#include "edit/runtime/render_cancelled.hpp"
 #include "edit/runtime/scene_memory.hpp"
 #include "edit/runtime/texture_format.hpp"
 #include "edit/runtime/vulkan/vulkan_develop_pass.hpp"
@@ -817,6 +819,193 @@ TEST_F(VulkanGradeDetailTest, ConsecutiveMaskedGradesApplyClarityInOrder) {
   EXPECT_EQ(first_part, 0.0F);
   EXPECT_GT(first_change, 1.0e-3F);
   EXPECT_GT(order, 1.0e-4) << "the second Grade does not read the first Grade output";
+}
+
+TEST_F(VulkanGradeDetailTest, ColdDetailAndResizedViewsShareOnlyCurrentSpatialReferences) {
+  auto       doc     = multi_grade_test::MakeIdentityGradeDocument();
+  const auto input   = MakeInput(769, 513);
+  const auto id      = doc.PrimaryGrade()->Id();
+  auto&      clarity = GradeClarity(doc, id);
+  auto& shadows = multi_grade_test::GradeAdjustment<ShadowsModel>(doc, id, type_ids::Shadows());
+  auto& post = dynamic_cast<ClarityModel&>(*doc.Drt()->FindAdjustmentByType(type_ids::Clarity()));
+  clarity.SetValue(45);
+  post.SetValue(-30);
+  shadows.SetValue(50);
+  VulkanRenderDevice   device;
+  const auto&          stats = device.PassStats();
+  auto&                ws    = device.Workspace();
+  PipelineApplyRequest request;
+  auto                 render = [&](FrameRole role, unsigned edge, NormalizedRect rect = {}) {
+    request.geometry.view.visible_rect_in_edit_space = rect;
+    request.geometry.resolution.max_edge             = edge;
+    request.submission.metadata.frame_role           = role;
+    const auto plan = GraphCompiler::Compile(doc, input.CompileSource(), request.geometry);
+    const auto output = device.Execute(
+        plan, input, doc, true, TransientAllocationPolicy::SessionPacked,
+        ResultPersistenceScopeForRole(role), nullptr, nullptr, nullptr, nullptr, &request);
+    device.WaitIdle();
+    auto pixels = DownloadImage(device, output);
+    ExpectFiniteImage("spatial references", pixels, plan.geometry.render_extent.width,
+                                      plan.geometry.render_extent.height);
+    ExpectInRange("spatial references", pixels, -0.1f, 1.1f);
+    return pixels;
+  };
+  const NormalizedRect center{.25f, .25f, .5f, .5f};
+  using enum FrameRole;
+  const auto cold = render(DetailPatch, 0, center);
+  EXPECT_EQ(stats.clarity_builds, 2);
+  EXPECT_EQ(stats.tone_source_builds, 1);
+  EXPECT_EQ(stats.tone_result_builds, 1);
+  EXPECT_EQ(stats.clarity_samples, 2);
+  render(InteractivePrimary, 320);
+  render(QualityBase, 640);
+  for (float x : {0.f, .5f})
+    for (float y : {0.f, .5f}) render(DetailPatch, 240, {x, y, .5f, .5f});
+  EXPECT_EQ(render(DetailPatch, 0, center), cold);
+  EXPECT_EQ(stats.clarity_builds, 2);
+  EXPECT_EQ(stats.tone_result_builds, 1);
+  EXPECT_GE(stats.tone_samples, 8);
+  shadows.SetValue(70);
+  render(QualityBase, 480);
+  EXPECT_EQ(stats.tone_source_builds, 1);
+  EXPECT_EQ(stats.tone_result_builds, 2);
+  EXPECT_EQ(stats.clarity_builds, 3);
+  EXPECT_GT(MaxDifference(render(DetailPatch, 0, center), cold), 1.e-4f);
+  doc.PrimaryGrade()->SetMix(.5f);
+  render(DetailPatch, 0, center);
+  EXPECT_EQ(stats.clarity_builds, 4);
+  EXPECT_EQ(stats.tone_result_builds, 2);
+  clarity.SetValue(-30);
+  render(QualityBase, 480);
+  render(DetailPatch, 0, center);
+  EXPECT_EQ(stats.clarity_builds, 6);
+  EXPECT_EQ(stats.tone_source_builds, 2);
+  doc.Geometry().SetRotationDegrees(4);
+  render(DetailPatch, 0, center);
+  EXPECT_EQ(stats.clarity_builds, 8);
+  EXPECT_EQ(stats.tone_source_builds, 3);
+  doc.Geometry().SetCropRect({.1f, .1f, .8f, .8f});
+  render(DetailPatch, 0, center);
+  EXPECT_EQ(stats.clarity_builds, 10);
+  EXPECT_EQ(stats.tone_source_builds, 4);
+
+  auto& exposure = multi_grade_test::GradeAdjustment<ExposureModel>(doc, id, type_ids::Exposure());
+  const auto prior = render(DetailPatch, 120, center);
+  const auto edit  = [&](float value) {
+    exposure.SetValue(value);
+    render(QualityBase, 480);
+    return render(DetailPatch, 120, center);
+  };
+  const auto changed = edit(.5f);
+  EXPECT_GT(MaxDifference(changed, prior), .001f);
+  EXPECT_EQ(edit(0.f), prior);
+  EXPECT_EQ(edit(.5f), changed);
+  // Exposure follows Grade Clarity and precedes Shadows and Post Clarity.
+  EXPECT_EQ(stats.clarity_builds, 13);
+  EXPECT_EQ(stats.tone_source_builds, 7);
+  Retouch(doc).ApplyUpdate({.smoothing = 20, .brightness = 10});
+  render(QualityBase, 480);
+  render(DetailPatch, 120, center);
+  EXPECT_EQ(stats.clarity_builds, 15);
+  EXPECT_EQ(stats.tone_source_builds, 8);
+
+  const auto reference = ClarityReferenceId(id);
+  ws.Images().DropPublished(reference);
+  request.cancel_requested = [] { return true; };
+  EXPECT_THROW(render(DetailPatch, 120, center), RenderCancelled);
+  EXPECT_EQ(ws.Images().PublishedRevision(reference), 0);
+  EXPECT_FALSE(ws.IsRendering());
+  request.cancel_requested = {};
+  ws.Device().SetMemoryLimitBytes(1);
+  try {
+    render(DetailPatch, 120, center);
+    FAIL() << "A single byte cannot admit the missing reference";
+  } catch (const std::runtime_error& e) {
+    EXPECT_NE(std::string(e.what()).find("DeviceLimit"), std::string::npos) << e.what();
+  }
+  EXPECT_EQ(ws.Images().PublishedRevision(reference), 0);
+  ws.Device().SetMemoryLimitBytes(512U << 20);
+  render(DetailPatch, 120, center);
+  EXPECT_NE(ws.Images().PublishedRevision(reference), 0);
+}
+
+TEST_F(VulkanGradeDetailTest, ReducedClarityMatchesAdjacentNativeRegionsAndImageEdges) {
+  constexpr unsigned   width = 4609, height = 513;
+  const auto           input   = MakeInput(width, height);
+  auto                 doc     = multi_grade_test::MakeIdentityGradeDocument();
+  auto&                clarity = GradeClarity(doc, doc.PrimaryGrade()->Id());
+  VulkanRenderDevice   device;
+  PipelineApplyRequest request;
+  auto                 render = [&](unsigned x, unsigned y, unsigned w, unsigned h) {
+    request.geometry.view.visible_rect_in_edit_space = {float(x) / width, float(y) / height,
+                                                        float(w) / width, float(h) / height};
+    const auto plan = GraphCompiler::Compile(doc, input.CompileSource(), request.geometry);
+    const auto out = device.Execute(
+        plan, input, doc, true, TransientAllocationPolicy::SessionPacked,
+        ResultPersistenceScope::AllCurrentResults, nullptr, nullptr, nullptr, nullptr, &request);
+    device.WaitIdle();
+    const auto pixels = DownloadImage(device, out);
+    const auto size   = plan.geometry.render_extent;
+    ExpectFiniteImage("Clarity grid", pixels, size.width, size.height);
+    ExpectInRange("Clarity grid", pixels, -.1f, 1.1f);
+    if (w < width) EXPECT_LT(size.width, width / 2);
+    std::vector<float> crop;
+    for (unsigned row = 0; row < h; ++row) {
+      const auto start = 4 * ((row + plan.output_region.y) * size.width + plan.output_region.x);
+      crop.insert(crop.end(), pixels.begin() + start, pixels.begin() + start + w * 4);
+    }
+    return crop;
+  };
+  for (float scale : {0.f, 50.f, 100.f}) {
+    for (float amount : {-55.f, 65.f}) {
+      clarity.ApplyUpdate({amount, scale, 65.f, 60.f});
+      const auto         full = render(0, 0, width, height);
+      // Independent full-resolution path. At 60% protection the maximum correction
+      // is 0.13 stops at +65. Allow less than a quarter of the corresponding
+      // 9.4% luminance change at an edge and less than one 8-bit code on average.
+      VulkanRenderDevice native;
+      const auto         output = native.Execute(Compile(doc, input), input, doc, true,
+                                                 TransientAllocationPolicy::ExactRelease);
+      native.WaitIdle();
+      const auto original = DownloadImage(native, output);
+      ASSERT_EQ(original.size(), full.size());
+      ExpectFiniteImage("Native Clarity", original, width, height);
+      ExpectInRange("Native Clarity", original, -.1f, 1.1f);
+      double sum = 0;
+      for (std::size_t i = 0; i < full.size(); ++i)
+        if (i % 4 != 3) sum += std::abs(original[i] - full[i]);
+      const auto native_mean = sum / (3 * width * height);
+      const auto delta       = MaxDifference(original, full);
+      std::printf("Native %.0f %.0f max %.9g mean %.9g\n", scale, amount, delta, native_mean);
+      EXPECT_LT(delta, .02f);
+      EXPECT_LT(native_mean, .003);
+      const auto         builds  = device.PassStats().clarity_builds;
+      double             total   = 0;
+      float              largest = 0, seam = 0;
+      constexpr unsigned w = 192, h = 121;
+      for (const auto [x, y] :
+           {std::pair{0u, 0u}, {width / 2 - w, 128u}, {width / 2, 128u}, {width - w, height - h}}) {
+        const auto roi = render(x, y, w, h);
+        for (unsigned i = 0; i < roi.size(); ++i) {
+          if (i % 4 == 3) continue;
+          const auto  dx = i / 4 % w, dy = i / (4 * w);
+          const float error = std::abs(roi[i] - full[((y + dy) * width + x + dx) * 4 + i % 4]);
+          total += error;
+          largest = std::max(largest, error);
+          if (dx == 0 || dx + 1 == w) seam = std::max(seam, error);
+        }
+      }
+      EXPECT_EQ(device.PassStats().clarity_builds, builds);
+      // Both renders sample the same reference. Allow 1/384 of an 8-bit step for
+      // rounding of the inverse affine transform and the five-tap expansions.
+      const auto mean = total / (4 * w * h * 3);
+      std::printf("Scale %.0f amount %.0f max %.9g mean %.9g seam %.9g\n", scale, amount, largest,
+                  mean, seam);
+      EXPECT_LT(largest, 1.e-5f);
+      EXPECT_LT(seam, 1.e-5f);
+      EXPECT_LT(mean, 1.e-6);
+    }
+  }
 }
 
 // A region render with Grade Clarity, Grade Sharpen, and the DRT/Post Clarity reads the pixels

@@ -485,6 +485,37 @@ TEST_F(VulkanLocalToneTest, RegionOfInterestSamplesTheCanonicalPlanesOrBuildsIts
   }
 }
 
+TEST_F(VulkanLocalToneTest, ColdRegionAndLargerBaseUseOneFullToneSource) {
+  const auto input = MakeToneInput();
+  auto       doc   = IdentityDocument();
+  SetShadows(doc, 75.f);
+  SetHighlights(doc, -40.f);
+  VulkanRenderDevice device;
+  const auto&        stats  = device.PassStats();
+  const auto         render = [&](const RenderRequest& request, FrameRole role) {
+    const auto plan = Compile(doc, input, request);
+    const auto id = device.Execute(plan, input, doc, true, TransientAllocationPolicy::SessionPacked,
+                                           ResultPersistenceScopeForRole(role));
+    device.WaitIdle();
+    auto       pixels = DownloadImage(device, id);
+    const auto extent = plan.geometry.render_extent;
+    ExpectFiniteImage("tone", pixels, extent.width, extent.height);
+    ExpectInRange("tone", pixels, -.1f, 1.1f);
+    return pixels;
+  };
+  const auto roi  = RegionRequest(kWidth, kHeight);
+  const auto cold = render(roi, FrameRole::DetailPatch);
+  EXPECT_EQ(stats.tone_source_builds, 1);
+  EXPECT_EQ(stats.tone_samples, 1);
+  render({}, FrameRole::QualityBase);
+  EXPECT_EQ(render(roi, FrameRole::DetailPatch), cold);
+  SetHighlights(doc, -65.f);
+  render(roi, FrameRole::DetailPatch);
+  EXPECT_EQ(stats.tone_source_builds, 1);
+  EXPECT_EQ(stats.tone_result_builds, 2);
+  EXPECT_EQ(stats.clarity_builds, 0);
+}
+
 TEST_F(VulkanLocalToneTest, SliderEditReusesTheCanonicalSource) {
   const auto input    = MakeToneInput();
   auto       document = IdentityDocument();

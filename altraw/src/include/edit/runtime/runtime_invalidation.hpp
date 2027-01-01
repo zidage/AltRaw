@@ -224,6 +224,7 @@ class RuntimeInvalidationState {
   /// Recompute port associations only on a static plan change.
   std::map<GraphValueId, std::uint64_t> last_bindings_;
   bool                                  bindings_changed_ = false;
+  std::uint64_t                         post_identity_    = 0;
   std::uint64_t                         display_identity_ = 0;
   StaticPlanKey                                     bound_plan_{};
   RuntimeRevision                                   document_epoch_      = 1;

@@ -28,6 +28,45 @@
 [[vk::binding(2, 0)]] [vk::image_format("rgba32f")] RWTexture2D<float4> mix_image;
 [[vk::binding(3, 0)]] [vk::image_format("r8")] RWTexture2D<float> mask_image;
 
+[[vk::binding(4, 0)]] [vk::image_format("r32f")] RWTexture2D<float> reference_image;
+
+struct ClarityReferencePushConstants {
+  uint64_t plane;
+  int width, height, reference_width, reference_height;
+  float scale_x, scale_y, offset_x, offset_y;
+  uint store, pad;
+};
+
+static float2 ReadReference(int2 p, int2 size) {
+  p = clamp(p, int2(0), size - 1);
+  return float2(reference_image[int2(2 * p.x, p.y)], reference_image[int2(2 * p.x + 1, p.y)]);
+}
+
+// Even samples of the five-tap pyramid are centered on the first texel of each pair.
+// Interpolate only between grids. On aligned grids this reads the original float pair.
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void clarity_reference(uint3 id: SV_DispatchThreadID, uniform ClarityReferencePushConstants push) {
+  if (id.x >= uint(push.width) || id.y >= uint(push.height)) return;
+  float2* plane = (float2*)push.plane;
+  const uint index = id.y * uint(push.width) + id.x;
+  if (push.store != 0u) {
+    const float2 pair = plane[index];
+    reference_image[uint2(2 * id.x, id.y)] = pair.x;
+    reference_image[uint2(2 * id.x + 1, id.y)] = pair.y;
+    return;
+  }
+  const float2 pos = float2(id.xy) * float2(push.scale_x, push.scale_y) +
+                     float2(push.offset_x, push.offset_y);
+  const int2 origin = int2(floor(pos));
+  const float2 f = frac(pos);
+  const int2 size = int2(push.reference_width, push.reference_height);
+  const float2 top = lerp(ReadReference(origin, size), ReadReference(origin + int2(1, 0), size), f.x);
+  const float2 bottom = lerp(ReadReference(origin + int2(0, 1), size),
+                             ReadReference(origin + int2(1, 1), size), f.x);
+  plane[index] = lerp(top, bottom, f.y);
+}
+
 // ClaritySignalPushConstants: 32 bytes.
 struct ClaritySignalPushConstants {
   uint64_t source;  // float4 row-major, or 0: source_image

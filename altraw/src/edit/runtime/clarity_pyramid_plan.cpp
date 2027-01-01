@@ -45,6 +45,16 @@ constexpr float kBlackFadeHigh       = -9.0f;
 
 auto            Saturate(float value) -> float { return std::clamp(value, 0.0f, 1.0f); }
 
+auto            BandStart(float period) -> float {
+  // A period of four samples on the grid of a level moves up one level per octave. The start is
+  // rounded to 1/1024 of a level, so the float rounding of the render scale of a region render
+  // gives the same weights as the full render.
+  constexpr float kLastStart = static_cast<float>(kClarityMaxLevel - kClarityBandLevels - 1);
+  constexpr float kStartSteps = 1024.0f;
+  const float     start       = std::round(std::log2(period / 4.0f) * kStartSteps);
+  return std::clamp(start / kStartSteps, 0.0f, kLastStart);
+}
+
 }  // namespace
 
 auto ClarityLevelExtent(std::uint32_t extent, int level) -> std::uint32_t {
@@ -70,13 +80,7 @@ auto MakeClarityPyramidPlan(const GradeNeighborParams& params) -> ClarityPyramid
   ClarityPyramidPlan plan;
   plan.scene = params.signal == static_cast<std::uint32_t>(DetailSignal::SceneAcescc);
 
-  // A period of four samples on the grid of a level moves up one level per octave. The start is
-  // rounded to 1/1024 of a level, so the float rounding of the render scale of a region render
-  // gives the same weights as the full render.
-  constexpr float kLastStart  = static_cast<float>(kClarityMaxLevel - kClarityBandLevels - 1);
-  constexpr float kStartSteps = 1024.0f;
-  const float     start       = std::round(std::log2(params.sigma_x / 4.0f) * kStartSteps);
-  plan.band_start             = std::clamp(start / kStartSteps, 0.0f, kLastStart);
+  plan.band_start             = BandStart(params.sigma_x);
   plan.band_low               = static_cast<int>(std::floor(plan.band_start));
   const float t               = plan.band_start - static_cast<float>(plan.band_low);
   plan.band_high              = plan.band_low + kClarityBandLevels - (t > 0.0f ? 0 : 1);
@@ -129,6 +133,64 @@ auto MakeClarityPyramidPlan(const GradeNeighborParams& params) -> ClarityPyramid
   plan.support    = (12U << high) + (4U << low) + 8U;
   plan.alignment  = 1U << static_cast<std::uint32_t>(plan.deepest_level);
   return plan;
+}
+
+auto SpatialReferenceExtent(Extent2D edit) -> Extent2D {
+  // At Scale 0 the first period is long_edge / 256. Keep at least eight samples per
+  // period (two per sample of its Laplacian level), even for the narrowest band.
+  constexpr auto minimum = 8U * 256U;
+  while (std::max(edit.width, edit.height) >= 2U * minimum) {
+    edit.width  = ClarityLevelExtent(edit.width, 1);
+    edit.height = ClarityLevelExtent(edit.height, 1);
+  }
+  return edit;
+}
+
+auto PlanClarityReference(const GradeNeighborParams& params, const ResolvedRenderGeometry& geometry)
+    -> ClarityReference {
+  const auto  grid         = SpatialReferenceExtent(geometry.edit_extent);
+  const auto& m            = geometry.edit_to_render.m;
+  const float sx           = float(grid.width) / geometry.edit_extent.width;
+  const float sy           = float(grid.height) / geometry.edit_extent.height;
+  const float render_scale = RenderAxisScale(geometry, true) + RenderAxisScale(geometry, false);
+  const float ratio        = (sx + sy) / render_scale;
+  const auto  plan         = MakeClarityPyramidPlan(params);
+  // The first correction includes the lowest band. Keep its finest snap on the render grid.
+  const int   low          = static_cast<int>(BandStart(params.sigma_x * ratio));
+  ClarityReference ref;
+  ref.source_detail = std::max(grid.width, grid.height);
+  ref.level         = std::max(1, params.amount > 0 ? low - kClaritySnapLevels + 1 : low);
+  ref.from_band     = low == 0;
+  ref.extent        = {ClarityLevelExtent(grid.width, ref.level),
+                       ClarityLevelExtent(grid.height, ref.level)};
+  ref.local_level = std::clamp(ref.level - int(std::round(std::log2(ratio))), 1, kClarityMaxLevel);
+  const float stride       = float(1U << ref.level);
+  const float local_stride = float(1U << ref.local_level);
+  const auto  axis         = [&](float scale, float translation, float grid_scale, float& step,
+                        float& start) {
+    const float factor = grid_scale / scale;
+    step               = factor * local_stride / stride;
+    start              = ((0.5f - translation) * factor - 0.5f) / stride;
+  };
+  axis(m[0], m[2], sx, ref.scale_x, ref.offset_x);
+  axis(m[4], m[5], sy, ref.scale_y, ref.offset_y);
+
+  // Expanding from level k reaches 2 * (2^k - 1) pixels. A snap at level l also
+  // reads a Laplacian (4 taps of reach), three reductions and three expansions
+  // (14 each), plus the Gaussian guide and final reconstruction (2 each less 2).
+  ref.alignment = 1U << ref.local_level;
+  ref.support   = 2 * (ref.alignment - 1);
+  for (int l = 0; l < ref.local_level; ++l) {
+    if (plan.snap_weights[l] != 0.f) {
+      ref.guide_levels = l + 1;
+      ref.alignment    = std::max(ref.alignment, 8U << l);
+      ref.support      = std::max(ref.support, (36U << l) - 4);
+    } else if (ref.from_band && plan.band_weights[l] != 0.f) {
+      ref.guide_levels = l + 1;
+      ref.support      = std::max(ref.support, (8U << l) - 4);
+    }
+  }
+  return ref;
 }
 
 }  // namespace altraw

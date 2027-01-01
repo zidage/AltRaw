@@ -7,6 +7,7 @@
 
 #include "edit/frame_presentation_types.hpp"
 #include "edit/graph/graph_ids.hpp"
+#include "edit/runtime/local_tone_cache_ids.hpp"
 
 namespace altraw {
 
@@ -26,7 +27,7 @@ inline constexpr std::string_view kFilmScanPrescanPort = "film.scan_prescan.0";
  *
  * Derived from @ref FrameRole, never from long-edge size. Interactive and Detail
  * keep the current result of every graph value. QualityBase may reuse and publish
- * only `develop:sensor_linear` and the prescan of Negative Scan (@ref kFilmScanPrescanPort);
+ * spatial references, the sensor image and the Negative Scan prescan (@ref kFilmScanPrescanPort).
  * Geometry and every other downstream result stay submission-local so Interactive 2560px outputs
  * are not replaced. The prescan has a fixed size, so a QualityBase prescan replaces no detail. A
  * settled edit, an undo, or a redo renders only a QualityBase before the Detail patch, so with no
@@ -62,7 +63,10 @@ enum class ResultPersistenceScope : std::uint8_t {
     case ResultPersistenceScope::AllCurrentResults:
       return true;
     case ResultPersistenceScope::SensorDevelopOnly:
-      return id == sensor_linear || id.output_port.Value() == kFilmScanPrescanPort;
+      return id == sensor_linear || id.output_port.Value() == kFilmScanPrescanPort ||
+             id.output_port.Value() == kLocalToneSourcePort ||
+             id.output_port.Value() == kLocalToneResultPort ||
+             id.output_port.Value() == kClarityPort;
   }
   return true;
 }

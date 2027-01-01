@@ -16,6 +16,7 @@
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/graph/drt_node_model.hpp"
 #include "edit/runtime/adjustment_runtime.hpp"
+#include "edit/runtime/clarity_pyramid_plan.hpp"
 #include "edit/runtime/graph_compiler.hpp"
 
 namespace altraw {
@@ -55,11 +56,13 @@ void AddAdjustmentReach(const IOperatorModel& model, const OperatorTypeId& type,
   if (params.enabled == 0U) {
     return;
   }
-  const auto radius = NeighborhoodSupportRadius(params);
+  const auto clarity = behavior == AdjustmentBehavior::Clarity;
+  const auto ref     = clarity ? PlanClarityReference(params, geometry) : ClarityReference{};
+  const auto radius  = clarity ? ref.support : NeighborhoodSupportRadius(params);
   if (radius > (1U << 30) - margin)
     throw std::overflow_error("Region support exceeds pixel coordinates");
   margin += radius;
-  alignment = std::max(alignment, NeighborhoodGridAlignment(params));
+  alignment = std::max(alignment, clarity ? ref.alignment : NeighborhoodGridAlignment(params));
 }
 
 }  // namespace
@@ -118,6 +121,8 @@ void GraphCompiler::BindFrameGeometry(ExecutionPlan& plan, const PipelineDocumen
   for (auto& root : reads.roots)
     if (root.kind == FrameReadKind::CameraRgb)
       root.source = plan.repair_reads.empty() ? plan.geometry_output : plan.sensor_linear_output;
+  plan.full_edit                = request.view.visible_rect_in_edit_space.IsFullFrame();
+  plan.document_geometry        = request.document_geometry;
   plan.output_geometry          = output;
   plan.geometry                 = std::move(padded.geometry);
   plan.output_region            = padded.output_region;

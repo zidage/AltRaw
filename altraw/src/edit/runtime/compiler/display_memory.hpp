@@ -12,6 +12,7 @@
 #include "edit/runtime/execution_plan.hpp"
 #include "edit/runtime/frame_scene_binding.hpp"
 #include "edit/runtime/parameter_arena.hpp"
+#include "edit/runtime/spatial_references.hpp"
 #include "gpu/transient_buffer_arena.hpp"
 #include "memory_trace.hpp"
 
@@ -200,7 +201,10 @@ class SceneStorage {
     trace.Event(Read, id);
   }
 
-  void Clarity(const GradeNeighborParams& params) {
+  const SpatialReferences* references = nullptr;
+
+  void                     Clarity(const NodeId& owner, const GradeNeighborParams& params) {
+    const auto* ref   = references ? references->FindClarity(owner) : nullptr;
     const auto plan  = MakeClarityPyramidPlan(params);
     const auto plane = [&](int level, Bytes channels = 1) {
       scratch.Plane(
@@ -208,10 +212,20 @@ class SceneStorage {
           {ClarityLevelExtent(render.width, level), ClarityLevelExtent(render.height, level)},
           channels * sizeof(float));
     };
-    for (int i = 0; i <= plan.deepest_level; ++i) plane(i);
-    for (int i = plan.deepest_level; i >= plan.gain_level; --i) plane(i, 2);
-    plane(plan.gain_level, 2);
-    for (int i = plan.band_low; i >= 0; --i) {
+    const bool sample = ref && !ref->build;
+    const int  guide  = sample ? ref->guide_levels : plan.deepest_level;
+    if (guide)
+      for (int i = 0; i <= guide; ++i) plane(i);
+    if (sample) {
+      const Extent2D grid{ref->Storage().width, ref->Storage().height};
+      trace.Event(Read, trace.Allocate("Clarity reference", Size(grid, 4), R32f, grid, true));
+      plane(ref->local_level, 2);
+    } else {
+      for (int i = plan.deepest_level; i >= plan.gain_level; --i) plane(i, 2);
+      plane(plan.gain_level, 2);
+      if (ref) textures.Take("Clarity reference", R32f, ref->Storage());
+    }
+    for (int i = sample ? ref->local_level - 1 : plan.band_low; i >= 0; --i) {
       if (i) plane(i, 2);
       if (plan.snap_weights[i] != 0.f)
         for (int offset : {0, 1, 2, 3, 2, 1}) plane(i + offset);

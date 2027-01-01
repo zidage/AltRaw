@@ -51,6 +51,7 @@ auto InspectScene(VulkanMemoryTransfer::Workspace& workspace, const BoundScene& 
                   RenderAllocationMode mode = RenderAllocationMode::QueueReuse)
     -> InputMemoryResult {
   SceneMemoryBindings bindings;
+  bindings.references = &workspace.References();
   if (!plan.repair_reads.empty()) {
     const auto key           = HashRepairInput(plan, input, document);
     bindings.resident_repair = [&, key](const RepairRead& read) {
