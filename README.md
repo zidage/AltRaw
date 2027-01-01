@@ -172,22 +172,19 @@ chmod +x AltRaw-0.3.9-Linux-x86_64.AppImage
 
 ## Frequently Asked Features
 
-Features that users ask for most often. Each one has an issue: add a 👍 or a comment there to support it or to describe your use.
-
-| Feature | Issue |
-| --- | --- |
-| Reset all adjustments of a photo in one step | [#1324](https://github.com/zidage/AltRaw/issues/1324) |
-| Guided geometry correction from drawn parallel lines | [#1328](https://github.com/zidage/AltRaw/issues/1328) |
-| Skin smoothing in portraits that keeps pore texture and facial shading | [#1584](https://github.com/zidage/AltRaw/issues/1584) |
+The one remaining request is for [guided geometry correction (#1328)](https://github.com/zidage/AltRaw/issues/1328). The idea is to draw lines along edges that are parallel in the scene and let AltRaw correct the perspective automatically. Add a 👍 to the issue or leave a comment describing how you'd use it.
 
 ### Features That Will Not Be Considered
 
 - Algorithmic lens blur
 - Super-resolution
 - Sky replacement / face swap
-- Generative content
+- Relight
+- Adding objects to a photo with generative AI
+- Generative Healing to remove objects and fill in the background
+- Film borders (see my other project, [AltRaw Edgeprint](https://github.com/zidage/altraw-edgeprint))
 
-I do not intend to create any ***technical spectacle***. I won't bloat my software with features that have a 1/10,000 usage frequency and go against what I believe is the essence of photography. If you are interested in the above-mentioned features, use the CLI to connect AltRaw to your own processing script: AltRaw exports the image in a format that is suitable for further heavy adjustments (e.g. 32-bit EXR), and your script takes that file as its input.
+I do not intend to create any ***technical spectacle***. I won't bloat my software with features that have a 1/10,000 usage frequency and go against what I believe is the essence of photography. If you like any of the features above, you can use the CLI to connect AltRaw to your own processing script and pass the image in a format suitable for further adjustments (such as 32-bit EXR).
 
 ## Documentation
 

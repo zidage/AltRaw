@@ -172,20 +172,17 @@ chmod +x AltRaw-0.3.9-Linux-x86_64.AppImage
 
 ## 常见功能需求（FAF）
 
-以下是用户最常提出的功能需求，每项都对应一个 issue。欢迎在 issue 中点 👍 或留言，说明你的使用场景。
-
-| 功能 | Issue |
-| --- | --- |
-| 一键重置照片的全部调整 | [#1324](https://github.com/zidage/AltRaw/issues/1324) |
-| 绘制平行线进行几何校正 | [#1328](https://github.com/zidage/AltRaw/issues/1328) |
-| 人像磨皮，保留毛孔纹理与面部明暗 | [#1584](https://github.com/zidage/AltRaw/issues/1584) |
+目前只剩[引导式几何校正（#1328）](https://github.com/zidage/AltRaw/issues/1328)尚未实现。大家希望能在照片上沿着实景中相互平行的边缘画线，让 AltRaw 自动校正透视。欢迎在 issue 中点 👍 或留言，说明你的使用场景。
 
 ### 不予考虑的功能
 
 - 算法镜头模糊
 - 超分辨率
 - 换天/换脸
-- 生成式内容
+- 重打光（Relight）
+- 用生成式 AI 在照片中添加物体
+- 生成式填充（Generative Healing），移除物体并补全背景
+- 胶片边框（请看我的另一个项目 [AltRaw Edgeprint](https://github.com/zidage/altraw-edgeprint)）
 
 我不会为了一些使用频率只有万分之一、且违背我心目中摄影本质的***技术奇观***而让我的软件变得臃肿。如果你喜欢以上的那些功能，你可以使用 CLI 连通你自己的处理脚本，并使用适合后续调整的格式（比如 32-bit EXR）来传递图像。
 
