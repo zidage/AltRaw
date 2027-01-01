@@ -100,6 +100,11 @@ alcedo_add_slang_kernels(AlcedoVulkanKernels
 )
 
 alcedo_add_slang_kernels(AlcedoVulkanKernels
+    GROUP repair
+    SOURCE "${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/shader/repair.slang"
+    KERNELS repair_coverage repair_difference repair_sweep repair_residual repair_composite
+)
+alcedo_add_slang_kernels(AlcedoVulkanKernels
     GROUP mixer
     SOURCE "${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/shader/mixer.slang"
     KERNELS mixer_initial mixer_grade mixer_combine mixer_scene

@@ -5,7 +5,7 @@
 
 Planned on 2026-12-31. Revised on 2027-01-01. [Feature #1768](https://github.com/zidage/AltRaw/issues/1768) owns SH1 through SH9.
 This standalone plan uses [AltRaw 0aafb8d8d](https://github.com/zidage/AltRaw/tree/0aafb8d8d60efd381079e6db51b1ba88a374f20d).
-SH1 through SH3 are complete. SH4 through SH9 are planned.
+SH1 through SH4 are complete. SH5 through SH9 are planned.
 
 ## What photographers need
 
@@ -297,7 +297,7 @@ Keep each phase under 2,000 changed lines. Check the combined PR against the rep
 | SH1 | Document values and compatibility before mutations | Audit | 550–800 | Complete |
 | SH2 | Local Undo and atomic session publication | SH1 | 800–1,050 | Complete |
 | SH3 | Region planning and independent reads before solving | SH2 | 900–1,200 | Complete |
-| SH4 | Numerical behavior independent of scheduling | SH3 | 850–1,150 | Planned |
+| SH4 | Numerical behavior independent of scheduling | SH3 | 850–1,150 | Complete |
 | SH5 | Develop sampling, cache and peak memory | SH4 | 1,150–1,550 | Planned |
 | SH6 | Deterministic source selection without UI | SH5 | 550–800 | Planned |
 | SH7 | Temporary Develop panel and brush input | SH6 | 1,100–1,500 | Planned |
@@ -616,9 +616,106 @@ Failure — Missing boundary, nonfinite result or exceeded limit → return the 
 Run **V**. Add `ConstantOffsetKeepsSourceGradients`, `ExteriorAndAlphaStayUnchanged`,
 `CloneUsesTheChosenSource` and `UnconvergedSolveReportsFailure`. Check dimensions, range and finite values.
 
-- [ ] The solver meets its residual criterion. Tests cover edge coverage, HDR, negative values and failure.
+- [x] The solver meets its residual criterion. Tests cover edge coverage, HDR, negative values and failure.
 
-**Completion record** — Pending.
+##### SH4 completion record (2027-01-01)
+
+**Complete** on `docs/spot-healing-plan` after `e87760bb9` in [PR #1769](https://github.com/zidage/AltRaw/pull/1769).
+The phase adds 1,117 lines and removes 4.
+
+[SolveVulkanRepairs](../../../../altraw/src/edit/runtime/vulkan/vulkan_repair_pass.cpp) takes independent
+pairs of post-Lens patches. The [kernels](../../../../altraw/src/edit/runtime/vulkan/shader/repair.slang)
+map decoded texels to reference pixels. They give a full interior texel weight one.
+At the outline they count the union of 8 by 8 samples inside the clipped bounds and scale by area.
+Only intersecting dabs contribute to the sample mask. The source uses the fractional taps from SH3.
+Clone allocates no correction field. It uses one readback to check the composite.
+
+Heal starts with zero interior correction. Only exterior four-neighbors supply differences and the
+boundary maximum. A covered texel may lack a neighbor only at a physical image edge.
+Every proper connected component of the covered set has an edge to the exterior on this rectangular grid.
+A completely covered grid has none. Reject it before division.
+
+The solver dispatches independent grids together along Z. Each red or black dispatch records a write.
+The next dispatch inserts the Vulkan memory dependency. Red-black Gauss-Seidel uses over-relaxation
+to speed up broad repairs. For the shorter patch dimension n, use `clamp(2 / (1 + pi/n), 1, 1.95)`.
+Check after 16 sweeps, then every 64 sweeps and at the limit. Remove converged grids from later groups.
+Read 24 bytes per patch at each check. Require all three maxima to meet
+`1e-5 * max(1, max(abs(T - S)) on the boundary)`. The 4,096-sweep limit gives more than three
+times the largest measured count. Larger or more difficult shapes can still report nonconvergence.
+The SPIR-V check caught the Iris Xe array access from #1614. Scalar loads at the grid address passed.
+
+```text
+PlanRepairReads -> ReadVulkanRepairPatches -> SolveVulkanRepairs -> coverage
+  -> Heal -> boundary differences -> red and black sweeps -> maximum residual per channel
+  -> Clone -> aligned source directly
+  -> blend RGB into separate textures -> check finite output -> return all leases in input order
+Missing support, nonfinite arithmetic or exceeded limit -> throw with repair ID
+  -> release private outputs -> caller cancels render -> no partial result
+```
+
+**Windows Debug** with Brush Mask on, NVIDIA GeForce RTX 3080 Laptop GPU, driver 610.62,
+Vulkan 1.4.341 and validation on. The 640 by 300 synthetic image uses a 1:1 reference grid.
+The red boundary difference is 2. Green and blue vary linearly. A larger defect at (150, 150)
+must not affect the tolerance of 2e-5. Each bent stroke has 97 points.
+Maxima are absolute equation residuals. Wall time covers allocation, dispatch, waits and composite
+after both input copies finish. Only the first disc includes initial pipeline creation.
+The median covers five more solves per shape with the same input leases and fresh output.
+These times exclude full-frame rendering.
+
+| Shape | Radius (px) | Sweeps | Max R | Max G | Max B | First (ms) | Median (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Disc | 2 | 16 | 5.722e-6 | 3.725e-9 | 8.345e-7 | 59.079 | 1.093 |
+| Disc | 12 | 80 | 1.907e-6 | 4.470e-8 | 5.960e-7 | 3.384 | 2.678 |
+| Disc | 32 | 144 | 7.629e-6 | 4.470e-7 | 1.192e-6 | 5.390 | 4.850 |
+| Disc | 128 | 1104 | 1.860e-5 | 2.027e-6 | 2.265e-6 | 41.215 | 39.407 |
+| Bent stroke | 18 | 144 | 8.583e-6 | 1.431e-6 | 1.073e-6 | 7.771 | 5.016 |
+| Bent stroke | 1 | 80 | 2.861e-6 | 4.768e-7 | 2.980e-7 | 3.391 | 3.198 |
+
+**Group V** passed 14/14 in 6.45 s. The three related suites passed 42/42 in 14.78 s.
+No failures or skips. The start check created all 127 pipelines and reported zero nonfinite
+values in the built-in Bayer Develop. The probe built. No simulated device ran.
+
+- `DiscAndStrokeResidualsMeetBoundaryScaledLimit` checks the three residuals, the repaired center and the inner disc equation.
+- `ConstantOffsetKeepsSourceGradients` checks the recovered texture under a constant RGB offset.
+- `ExteriorAndAlphaStayUnchanged` checks exterior pixels, target alpha, separate output storage and the intact sensor image.
+- `CloneUsesTheChosenSource` checks fractional taps at half decode scale, outline weights and zero sweeps.
+- `RetracingKeepsTheUnionAndTheGap` checks that overlapping dabs keep the same weights after retracing and leave the gap intact.
+- `ImageCornersCountOnlyPhysicalNeighbors` checks the correction at all four corners.
+- `IndependentGridsFinishInDifferentGroupsWithCloneInTheBatch` checks two different convergence times and a Clone in input order.
+- `UnconvergedSolveReportsFailure` checks a one-sweep limit and the repair ID in the error.
+- `FullImageWithoutExteriorFailsBeforeIteration` rejects a Heal without any known boundary.
+- `MissingApronInsideImageIsNotAnImageEdge` rejects a truncated target.
+- `NonfiniteCompositeDiscardsEveryOutput` checks that a NaN in the second source releases both outputs.
+- `SubpixelDiscKeepsPartialWeight` checks the area of a disc with radius 1/32 pixel.
+- `MissingFractionalTapRejectsBeforeDispatch` checks that missing support stops work before buffer allocation.
+- `NonfiniteBoundaryStopsBeforeSweeps` checks that an infinite difference stops work at the first readback.
+
+| Related target | Passed / discovered | Evidence |
+| --- | ---: | --- |
+| `VulkanGeometryColorTest` | 14/14 | Post-Lens reads, Geometry and color |
+| `VulkanComputePipelineCacheTest` | 15/15 | Catalog matches every module and creates each pipeline |
+| `VulkanShaderModuleRegistryTest` | 13/13 | Kernel inventory and module loading |
+
+```powershell
+$env:LINK = '/CGTHREADS:2'
+$env:PATH = "$PWD\build\debug\vcpkg_installed\x64-windows\debug\bin;$env:PATH"
+$env:ALCEDO_VULKAN_DEVICE = 'RTX 3080 Laptop'
+foreach ($target in 'RepairVulkanTest','VulkanGeometryColorTest','VulkanComputePipelineCacheTest',
+         'VulkanShaderModuleRegistryTest','alcedo_gpu_check','alcedo_vulkan_pipeline_probe') {
+  cmd /c scripts\msvc_env.cmd --build build\debug --target $target --parallel 4
+}
+ctest --test-dir build/debug -N -R '^RepairVulkanTest\.'
+ctest --test-dir build/debug -R '^RepairVulkanTest\.' -j 1 --no-tests=error --output-on-failure -V
+$pattern = '^(VulkanGeometryColorTest|VulkanComputePipelineCacheTest|VulkanShaderModuleRegistryTest)\.'
+ctest --test-dir build/debug -N -R $pattern
+ctest --test-dir build/debug -R $pattern -j 1 --no-tests=error --output-on-failure
+& build/debug/altraw/src/alcedo-gpu-check.exe --vulkan
+```
+
+All final commands returned 0. The pass has 221 lines, its header 53, the shader 205,
+the kernel descriptors 54 and the tests 465. No changed file exceeds 1,000 lines.
+SH5 owns dependencies between repairs, memory admission and scene integration.
+No full suite, manual UI input, photo review, end-to-end repaired export, Linux or macOS run here.
 
 ### SH5 Share the repaired image
 
