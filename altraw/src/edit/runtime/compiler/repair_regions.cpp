@@ -38,13 +38,19 @@ auto Include(RectI a, RectI b) -> RectI {
   return {x, y, std::max(a.X1(), b.X1()) - x, std::max(a.Y1(), b.Y1()) - y};
 }
 
+auto Intersect(RectI a, RectI b) -> RectI {
+  const auto x = std::max(a.x, b.x);
+  const auto y = std::max(a.y, b.y);
+  return {x, y, std::max(0, std::min(a.X1(), b.X1()) - x),
+          std::max(0, std::min(a.Y1(), b.Y1()) - y)};
+}
+
 /// A stroke can leave and re-enter the photo. A rectangle in the gap between
 /// its dabs does not read this stroke, even if the two bounding boxes intersect.
 auto WritesRegion(const RepairOperation& repair, RectI bounds, RectI region,
                   const Matrix3x3& decoded_to_reference) -> bool {
-  if (bounds.x >= region.X1() || region.x >= bounds.X1() || bounds.y >= region.Y1() ||
-      region.y >= bounds.Y1())
-    return false;
+  region = Intersect(bounds, region);
+  if (!region.width || !region.height) return false;
   const double sx     = decoded_to_reference.m[0];
   const double sy     = decoded_to_reference.m[4];
   const double radius = repair.Radius();
@@ -102,28 +108,21 @@ auto WithBoundary(RectI covered, Extent2D size) -> RectI {
   return Clip(covered.x - 1.0, covered.y - 1.0, covered.X1() + 1.0, covered.Y1() + 1.0, size);
 }
 
-/// Translate the clipped target and its valid four-neighbors together. Preserve fractional
-/// offsets for source interpolation. Do not extend the source by repeating an edge.
-auto CompleteRead(std::size_t index, const RepairOperation& repair, RectI covered,
-                  const ResolvedRenderGeometry& geometry) -> RepairRead {
-  const auto size = geometry.decoded_extent;
-  const auto   target = WithBoundary(covered, size);
+/// A different demosaic or a thumbnail can remove source pixels. Keep the original translation
+/// and restrict the target and its neighbors to pixels with all required interpolation taps.
+auto SupportedRead(std::size_t index, const RepairOperation& repair, RectI requested,
+                   const ResolvedRenderGeometry& geometry) -> RepairRead {
+  const auto   size    = geometry.decoded_extent;
   const auto   anchor = repair.Target().front();
   const double dx     = (double(repair.Source().x) - anchor.x) / geometry.decoded_to_reference.m[0];
   const double dy     = (double(repair.Source().y) - anchor.y) / geometry.decoded_to_reference.m[4];
-  const auto   x      = target.x + std::floor(dx);
-  const auto   y      = target.y + std::floor(dy);
-  const auto   end_x  = target.X1() + std::ceil(dx);
-  const auto   end_y  = target.Y1() + std::ceil(dy);
-  if (x < 0 || y < 0 || end_x > size.width || end_y > size.height) {
-    throw std::runtime_error("Repair " + std::string(repair.Id()) + " requires source [" +
-                             std::to_string(x) + ", " + std::to_string(end_x) + ") x [" +
-                             std::to_string(y) + ", " + std::to_string(end_y) +
-                             ") outside decoded image " + std::to_string(size.width) + " x " +
-                             std::to_string(size.height));
-  }
-  const RectI    source{static_cast<int>(x), static_cast<int>(y), static_cast<int>(end_x - x),
-                     static_cast<int>(end_y - y)};
+  const auto   support = Clip(-std::floor(dx), -std::floor(dy), size.width - std::ceil(dx),
+                              size.height - std::ceil(dy), size);
+  const auto   target  = Intersect(requested, support);
+  if (!target.width || !target.height) return {};
+  const RectI    source{static_cast<int>(target.x + std::floor(dx)),
+                     static_cast<int>(target.y + std::floor(dy)),
+                     target.width + (dx != std::floor(dx)), target.height + (dy != std::floor(dy))};
   constexpr auto max_pixels = std::numeric_limits<std::size_t>::max() / (4 * sizeof(float));
   if (static_cast<std::size_t>(source.width) > max_pixels / source.height) {
     throw std::overflow_error("Repair " + std::string(repair.Id()) + " exceeds RGBA patch size");
@@ -140,7 +139,10 @@ void ValidateRepairPlacement(const RepairOperation&        repair,
                              const ResolvedRenderGeometry& geometry) {
   const auto covered = CoveredBounds(repair.Target(), repair.Radius(), geometry);
   if (!covered.width || !covered.height) throw std::runtime_error("Repair target misses the photo");
-  (void)CompleteRead(0, repair, covered, geometry);
+  const auto requested = WithBoundary(covered, geometry.decoded_extent);
+  if (SupportedRead(0, repair, requested, geometry).target != requested)
+    throw std::runtime_error("Repair " + std::string(repair.Id()) +
+                             " requires source pixels outside the decoded image");
 }
 
 auto RepairTargetRegion(std::span<const Vector2> path, float radius,
@@ -160,13 +162,15 @@ auto PlanRepairReads(std::span<const RepairOperation> repairs,
     if (!repair.Enabled()) continue;
     const auto covered = CoveredBounds(repair.Target(), repair.Radius(), geometry);
     if (!covered.width || !covered.height) continue;
+    const auto read =
+        SupportedRead(i - 1, repair, WithBoundary(covered, geometry.decoded_extent), geometry);
     const auto writes = [&](RectI region) {
-      return WritesRegion(repair, covered, region, geometry.decoded_to_reference);
+      return WritesRegion(repair, read.target, region, geometry.decoded_to_reference);
     };
     if (writes(scene) || std::ranges::any_of(reads, [&](const RepairRead& later) {
           return writes(later.source) || writes(later.target);
         })) {
-      reads.push_back(CompleteRead(i - 1, repair, covered, geometry));
+      reads.push_back(read);
     }
   }
   std::ranges::reverse(reads);

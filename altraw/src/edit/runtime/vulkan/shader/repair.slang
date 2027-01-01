@@ -104,10 +104,12 @@ void repair_coverage(uint3 id : SV_DispatchThreadID, uniform Patch p) {
   if (id.x >= g.width || id.y >= g.height) return;
   float weight = Coverage(p, id.xy);
   ((float*)g.coverage)[id.y * g.width + id.x] = weight;
-  // A missing neighbor is legal only at a physical image edge.
+  // The solve ends where either the target or the last source tap reaches the image edge.
+  uint2 lastTap = p.source_origin + id.xy + uint2(p.fraction.x > 0 ? 1 : 0, p.fraction.y > 0 ? 1 : 0);
   if (weight > 0 && g.correction != 0 &&
-      (any((id.xy == 0) & (p.origin != 0)) ||
-       any((id.xy + 1 == uint2(g.width, g.height)) & (p.origin + id.xy + 1 != p.image_size))))
+      (any((id.xy == 0) & (p.origin != 0) & (p.source_origin != 0)) ||
+       any((id.xy + 1 == uint2(g.width, g.height)) & (p.origin + id.xy + 1 != p.image_size) &
+           (lastTap + 1 != p.image_size))))
     Fail(g, 2);
 }
 

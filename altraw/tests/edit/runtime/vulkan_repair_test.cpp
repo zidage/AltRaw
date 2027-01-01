@@ -375,6 +375,31 @@ TEST_F(VulkanRepair, FullImageWithoutExteriorFailsBeforeIteration) {
   ExpectFailure(device, plan, batch, "entire: missing exterior boundary");
 }
 
+TEST_F(VulkanRepair, HealUsesTheLastSupportedPixelAtFractionalSourceEdges) {
+  VulkanRenderDevice device;
+  device.BeginRender();
+  for (const auto source : {Vector2{0.75f, 0.75f}, Vector2{63.25f, 63.25f}}) {
+    const RepairOperation op{"edge", {{32.5f, 32.5f}}, 6, source, RepairMode::Heal, true};
+    const auto            plan = Plan({&op, 1}, {64, 64});
+    const auto&           read = plan.repair_reads.at(0);
+    ASSERT_TRUE(read.target.Contains(32, 32));
+    EXPECT_EQ(read.source.width, read.target.width + 1);
+    EXPECT_EQ(read.source.height, read.target.height + 1);
+    const auto  before  = Upload(device, plan, [](unsigned x, unsigned y) {
+      return Pixel{x == 32 && y == 32 ? 4.f : 0.5f, 0.25f, 0.75f, 0.8f};
+    });
+    const auto  patches = ReadVulkanRepairPatches(device, plan, read);
+    const auto  result  = SolveOne(device, plan, op, patches);
+    const auto  pixels  = Download(device, result, read.target);
+    const auto& center  = pixels.at((32 - read.target.y) * read.target.width + 32 - read.target.x);
+    EXPECT_NEAR(center[0], before[32 * 64 + 31][0], 1e-5f);
+    EXPECT_EQ(center[3], before[32 * 64 + 32][3]);
+    EXPECT_GT(result.sweeps, 0U);
+  }
+  device.EndRender();
+  device.WaitIdle();
+}
+
 TEST_F(VulkanRepair, MissingApronInsideImageIsNotAnImageEdge) {
   const RepairOperation op{"short", {{24.5f, 24.5f}}, 8, {88.5f, 24.5f}, RepairMode::Heal, true};
   auto                  plan = Plan({&op, 1}, {128, 64});

@@ -472,6 +472,22 @@ TEST_F(RepairScene, LatestCoveredTapWinsAcrossGapsOrderAndFractionalReads) {
   EXPECT_EQ(image.at(At(32)), image.at(At(104)));
 }
 
+TEST_F(RepairScene, ClippedCloneLeavesEarlierPixelsBeyondTheLastSourceTap) {
+  Photo      p;
+  const auto bright = Spot("bright", 64.5f, 144.5f, RepairMode::Clone);
+  const auto edge   = Spot("edge", 64.5f, 191.5f, RepairMode::Clone);
+  Install(p.doc, {bright, edge});
+  for (int frame = 0; frame < 2; ++frame) {
+    p.Render();
+    const auto image = p.Geometry();
+    EXPECT_NE(image.at(At(144)), image.at(At(191)));
+    EXPECT_EQ(image.at(At(64)), image.at(At(191)));
+    EXPECT_EQ(image.at(At(65)), image.at(At(145)));
+    EXPECT_EQ(p.device.PassStats().repair_clones, 2u);
+    EXPECT_EQ(p.device.PassStats().repair_searches, 0u);
+  }
+}
+
 TEST_F(RepairScene, CameraSampleKeepsOriginalPixelsOnColdAndCachedViews) {
   Photo p;
   for (float scale : {1.f, 0.8f}) {
