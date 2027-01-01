@@ -2335,6 +2335,7 @@ Original source files on disk will be kept.</source>
         <translation type="unfinished"></translation>
     </message>
     <message><source>Add Brush Mask</source><translation>Add Brush Mask</translation></message>
+    <message><source>Spot Healing</source><translation>Spot Healing</translation></message>
 </context>
 <context>
     <name>EditorAdjustmentStack</name>
@@ -2399,6 +2400,7 @@ Original source files on disk will be kept.</source>
         <source>Compare</source>
         <translation type="unfinished"></translation>
     </message>
+    <message><source>Spot Healing</source><translation>Spot Healing</translation></message>
 </context>
 <context>
     <name>EditorCloseConfirmDialog</name>
@@ -7919,5 +7921,36 @@ The verified backup was restored and reopened.</translation>
     <name>EditorGraphViewSwitch</name>
     <message><source>Nodes</source><translation>Nodes</translation></message>
     <message><source>Layers</source><translation>Layers</translation></message>
+</context>
+<context>
+    <name>SpotHealingPanel</name>
+    <message><source>Spot Healing</source><translation>Spot Healing</translation></message>
+    <message><source>Radius</source><translation>Radius</translation></message>
+    <message><source>Repairs</source><translation>Repairs</translation></message>
+    <message><source>No repairs</source><translation>No repairs</translation></message>
+    <message><source>Clone stroke</source><translation>Clone stroke</translation></message>
+    <message><source>Clone spot</source><translation>Clone spot</translation></message>
+    <message><source>Heal stroke</source><translation>Heal stroke</translation></message>
+    <message><source>Heal spot</source><translation>Heal spot</translation></message>
+    <message><source>%1 %2, %3 px</source><translation>%1 %2, %3 px</translation></message>
+    <message><source>Disable repair %1</source><translation>Disable repair %1</translation></message>
+    <message><source>Enable repair %1</source><translation>Enable repair %1</translation></message>
+    <message><source>Delete repair %1</source><translation>Delete repair %1</translation></message>
+    <message><source>Done</source><translation>Done</translation></message>
+</context>
+<context>
+    <name>RepairViewport</name>
+    <message><source>Pick source</source><translation>Pick source</translation></message>
+    <message><source>Set source here</source><translation>Set source here</translation></message>
+    <message><source>Find source</source><translation>Find source</translation></message>
+    <message><source>Heal</source><translation>Heal</translation></message>
+    <message><source>Clone</source><translation>Clone</translation></message>
+    <message><source>Enable</source><translation>Enable</translation></message>
+    <message><source>Delete</source><translation>Delete</translation></message>
+    <message><source>Previous repair</source><translation>Previous repair</translation></message>
+    <message><source>Next repair</source><translation>Next repair</translation></message>
+    <message><source>Could not find a source</source><translation>Could not find a source</translation></message>
+    <message><source>Retry</source><translation>Retry</translation></message>
+    <message><source>Discard</source><translation>Discard</translation></message>
 </context>
 </TS>

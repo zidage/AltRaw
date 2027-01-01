@@ -202,7 +202,7 @@ target_link_libraries(EditorToolTestPorts PUBLIC EditorSessionService EditorComp
   EditGraph EditMaskCore EditorMiniGitMaterializer PipelineMgmtService ProjectService PipelineHistory
   EditPipeline EditRuntime EditRuntimeVulkanPasses)
 add_executable(RepairSessionTest ${ALCEDO_TEST_ROOT}/app/repair_session_test.cpp)
-target_link_libraries(RepairSessionTest PRIVATE EditorToolTestPorts GTest::gtest_main EditRuntimeVulkanPasses)
+target_link_libraries(RepairSessionTest PRIVATE EditorToolTestPorts GTest::gtest_main EditRuntimeVulkanPasses Qt6::Gui)
 add_dependencies(RepairSessionTest AlcedoVulkanKernels)
 set_target_properties(RepairSessionTest PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/altraw/tests"
@@ -2474,6 +2474,22 @@ alcedo_ui_gtest_discover_tests(EditorMaskRangeAdapterTest
     TEST_PREFIX "EditorMaskRangeAdapterTest."
     PROPERTIES LABELS "editor_session;mask_ranges")
 alcedo_register_test_target(EditorMaskRangeAdapterTest ui)
+
+add_executable(RepairControlsTest
+    ${ALCEDO_TEST_ROOT}/ui/repair_controls_test.cpp
+    ${ALCEDO_TEST_ROOT}/ui/widget_test_main.cpp)
+target_include_directories(RepairControlsTest PRIVATE ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR})
+target_link_libraries(RepairControlsTest PRIVATE AlbumBackendLib EditorSessionService
+    EditMaskCore AppTheme GTest::gtest Qt6::Quick Qt6::QuickControls2 Qt6::Test Qt6::Widgets)
+target_compile_definitions(RepairControlsTest PRIVATE ALCEDO_TEST_SRC_DIR="${ALCEDO_SRC_DIR}")
+qt_add_resources(RepairControlsTest "repair_icons"
+    PREFIX "/" BASE "${ALCEDO_SRC_DIR}/config"
+    FILES "${ALCEDO_SRC_DIR}/config/panel_icons/eye.svg"
+          "${ALCEDO_SRC_DIR}/config/panel_icons/eye-off.svg"
+          "${ALCEDO_SRC_DIR}/config/panel_icons/trash.svg")
+alcedo_ui_gtest_discover_tests(RepairControlsTest
+    TEST_PREFIX "RepairControlsTest." PROPERTIES LABELS "repairs")
+alcedo_register_test_target(RepairControlsTest ui)
 
 if(ALCEDO_ENABLE_BRUSH_MASK)
     add_executable(BrushControlsTest

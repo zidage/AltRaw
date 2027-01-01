@@ -3649,6 +3649,7 @@ Original source files on disk will be kept.</source>
         <translation>添加 AI 蒙版</translation>
     </message>
     <message><source>Add Brush Mask</source><translation>添加画笔蒙版</translation></message>
+    <message><source>Spot Healing</source><translation>污点修复</translation></message>
 </context>
 <context>
     <name>EditorAdjustmentStack</name>
@@ -3717,6 +3718,7 @@ Original source files on disk will be kept.</source>
         <source>Detail</source>
         <translation>细节</translation>
     </message>
+    <message><source>Spot Healing</source><translation>污点修复</translation></message>
 </context>
 <context>
     <name>EditorAiMaskPanel</name>
@@ -12658,6 +12660,7 @@ The verified backup was restored and reopened.</source>
         <source>The graph is read-only</source>
         <translation>节点图只读</translation>
     </message>
+    <message><source>No photo is open</source><translation>未打开照片</translation></message>
 </context>
 <context>
     <name>EditorMixerGroupRow</name>
@@ -12796,5 +12799,36 @@ The verified backup was restored and reopened.</source>
     <message><source>Reserved by %1</source><translation>%1 已预留内存</translation></message>
     <message><source>Feasible with %1 of swap</source><translation>交换额度为 %1 时可行</translation></message>
     <message><source>0 – %1</source><translation>0 – %1</translation></message>
+</context>
+<context>
+    <name>SpotHealingPanel</name>
+    <message><source>Spot Healing</source><translation>污点修复</translation></message>
+    <message><source>Radius</source><translation>半径</translation></message>
+    <message><source>Repairs</source><translation>修复点</translation></message>
+    <message><source>No repairs</source><translation>暂无修复点</translation></message>
+    <message><source>Clone stroke</source><translation>仿制笔触</translation></message>
+    <message><source>Clone spot</source><translation>仿制点</translation></message>
+    <message><source>Heal stroke</source><translation>修复笔触</translation></message>
+    <message><source>Heal spot</source><translation>修复点</translation></message>
+    <message><source>%1 %2, %3 px</source><translation>%1 %2，%3 像素</translation></message>
+    <message><source>Disable repair %1</source><translation>禁用修复点 %1</translation></message>
+    <message><source>Enable repair %1</source><translation>启用修复点 %1</translation></message>
+    <message><source>Delete repair %1</source><translation>删除修复点 %1</translation></message>
+    <message><source>Done</source><translation>完成</translation></message>
+</context>
+<context>
+    <name>RepairViewport</name>
+    <message><source>Pick source</source><translation>选择源点</translation></message>
+    <message><source>Set source here</source><translation>在此处设置源点</translation></message>
+    <message><source>Find source</source><translation>查找源点</translation></message>
+    <message><source>Heal</source><translation>修复</translation></message>
+    <message><source>Clone</source><translation>仿制</translation></message>
+    <message><source>Enable</source><translation>启用</translation></message>
+    <message><source>Delete</source><translation>删除</translation></message>
+    <message><source>Previous repair</source><translation>上一个修复点</translation></message>
+    <message><source>Next repair</source><translation>下一个修复点</translation></message>
+    <message><source>Could not find a source</source><translation>找不到合适的源点</translation></message>
+    <message><source>Retry</source><translation>重试</translation></message>
+    <message><source>Discard</source><translation>丢弃</translation></message>
 </context>
 </TS>

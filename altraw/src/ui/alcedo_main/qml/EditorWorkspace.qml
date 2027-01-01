@@ -104,6 +104,14 @@ Item {
                                                  || !!(root.hasImage && aiMaskTool
                                                        && aiMaskTool.active)
                                                  || (root.hasImage && root.comparisonShown))
+    readonly property var repairs: editorSession?.repairs ?? null
+    readonly property bool repairing: !!repairs?.active && editorEditControlsEnabled
+    onRepairingChanged: {
+        if (repairing) {
+            if (eyedropper) eyedropper.disarm()
+            viewportInteractionLayer.forceActiveFocus()
+        }
+    }
     readonly property var maskCreation: editorSession ? editorSession.maskCreation : null
     readonly property var brush: maskCreation && maskCreation.toolKind === "brush"
                                  && !aiMaskToolActive ? maskCreation.brush : null
@@ -124,7 +132,7 @@ Item {
     readonly property var eyedropper: editorSession ? editorSession.eyedropper : null
     readonly property bool eyedropperOwnsLeftButton: !!(eyedropper && eyedropper.ownsLeftButton)
     // A tool owns the left button: no left-button pan and no double-click zoom.
-    readonly property bool toolOwnsLeftButton: maskOwnsLeftButton || eyedropperOwnsLeftButton
+    readonly property bool toolOwnsLeftButton: repairing || maskOwnsLeftButton || eyedropperOwnsLeftButton
 
     // The crop tool and a mask tool take the left button from the eyedropper.
     onMaskOwnsLeftButtonChanged: {
@@ -146,6 +154,7 @@ Item {
                                             && root.colorProbe.available
 
     function bindMaskOverlay() {
+        if (repairs && editorOverlayItem) repairs.bindOverlay(editorOverlayItem)
         if (maskCreation && editorOverlayItem)
             maskCreation.bindOverlayItem(editorOverlayItem)
     }
@@ -631,6 +640,16 @@ Item {
                         z: 4
                     }
 
+                    Loader {
+                        anchors.fill: parent
+                        z: viewportInteractionLayer.z + 1
+                        active: root.repairing
+                        sourceComponent: RepairViewport {
+                            tool: root.repairs
+                            inputEnabled: root.repairing && root.viewportInputEnabled
+                        }
+                    }
+
                     // Pointer handlers call the typed interaction surface. They do
                     // not own crop math or view transform state.
                     HoverHandler {
@@ -642,7 +661,8 @@ Item {
                         // shows that bitmap cursor, so it is not applied here.
                         // The AI Mask tool draws its own cursor in aiMaskInputOverlay.
                         // An armed eyedropper shows a cross.
-                        cursorShape: root.aiMaskOwnsLeftButton || brushCursor.visible
+                        cursorShape: (root.repairing && (!root.repairs.failed || root.repairs.picking))
+                                     || root.aiMaskOwnsLeftButton || brushCursor.visible
                                      ? Qt.BlankCursor
                                      : root.brush && root.brush.pan ? Qt.OpenHandCursor
                                      : root.brush && root.brush.mode === "move" ? Qt.SizeAllCursor
@@ -658,6 +678,7 @@ Item {
                                             point.position.x, point.position.y)
                                 editorInteraction.handleHoverMove(point.position.x - hoverOffset.x,
                                                                   point.position.y - hoverOffset.y)
+                                if (root.repairing) root.repairs.hover(point.position)
                                 if (root.brush)
                                     root.brush.setModifiers(point.modifiers)
                                 if (root.maskCreation)
@@ -668,7 +689,10 @@ Item {
                                 viewportSlot.updateLiveColorSample()
                             }
                         }
-                        onHoveredChanged: viewportSlot.updateLiveColorSample()
+                        onHoveredChanged: {
+                            if (!hovered && root.repairing) root.repairs.hover(Qt.point(-1, -1))
+                            viewportSlot.updateLiveColorSample()
+                        }
                     }
 
                     // PointHandler records the true press position (no drag-distance
@@ -686,6 +710,7 @@ Item {
                         acceptedButtons: Qt.LeftButton | Qt.MiddleButton
                         property int _activeButton: Qt.LeftButton
                         property bool _pressed: false
+                        property bool _repairStream: false
                         property bool _maskStream: false
                         property bool _aiMaskStream: false
                         // Left press of an armed eyedropper: the release samples the press point.
@@ -731,7 +756,11 @@ Item {
                                                                      point.position.y)
                             _aiMaskStream = false
                             _eyedropperPress = false
-                            if (_activeButton === Qt.LeftButton && root.eyedropperOwnsLeftButton) {
+                            _repairStream = root.repairing && _activeButton === Qt.LeftButton
+                            if (_repairStream) {
+                                viewportInteractionLayer.forceActiveFocus(Qt.MouseFocusReason)
+                                root.repairs.press(point.position, !!(point.modifiers & Qt.AltModifier))
+                            } else if (_activeButton === Qt.LeftButton && root.eyedropperOwnsLeftButton) {
                                 _eyedropperPress = true
                                 _maskStream = false
                                 _eyedropperPoint = Qt.point(point.position.x - _offset.x,
@@ -759,7 +788,11 @@ Item {
                         function finishMaskOrPan() {
                             var x = finishX()
                             var y = finishY()
-                            if (_eyedropperPress) {
+                            if (_repairStream) {
+                                if (_canceled || !root.repairing) root.repairs?.cancelInput()
+                                else root.repairs.move(Qt.point(x, y), true)
+                                _repairStream = false
+                            } else if (_eyedropperPress) {
                                 // A point outside the photograph requests nothing.
                                 const p = _eyedropperPoint
                                 if (!_canceled && root.eyedropper
@@ -814,6 +847,11 @@ Item {
                             }
                             if (point.pressedButtons !== 0) {
                                 rememberItemPos(point.position.x, point.position.y)
+                            }
+                            if (_repairStream) {
+                                if (root.repairing && point.pressedButtons)
+                                    root.repairs.move(point.position, false)
+                                return
                             }
                             if (_eyedropperPress) {
                                 // The tool owns the left button: a drag does not pan.
@@ -1083,6 +1121,7 @@ Item {
                     readonly property bool colorProbePaused: !root.colorProbeShown
                                                              || !root.colorProbe.enabled
                                                              || editorInteraction.cropToolEnabled
+                                                             || root.repairing
                                                              || root.maskOwnsLeftButton
                                                              || root.aiMaskToolActive
                                                              || viewportPanDrag.active

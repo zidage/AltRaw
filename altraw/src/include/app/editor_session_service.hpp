@@ -30,6 +30,7 @@
 #include "app/editor_parameter_write.hpp"
 #include "app/editor_pending_input.hpp"
 #include "app/editor_render_intent.hpp"
+#include "app/editor_repair_input.hpp"
 #include "app/editor_save_checkpoint_service.hpp"
 #include "app/editor_serial_frame_admission.hpp"
 #include "app/editor_session_command_queue.hpp"
@@ -57,6 +58,8 @@
 namespace altraw {
 
 class CommitGraph;
+// Keep the Vulkan search implementation private to the service.
+class RepairEditSession;
 class PipelineDocument;
 
 /// Background-task restrictions pushed by the controller or task port into the
@@ -224,6 +227,10 @@ struct EditorAiMaskCommit {
 class IEditorSessionBackend {
  public:
   virtual ~IEditorSessionBackend() = default;
+  /// Queue one photo repair on the session owner.
+  virtual auto SubmitRepair(EditorRepairInput) -> EditorSessionResult {
+    return RejectComparison("This backend does not support repairs");
+  }
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
   /// Queue mapped input for the Brush tool of the specified image.
   virtual auto SubmitBrushInput(BrushInput) -> EditorSessionResult {
@@ -1145,6 +1152,7 @@ class EditorSessionService final : public IEditorSessionBackend {
 
   explicit EditorSessionService(Dependencies dependencies);
   ~EditorSessionService() override;
+  auto SubmitRepair(EditorRepairInput input) -> EditorSessionResult override;
   /// Queue a complete edit against the current image. The correlated result follows journal
   /// publication and identifies any inserted mask. Reject an active tool or a missing target.
   auto EditMask(EditorMaskEdit edit, EditCommitAttribution attribution) -> EditorSessionResult;
@@ -1666,6 +1674,9 @@ class EditorSessionService final : public IEditorSessionBackend {
   EditorPendingInputQueue                        pending_input_;
   EditorSerialFrameAdmission                     serial_admission_;
   EditorMaskCreationController                   mask_creation_;
+  std::unique_ptr<RepairEditSession>             repairs_;
+  std::function<void(RepairNotice)>              repair_observer_;
+  auto HandleRepair(EditorRepairInput input) -> EditorSessionResult;
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
   std::unique_ptr<BrushEditSession> brush_;
   std::optional<BrushEditHistory>   brush_history_;

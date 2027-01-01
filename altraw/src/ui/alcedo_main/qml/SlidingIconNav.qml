@@ -245,6 +245,7 @@ Rectangle {
                 NavButton { itemIndex: 7 }
                 NavButton { itemIndex: 8 }
                 NavButton { itemIndex: 9 }
+                NavButton { itemIndex: 10 }
             }
         }
     }

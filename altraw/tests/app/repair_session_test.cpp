@@ -3,6 +3,8 @@
 
 #include <gtest/gtest.h>
 
+#include <QBuffer>
+#include <QImage>
 #include <QString>
 #include <array>
 #include <cstdint>
@@ -11,6 +13,7 @@
 #include <future>
 #include <memory>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -18,6 +21,8 @@
 
 #include "../edit/input/prepared_raw_test_support.hpp"
 #include "../vulkan/vulkan_test_device.hpp"
+#include "app/editor_mini_git_materializer.hpp"
+#include "app/editor_session_bootstrap.hpp"
 #include "app/pipeline_document_history.hpp"
 #include "app/pipeline_history_applier.hpp"
 #include "app/pipeline_service.hpp"
@@ -33,11 +38,15 @@
 #include "edit/input/raw_input_loader.hpp"
 #include "edit/runtime/graph_compiler.hpp"
 #include "edit/runtime/vulkan/vulkan_develop_pass.hpp"
+#include "image/image_buffer.hpp"
+#include "image/raster_color_description.hpp"
 #include "json.hpp"
 #include "resources/compat/project_version_reader_012.hpp"
 #include "storage/store/storage_maintenance.hpp"
 #include "storage/store/storage_session.hpp"
+#include "support/default_document_render_backend.hpp"
 #include "support/editor_history_port_test_reads.hpp"
+#include "support/editor_session_test_ports.hpp"
 #include "support/test_temp_directory.hpp"
 #include "ui/alcedo_main/album_backend/editor_session_history_port.hpp"
 #include "ui/alcedo_main/album_backend/editor_session_pipeline_port.hpp"
@@ -184,6 +193,158 @@ class RepairSourceSession : public RepairSession {
   }
   std::uint64_t validation_errors_ = 0;
 };
+
+/// Keep the render job queued until the test has sent a release to the editor owner.
+class HeldRepairWorker final : public IEditorImageRenderPort {
+ public:
+  std::function<void(PipelineExecutor&)> work;
+  bool ScheduleRepair(std::function<void(PipelineExecutor&)> job) override {
+    work = std::move(job);
+    return true;
+  }
+  std::uint64_t ScheduleImages(EditorImageRenderRequest, EditorImageRenderCompletion,
+                               std::string*) override {
+    return 0;
+  }
+  void CancelImages(std::uint64_t) override {}
+  bool HasImageJob() const override { return false; }
+};
+
+class RepairEditor : public RepairSourceSession {
+ protected:
+  using Kind                                              = EditorRepairInput::Kind;
+  std::shared_ptr<HeldRepairWorker>                worker = std::make_shared<HeldRepairWorker>();
+  std::shared_ptr<test::FakeEditorCheckpointStore> checkpoints =
+      std::make_shared<test::FakeEditorCheckpointStore>();
+  std::shared_ptr<EditorSessionBootstrapSchedulerPort> scheduler =
+      std::make_shared<EditorSessionBootstrapSchedulerPort>();
+  std::unique_ptr<EditorSessionRuntime> runtime;
+  std::shared_ptr<ImageBuffer>          image;
+  RepairNotice                          notice;
+  void                                  SetUp() override {
+    RepairSourceSession::SetUp();
+    QImage pixels(192, 128, QImage::Format_RGB32);
+    pixels.fill(qRgb(160, 100, 60));
+    QBuffer buffer;
+    ASSERT_TRUE(buffer.open(QIODevice::WriteOnly) && pixels.save(&buffer, "PNG"));
+    const auto& bytes = buffer.data();
+    image = std::make_shared<ImageBuffer>(std::vector<std::uint8_t>(bytes.begin(), bytes.end()));
+    service_->InitializeImageRoot(
+        53,
+        CreateDefaultRasterPipelineDocument(ResolveRasterColorDescription(
+            std::as_bytes(std::span(image->GetBuffer())), RasterFileKind::Png)),
+        nullptr);
+    auto history = std::make_shared<EditorSessionHistoryPort>();
+    history->SetServices(
+        {[this](sl_element_id_t id) { return dir_ / (std::to_string(id) + ".wal"); }});
+    history->SetPipelinePort(pipeline_);
+    runtime = EditorSessionRuntime::CreateWithPorts(
+        pipeline_, history, std::make_shared<test::FakeEditorTaskPort>(), scheduler, checkpoints,
+        std::make_shared<test::FakeEditorThumbnailPort>(), nullptr, nullptr, worker);
+    auto& editor = *runtime->service;
+    editor.SetPresentationSinkId(1);
+    editor.SetPresentationSize(640, 480);
+    editor.Open(53, 530);
+    Drain();
+    ASSERT_EQ(editor.state(), EditorSessionState::Interactive);
+    Send(Kind::Open);
+    ASSERT_TRUE(notice.open) << notice.error;
+  }
+  void TearDown() override {
+    runtime.reset();
+    RepairSourceSession::TearDown();
+  }
+  size_t completed = 0;
+  void   Drain() {
+    runtime->service->DrainCommandQueueForTests();
+    while (completed < scheduler->scheduled().size()) {
+      const auto id = scheduler->scheduled()[completed++].request_id;
+      runtime->coordinator->NotifySchedulerCompleted(id, true);
+      runtime->service->DrainCommandQueueForTests();
+    }
+  }
+  void Send(Kind kind, RepairChange change = {}) {
+    EditorRepairInput input{kind, {53, 530}};
+    if (kind == Kind::Open) input.observe = [this](RepairNotice n) { notice = std::move(n); };
+    if (kind == Kind::Spot)
+      input.draft = std::make_shared<RepairDraft>(RepairDraft{"dot", {{80, 60}}, 4});
+    input.change      = std::move(change);
+    const auto result = runtime->service->SubmitRepair(std::move(input));
+    ASSERT_NE(result.kind, EditorSessionResultKind::Rejected) << result.message;
+    Drain();
+  }
+};
+
+TEST_F(RepairEditor, PhotoSwitchFinishesBeforeLeaving) {
+  service_->InitializeImageRoot(54, CreateDefaultPipelineDocument(), nullptr);
+  auto& editor   = *runtime->service;
+  auto  executor = test::MakeDefaultDocumentRenderExecutor(ExecutorRole::Interactive);
+  PipelineApplyRequest request;
+  request.require_host_output  = true;
+  auto& meta                   = request.submission.metadata;
+  meta.image_identity          = 530;
+  meta.session_epoch           = editor.active_image_load_request().value;
+  meta.presentation_request_id = 1;
+  const auto frame =
+      executor->ApplyImage(*test::EditorWorkingPreview(*pipeline_, 53), image, request);
+  ASSERT_TRUE(frame.pixels);
+  Send(Kind::Spot);
+  ASSERT_TRUE(notice.waiting && worker->work) << notice.error;
+  auto       job    = std::async(std::launch::async, [&] { worker->work(*executor); });
+  const auto result = editor.Switch(54, 540);
+  job.get();
+  Drain();
+  ASSERT_NE(result.kind, EditorSessionResultKind::Rejected) << result.message;
+  ASSERT_FALSE(notice.open) << notice.error;
+  ASSERT_TRUE(checkpoints->last_capture);
+  EXPECT_EQ(checkpoints->last_capture->element_id, 53);
+  EXPECT_EQ(checkpoints->last_capture->journal_records.size(), 1u);
+  EXPECT_EQ(checkpoints->last_capture->materialization.commits.size(), 1u);
+  ASSERT_EQ(editor.identity().element_id, 54);
+  EXPECT_TRUE(editor.pipeline_document()->Repairs().empty());
+}
+
+TEST_F(RepairEditor, MissingFrameKeepsDraftAndBlocksPhotoSwitchUntilDiscard) {
+  service_->InitializeImageRoot(54, CreateDefaultPipelineDocument(), nullptr);
+  auto& editor = *runtime->service;
+  Send(Kind::Spot);
+  ASSERT_TRUE(notice.waiting && worker->work);
+  auto executor = test::MakeDefaultDocumentRenderExecutor(ExecutorRole::Interactive);
+  worker->work(*executor);
+  Drain();
+  ASSERT_TRUE(notice.open && notice.waiting && notice.draft);
+  EXPECT_EQ(notice.draft->id, "dot");
+  EXPECT_NE(notice.error.find("No completed frame"), std::string::npos);
+  editor.Switch(54, 540);
+  Drain();
+  EXPECT_EQ(editor.identity().element_id, 53);
+  ASSERT_TRUE(notice.open && notice.waiting);
+  Send(Kind::Discard);
+  EXPECT_FALSE(notice.waiting);
+  Send(Kind::Finish);
+  EXPECT_FALSE(notice.open);
+  EXPECT_TRUE(editor.pipeline_document()->Repairs().empty());
+}
+
+TEST_F(RepairEditor, CancelRestoresOpeningRepairs) {
+  Send(Kind::Change, Insert(0, "a"));
+  Send(Kind::Finish);
+  Send(Kind::Open);
+  Send(Kind::Change, {0, Spot("a"), {}});
+  auto& editor = *runtime->service;
+  EXPECT_TRUE(editor.pipeline_document()->Repairs().empty());
+  editor.Undo();
+  Drain();
+  EXPECT_EQ(editor.pipeline_document()->Repairs().size(), 1u);
+  editor.Redo();
+  Drain();
+  EXPECT_TRUE(editor.pipeline_document()->Repairs().empty());
+  Send(Kind::Cancel);
+  ASSERT_FALSE(notice.open);
+  const auto doc = editor.pipeline_document();
+  ASSERT_EQ(doc->Repairs().size(), 1u);
+  EXPECT_EQ(doc->Repairs().front(), Spot("a"));
+}
 
 TEST_F(RepairSourceSession, OnlyCreationAndExplicitSearchRequestAnAnchorThroughReopen) {
   const auto         input = RawInputLoader::FromDirectRgb(gpu_dag_test::MakeF32RgbaPlane(96, 64),

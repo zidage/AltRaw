@@ -14,6 +14,7 @@
 #include "app/editor_session_request_ids.hpp"
 #include "edit/geometry/render_request.hpp"
 #include "edit/graph/pipeline_graph_snapshot.hpp"
+#include "edit/pipeline/pipeline_executor.hpp"
 #include "edit/runtime/mask_coverage_probe.hpp"
 #include "edit/runtime/pipeline_apply_request.hpp"
 #include "edit/runtime/rendered_pipeline_image.hpp"
@@ -98,6 +99,8 @@ using EditorImageRenderCompletion = std::function<void(EditorImageRenderResult r
 class IEditorImageRenderPort {
  public:
   virtual ~IEditorImageRenderPort() = default;
+  /// Run a source search between frames under the editor render lock. Rejection runs no job.
+  virtual bool ScheduleRepair(std::function<void(PipelineExecutor&)>) { return false; }
 
   /**
    * @brief Accept @p request and render it later on the editor worker.

@@ -5,7 +5,7 @@
 
 Planned on 2026-12-31. Revised on 2027-01-01. [Feature #1768](https://github.com/zidage/AltRaw/issues/1768) owns SH1 through SH9.
 This standalone plan uses [AltRaw 0aafb8d8d](https://github.com/zidage/AltRaw/tree/0aafb8d8d60efd381079e6db51b1ba88a374f20d).
-SH1 through SH6 are complete. SH7 through SH9 are planned.
+SH1 through SH7 are complete. SH8 and SH9 are planned.
 
 ## What photographers need
 
@@ -32,7 +32,7 @@ Only the repair belongs to the photo edit. Keep the original file intact.
 3. Use Poisson blending for Spot Heal and Heal. Offer Clone as an explicit choice.
 4. Keep both positions in full-image ReferenceSpace, the image coordinates before the user's rotation and crop.
 5. Keep the source after selection. Only creation, explicit search and dust sync can start a search.
-6. Click the Spot Healing brush in Develop to open a temporary panel. Radius is the only brush parameter.
+6. Click Spot Healing beside the Mask tools to open a temporary panel. Radius is the only brush parameter.
 7. Undo individual actions inside the session. Finish writes one photo edit. Cancel restores the opening state.
 8. Let the user correct any source. Keep ordinary copy, paste and presets independent of repairs.
 
@@ -85,13 +85,16 @@ Extend those checks where Spot Healing changes a caller.
 
 ## Interaction
 
-The Spot Healing brush belongs to Develop. The panel stays hidden until the user clicks the brush.
-Use the temporary Mask page pattern. Confirm the SH7 mock before product edits.
+The user approved the second mock on 2027-01-01. Put the Tabler bandage beside the Mask tools.
+Keep the selected node and the rail. Slide the navigation strip to a temporary page as for Mask.
+Show the tool on any editable photo without requiring a Develop or Grade selection.
 
 ```text
-Develop                     During a Spot Healing session
-[Spot Healing brush]        [Cancel]      Spot Healing      [Done]
-                            Radius     [-----------]       24 px
+Node name                   [Radial] [Gradient] [Brush] [AI] [Spot Healing]
+Navigation                  [Spot Healing]
+Temporary page              Radius     [-----------]       24 px
+                            Repairs in order    [Show or hide] [Delete]
+Fixed footer                [                Done                 ]
 
 Viewport                    source O -------- (target)
 ```
@@ -102,16 +105,18 @@ Viewport                    source O -------- (target)
 - Radius is in reference pixels. Show its value beside the slider. Brackets adjust the same value.
   The displayed 24 px is an example. Remember the last radius separately from Mask Brush preferences.
   Capture the radius at press for the whole stroke. A slider change alone creates no photo edit.
-  Do not expose diameter, feather, opacity, hardness, strength or a list of repairs in this panel.
+  Do not expose diameter, feather, opacity, hardness or strength.
+  Below Radius, show a scrolling list with order, shape, mode and radius.
+  Select a row to show its guides. Let each row enable, disable or delete that repair.
 - Click for a disc. Drag for a continuous stroke with one source offset.
   Draw the cursor immediately. On release, keep the target visible while the worker prepares a preview.
   Accept consecutive releases in order. A failed release must not let later work use an incorrect image.
 - Show guides only for the selected repair. Drag the source or target independently.
   Alt-click (Option-click on macOS) sets a manual source. Give keyboard users the same action in the viewport menu.
   Keep Find source, explicit Clone, Enable, Delete and selection navigation in that menu.
-  Offer Sync spots on completed edits outside the live session. Keep all these actions off the radius panel.
+  Offer Sync spots on completed edits outside the live session. Keep source and mode changes in the viewport menu.
 - Use Undo and Redo locally while the panel is open. Escape during drawing cancels only that stroke.
-  Otherwise Escape or Cancel discards the session. Enter or Done finishes it.
+  Otherwise Escape discards the session. Omit a Cancel button. Enter or Done finishes it.
   Hide guides on exit. Restore shortcut ownership. Leave text input and graph shortcuts intact elsewhere.
 - Disable actions without a valid selection. Report a failed search beside the target.
   Keep the draft for manual source selection, explicit retry or discard. Never silently switch to Clone.
@@ -300,7 +305,7 @@ Keep each phase under 2,000 changed lines. Check the combined PR against the rep
 | SH4 | Numerical behavior independent of scheduling | SH3 | 850–1,150 | Complete |
 | SH5 | Develop sampling, cache and peak memory | SH4 | 1,150–1,550 | Complete |
 | SH6 | Deterministic source selection without UI | SH5 | 550–800 | Complete |
-| SH7 | Temporary Develop panel and brush input | SH6 | 1,100–1,500 | Planned |
+| SH7 | Spot Healing beside the Mask tools | SH6 | 1,100–1,500 | Complete |
 | SH8 | Multi-photo transfer and partial failure | SH7 | 650–950 | Planned |
 | SH9 | Product verification and evidence | SH8 | 300–550 | Planned |
 
@@ -1064,16 +1069,16 @@ The plan keeps each phase with its evidence. Neither file owns the search implem
 
 ### SH7 Edit spots and strokes
 
-1. Confirm the [interaction mock](#interaction). Connect the SH2 session to `EditorSessionService`.
+1. Use the [approved interaction](#interaction). Connect the SH2 session to `EditorSessionService`.
    Route input through the existing editor owner. Queue searches and solves on the render worker.
    Keep input responsive during consecutive clicks. Test switching photos during search through the real session path.
 2. Extend `ui/editor_rhi/editor_overlay_item.cpp`. Map clicks, drags and handles through the reference transform.
    Keep source selection, Clone and repair actions in the viewport. Reuse the SH1 sampler for drag input.
 3. Add a hidden `SpotHealingPanel.qml` under `ui/alcedo_main/qml/` and register it in `ui/alcedo_main/CMakeLists.txt`.
-   Bind the Develop brush action, Radius, Done, Cancel, translations and focus restoration.
+   Bind the header action, Radius, repair list, Done, Escape, translations and focus restoration.
    Keep the panel hidden until entry. Keep the Mask Brush settings independent.
 
-Success — Develop brush → temporary panel → local previews → Done → one photo edit → previous page.
+Success — Bandage beside Mask tools → temporary panel → local previews → Done → one photo edit → previous page.
 Failure — Search error → retain the draft. Failed Finish → keep the panel and local history.
 Cancel → restore the opening repairs and prior page. Block publication to a different photo.
 
@@ -1081,9 +1086,116 @@ Run **U**, **B**, **S** and **V**. Add `BrushOpensRadiusOnlyPanel`, `EscapeDrops
 `PhotoSwitchFinishesBeforeLeaving` and `CancelRestoresOpeningRepairs`.
 Check real input at fit and 100% on a narrow and wide window.
 
-- [ ] The panel shows only Radius as a brush setting. All three modes work. Exit restores focus and shortcut ownership.
+- [x] The panel shows only Radius as a brush setting. All three modes work. Exit restores focus and shortcut ownership.
 
-**Completion record** — Pending.
+##### SH7 completion record (2027-01-01)
+
+The second mock replaced the Develop entry with a bandage beside the Mask tools.
+The icon opens a temporary page of the same navigation rail. Radius is the only
+brush setting. The list follows document order. Each row selects the guides,
+toggles the repair or removes it. Done stays below the scrolling area. Escape
+drops an active stroke first and otherwise restores the opening state.
+
+The editor owner accepts releases in order. The render worker uses the prepared
+input for the displayed photo and its post-Lens image. It returns a source to the
+owner before the next search starts. Only changed repairs request a new preview.
+Manual placement checks the source bounds used by the solver before changing the
+document. An invalid source leaves the draft available. Shift+F10 opens the menu.
+Pick source, the arrow keys and Enter provide keyboard placement.
+
+**Windows GUI check.** The desktop test host opened the repository DSC00830.ARW
+sample in a temporary project. Its input probe sent mouse and keyboard events to
+the visible Qt window on an RTX 3080 Laptop GPU with Vulkan validation enabled.
+This check used injected input, without a physical mouse or tablet.
+
+At 100%, moving into the image could request a live color reading while a repair
+was starting. Two obsolete detail requests returned empty results after newer
+base frames. Pause live color sampling during repairs as for Mask. Request the
+visible region again when the repair rows change. The same drags then produced
+detail frames. All 20 requests finished with zero failures in the final run.
+
+- At 970 by 660 with a 260 px panel and 1420 by 840, check Fit and 100%.
+  The name moved above the tools at minimum width. The rail and Done stayed visible.
+- Check single clicks, successive spots, strokes, row selection and deletion,
+  the Clone menu, bracket sizing, keyboard placement, local Undo and Redo,
+  Escape during a drag, session cancellation, Enter and Done. Reopening after
+  Done showed all five rows. The previous Detail page returned on exit.
+- The first frame still reported the known placeholder warning in [#1748](https://github.com/zidage/AltRaw/issues/1748).
+
+**Executed checks.** Windows Debug with Brush masks on. The shared sampler also
+builds without Brush masks as verified in SH1. No full suite, Linux or macOS run.
+SH8 covers transfer. SH9 covers image quality and export.
+
+| Result | Evidence |
+| --- | --- |
+| 4/4 controls | `BrushOpensRadiusOnlyPanel`, `EscapeDropsOnlyActiveStroke`, invalid manual placement and ordered row actions |
+| 21/21 session | `PhotoSwitchFinishesBeforeLeaving` ran a Vulkan search on an interactive frame. The old photo received one commit and one journal record. The new photo had no repairs. |
+| Failure and cancellation | `MissingFrameKeepsDraftAndBlocksPhotoSwitchUntilDiscard` and `CancelRestoresOpeningRepairs` checked refusal and local Undo and Redo. |
+| 40/40 Vulkan, 54/54 Brush | Source selection, replay, solves, brush input, history and navigation |
+| 197/197 direct callers, 12/12 catalog | Editor commands, action policy, scheduler, controller, header, overlay and Chinese translations |
+
+```powershell
+# Run the four groups and the direct callers with the commands under Build and verification.
+$groups['C'] = 'EditorSessionRenderSchedulerPortTest','EditorSessionActionPolicyCq3Test',
+  'EditorSessionServiceFacadeTest','EditorAdjustmentHeaderQmlTest','MaskOverlayControlTest',
+  'EditorOverlayInteractionTest','EditorSessionControllerPhase5ATest','SimplifiedChineseCatalogTest'
+Test-RepairGroup U,B,S,V,C
+cmd /c scripts\msvc_env.cmd --build build\debug --target alcedo_studio_test_host --parallel 4
+```
+
+<details>
+<summary>File sizes and added and removed lines</summary>
+
+```text
+src/app/editor_action_policy.cpp 474 (+3/-0)
+src/app/editor_session_service.cpp 5064 (+134/-2)
+src/app/repair_edit_session.cpp 278 (+56/-4)
+src/config/panel_icons/bandage.svg 18 (+18/-0)
+src/config/resource.qrc 195 (+1/-0)
+src/edit/runtime/compiler/repair_regions.cpp 195 (+8/-0)
+include/app/editor_action_policy.hpp 164 (+1/-0)
+include/app/editor_image_render_port.hpp 127 (+3/-0)
+include/app/editor_repair_input.hpp 44 (+44/-0)
+include/app/editor_session_command_queue.hpp 366 (+1/-0)
+include/app/editor_session_service.hpp 1753 (+11/-0)
+include/app/repair_edit_session.hpp 96 (+15/-9)
+include/edit/input/prepared_source_cache.hpp 186 (+7/-0)
+include/edit/pipeline/pipeline_executor.hpp 257 (+3/-0)
+include/edit/runtime/repair_placement.hpp 12 (+12/-0)
+include/ui/alcedo_main/album_backend/editor_repair_controls.hpp 110 (+110/-0)
+include/ui/alcedo_main/album_backend/editor_session_controller.hpp 833 (+3/-0)
+include/ui/alcedo_main/album_backend/editor_session_render_scheduler_port.hpp 373 (+1/-0)
+include/ui/edit_viewer/mask_overlay_geometry.hpp 251 (+19/-16)
+include/ui/editor_rhi/editor_overlay_item.hpp 216 (+3/-0)
+main/CMakeLists.txt 1669 (+4/-0)
+main/DESIGN.md 2271 (+4/-0)
+main/album_backend/editor_repair_controls.cpp 424 (+424/-0)
+main/album_backend/editor_session_controller.cpp 2883 (+40/-3)
+main/album_backend/editor_session_render_scheduler_port.cpp 1411 (+11/-0)
+main/i18n/alcedo_main_en.ts 7956 (+33/-0)
+main/i18n/alcedo_main_zh_CN.ts 12834 (+34/-0)
+main/qml/EditorAdjustmentHeader.qml 292 (+24/-7)
+main/qml/EditorAdjustmentStack.qml 537 (+48/-0)
+main/qml/EditorNodesPanel.qml 812 (+1/-1)
+main/qml/EditorWorkspace.qml 1614 (+44/-5)
+main/qml/RepairViewport.qml 165 (+165/-0)
+main/qml/SlidingIconNav.qml 252 (+1/-0)
+main/qml/SpotHealingPanel.qml 151 (+151/-0)
+main/shortcut_registration.cpp 256 (+2/-2)
+src/ui/editor_rhi/editor_overlay_item.cpp 763 (+10/-1)
+tests/app/repair_session_test.cpp 793 (+161/-0)
+tests/ui/CMakeLists.txt 3882 (+17/-1)
+tests/ui/repair_controls_test.cpp 153 (+153/-0)
+tests/ui/simplified_chinese_catalog_test.cpp 503 (+5/-3)
+docs/VI/README.md 928 (+9/-0)
+docs/roadmap/altraw/edit/spot_healing_plan.md 1326 (+128/-16)
+```
+
+The 1,992 changed lines include the list, the keyboard actions and the GUI checks.
+The existing session, controller, scheduler and workspace files connect their owners.
+The new input model owns selection and drawing. Separate QML components own the panel
+and viewport menu. Registration, translation and design files stay with their modules.
+</details>
 
 ### SH8 Sync dust spots
 

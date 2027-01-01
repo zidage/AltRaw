@@ -50,6 +50,39 @@ Item {
     readonly property int panelRadius: theme ? theme.panelRadius : 12
     readonly property int controlRadius: theme ? theme.controlRadius : 10
 
+    readonly property var repairs: editorSession?.repairs ?? null
+    property Item priorFocus
+    function beginRepairs() {
+        priorFocus = root.Window.activeFocusItem
+        if (maskPanelAvailable) {
+            root.maskCreation.finishBody()
+            if (maskPanelAvailable) {
+                waitingForMask = !!maskCreation.brush && !maskCreation.brush.retryAvailable
+                return
+            }
+        }
+        repairs.open(editorSession.elementId, editorSession.imageId)
+    }
+    property bool waitingForMask: false
+    readonly property bool maskWriteFailed: !!maskCreation?.brush?.retryAvailable
+    onMaskWriteFailedChanged: if (maskWriteFailed) waitingForMask = false
+    onMaskPanelAvailableChanged: {
+        if (!maskPanelAvailable && waitingForMask) {
+            waitingForMask = false
+            Qt.callLater(root.beginRepairs)
+        }
+    }
+    Connections {
+        target: root.repairs
+        function onClosed() {
+            Qt.callLater(function() {
+                if (root.priorFocus && root.priorFocus.visible && root.priorFocus.enabled)
+                    root.priorFocus.forceActiveFocus()
+                root.priorFocus = null
+            })
+        }
+        function onRefused(reason) { if (root.host) root.host.showSnackbar(reason) }
+    }
     readonly property var maskCreation: editorSession ? editorSession.maskCreation : null
     readonly property var aiMaskTool: typeof appModules !== "undefined" && appModules
                                       ? appModules.aiMaskTool
@@ -91,6 +124,9 @@ Item {
         { key: "masks", icon: "qrc:/panel_icons/mask.svg",
           label: qsTr("Mask"), itemObjectName: "editorAdjustmentNav_masks",
           enabled: root.maskPanelAvailable, page: 1 },
+        { key: "repairs", icon: "qrc:/panel_icons/bandage.svg",
+          label: qsTr("Spot Healing"), itemObjectName: "editorAdjustmentNav_repairs",
+          enabled: !!root.repairs?.active, page: 3 },
         { key: "compare", icon: "qrc:/panel_icons/compare.svg",
           label: qsTr("Compare"), itemObjectName: "editorAdjustmentNav_compare",
           enabled: root.comparisonActive, page: 2 }
@@ -200,6 +236,7 @@ Item {
     function selectPanel(panel) {
         if (!editorSession)
             return
+        if (panel === "repairs") return
         if (panel === "masks" && !root.maskPanelAvailable)
             return
         if (panel === "compare" && !root.comparisonActive)
@@ -282,6 +319,8 @@ Item {
             EditorAdjustmentHeader {
                 visible: !root.mixerOwner && root.activePanel !== "mixer"
                 id: adjustmentHeader
+                repairs: root.repairs
+                onRepairRequested: root.beginRepairs()
                 Layout.fillWidth: true
                 theme: root.theme
                 nodeName: root.nodeController
@@ -332,6 +371,7 @@ Item {
                     anchors.fill: parent
                     // The AI Mask edit shows its panel in the lower part of the Mask page (#564).
                     currentIndex: {
+                        if (root.activePanel === "repairs") return 11
                         if (root.activePanel === "compare") return 8
                         if (root.mixerPage) return 10
                         if (root.aiMaskTool && root.aiMaskTool.active)
@@ -463,6 +503,14 @@ Item {
                         sourceComponent: EditorMixerPanel {
                             controller: root.nodeController
                             editable: root.controlsEnabled
+                        }
+                    }
+                    Loader {
+                        objectName: "editorAdjustmentPanel_repairs"
+                        active: !!root.repairs?.active
+                        sourceComponent: SpotHealingPanel {
+                            tool: root.repairs
+                            enabled: root.controlsEnabled
                         }
                     }
                 }

@@ -6,6 +6,15 @@ complements the global token, spacing, typography, icon, and motion rules in
 remains the runtime source of truth for values. This file records how each QML
 surface must use those values.
 
+## Spot Healing
+
+- Put the bandage beside the mask buttons in `EditorAdjustmentHeader.qml`.
+  At minimum width the node name can occupy a separate line.
+- Keep the navigation rail. Show Radius, ordered repairs and one fixed Done button.
+  Check selection, disabled rows and both row actions at minimum width.
+- Show the selected target and source on the photo. Check the solid and dashed
+  outlines at Fit and 100% and the error actions beside a failed target.
+
 ## Brush masks
 
 - `EditorAdjustmentHeader.qml` places the Brush beside the other mask tools.

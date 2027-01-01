@@ -129,6 +129,7 @@ enum class EditorSessionCommandKind : std::uint8_t {
   HideCurveInputHistogram,
   /// Sample one point of one pipeline value in the next editor render (issue #1457).
   SamplePipelinePoint,
+  RepairInput,
 };
 
 /// Worker messages that are delivered back to the session owner.

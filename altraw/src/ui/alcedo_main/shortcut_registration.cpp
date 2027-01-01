@@ -171,6 +171,8 @@ void RegisterMaskShortcuts(ShortcutRegistry* registry) {
     AddSpec(registry, id, "Masks", description, std::move(defaults),
             shortcut_scope::kEditorMaskEdit, ShortcutInputKind::KeyChord, false);
   };
+  add("brush.smaller", "Decrease brush diameter", {Chord(Qt::Key_BracketLeft)});
+  add("brush.larger", "Increase brush diameter", {Chord(Qt::Key_BracketRight)});
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
   for (const auto& [id, description, key] :
        {std::tuple{"brush.resize", "Drag horizontally to resize the brush", Qt::AltModifier},
@@ -178,8 +180,6 @@ void RegisterMaskShortcuts(ShortcutRegistry* registry) {
     AddSpec(registry, id, "Masks", description, {Modifier(key)}, shortcut_scope::kEditorMaskEdit,
             ShortcutInputKind::Modifier, false);
   }
-  add("brush.smaller", "Decrease brush diameter", {Chord(Qt::Key_BracketLeft)});
-  add("brush.larger", "Increase brush diameter", {Chord(Qt::Key_BracketRight)});
   // Keep the preference IDs so custom Shift+bracket bindings still adjust the tip edge.
   add("brush.lessFeather", "Decrease brush hardness",
       {Chord(Qt::Key_BracketLeft, Qt::ShiftModifier)});

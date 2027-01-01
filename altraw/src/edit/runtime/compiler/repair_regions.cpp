@@ -14,6 +14,7 @@
 #include "edit/geometry/types.hpp"
 #include "edit/graph/repair_operation.hpp"
 #include "edit/runtime/execution_plan.hpp"
+#include "edit/runtime/repair_placement.hpp"
 #include "edit/runtime/result_content_key.hpp"
 #include "region_requirements.hpp"
 
@@ -134,6 +135,13 @@ auto CompleteRead(std::size_t index, const RepairOperation& repair, RectI covere
 }
 
 }  // namespace
+
+void ValidateRepairPlacement(const RepairOperation&        repair,
+                             const ResolvedRenderGeometry& geometry) {
+  const auto covered = CoveredBounds(repair.Target(), repair.Radius(), geometry);
+  if (!covered.width || !covered.height) throw std::runtime_error("Repair target misses the photo");
+  (void)CompleteRead(0, repair, covered, geometry);
+}
 
 auto RepairTargetRegion(std::span<const Vector2> path, float radius,
                         const ResolvedRenderGeometry& geometry) -> RectI {

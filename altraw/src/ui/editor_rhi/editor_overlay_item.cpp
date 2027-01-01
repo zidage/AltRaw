@@ -536,7 +536,16 @@ void EditorOverlayItem::rebuildSceneGeometry() {
 }
 
 void EditorOverlayItem::rebuildMaskSceneGeometry() {
-  last_mask_scene_geometry_ = BuildMaskOverlaySceneGeometry(mask_display_, mask_style_);
+  const auto& display =
+      repair_display_.mode == MaskOverlayMode::Hidden ? mask_display_ : repair_display_;
+  last_mask_scene_geometry_ = BuildMaskOverlaySceneGeometry(display, mask_style_);
+}
+
+void EditorOverlayItem::setRepairOverlayDisplay(MaskOverlayDisplay display) {
+  repair_display_ = std::move(display);
+  rebuildMaskSceneGeometry();
+  geometry_dirty_ = true;
+  update();
 }
 
 void EditorOverlayItem::setMaskOverlayDisplay(MaskOverlayDisplay display) {

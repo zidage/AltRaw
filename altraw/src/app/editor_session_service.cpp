@@ -29,6 +29,7 @@
 #include "app/editor_session_render_controller.hpp"
 #include "app/mixer_edit.hpp"
 #include "app/preset_preview_image.hpp"
+#include "app/repair_edit_session.hpp"
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/graph/develop_node_model.hpp"
 #include "edit/graph/drt_node_model.hpp"
@@ -179,14 +180,24 @@ auto EditorSessionService::SubmitCommand(EditorSessionCommand command, CommandRe
         navigation_.SetOperationId(current_operation_id_);
         reducing_command_ = true;
         BeginPublication();
-        const auto action = EditorActionPolicy::ActionForCommand(queued.kind);
-#ifdef ALCEDO_ENABLE_BRUSH_MASK
+        const auto action   = EditorActionPolicy::ActionForCommand(queued.kind);
         using Kind          = EditorSessionCommandKind;
         const bool step     = queued.kind == Kind::Undo || queued.kind == Kind::Redo;
         const bool boundary = (action && !step && *action != EditorAction::RequestViewChange) ||
                               queued.kind == Kind::OpenAiMaskEdit ||
                               queued.kind == Kind::PersistCurrent ||
                               queued.kind == Kind::SetSuspendedForGpuRelease;
+        if (repairs_ && boundary) {
+          auto result = HandleRepair({EditorRepairInput::Kind::Finish, lifecycle_.identity()});
+          if (result.kind == EditorSessionResultKind::Rejected) {
+            *reduced_result = std::move(result);
+            EndPublication();
+            reducing_command_     = previous_reducing;
+            current_operation_id_ = previous_operation;
+            return;
+          }
+        }
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
         std::string brush_error;
         // The arm, selection or final field value can still be waiting for a display frame.
         bool        pending_brush = false;
@@ -2116,6 +2127,10 @@ void EditorSessionService::TryConsumePendingInput() {
     std::scoped_lock lock(mask_command_mutex_);
     has_mask_commands = !pending_mask_commands_.empty();
   }
+  if (repairs_ && (has_mask_commands || pending_input_.HasConsumableWork()) &&
+      HandleRepair({EditorRepairInput::Kind::Finish, lifecycle_.identity()}).kind ==
+          EditorSessionResultKind::Rejected)
+    return;
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
   if (brush_history_ && !has_mask_commands && pending_input_.HasConsumableWork() &&
       !FinishBrushWork())
@@ -2681,6 +2696,10 @@ auto EditorSessionService::Undo() -> EditorSessionResult {
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
   if (brush_history_) return StepBrush(true);
 #endif
+  if (repairs_) {
+    auto result = HandleRepair({EditorRepairInput::Kind::Undo, ident});
+    return result.kind == EditorSessionResultKind::Rejected ? result : Emit(std::move(result));
+  }
   auto       outcome = edit_.HandleUndoRedo(true, guard, ident);
   if (outcome.kind == EditorEditOutcome::Kind::Rejected) {
     return Reject(outcome.message);
@@ -2720,6 +2739,10 @@ auto EditorSessionService::Redo() -> EditorSessionResult {
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
   if (brush_history_) return StepBrush(false);
 #endif
+  if (repairs_) {
+    auto result = HandleRepair({EditorRepairInput::Kind::Redo, ident});
+    return result.kind == EditorSessionResultKind::Rejected ? result : Emit(std::move(result));
+  }
   auto       outcome = edit_.HandleUndoRedo(false, guard, ident);
   if (outcome.kind == EditorEditOutcome::Kind::Rejected) {
     return Reject(outcome.message);
@@ -3801,6 +3824,110 @@ auto EditorSessionService::OpenAiMaskEdit(const NodeId& grade_id, std::optional<
   return finish(EditorSessionResultKind::Accepted, "AI Mask edit opened", std::move(opened));
 }
 
+auto EditorSessionService::SubmitRepair(EditorRepairInput input) -> EditorSessionResult {
+  EditorSessionCommand command;
+  command.kind = EditorSessionCommandKind::RepairInput;
+  return SubmitCommand(std::move(command), [this, input = std::move(input)](const auto&) mutable {
+    auto result = HandleRepair(std::move(input));
+    return result.kind == EditorSessionResultKind::Rejected ? result : Emit(std::move(result));
+  });
+}
+
+auto EditorSessionService::HandleRepair(EditorRepairInput input) -> EditorSessionResult {
+  using Kind                = EditorRepairInput::Kind;
+  const auto          image = lifecycle_.identity();
+  EditorSessionResult result;
+  result.state       = lifecycle_.state();
+  result.identity    = image;
+  const auto before  = pipeline_document();
+  const auto preview = [&] {
+    // Draining several releases can publish a prefix before a later search fails.
+    const auto after = pipeline_document();
+    if (!before || !after || before->Repairs().data() == after->Repairs().data()) return;
+    EditorRenderCommand command;
+    command.operation_id = current_operation_id_;
+    command.reason       = EditorRenderReason::SettledAdjustment;
+    result.render_request_id =
+        render_.RouteInitialRender(command, image, lifecycle_.active_image_load_request());
+  };
+  try {
+    if (!lifecycle_.has_history_guard() || image.element_id != input.image.element_id ||
+        image.image_id != input.image.image_id)
+      throw std::runtime_error("Repair target image changed");
+    if (input.kind == Kind::Open) {
+      if (repairs_) throw std::runtime_error("Repairs are already open");
+      if (const auto decision = EvaluateDocumentWriteAdmission(false); !decision.allowed)
+        throw std::runtime_error(decision.reason);
+      std::string error;
+      if (!SettlePendingInputForBoundary(&error)) throw std::runtime_error(error);
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+      if (brush_history_ && !FinishBrushWork()) throw std::runtime_error("Finish Brush editing");
+#endif
+      repairs_ =
+          std::make_unique<RepairEditSession>(*dependencies_.history, lifecycle_.history_guard());
+      repair_observer_ = std::move(input.observe);
+    } else if (!repairs_) {
+      throw std::runtime_error("No repair session is open");
+    }
+    const auto worker = [this, image] {
+      return RepairEditSession::Worker(
+          dependencies_.images.get(), image.image_id, lifecycle_.active_image_load_request(),
+          [this, post = command_queue_.CompletionPoster()] {
+            post([this] {
+              if (!repairs_ || !repairs_->Pending() || repairs_->Failed()) return;
+              BeginPublication();
+              (void)HandleRepair({EditorRepairInput::Kind::Poll, lifecycle_.identity()});
+              EndPublication();
+            });
+          });
+    };
+    switch (input.kind) {
+      case Kind::Open:
+        break;
+      case Kind::Spot:
+        repairs_->EnqueueSpot(input.draft, worker());
+        break;
+      case Kind::Find:
+        repairs_->EnqueueFindSource(input.id, worker());
+        break;
+      case Kind::Poll:
+        repairs_->Poll();
+        break;
+      case Kind::Change:
+        repairs_->Apply(std::move(input.change));
+        break;
+      case Kind::Discard:
+        repairs_->DiscardPending();
+        break;
+      case Kind::Finish:
+        if (repairs_->Finish()) BumpHistoryRevision();
+        break;
+      case Kind::Cancel:
+        repairs_->Cancel();
+        break;
+      case Kind::Undo:
+      case Kind::Redo:
+        repairs_->Step(input.kind == Kind::Undo);
+        break;
+    }
+    if (repair_observer_) repair_observer_(repairs_->Notice());
+    if (!repairs_->Open()) {
+      repairs_.reset();
+      repair_observer_ = {};
+    }
+    publication_dirty_ = true;
+    preview();
+    return result;
+  } catch (const std::exception& ex) {
+    preview();
+    if (input.observe)
+      input.observe({false, false, {}, {}, ex.what()});
+    else if (repairs_ && repair_observer_)
+      repair_observer_(repairs_->Notice(ex.what()));
+    return Reject(ex.what());
+  }
+}
+
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
 auto EditorSessionService::RejectBrush(std::string message) -> EditorSessionResult {
   EditorSessionResult result;
@@ -4838,6 +4965,11 @@ auto EditorSessionService::BuildActionInputs() -> EditorActionInputs {
                            mask_state == EditorMaskCreationState::Editing ||
                            mask_state == EditorMaskCreationState::Settling;
   inputs.input_sequence_open = HasOpenInputSequence();
+  if (repairs_) {
+    inputs.repair_history = true;
+    inputs.can_undo       = !repairs_->Failed() && (repairs_->CanUndo() || repairs_->Pending());
+    inputs.can_redo       = !repairs_->Failed() && repairs_->CanRedo();
+  }
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
   if (brush_history_) {
     inputs.brush_history = true;

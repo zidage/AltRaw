@@ -256,6 +256,7 @@ auto EditorActionPolicy::ActionForCommand(EditorSessionCommandKind kind)
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
     case EditorSessionCommandKind::BrushInput:
 #endif
+    case EditorSessionCommandKind::RepairInput:
     case EditorSessionCommandKind::OpenAiMaskEdit:
     case EditorSessionCommandKind::CommitAiMaskEdit:
     case EditorSessionCommandKind::CancelAiMaskEdit:
@@ -343,6 +344,7 @@ auto EditorActionPolicy::Evaluate(EditorAction action, const EditorCommandContex
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
       if (inputs.brush_history) return Allow();
 #endif
+      if (inputs.repair_history) return Allow();
       if (HasOpenEditorInput(inputs)) {
         return Deny("Finish the current edit before Undo");
       }
@@ -358,6 +360,7 @@ auto EditorActionPolicy::Evaluate(EditorAction action, const EditorCommandContex
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
       if (inputs.brush_history) return Allow();
 #endif
+      if (inputs.repair_history) return Allow();
       if (HasOpenEditorInput(inputs)) {
         return Deny("Finish the current edit before Redo");
       }

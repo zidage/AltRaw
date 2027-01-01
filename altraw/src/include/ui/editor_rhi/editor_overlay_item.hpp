@@ -163,6 +163,8 @@ class EditorOverlayItem : public QQuickItem {
    * triangles while Qt blocks the GUI thread.
    */
   void setMaskOverlayDisplay(MaskOverlayDisplay display);
+  /// Display repair guides instead of mask controls until the repair tool releases input.
+  void               setRepairOverlayDisplay(MaskOverlayDisplay display);
   [[nodiscard]] auto maskOverlayDisplay() const -> const MaskOverlayDisplay& {
     return mask_display_;
   }
@@ -199,6 +201,7 @@ class EditorOverlayItem : public QQuickItem {
   EditorInteractionController* interaction_ = nullptr;
   OverlaySceneGeometry last_scene_geometry_{};
   MaskOverlayDisplay mask_display_{};
+  MaskOverlayDisplay           repair_display_{};
   MaskOverlayStyle mask_style_ = DefaultMaskOverlayStyle();
   MaskOverlaySceneGeometry last_mask_scene_geometry_{};
   OverlayCursor overlay_cursor_ = OverlayCursor::None;

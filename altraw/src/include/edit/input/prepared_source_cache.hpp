@@ -69,6 +69,13 @@ class PreparedSourceCache {
     std::shared_ptr<Entry> entry_;
   };
 
+  /// Borrow exactly the prepared input of the displayed frame under the render lock.
+  [[nodiscard]] auto FindPrepared(const PreparedSourceLookup& source) const
+      -> const PreparedRawInput* {
+    const auto it = entries_.find(source);
+    return it == entries_.end() ? nullptr : it->second->input.get();
+  }
+
   /// Borrow the original full-size source between renders without taking a lease or touching LRU.
   /// Returns null if the encoded source has left the cache.
   [[nodiscard]] auto FindFullSource(const PreparedSourceLookup& source) const

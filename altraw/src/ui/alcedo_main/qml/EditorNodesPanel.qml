@@ -318,7 +318,7 @@ Item {
     // stay on IconActionButton. Tab order is KeyNavigation on the switch and GraphView.
     // dispatchGraphKey takes plain ints so tests can invoke it directly;
     // handleGraphKey only adapts the key event and marks it accepted.
-    readonly property bool editingTool: renameVisible || maskCreation?.maskControlsActive === true
+    readonly property bool editingTool: editorSession?.repairs?.active === true || renameVisible || maskCreation?.maskControlsActive === true
         || editorSession?.activeAdjustmentPanel === "compare"
     readonly property bool menuOpen: nodeMenu.visible || nodeMenu.destinationsMenu.visible || inputMenu.visible
 

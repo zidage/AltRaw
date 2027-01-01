@@ -15,6 +15,7 @@
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/graph/repair_operation.hpp"
 #include "edit/history/mini_git_working_history.hpp"
+#include "edit/runtime/renderer.hpp"
 #include "edit/runtime/vulkan/vulkan_repair_pass.hpp"
 
 namespace altraw {
@@ -70,8 +71,46 @@ void RepairEditSession::Edit(const IEditorHistoryPort::MaskDocumentOp& operation
 void RepairEditSession::Enqueue(Release release) {
   CheckOpen();
   if (failure_) std::rethrow_exception(failure_);
-  pending_.push_back(std::move(release));
+  pending_.push_back({std::move(release), {}, {}});
   Poll();
+}
+
+auto RepairEditSession::Worker(IEditorImageRenderPort* port, image_id_t image,
+                               ImageLoadRequestId request, std::function<void()> ready)
+    -> SubmitSearch {
+  return [port, image, request, ready = std::move(ready)](Search job) {
+    auto promise = std::make_shared<std::promise<RepairChange>>();
+    auto result  = promise->get_future();
+    if (!port || !port->ScheduleRepair([=, job = std::move(job)](PipelineExecutor& executor) {
+          try {
+            auto* renderer = executor.InteractiveRenderer();
+            if (!renderer || !renderer->LastFrameMemory() ||
+                renderer->LastFrameMemory()->image != image ||
+                renderer->LastFrameMemory()->session != request.value)
+              throw std::runtime_error("No completed frame for this photo");
+            const auto* input =
+                renderer->SourceCache().FindPrepared(renderer->LastFrameMemory()->source);
+            if (!input) throw std::runtime_error("Prepared input is missing for this photo");
+            auto& device = renderer->Device();
+            device.BeginRender();
+            try {
+              auto change = job(device, *input);
+              device.EndRender();
+              device.WaitIdle();
+              device.PublishResults();
+              promise->set_value(std::move(change));
+            } catch (...) {
+              device.CancelRender();
+              throw;
+            }
+          } catch (...) {
+            promise->set_exception(std::current_exception());
+          }
+          ready();
+        }))
+      throw std::runtime_error("The editor render worker is unavailable");
+    return result;
+  };
 }
 
 void RepairEditSession::EnqueueSpot(std::shared_ptr<const RepairDraft> draft, SubmitSearch submit) {
@@ -87,7 +126,9 @@ void RepairEditSession::EnqueueFindSource(std::string id, SubmitSearch submit) {
 /// through completion, even if the owner cancels or closes the photo in the meantime.
 void RepairEditSession::QueueSearch(std::shared_ptr<const RepairDraft> draft, std::string id,
                                     SubmitSearch submit) {
-  Enqueue([this, draft = std::move(draft), id = std::move(id), submit = std::move(submit)] {
+  CheckOpen();
+  if (failure_) std::rethrow_exception(failure_);
+  Release job = [this, draft, id, submit = std::move(submit)] {
     std::shared_ptr<const PipelineDocument> photo;
     Edit([&](PipelineDocument& document, MiniGitWorkingHistory&, const Settle&, bool*,
              std::string*) {
@@ -120,7 +161,18 @@ void RepairEditSession::QueueSearch(std::shared_ptr<const RepairDraft> draft, st
                                           old.Mode(),
                                           old.Enabled()}};
     });
-  });
+  };
+  pending_.push_back({std::move(job), std::move(draft), std::move(id)});
+  Poll();
+}
+
+auto RepairEditSession::Notice(std::string error) const -> RepairNotice {
+  RepairNotice result{open_, Pending(), {}, {}, std::move(error)};
+  if (Pending()) {
+    result.draft   = pending_.front().draft;
+    result.find_id = pending_.front().find_id;
+  }
+  return result;
 }
 
 void RepairEditSession::Poll() { Drain(false); }
@@ -130,7 +182,7 @@ void RepairEditSession::Drain(bool wait) {
   if (failure_) std::rethrow_exception(failure_);
   try {
     while (!pending_.empty()) {
-      if (!running_.valid()) running_ = pending_.front()();
+      if (!running_.valid()) running_ = pending_.front().run();
       if (!running_.valid()) throw std::runtime_error("Missing repair result");
       if (!wait && running_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
       Preview(running_.get());

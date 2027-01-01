@@ -206,6 +206,10 @@ On 2026-12-31 the user approved the five Portrait SVGs listed under AI Mask, wit
 the dashed head on UIX `human-body` for Body Skin and an original faceless hair outline
 for Hair. These two changes apply only to `ai-body-skin.svg` and `ai-hair.svg`.
 
+The user approved Tabler `bandage` (MIT) on 2027-01-01 for Spot Healing in the
+mask toolbar and its temporary navigation page. Keep the original paths, white
+stroke and 1.5 px width. The Mask Brush retains its own icon.
+
 ### Text truncation policy
 
 Labels in content-driven layouts wrap (`wrapMode: Text.Wrap`); the parent

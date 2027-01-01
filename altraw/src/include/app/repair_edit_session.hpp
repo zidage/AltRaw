@@ -12,6 +12,8 @@
 #include <string>
 #include <vector>
 
+#include "app/editor_image_render_port.hpp"
+#include "app/editor_repair_input.hpp"
 #include "app/editor_session_ports.hpp"
 #include "app/mask_edit_history.hpp"
 #include "edit/geometry/types.hpp"
@@ -21,14 +23,6 @@
 #include "edit/runtime/vulkan/vulkan_render_device.hpp"
 
 namespace altraw {
-
-/// The owner keeps the uncommitted stroke available for a manual source or retry.
-/// The render worker may finish reading it after cancellation.
-struct RepairDraft {
-  std::string          id;
-  std::vector<Vector2> path;
-  float                radius;
-};
 
 /// One owner-thread edit on a leased photo and Version. The history port and its lease must
 /// outlive this session. Finish before switching photo or Version. An exception blocks exit
@@ -47,12 +41,19 @@ class RepairEditSession {
   /// the search error through the future. The job never accesses the live session.
   using Search       = std::function<RepairChange(VulkanRenderDevice&, const PreparedRawInput&)>;
   using SubmitSearch = std::function<std::future<RepairChange>(Search)>;
+  /// Submit against the exact photo frame. Notify the owner only after the future is ready.
+  static auto Worker(IEditorImageRenderPort* port, image_id_t image, ImageLoadRequestId request,
+                     std::function<void()> ready) -> SubmitSearch;
   /// Append an automatic Heal after all preceding releases have reached preview.
   void               EnqueueSpot(std::shared_ptr<const RepairDraft> draft, SubmitSearch submit);
   /// Explicitly replace only the source of the selected repair, keeping its mode and order.
   void               EnqueueFindSource(std::string id, SubmitSearch submit);
   /// Publish ready releases in order. Rethrow the first failure until explicitly discarded.
   void               Poll();
+  /// Report the release currently being processed, including a failed search.
+  [[nodiscard]] auto Notice(std::string error = {}) const -> RepairNotice;
+  [[nodiscard]] bool Pending() const { return !pending_.empty(); }
+  [[nodiscard]] bool Failed() const { return bool(failure_); }
   /// Discard the failed release and all input that depends on it. Keep earlier edits.
   void               DiscardPending();
   /// Drain prior releases, then preview one edit. Return false for an unchanged replacement.
@@ -82,7 +83,12 @@ class RepairEditSession {
   EditorHistoryGuardHandle guard_;
   version_ref_id_t         version_;
   MaskEditHistory<std::optional<PipelineEditBatch>> steps_;
-  std::deque<Release>                               pending_;
+  struct PendingRelease {
+    Release                            run;
+    std::shared_ptr<const RepairDraft> draft;
+    std::string                        find_id;
+  };
+  std::deque<PendingRelease>                        pending_;
   std::future<RepairChange>                         running_;
   std::exception_ptr                                failure_;
   bool                                              open_ = true;

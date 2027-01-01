@@ -45,8 +45,8 @@ const QMap<QString, int>& ExpectedContextMessageCounts() {
       {QStringLiteral("AdjustmentTransferNodePane"), 4},
       {QStringLiteral("AdjustmentTransferVersionPane"), 4},
       {QStringLiteral("CollectionsPanel"), 37},
-      {QStringLiteral("EditorAdjustmentHeader"), 5},
-      {QStringLiteral("EditorAdjustmentStack"), 12},
+      {QStringLiteral("EditorAdjustmentHeader"), 6},
+      {QStringLiteral("EditorAdjustmentStack"), 13},
       {QStringLiteral("EditorAiMaskPanel"), 48},
       {QStringLiteral("EditorDetailControls"), 39},
       {QStringLiteral("EditorCompareAction"), 2},
@@ -73,6 +73,8 @@ const QMap<QString, int>& ExpectedContextMessageCounts() {
       {QStringLiteral("EditorWhiteBalanceSection"), 6},
       {QStringLiteral("EditorWorkspaceRail"), 18},
       {QStringLiteral("InspectorToggleButton"), 4},
+      {QStringLiteral("RepairViewport"), 12},
+      {QStringLiteral("SpotHealingPanel"), 13},
       {QStringLiteral("TopToolbar"), 8},
       {QStringLiteral("altraw::ui::EditorAiMaskTool"), 22},
       {QStringLiteral("altraw::ui::EditorNodeController"), 41},
@@ -80,7 +82,7 @@ const QMap<QString, int>& ExpectedContextMessageCounts() {
   return counts;
 }
 
-constexpr int kExpectedTargetMessageTotal = 527;
+constexpr int kExpectedTargetMessageTotal = 554;
 
 /// Parses a Qt TS catalog into context -> messages. Numerus translations keep
 /// their combined <numerusform> text so placeholder checks stay meaningful.
