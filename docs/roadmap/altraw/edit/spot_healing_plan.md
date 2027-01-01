@@ -6,6 +6,7 @@
 Planned on 2026-12-31. Revised on 2027-01-01. [Feature #1768](https://github.com/zidage/AltRaw/issues/1768) owns SH1 through SH9.
 This standalone plan uses [AltRaw 0aafb8d8d](https://github.com/zidage/AltRaw/tree/0aafb8d8d60efd381079e6db51b1ba88a374f20d).
 SH1 through SH9 are complete. See the [workflow results](#sh9-completion-record-2027-01-01).
+The [SH9 CLI extension](#sh9-spot-healing-cli) adds direct commands for individual repairs and batches.
 
 ## What photographers need
 
@@ -1540,6 +1541,46 @@ real-project tests. The task port source has 98 lines (+19/−16), its header 45
 (+9/−3) and its tests 123 (+57/−0). The maintainer approved keeping the full plan on #1769
 with 10,000 lines as a review guideline. The extra checks cover the failures observed here.
 
+#### SH9 Spot Healing CLI
+
+The maintainer requested direct repair commands on #1769 after the portrait workflow.
+The [CLI guide](../../../dev/spot_healing_cli.md) gives PowerShell examples for one
+spot, a path and a long batch sent on standard input.
+
+**Implementation.** The GUI and headless hosts register `repairs.list`, `repairs.add`,
+`repairs.update`, `repairs.find_source`, `repairs.remove` and `repairs.batch`.
+The existing CLI sends these commands and reads their schemas through `session.describe`.
+List returns ordered rows or a page of samples for one repair. The presented frame supplies
+the uncropped reference size and the mapping for placement checks. Use reference pixels
+for coordinates and a radius from 1 to 128 pixels.
+
+The editor session applies each request through the same repair history, stroke sampler
+and Vulkan search as the desktop tool. A new Heal can request automatic search.
+Clone and initially disabled repairs require a source. Updates retain unspecified fields.
+Only an explicit search recalculates the saved source of an existing repair.
+The owner applies up to 1024 changes in order and cancels the session on an invalid edit
+or failed search. A changed batch writes one attributed history entry. A frame failure
+after publication returns the committed head and repair IDs. No file format changed.
+
+**End-to-end check (2027-01-01).** Built `alcedo_main` and `alcedo_cli` on Windows Debug.
+In a separate headless project, imported a copy of a 4498 × 6742 portrait RAW and enabled
+denoise. Discovered all six commands and sent 101 manual repairs as one JSON request.
+Checked every returned ID, first target, radius and source against the input in order.
+The single `edit_repairs` entry had the previous head as its parent, author `agent` and
+the supplied note. Undo restored zero repairs. Redo restored 101. After save, process
+restart and reopen, the complete list response matched. Export wrote one JPEG at quality
+98 with no failures. The decoded header reported 4498 × 6742.
+
+**Targeted tests.** All 77 tests in group C below passed serially on Windows Debug.
+`AutomationRepairCommandsTest` (3) checked control, automatic Heal, manual Clone,
+pagination, field preservation, explicit search, history and rollback. `RepairSessionTest`
+(21) checked repair replay and session recovery. `HeadlessFrameSinkTest` (5) checked
+frame delivery. `AutomationMaskCommandsTest` (10) and `AutomationEditorCommandsTest`
+(9) checked the existing mask and editor commands. `AutomationCommandRegistryTest`
+(15) and `AlcedoCliTest` (14) checked command registration, schemas and CLI transport.
+This extension did not run the full suite, Release, Linux, macOS, manual desktop input
+or the optional reference comparison with the separate alcedo-skills repository.
+
 ## Acceptance evidence
 
 | Scenario | Required observation |
@@ -1586,6 +1627,8 @@ $groups = @{
   S = 'RepairSessionTest'
   U = 'BrushControlsTest','RepairControlsTest'
   T = 'AdjustmentTransferControllerTest','EditorAdjustmentTransferRealProjectE2eTest'
+  C = 'AutomationRepairCommandsTest','RepairSessionTest','HeadlessFrameSinkTest',
+      'AutomationMaskCommandsTest','AutomationEditorCommandsTest','AutomationCommandRegistryTest','AlcedoCliTest'
 }
 function Test-RepairGroup([string[]]$Names) {
   $targets = $Names | ForEach-Object { $groups[$_] } | Sort-Object -Unique

@@ -42,6 +42,7 @@
 #include "app/editor_session_request_ids.hpp"
 #include "app/editor_session_types.hpp"
 #include "app/mixer_edit.hpp"
+#include "edit/geometry/resolved_render_geometry.hpp"
 #include "edit/graph/develop_color_transform.hpp"
 #include "edit/graph/graph_ids.hpp"
 #include "edit/history/edit_commit_attribution.hpp"
@@ -1153,6 +1154,9 @@ class EditorSessionService final : public IEditorSessionBackend {
   explicit EditorSessionService(Dependencies dependencies);
   ~EditorSessionService() override;
   auto SubmitRepair(EditorRepairInput input) -> EditorSessionResult override;
+  /// Apply all requested repairs in order and publish one history edit.
+  auto EditRepairs(std::vector<RepairEdit> edits, ResolvedRenderGeometry geometry,
+                   EditCommitAttribution attribution) -> EditorSessionResult;
   /// Queue a complete edit against the current image. The correlated result follows journal
   /// publication and identifies any inserted mask. Reject an active tool or a missing target.
   auto EditMask(EditorMaskEdit edit, EditCommitAttribution attribution) -> EditorSessionResult;

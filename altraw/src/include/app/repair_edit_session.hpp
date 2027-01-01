@@ -16,8 +16,10 @@
 #include "app/editor_repair_input.hpp"
 #include "app/editor_session_ports.hpp"
 #include "app/mask_edit_history.hpp"
+#include "edit/geometry/resolved_render_geometry.hpp"
 #include "edit/geometry/types.hpp"
 #include "edit/history/commit_types.hpp"
+#include "edit/history/edit_commit_attribution.hpp"
 #include "edit/history/pipeline_edit_batch.hpp"
 #include "edit/input/prepared_raw_input.hpp"
 #include "edit/runtime/vulkan/vulkan_render_device.hpp"
@@ -29,7 +31,8 @@ namespace altraw {
 /// and leaves the applied prefix available for Undo, retry or Cancel.
 class RepairEditSession {
  public:
-  RepairEditSession(IEditorHistoryPort& history, EditorHistoryGuardHandle guard);
+  RepairEditSession(IEditorHistoryPort& history, EditorHistoryGuardHandle guard,
+                    std::optional<EditCommitAttribution> attribution = {});
   RepairEditSession(const RepairEditSession&)                    = delete;
   auto operator=(const RepairEditSession&) -> RepairEditSession& = delete;
 
@@ -58,6 +61,9 @@ class RepairEditSession {
   void               DiscardPending();
   /// Drain prior releases, then preview one edit. Return false for an unchanged replacement.
   auto               Apply(RepairChange change) -> bool;
+  /// Resolve a complete command on the owner. Wait for any requested search before returning.
+  void               ApplyEdit(const RepairEdit& edit, const ResolvedRenderGeometry& geometry,
+                               const SubmitSearch& submit);
   /// Drain releases before moving the local cursor. Return false at either history limit.
   auto               Step(bool undo) -> bool;
   [[nodiscard]] auto CanUndo() const -> bool { return open_ && steps_.CanUndo(); }
@@ -81,6 +87,7 @@ class RepairEditSession {
 
   IEditorHistoryPort&      history_;
   EditorHistoryGuardHandle guard_;
+  std::optional<EditCommitAttribution> attribution_;
   version_ref_id_t         version_;
   MaskEditHistory<std::optional<PipelineEditBatch>> steps_;
   struct PendingRelease {

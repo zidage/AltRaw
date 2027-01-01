@@ -3824,6 +3824,51 @@ auto EditorSessionService::OpenAiMaskEdit(const NodeId& grade_id, std::optional<
   return finish(EditorSessionResultKind::Accepted, "AI Mask edit opened", std::move(opened));
 }
 
+auto EditorSessionService::EditRepairs(std::vector<RepairEdit> edits,
+                                       ResolvedRenderGeometry  geometry,
+                                       EditCommitAttribution   attribution) -> EditorSessionResult {
+  EditorSessionCommand command;
+  command.kind        = EditorSessionCommandKind::RepairInput;
+  command.attribution = std::move(attribution);
+  const auto image    = lifecycle_.identity();
+  return SubmitCommand(std::move(command), [this, image, geometry,
+                                            edits = std::move(edits)](const auto& queued) {
+    const auto current = lifecycle_.identity();
+    if (!lifecycle_.has_history_guard() || current.element_id != image.element_id ||
+        current.image_id != image.image_id)
+      return Reject("Repair target image changed");
+    if (repairs_ || HasOpenInputSequence() || mask_creation_commands_pending() ||
+        mask_creation_.HasOpenOperation())
+      return Reject("Finish the current edit before changing repairs");
+    if (const auto decision = EvaluateDocumentWriteAdmission(false); !decision.allowed)
+      return Reject(decision.reason);
+    if (edits.empty() || geometry.full_reference_extent.Empty() || geometry.decoded_extent.Empty())
+      return Reject("Repairs require a presented photo and at least one edit");
+    std::size_t index = 0;
+    try {
+      const auto submit = RepairEditSession::Worker(dependencies_.images.get(), image.image_id,
+                                                    lifecycle_.active_image_load_request(), [] {});
+      RepairEditSession session(*dependencies_.history, lifecycle_.history_guard(),
+                                queued.attribution);
+      try {
+        for (; index < edits.size(); ++index) session.ApplyEdit(edits[index], geometry, submit);
+        if (session.Finish()) return PublishTypedNodeHistorySuccess("Repairs committed");
+      } catch (...) {
+        if (session.Open()) session.Cancel();
+        throw;
+      }
+    } catch (const std::exception& ex) {
+      return Reject(index < edits.size() ? "Repair " + std::to_string(index + 1) + ": " + ex.what()
+                                         : std::string(ex.what()));
+    }
+    EditorSessionResult unchanged;
+    unchanged.state    = lifecycle_.state();
+    unchanged.identity = image;
+    unchanged.message  = "Repairs unchanged";
+    return Emit(std::move(unchanged));
+  });
+}
+
 auto EditorSessionService::SubmitRepair(EditorRepairInput input) -> EditorSessionResult {
   EditorSessionCommand command;
   command.kind = EditorSessionCommandKind::RepairInput;

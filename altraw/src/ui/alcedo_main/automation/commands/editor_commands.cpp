@@ -49,22 +49,24 @@
 #include "ui/editor_rhi/editor_viewport_item.hpp"
 
 namespace altraw::automation {
-/// Source size of the frame that the editor presented last, like the Geometry panel reads it:
-/// from the bound viewport, otherwise from the headless sink. Zero before the first frame.
-auto AutomationReferenceExtent(const ui::EditorSessionController& editor) -> Extent2D {
-  Extent2D extent{};
+auto AutomationPresentedGeometry(const ui::EditorSessionController& editor)
+    -> ResolvedRenderGeometry {
   if (const auto* item =
           qobject_cast<const editor_rhi::EditorViewportItem*>(editor.presentation_viewport())) {
-    extent = item->presentedMaskGeometry().full_reference_extent;
+    return item->presentedMaskGeometry();
   } else {
     // A scope tap can decorate the headless target. Read the presented geometry from its sink.
     const auto* target = editor.presentation_target_frame_sink();
     if (const auto* tap = dynamic_cast<const FinalDisplayFrameTapSink*>(target))
       target = tap->downstream_sink();
     if (const auto* sink = dynamic_cast<const HeadlessFrameSink*>(target))
-      extent = sink->presented_source_extent();
+      return sink->presented_geometry();
   }
-  return extent;
+  return {};
+}
+
+auto AutomationReferenceExtent(const ui::EditorSessionController& editor) -> Extent2D {
+  return AutomationPresentedGeometry(editor).full_reference_extent;
 }
 
 namespace {

@@ -5,14 +5,28 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "app/editor_session_types.hpp"
 #include "edit/geometry/types.hpp"
+#include "edit/graph/repair_operation.hpp"
 #include "edit/history/pipeline_edit_batch.hpp"
 
 namespace altraw {
+/// One requested change. The owner resolves omitted fields against the preceding edits.
+struct RepairEdit {
+  enum class Action { Add, Update, Remove, FindSource };
+  Action                    action;
+  std::string               id;
+  std::vector<Vector2>      points;
+  std::optional<float>      radius;
+  std::optional<Vector2>    source;
+  std::optional<RepairMode> mode;
+  std::optional<bool>       enabled;
+};
+
 /// The owner keeps the uncommitted stroke available for a manual source or retry.
 /// The render worker may finish reading it after cancellation.
 struct RepairDraft {
