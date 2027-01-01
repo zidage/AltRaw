@@ -326,6 +326,28 @@ TEST(AdjustmentTransferDialogQmlTest, LoadsInPasteModeWithPasteAcceptLabel) {
   EXPECT_FALSE(accept->property("text").toString().contains(QStringLiteral("Merge")));
 }
 
+TEST(AdjustmentTransferDialogQmlTest, SpotPasteKeepsItemsBesideDestinations) {
+  const QVariantMap                  row{{"section", "Spot Healing"},
+                                         {"label", "Heal spot"},
+                                         {"value", "17 px"},
+                                         {"itemSection", 8},
+                                         {"key", "spot"}};
+  AdjustmentTransferDialogQmlHarness harness("spots", nullptr, {row});
+  auto* items  = qobject_cast<QQuickItem*>(harness.find("adjustmentTransferItemPane"));
+  auto* photos = qobject_cast<QQuickItem*>(harness.find("adjustmentTransferDestinations"));
+  ASSERT_NE(items, nullptr);
+  ASSERT_NE(photos, nullptr);
+  for (int width : {1200, 900}) {
+    harness.window->setWidth(width);
+    ProcessEvents(60);
+    ASSERT_TRUE(items->isVisible() && photos->isVisible());
+    EXPECT_GT(items->width(), 160);
+    EXPECT_GT(photos->width(), 160);
+    EXPECT_LE(items->mapToItem(photos, QPointF(items->width(), 0)).x(), 0);
+    EXPECT_LE(photos->mapToScene(QPointF(photos->width(), 0)).x(), width);
+  }
+}
+
 TEST(AdjustmentTransferDialogQmlTest, SpotPasteOffersOnlyFailedPhotosForRetry) {
   AdjustmentTransferDialogQmlHarness harness("spots", nullptr, {});
   auto*                              dialog = harness.dialog();

@@ -442,6 +442,7 @@ Dialog {
 
                 AdjustmentTransferItemPane {
                     Layout.fillWidth: true
+                    Layout.preferredWidth: appTheme.editorSidePanelWidthMax
                     Layout.fillHeight: true
                     readOnly: !dialog.copyMode
                     model: dialog.copyMode
@@ -492,13 +493,17 @@ Dialog {
                 }
 
                 ColumnLayout {
+                    objectName: "adjustmentTransferDestinations"
                     visible: dialog.spotPaste
+                    Layout.fillWidth: false
                     Layout.preferredWidth: appTheme.editorSidePanelWidthMin
                     Layout.fillHeight: true
                     Layout.margins: appTheme.spaceMd
                     spacing: appTheme.spaceSm
 
                     Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
                         text: qsTr("Destination photos (%1)").arg(photos.selected)
                         color: appTheme.textColor
                         font.weight: appTheme.fontWeightHeading

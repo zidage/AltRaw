@@ -7,6 +7,7 @@
 #include <QObject>
 #include <QThread>
 #include <QVariantList>
+#include <memory>
 #include <utility>
 
 #include "ui/alcedo_main/album_backend/background_task_controller.hpp"
@@ -56,36 +57,38 @@ auto EditorSessionTaskPort::BeginTask(const std::string& name, sl_element_id_t e
       {InteractionCapability::CheckoutVersion, 0, save_reason},
       {InteractionCapability::PasteAdjustments, 0, save_reason},
   };
-  const QString ui_id = tasks->RegisterTask(snapshot, {});
+  auto ui_id   = std::make_shared<QString>();
+  auto publish = [tasks, ui_id, snapshot = std::move(snapshot)] {
+    *ui_id = tasks->RegisterTask(snapshot);
+  };
+  QMetaObject::invokeMethod(tasks, std::move(publish), Qt::AutoConnection);
   {
     std::scoped_lock lock(mutex_);
-    active_task_ids_[task_id] = ui_id;
+    active_tasks_.emplace(task_id, Registration{tasks, std::move(ui_id)});
   }
   return task_id;
 }
 
 void EditorSessionTaskPort::EndTask(std::uint64_t task_id, bool success,
                                     const std::string& message) {
-  QString                   ui_id;
-  BackgroundTaskController* tasks = nullptr;
+  Registration registration;
   {
     std::scoped_lock lock(mutex_);
-    tasks   = background_tasks_;
-    auto it = active_task_ids_.find(task_id);
-    if (it != active_task_ids_.end()) {
-      ui_id = it->second;
-      active_task_ids_.erase(it);
-    }
+    auto             it = active_tasks_.find(task_id);
+    if (it == active_tasks_.end()) return;
+    registration = std::move(it->second);
+    active_tasks_.erase(it);
   }
-  if (!tasks || ui_id.isEmpty()) {
-    return;
-  }
+  auto* tasks = registration.tasks.data();
+  if (!tasks) return;
+  const auto& ui_id       = registration.ui_id;
   const auto final_state = success ? BackgroundTaskState::Succeeded : BackgroundTaskState::Failed;
   const auto detail      = QString::fromUtf8(message.c_str());
-  auto       finish      = [tasks, ui_id, final_state, detail] {
-    tasks->FinishTask(ui_id, final_state, detail);
+  auto        finish      = [tasks, ui_id, final_state, detail] {
+    tasks->FinishTask(*ui_id, final_state, detail);
   };
-  if (QThread::currentThread() == tasks->thread()) {
+  // A UI close can finish a worker save before the queued registration runs.
+  if (QThread::currentThread() == tasks->thread() && !ui_id->isEmpty()) {
     finish();
   } else {
     QMetaObject::invokeMethod(tasks, std::move(finish), Qt::QueuedConnection);

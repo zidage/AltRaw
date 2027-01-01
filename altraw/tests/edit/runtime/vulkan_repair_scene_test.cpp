@@ -4,6 +4,8 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -23,7 +25,9 @@
 #include "edit/graph/develop_node_model.hpp"
 #include "edit/graph/repair_operation.hpp"
 #include "edit/input/raw_input_loader.hpp"
+#include "edit/operators/models/grade_skin_retouch_model.hpp"
 #include "edit/operators/models/scalar_operator_model.hpp"
+#include "edit/operators/models/sharpen_model.hpp"
 #include "edit/runtime/pipeline_apply_request.hpp"
 #include "edit/runtime/pipeline_point_sample.hpp"
 #include "edit/runtime/result_content_key.hpp"
@@ -392,6 +396,32 @@ TEST_F(RepairScene, BothBranchesReadOneRepair) {
   }
 }
 
+TEST_F(RepairScene, MaskedSkinMixAndSharpenNeverRevealTheDefect) {
+  Photo p;
+  p.doc = mixer_test::Pair({});
+  gpu_dag_test::EnsureTestCameraProfile(p.doc);
+  auto& skin = *multi_grade_test::GradeNode(p.doc, "a");
+  multi_grade_test::GradeAdjustment<GradeSkinRetouchModel>(p.doc, skin.Id(),
+                                                           type_ids::GradeSkinRetouch())
+      .ApplyUpdate({.smoothing = 60, .brightness = 30});
+  multi_grade_test::GradeAdjustment<GradeSharpenModel>(p.doc, NodeId{"b"}, type_ids::GradeSharpen())
+      .SetAmount(35);
+  grade_mask_test::AddMask(skin, mask_range_test::MakeFullCoverageMask("face"));
+  p.doc.MarkTopologyChanged();
+  const auto untreated = p.Render();
+  Install(p.doc, {Spot()});
+  float first = 0;
+  for (float mix : {0.f, 0.5f, 1.f}) {
+    skin.SetMix(mix);
+    const auto frame = p.Render();
+    if (mix == 0) first = frame.at(At(64));
+    if (mix == 1) EXPECT_GT(frame.at(At(64)), first);
+    EXPECT_GT(frame.at(At(64)), untreated.at(At(64)) + 0.05f);
+    EXPECT_NEAR(frame.at(At(64)), frame.at(At(104)), 1e-4f);
+  }
+  EXPECT_EQ(p.device.PassStats().repair_solves, 1u);
+}
+
 TEST_F(RepairScene, SerialRangeAndDirectDisplayReadTheCorrection) {
   Photo p;
   auto& doc = p.doc;
@@ -532,6 +562,97 @@ TEST_F(RepairScene, PreviewThumbnailAndExportResolveEveryTapBeforeColor) {
       EXPECT_EQ(fused.PassStats().geometry_execute, 1u);
       EXPECT_EQ(fused.Workspace().Images().Find(p.plan.geometry_output), nullptr);
     }
+  }
+}
+
+/// Measure source selection and the isolated batch solve separately from each end-to-end frame.
+TEST_F(RepairScene, ExposureReusesUpToOneHundredPatchesWithinThePlannedPeak) {
+  using Clock   = std::chrono::steady_clock;
+  const auto ms = [](Clock::time_point start) {
+    return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+  };
+  // Pay process-wide pipeline creation once, before measuring cold per-photo state.
+  Photo{}.Render();
+  for (unsigned count : {0u, 1u, 25u, 100u}) {
+    SCOPED_TRACE(count);
+    Photo                               p;
+    std::vector<RepairOperation>        spots;
+    std::vector<const RepairOperation*> order;
+    spots.reserve(count);
+    double   search = 0, solve = 0;
+    unsigned area = 0;
+    if (count) {
+      VulkanRenderDevice worker;
+      worker.BeginRender();
+      const auto base = GraphCompiler::Compile(p.doc, p.input.CompileSource(), {});
+      ExecuteVulkanDevelop(worker, base, p.input, p.doc);
+      for (unsigned i = 0; i < count; ++i) {
+        const Vector2 point{6.5f + 18 * (i % 10), 6.5f + 9 * (i / 10)};
+        const auto    start = Clock::now();
+        const auto    match = FindRepairSource(worker, p.input, p.doc, 0, std::array{point}, 2);
+        search += ms(start);
+        spots.emplace_back(std::to_string(i), std::vector{point}, 2.f, match.source,
+                           RepairMode::Heal, true);
+        order.push_back(&spots.back());
+      }
+      p.doc.SetRepairs(order);
+      const auto plan = GraphCompiler::Compile(p.doc, p.input.CompileSource(), {});
+      ASSERT_EQ(plan.repair_reads.size(), count);
+      std::vector<VulkanRepairPatches> patches;
+      std::vector<VulkanRepairInput>   jobs;
+      patches.reserve(count);
+      for (const auto& read : plan.repair_reads) {
+        area += read.target.width * read.target.height;
+        patches.push_back(ReadVulkanRepairPatches(worker, plan, read));
+        jobs.push_back({spots.at(read.operation_index), read, patches.back()});
+      }
+      const auto start   = Clock::now();
+      const auto results = SolveVulkanRepairs(worker, plan.geometry, jobs);
+      solve              = ms(start);
+      ASSERT_EQ(results.size(), count);
+      for (const auto& result : results)
+        EXPECT_LE(std::ranges::max(result.residual), result.tolerance);
+      worker.EndRender();
+      worker.WaitIdle();
+    }
+    const auto start = Clock::now();
+    auto       frame = p.Render();
+    const auto cold  = ms(start);
+    ASSERT_EQ(frame.size(), kWidth * kHeight * 4);
+    std::array<double, 30> warm{};
+    for (unsigned i = 0; i < warm.size(); ++i) {
+      multi_grade_test::GradeAdjustment<ExposureModel>(p.doc, p.doc.PrimaryGrade()->Id(),
+                                                       type_ids::Exposure())
+          .SetValue((i + 1) / 64.f);
+      const auto begin = Clock::now();
+      auto       next  = p.Render();
+      warm[i]          = ms(begin);
+      EXPECT_GT(next.at(At(20)), frame.at(At(20)));
+      frame = std::move(next);
+    }
+    EXPECT_EQ(p.device.PassStats().repair_searches, 0u);
+    EXPECT_EQ(p.device.PassStats().repair_solves, count);
+    std::ranges::sort(warm);
+    PipelineApplyRequest request;
+    request.role                        = ExecutorRole::Batch;
+    request.require_host_output         = true;
+    request.geometry.resolution.quality = RenderQuality::Export;
+    const auto plan = GraphCompiler::Compile(p.doc, p.input.CompileSource(), request.geometry);
+    VulkanRenderDevice output;
+    auto&              backend = output.Workspace().Device();
+    const auto         trace =
+        DescribePreparedFrame(plan, p.doc, p.input, request, VulkanInputRequirements, false, false,
+                              *DefaultLutResourceResolver(), {}, RenderAllocationMode::Independent);
+    ASSERT_TRUE(trace.plan) << trace.reason;
+    const auto placement = PlanVulkanScene(*trace.plan, {}, &backend);
+    ASSERT_EQ(placement.status, RenderPlacement::Fits) << placement.reason;
+    const auto exported = Batch(output, p.doc, p.input, plan, request);
+    EXPECT_EQ(Compare(frame, exported, Uniform(2e-5)).above, 0u);
+    EXPECT_LE(backend.PeakLiveBytes(), placement.peak.planned.bytes);
+    std::cout << "spots=" << count << " area=" << area << " search=" << search << " solve=" << solve
+              << " cold=" << cold << " median=" << (warm[14] + warm[15]) / 2 << " p95=" << warm[28]
+              << " planned=" << placement.peak.planned.bytes
+              << " observed=" << backend.PeakLiveBytes() << std::endl;
   }
 }
 

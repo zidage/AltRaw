@@ -5,6 +5,12 @@
 
 #include <gtest/gtest.h>
 
+#include <QCoreApplication>
+#include <QEvent>
+#include <QThread>
+#include <thread>
+#include <vector>
+
 #include "ui/alcedo_main/album_backend/background_task_controller.hpp"
 
 namespace altraw::ui {
@@ -38,6 +44,57 @@ TEST(EditorSessionTaskPortTest, MissingControllerStillReturnsLocalTaskId) {
 
   EXPECT_NE(task_id, 0u);
   EXPECT_NO_THROW(port.EndTask(task_id, false, "failed"));
+}
+
+TEST(EditorSessionTaskPortTest, ChangingRegistryDoesNotFinishAnUnrelatedSave) {
+  BackgroundTaskController first, second;
+  EditorSessionTaskPort    port(&first);
+  const auto               a = port.BeginTask("editor_save", 1);
+  port.SetBackgroundTasks(&second);
+  const auto b = port.BeginTask("editor_save", 2);
+  port.EndTask(a, true, "saved");
+  EXPECT_EQ(first.RunningCount(), 0);
+  EXPECT_EQ(second.RunningCount(), 1);
+  port.EndTask(b, true, "saved");
+  EXPECT_EQ(second.RunningCount(), 0);
+}
+
+TEST(EditorSessionTaskPortTest, WorkerSavesPublishOnTheRegistryThreadInOrder) {
+  int                      argc   = 1;
+  char                     name[] = "task-port";
+  char*                    argv[] = {name, nullptr};
+  QCoreApplication         app(argc, argv);
+  BackgroundTaskController tasks;
+  std::vector<int>         running;
+  QObject::connect(
+      &tasks, &BackgroundTaskController::TasksChanged, &tasks,
+      [&] {
+        EXPECT_EQ(QThread::currentThread(), tasks.thread());
+        running.push_back(tasks.RunningCount());
+        EXPECT_FALSE(tasks.Tasks().isEmpty());
+      },
+      Qt::DirectConnection);
+  {
+    EditorSessionTaskPort port(&tasks);
+    std::uint64_t         second = 0;
+    // Save and close may both finish while the UI is still reading the prior task list.
+    std::thread           owner([&] {
+      const auto first = port.BeginTask("editor_save", 42);
+      port.EndTask(first, true, "saved");
+      second = port.BeginTask("editor_save", 43);
+    });
+    owner.join();
+    EXPECT_TRUE(tasks.Tasks().isEmpty());
+    port.EndTask(second, false, "write failed");
+  }
+  QCoreApplication::sendPostedEvents(&tasks, QEvent::MetaCall);
+  EXPECT_EQ(running, (std::vector<int>{1, 0, 1, 0}));
+  EXPECT_TRUE(tasks.ActiveLocks().empty());
+  const auto rows = tasks.Tasks();
+  ASSERT_EQ(rows.size(), 2);
+  EXPECT_EQ(rows.first().toMap().value("state").toString(), "succeeded");
+  EXPECT_EQ(rows.last().toMap().value("state").toString(), "failed");
+  EXPECT_EQ(rows.last().toMap().value("detail").toString(), "write failed");
 }
 
 TEST(EditorSessionTaskPortTest, EditorSaveTaskUsesUserFacingTitleAndShowsTerminalFailureDetail) {

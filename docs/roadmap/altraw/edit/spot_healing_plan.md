@@ -5,7 +5,7 @@
 
 Planned on 2026-12-31. Revised on 2027-01-01. [Feature #1768](https://github.com/zidage/AltRaw/issues/1768) owns SH1 through SH9.
 This standalone plan uses [AltRaw 0aafb8d8d](https://github.com/zidage/AltRaw/tree/0aafb8d8d60efd381079e6db51b1ba88a374f20d).
-SH1 through SH8 are complete. SH9 is planned.
+SH1 through SH9 are complete. See the [workflow results](#sh9-completion-record-2027-01-01).
 
 ## What photographers need
 
@@ -303,7 +303,7 @@ Use [PR #1769](https://github.com/zidage/AltRaw/pull/1769) and `docs/spot-healin
 Commit each completed phase there. Keep #1768 open through product verification.
 Update both bodies and record evidence below each phase.
 Each estimate includes code, tests, resources, build registration and the completion record.
-Keep each phase under 2,000 changed lines. Check the combined PR against the repository limit before each commit.
+Keep each phase under 2,000 changed lines. Check the combined PR size before each commit.
 
 | Phase | Result and reason for separate review | Requires | Lines | Status |
 | --- | --- | --- | ---: | --- |
@@ -315,7 +315,7 @@ Keep each phase under 2,000 changed lines. Check the combined PR against the rep
 | SH6 | Deterministic source selection without UI | SH5 | 550–800 | Complete |
 | SH7 | Spot Healing beside the Mask tools | SH6 | 1,100–1,500 | Complete |
 | SH8 | Multi-photo transfer and partial failure | SH7 | 650–950 | Complete |
-| SH9 | Product verification and evidence | SH8 | 300–550 | Planned |
+| SH9 | Product verification and evidence | SH8 | 300–550 | Complete |
 
 The source paths below start at `altraw/src/`. Headers start under `include/` there.
 New types, functions and files below are proposals. Register each new source in the owning CMake target.
@@ -1351,9 +1351,194 @@ Failure — Inject a missing source or refused allocation → specific editor an
 Run **D**, **H**, **B**, **S**, **G**, **V**, **R**, **U** and **T**. Add `CropOutsideSourceSurvivesFullExport`
 and `ReopenedThumbnailUsesSavedRepairs`. Report missing platforms and skipped manual checks separately.
 
-- [ ] Record every acceptance result and any remaining defect. Keep #1768 open until the required behavior passes.
+- [x] Record every acceptance result and any remaining defect. Keep #1768 open through review.
 
-**Completion record** — Pending.
+#### SH9 completion record (2027-01-01)
+
+Windows Debug on `docs/spot-healing-plan`, after `ac70c853d`. NVIDIA GeForce RTX 3080 Laptop
+GPU (8 GB), driver 610.62, Vulkan 1.4.341 with validation. The local demonstration uses
+the desktop test host, Computer Use and a separate headless AltRaw process. No private
+photo, project, screenshot or absolute user path belongs in the repository.
+
+**Portrait.** Import a copy of SE245.arw. Keep the default tone curve. At 201% apply a
+disc to the raised cheek blemish and a short stroke on the chin with an 8 px brush.
+Add a third mark, undo it locally and choose Done. History shows one Spot Healing edit
+with two additions. Global Undo removes both. Redo in the same session restores both.
+After save and restart, `editor.history` returned that same head and one `edit_repairs`.
+The library generated a 682 × 1024 thumbnail. Closing an editor after Undo clears its
+in-memory Redo list. Save a separate copy before using Undo for the control export.
+
+Use `editor.batch_set` on matched copies with and without the two repairs. Set 5500 K,
+tint 22, exposure +0.12 EV, crop (0.28, 0.18, 0.62, 0.57), rotation +3°, Skin Retouch
+smoothing 32 and sharpening 27. Use `export.run` at original size, 16-bit PNG, then
+check both `tasks.wait` and each item in `export.status`. Inspect unscaled crops at 100%.
+Coordinates below start at the top left. Standard deviation uses encoded grayscale
+values divided by 257 within 8 pixels of the cheek center.
+
+| Pair | File size in pixels | 320 × 260 crop origin | Center | Standard deviation before / after | Changed pixels |
+| --- | --- | --- | --- | --- | --- |
+| Default | 3992 × 5992 | (2320,2246) | (2566,2309) | 17.51 / 6.99 | 724 |
+| Adjusted | 2475 × 3415 | (1230,1180) | (1474,1243) | 14.18 / 5.25 | 4,943 |
+
+The raised highlight and shadow disappear. Neighboring freckles and pores remain visible.
+No visible seam or guides. Default changes stay in the cheek and chin regions. After
+resampling and sharpening all changes stay inside (1229,1211)–(1505,1419). All four
+alpha planes remain 65535. These are file observations. The float tests below check range.
+
+**Dust and recovery.** Use 1200 × 800 crops of camera JPEGs. Take sea from `_DSC2296`
+at (2660,1760), sky and roof from `_DSC2297` at (2300,0) and (4830,1986). No confirmed
+sensor dust was available. For a repeatable defect multiply luma at distance r from
+(600,400) by 1 − 0.88 exp(−r²/36) on the copies. Include a 1000 × 800 crop at (100,0).
+Import PNGs with `library.import`. Heal the sea with radius 17. Escape saves the session.
+Copy only Spot Healing and select all photos. Paste excludes the source, selects two
+compatible destinations and disables the fourth photo with “Different reference grid”.
+
+- At 1200 × 760 the destination column took the width of the list of repairs.
+  Give that list a preferred width, keep the destination column at its preferred
+  width and wrap the heading. The desktop now shows the 17 px item and both destinations.
+  `SpotPasteKeepsItemsBesideDestinations` checks the two panes at 900 and 1200 px.
+- Take the roof file offline after selection. Paste reports one applied, one failed
+  (ByteBufferLoader could not open the file) and one skipped. Restore the file.
+  Retry only the selected failure. The totals become two applied, zero failed and one
+  skipped. Reopen each photo. The three compatible photos have one repair edit each.
+  The incompatible photo has none and its two exported files match byte for byte.
+- At 100%, inspect 220 × 150 at (490,325). The mean gray difference between the center
+  (r ≤ 3) and ring (8 < r ≤ 11) falls from 140.4 to 0.62 on water, 140.1 to 0.20 on sky
+  and 150.2 to 0.04 on the roof. Check the boundary too. The 17 px disc crossed the roof
+  and blurred its edge. Resize it to 11 px on that photo. History shows one modification.
+  Return to Library, exit and reopen. The full export now preserves the roof line.
+- A direct window close in the automation host twice dropped an unsaved resize.
+  `Main.qml` bypasses the save dialog in automation mode. Use Library to persist before
+  exit or explicitly close the editor with save. This does not test the normal quit dialog.
+  The independent Detail preview failure after retry is in #1774. Reopening Detail recovered.
+- Remove the roof file again before starting a fresh process. `editor.open` and
+  `library.thumbnail` returned −32007 with a byte-load error. No editor opened.
+  Mixed export wrote only the sky and reported `source_file_missing` for the roof.
+  Restore the input in the same session. The same head opens and the roof export
+  matches its earlier bytes. No new edit or duplicate repair appeared.
+
+**Automated checks.** These tests use production owners for the operations they verify.
+
+| Scenario | Evidence |
+| --- | --- |
+| Empty and disabled | `EmptyListKeepsPassesAndAllocations` checks identical passes, buffer and texture counts and zero repair work. |
+| Crop and export | `CropOutsideSourceSurvivesFullExport` uses `_DSC0155.NEF` with the central half at original scale. All four edge discs change their regions with sources beyond the crop. The interior stays within 2e-5. |
+| Preview and restart | `ReopenedThumbnailUsesSavedRepairs` imports a 129 × 129 PNG, saves two repairs, reopens storage and checks the exact ordered repairs and head. A fresh ThumbnailService renders the corrected center without a disk cache. `PreviewThumbnailAndExportResolveEveryTapBeforeColor` checks all three paths. |
+| Grade branches | `MaskedSkinMixAndSharpenNeverRevealTheDefect` checks a masked skin branch and a sharpened branch at Mix 0, 0.5 and 1. One solve supplies all three frames. |
+| Drag and eviction | `WhiteBalanceDragReusesRepairs`, `RotationReusesResidentPatches` and `GradeChangeReusesResidentRepair` run 30 frames each for temperature, tint, crop, rotation and exposure. No new searches or solves. Releasing session resources adds one solve and no search. |
+| Invalidation | `LensChangeRefreshesThePatchWithoutMovingItsSource` keeps the anchor. `EditedSourceOnlyRecomputesDependentReads` retains the independent patch. |
+| Session and journal | `CancelAndNetZeroPreservePhotoHeadJournalAndOrder`, `FailedFinishRetriesOnce`, `FailedWriteBlocksVersionSwitchUntilRetry` and `RepairJournalSurvivesRestart` check rejection, retry and replay. |
+| Transfer and refusal | `SameSpotUsesDifferentTextureOnRoofAndSky` checks independent searches. `FailedSecondSpotLeavesPhotoUnchanged` prevents partial publication. `RefusedAdmissionSubmitsNothingAndReportsTheLimit` checks allocation refusal. |
+| Output | `ExteriorAndAlphaStayUnchanged` and `NonfiniteCompositeDiscardsEveryOutput` check the float path. The RAW and raster PNGs above check encoded files. |
+
+**Timing and memory.** `ExposureReusesUpToOneHundredPatchesWithinThePlannedPeak`
+uses the same 192 × 96 scene at 1:1 with independent 2 px discs. Warm up the process,
+then use a fresh photo for each count. Time source search on the original input for
+each point and a separate batch solve including pending patch reads. These numbers
+are independent of the cold render. The first search and solve include first-use costs.
+Time 30 successive exposure changes of 1/64 EV including planning, GPU wait, readback
+and pixel checks. The p95 is the 29th sorted value. Each row had zero new searches
+and solves after the first render. Compare the last frame with a fresh batch export.
+Peaks count managed bytes for that export. These times do not describe a full RAW frame.
+
+| Spots | Target pixels | Search ms | Solve ms | Cold ms | Warm median ms | Warm p95 ms | Planned bytes | Observed bytes |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 0 | 0 | 0 | 9.83 | 3.22 | 4.54 | 790,768 | 790,768 |
+| 1 | 49 | 13.64 | 12.72 | 15.39 | 3.30 | 4.07 | 794,688 | 794,688 |
+| 25 | 1,225 | 86.68 | 5.52 | 21.24 | 3.44 | 4.50 | 888,000 | 841,920 |
+| 100 | 4,900 | 336.10 | 16.92 | 37.87 | 5.90 | 7.01 | 1,179,600 | 903,120 |
+
+For an independent zero-repair comparison, alternate the order of the two executables
+for 30 pairs of `BrushVulkanTest.NewDabsChangeThePhotoWithoutASelectionProbe`.
+All 60 passed. The second 128 × 128 brush render (`photo_us`, execution and wait)
+had median / p95 of 1289.5 / 1713 µs on the retained pre-feature binary and
+1312.5 / 1702 µs here. The new binary took longer in 17 pairs and less time in 13.
+The 23 µs median difference did not show a consistent change across runs.
+The reference was a local build from the preceding Brush work. It differs from
+a clean build of the exact merge base. Use this as a separate timing check.
+
+**Build and checks.** Use the PowerShell commands below with
+`$env:LINK = '/CGTHREADS:4'` and Brush enabled. Build each target separately with
+`cmd /c scripts\msvc_env.cmd --build build\debug --target $target --parallel 4`.
+Include `alcedo_main`, `alcedo_studio_test_host`, `alcedo_cli`, `BrushVulkanTest`
+and `AdjustmentTransferDialogQmlTest`. Use a disposable packed project with a nonzero
+first-photo exposure and at least two photos for `ALCEDO_REAL_ADJUSTMENT_PROJECT`.
+The test writes a new version to the second photo. Run D, H, B, S, G, V, R, U and T
+and the dialog subset with this combined filter.
+
+```powershell
+$pattern='^(RepairVulkanTest|VulkanExportTest|GpuDagModelGraphTest|PipelineDocumentCheckpointTest|PipelineEditBatchTest|EditorMiniGitMaterializerTest|EditorMiniGitJournalRecoveryTest|GpuDagGeometryTest|GpuDagRawInputTest|VulkanGeometryColorTest|RenderMemoryPlanTest|GraphImageCacheRetentionTest|VulkanPrimaryGradeTest|VulkanGradeDetailTest|BrushCanonicalSamplerTest|BrushHistoryTest|BrushSessionTest|RepairSessionTest|BrushControlsTest|RepairControlsTest|AdjustmentTransferControllerTest|EditorAdjustmentTransferRealProjectE2eTest)\.|^AdjustmentTransferDialogQmlTest\.[^.]+\.(SpotPaste|LoadsInPaste|TransferSurface|CopyDialog|TransferDialogAction|TransferDialogHas|MasksAppear|CheckboxChanges|TransferDialogUses|SimplifiedChinese)'
+ctest --test-dir build/debug -N -R $pattern
+ctest --test-dir build/debug -R $pattern -j 1 --no-tests=error --output-on-failure
+ctest --test-dir build/debug -R '^EditorAdjustmentTransferRealProjectE2eTest\.' -j 1 --no-tests=error --output-on-failure
+ctest --test-dir build/debug -R 'MaskedSkinMixAndSharpen|ExposureReusesUpToOneHundred' -j 1 --no-tests=error -V
+```
+
+All listed builds and discovery exited 0. The combined run discovered 1,133 tests
+and exited 8 with one failure, 1,128 passes, two skips and two disabled tests.
+`RealPackedProjectCopyPasteReloadsToneSnapshot` waited for Library navigation to close
+the editor. The router saves the photo and retains the session. The fixture now
+follows the application exit order and shuts down the host before the QML engine
+destroys its frame sink.
+The test now waits for the paste worker and for the backend to reach NoImage after
+Finalize. Checking only the visible image flag let the old close clear a reopened
+session. Before the fix, the version count fell from two to zero during editor paste.
+The offscreen test uses Vulkan for the project, the workspace router for opening
+photos and the QML menus for Copy and Paste. Its scheduler completes requests without
+a native display slot. Only the desktop and GPU tests verify rendered content.
+
+**Crash during save.** Repeated close and reopen exposed an access violation even
+after the fixture followed the application shutdown order. On the fourth debugger
+run, CDB stopped on 0xc0000005 during the final close. QML read
+`BackgroundTaskController::Tasks` → `ToVariantMap` → `QString` while copying the task ID.
+`EditorSaveCheckpointService` starts a task on the session owner. The task port
+registered it directly in the UI vector and dispatched only the finish to the UI.
+`WorkerSavesPublishOnTheRegistryThreadInOrder` failed before the fix. Both starts
+emitted changes on the worker and the UI saw rows before it processed any events.
+
+Dispatch registration to the task controller's thread. Keep same-thread publication
+synchronous. When a close finishes a save before the UI has assigned the ID, queue
+completion after registration. The two calls share only that ID, read and written
+on the controller thread. They can finish after the port is destroyed. The test
+checks the four running counts (1, 0, 1, 0), both outcomes and lock release.
+`ChangingRegistryDoesNotFinishAnUnrelatedSave` checks that the original controller
+gets the completion even if another registry has assigned the same local ID.
+
+The final save and transfer run passed 63/63 (exit 0). It includes the six
+real-project transfer tests. The timing and branch rerun passed 2/2. Count each
+test name once across both selections. That gives 1,190 selected and 1,186 passed
+after the targeted reruns. Rebuild the additional targets in the filter below using
+the same command. To check repeated saves, copy the original project before each run.
+
+```powershell
+$pattern='^(EditorSessionTaskPortTest|EditorAdjustmentTransferRealProjectE2eTest|AlbumBackendInteractionPolicyTest|AlbumBackendBackgroundTaskTest|EditorSaveCheckpointServiceTest|EditorCheckpointNavigationTest|EditorCheckpointQmlIntegrationTest)\.'
+ctest --test-dir build/debug -N -R $pattern
+ctest --test-dir build/debug -R $pattern -j 1 --no-tests=error --output-on-failure
+ctest --test-dir build/debug -R 'RealPackedProjectCopyPasteReloadsToneSnapshot' -j 1 --no-tests=error --output-on-failure
+```
+
+The final packed project test passed five consecutive runs, including four more
+fresh copies with and without repairs (24.44, 24.89, 24.22 and 24.15 seconds).
+On the rebuilt host, four cycles of opening the roof, sea, incompatible crop and
+sky, inspecting history and closing each editor kept all four heads and the
+respective edit counts of 2, 1, 0 and 1. All four original-size 16-bit PNG exports
+matched the earlier files byte for byte.
+
+`MixerBranchCountsReportPeakStorage` requires Release and `LabValuesAreConfigured`
+requires lab data. `ThreeGradesKeepTwoWorkBuffersDuringExposureChanges` and
+`ExposureChangesRenderFullSizeAndInspectionRegions` are disabled in source.
+No full suite, Linux, macOS, Release or fresh Brush-off build. SH2 records the
+Brush-off sampler check. No sampler change here.
+
+**Review and size.** Nine files changed (+606/−77), including this plan (+190/−5).
+Production changes cover the Paste layout and save task publication. Keep the new
+layout check with its existing window fixture. The shared dialog test already
+exceeded 1,000 lines. No format or rendering policy changed. Line counts (+/−)
+are 661 (+5/−0) in the dialog, 990 (+31/−0) in export tests, 738 (+121/−0) in
+repair scene tests, 1,109 (+22/−0) in dialog tests and 686 (+152/−53) in
+real-project tests. The task port source has 98 lines (+19/−16), its header 45
+(+9/−3) and its tests 123 (+57/−0). The maintainer approved keeping the full plan on #1769
+with 10,000 lines as a review guideline. The extra checks cover the failures observed here.
 
 ## Acceptance evidence
 
