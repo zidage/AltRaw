@@ -29,9 +29,11 @@
 #include "edit/runtime/result_content_key.hpp"
 #include "edit/runtime/scene_memory.hpp"
 #include "edit/runtime/static_execution_plan_cache.hpp"
+#include "edit/runtime/vulkan/vulkan_develop_pass.hpp"
 #include "edit/runtime/vulkan/vulkan_memory_transfer.hpp"
 #include "edit/runtime/vulkan/vulkan_pass_encoder.hpp"
 #include "edit/runtime/vulkan/vulkan_repair_index.hpp"
+#include "edit/runtime/vulkan/vulkan_repair_pass.hpp"
 #include "mask_range_test_support.hpp"
 #include "mixer_test_support.hpp"
 #include "multi_grade_runtime_test_support.hpp"
@@ -463,6 +465,44 @@ auto Batch(VulkanRenderDevice& device, const PipelineDocument& doc, const Prepar
   ExpectFiniteImage("batch", pixels, size.width, size.height);
   ExpectInRange("batch", pixels, -0.1f, 1.1f);
   return pixels;
+}
+
+TEST_F(RepairScene, ReplayNeverSearches) {
+  Photo      p;
+  const auto target = Spot();
+  p.device.BeginRender();
+  const auto plan = GraphCompiler::Compile(p.doc, p.input.CompileSource(), {});
+  ExecuteVulkanDevelop(p.device, plan, p.input, p.doc);
+  const auto match =
+      FindRepairSource(p.device, p.input, p.doc, 0, target.Target(), target.Radius());
+  p.device.EndRender();
+  p.device.WaitIdle();
+  ASSERT_EQ(p.device.PassStats().repair_searches, 1u);
+  Install(p.doc, {RepairOperation{"dust",
+                                  {target.Target().front()},
+                                  target.Radius(),
+                                  match.source,
+                                  RepairMode::Heal,
+                                  true}});
+  Photo reopened;
+  reopened.doc = PipelineDocument::FromJson(p.doc.ToJson());
+  ASSERT_EQ(reopened.doc.Repairs().size(), 1u);
+  EXPECT_EQ(reopened.doc.Repairs()[0].Source(), match.source);
+  const auto frame = reopened.Render();
+  EXPECT_EQ(frame, reopened.Render());
+  EXPECT_NEAR(reopened.Geometry().at(At(64)), 0.32f, 1e-5f);
+  EXPECT_EQ(reopened.device.PassStats().repair_searches, 0u);
+  PipelineApplyRequest request;
+  request.role                        = ExecutorRole::Batch;
+  request.require_host_output         = true;
+  request.geometry.resolution.quality = RenderQuality::Export;
+  VulkanRenderDevice output;
+  const auto         export_plan =
+      GraphCompiler::Compile(reopened.doc, reopened.input.CompileSource(), request.geometry);
+  const auto result = Batch(output, reopened.doc, reopened.input, export_plan, request);
+  EXPECT_EQ(Compare(frame, result, Uniform(2e-5)).above, 0u);
+  EXPECT_EQ(output.PassStats().repair_solves, 1u);
+  EXPECT_EQ(output.PassStats().repair_searches, 0u);
 }
 
 TEST_F(RepairScene, PreviewThumbnailAndExportResolveEveryTapBeforeColor) {

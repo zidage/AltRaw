@@ -13,7 +13,9 @@
 #include "app/pipeline_document_history.hpp"
 #include "app/pipeline_history_applier.hpp"
 #include "edit/graph/pipeline_document.hpp"
+#include "edit/graph/repair_operation.hpp"
 #include "edit/history/mini_git_working_history.hpp"
+#include "edit/runtime/vulkan/vulkan_repair_pass.hpp"
 
 namespace altraw {
 namespace {
@@ -70,6 +72,55 @@ void RepairEditSession::Enqueue(Release release) {
   if (failure_) std::rethrow_exception(failure_);
   pending_.push_back(std::move(release));
   Poll();
+}
+
+void RepairEditSession::EnqueueSpot(std::shared_ptr<const RepairDraft> draft, SubmitSearch submit) {
+  if (!draft || draft->id.empty()) throw std::invalid_argument("Missing repair draft");
+  QueueSearch(std::move(draft), {}, std::move(submit));
+}
+
+void RepairEditSession::EnqueueFindSource(std::string id, SubmitSearch submit) {
+  QueueSearch({}, std::move(id), std::move(submit));
+}
+
+/// Freeze only when the job reaches the front. The worker needs the previous preview
+/// through completion, even if the owner cancels or closes the photo in the meantime.
+void RepairEditSession::QueueSearch(std::shared_ptr<const RepairDraft> draft, std::string id,
+                                    SubmitSearch submit) {
+  Enqueue([this, draft = std::move(draft), id = std::move(id), submit = std::move(submit)] {
+    std::shared_ptr<const PipelineDocument> photo;
+    Edit([&](PipelineDocument& document, MiniGitWorkingHistory&, const Settle&, bool*,
+             std::string*) {
+      photo = document.Freeze();
+      return true;
+    });
+    const auto repairs = photo->Repairs();
+    const auto found   = std::ranges::find(repairs, draft ? draft->id : id, &RepairOperation::Id);
+    if (bool(draft) != (found == repairs.end()))
+      throw std::invalid_argument(draft ? "Duplicate repair ID" : "Selected repair is missing");
+    const auto position = static_cast<std::uint32_t>(found - repairs.begin());
+    return submit([photo = std::move(photo), draft, position](VulkanRenderDevice&     device,
+                                                              const PreparedRawInput& input) {
+      if (draft) {
+        const auto match =
+            FindRepairSource(device, input, *photo, position, draft->path, draft->radius);
+        return RepairChange{position,
+                            {},
+                            RepairOperation{draft->id, draft->path, draft->radius, match.source,
+                                            RepairMode::Heal, true}};
+      }
+      const auto& old = photo->Repairs()[position];
+      const auto  match =
+          FindRepairSource(device, input, *photo, position, old.Target(), old.Radius());
+      return RepairChange{position, old,
+                          RepairOperation{std::string(old.Id()),
+                                          {old.Target().begin(), old.Target().end()},
+                                          old.Radius(),
+                                          match.source,
+                                          old.Mode(),
+                                          old.Enabled()}};
+    });
+  });
 }
 
 void RepairEditSession::Poll() { Drain(false); }

@@ -842,6 +842,7 @@ target_link_libraries(EditorSessionService PUBLIC EditorMaskCoveragePreview)
 
 # The pipeline port publishes previews of the editor's working document.
 target_link_libraries(EditorSessionService PUBLIC EditorWorkingDocument)
+target_link_libraries(EditorSessionService PRIVATE EditRuntimeVulkanPasses)
 if(ALCEDO_ENABLE_BRUSH_MASK)
     target_sources(EditorSessionService PRIVATE "${ALCEDO_APP_ROOT}/brush_edit_session.cpp")
     target_link_libraries(EditorSessionService PRIVATE EditRuntimeVulkan)

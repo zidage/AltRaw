@@ -42,15 +42,32 @@ struct Status {
 static_assert(sizeof(Grid) == 40 && sizeof(Patch) == 120 && sizeof(Solve) == 16 &&
               sizeof(Status) == 24);
 
+/// The search reads the sensor and earlier patches directly. Offsets include every
+/// fractional tap required by the eventual solve on this grid.
+struct Search {
+  VkDeviceAddress points, mask, candidates, tiles;
+  std::uint32_t   count;
+  float           radius;
+  std::uint32_t   x, y, width, height, image_width, image_height;
+  float           scale_x, scale_y;
+};
+struct Candidate {
+  std::int32_t x, y;
+  float        fraction_x, fraction_y, distance, score;
+};
+static_assert(sizeof(Search) == 72 && sizeof(Candidate) == 24);
+
 /// Keep the image descriptors out of the inner loop.
-enum Pass { Coverage, Difference, Sweep, Residual, Composite };
-[[nodiscard]] inline auto AllDescriptors() -> std::array<VulkanKernelDescriptor, 5> {
+enum Pass { Coverage, Difference, Sweep, Residual, Composite, Outline, Score };
+[[nodiscard]] inline auto AllDescriptors() -> std::array<VulkanKernelDescriptor, 7> {
   constexpr auto image = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
   return {{{"repair_coverage", {}, sizeof(Patch), {}},
            {"repair_difference", {{0, image}, {1, image}}, sizeof(Patch), {}},
            {"repair_sweep", {}, sizeof(Solve), {}},
            {"repair_residual", {}, sizeof(Solve), {}},
-           {"repair_composite", {{0, image}, {1, image}, {2, image}}, sizeof(Patch), {}}}};
+           {"repair_composite", {{0, image}, {1, image}, {2, image}}, sizeof(Patch), {}},
+           {"repair_outline", {}, sizeof(Search), {}},
+           {"repair_score", {{0, image}}, sizeof(Search), {}}}};
 }
 
 }  // namespace altraw::vulkan::repair_kernels

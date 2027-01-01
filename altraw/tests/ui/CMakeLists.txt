@@ -202,7 +202,8 @@ target_link_libraries(EditorToolTestPorts PUBLIC EditorSessionService EditorComp
   EditGraph EditMaskCore EditorMiniGitMaterializer PipelineMgmtService ProjectService PipelineHistory
   EditPipeline EditRuntime EditRuntimeVulkanPasses)
 add_executable(RepairSessionTest ${ALCEDO_TEST_ROOT}/app/repair_session_test.cpp)
-target_link_libraries(RepairSessionTest PRIVATE EditorToolTestPorts GTest::gtest_main)
+target_link_libraries(RepairSessionTest PRIVATE EditorToolTestPorts GTest::gtest_main EditRuntimeVulkanPasses)
+add_dependencies(RepairSessionTest AlcedoVulkanKernels)
 set_target_properties(RepairSessionTest PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/altraw/tests"
   RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/altraw/tests"

@@ -5,7 +5,7 @@
 
 Planned on 2026-12-31. Revised on 2027-01-01. [Feature #1768](https://github.com/zidage/AltRaw/issues/1768) owns SH1 through SH9.
 This standalone plan uses [AltRaw 0aafb8d8d](https://github.com/zidage/AltRaw/tree/0aafb8d8d60efd381079e6db51b1ba88a374f20d).
-SH1 through SH5 are complete. SH6 through SH9 are planned.
+SH1 through SH6 are complete. SH7 through SH9 are planned.
 
 ## What photographers need
 
@@ -299,7 +299,7 @@ Keep each phase under 2,000 changed lines. Check the combined PR against the rep
 | SH3 | Region planning and independent reads before solving | SH2 | 900–1,200 | Complete |
 | SH4 | Numerical behavior independent of scheduling | SH3 | 850–1,150 | Complete |
 | SH5 | Develop sampling, cache and peak memory | SH4 | 1,150–1,550 | Complete |
-| SH6 | Deterministic source selection without UI | SH5 | 550–800 | Planned |
+| SH6 | Deterministic source selection without UI | SH5 | 550–800 | Complete |
 | SH7 | Temporary Develop panel and brush input | SH6 | 1,100–1,500 | Planned |
 | SH8 | Multi-photo transfer and partial failure | SH7 | 650–950 | Planned |
 | SH9 | Product verification and evidence | SH8 | 300–550 | Planned |
@@ -927,9 +927,140 @@ Failure — No valid candidate → report the reason. Keep the prior source or t
 Run **V**. Add `DefectInteriorDoesNotSelectAnotherDefect`, `TiesUseStableCoordinates`
 and `ReplayNeverSearches`. Include sky, a horizon, a portrait and an invalid search region.
 
-- [ ] Repeated searches on identical inputs select the same source. Reopen and export perform zero searches.
+- [x] Repeated searches on identical inputs select the same source. Reopen and export perform zero searches.
 
-**Completion record** — Pending.
+##### SH6 completion record (2027-01-01)
+
+**Complete** on `docs/spot-healing-plan` after `31c9e0e91` in [PR #1769](https://github.com/zidage/AltRaw/pull/1769).
+The change adds 1013 lines and removes 14 across 16 files.
+
+[RepairEditSession](../../../../altraw/src/app/repair_edit_session.cpp) starts each job after the preceding preview.
+The worker holds the frozen document and the proposed path until it returns a typed change.
+Creation appends an enabled Heal. Find source replaces only the selected anchor.
+The owner keeps the draft for manual correction. The existing queue stops on the first failure.
+
+```text
+EnqueueSpot or EnqueueFindSource -> release at front -> FindRepairSource
+  -> PlanRepairReads for earlier operations -> TraceRepairs and PlanVulkanScene
+  -> BindVulkanRepairs -> repair_outline -> repair_score -> RankSources
+  -> RepairChange -> Preview -> Finish -> saved source -> ordinary Heal or retained mode
+No supported candidate -> worker exception -> Drain stops before Preview
+  -> prior source or caller's draft survives -> DiscardPending -> manual choice or retry
+Insufficient memory -> refuse before the first search dispatch -> no partial edit
+```
+
+[Search](../../../../altraw/src/edit/runtime/vulkan/vulkan_repair_pass.cpp) uses a 25 by 25 grid centered on the first point.
+The step is the next power of two at or above half the radius, from 2 to 65,536 reference pixels.
+Keep offsets within 12 steps per axis. Include the four axial offsets just beyond the covered box.
+Around each of the best four offsets, halve the step and test a 5 by 5 grid. Stop at one pixel.
+Skip duplicates and the zero offset. Check the translated rectangle and fractional taps against the photo.
+The memory plan includes earlier solves, the path, the outline, scores and staging.
+
+[The shader](../../../../altraw/src/edit/runtime/vulkan/shader/repair_search.slang) compares only the intact one-texel ring around the union of discs.
+Each tap reads the latest earlier write or the post-Lens pixel. Reject any source tap in the defect.
+Reject nonfinite samples, an empty ring and centers at most two radii apart.
+Each group reduces 64 lanes in fixed order. The worker sorts scores, then squared distance, row and column.
+
+| Score term in linear RGB | Weight |
+| --- | ---: |
+| Mean absolute ring difference | 1 |
+| Mean absolute difference of horizontal and vertical ring gradients | 0.75 |
+| Peak interior edge above the peak target ring gradient | 0.5 |
+| Peak reversal of consecutive gradients, to penalize alternating texture | 0.25 |
+| Euclidean distance divided by the search limit on one axis | 0.002 |
+
+**Windows Debug** used the RTX 3080 Laptop GPU, Vulkan 1.4.341, driver 610.62 and validation.
+The startup check loaded 129 kernels, including `repair_outline` and `repair_score`. It reported zero nonfinite Bayer values.
+
+| Radius in reference pixels | Candidates | Median ms | p95 ms |
+| ---: | ---: | ---: | ---: |
+| 3 | 688 | 3.966 | 5.960 |
+| 8 | 764 | 4.100 | 5.868 |
+| 16 | 344 | 4.227 | 6.790 |
+
+The sky measurements use a 129 by 129 constant image. Each radius has one warm-up and 30 repeated searches.
+Wall time includes planning, dispatch, readback and ranking. It excludes Develop and Heal.
+The counts include every distinct offset sent to the shader, including those it rejects.
+
+On the local SE245 garden RAW, both searches used the same 3992 by 5992 oriented reference grid.
+The test uses the center of the [cheek box](skin_retouch_plan.md#sr7-follow-up-on-soft-and-upstream-coverage-2026-12-31).
+The loader already applies orientation. The final run used (2568.19, 2270.30) at radius 12.
+Both searches tested 757 offsets and returned (2541.19, 2267.30). The second took 4.665 ms.
+The ordinary Poisson solve reached a maximum residual of 4.47e-8. No photo data enters the repository.
+
+The first eight checks passed six and failed two. Coarse diagonal offsets displaced the nearest axial
+match at radius 16. Clipping reduced tap support enough to admit an offset of 8 at radius 6.
+The axial probes and the reference distance check fixed both cases with the original assertions intact.
+
+- `TiesUseStableCoordinates` checked all 93 choices and identical counts at each radius.
+- `DefectInteriorDoesNotSelectAnotherDefect` changed the defect from black to HDR. Both searches avoided the second blemish.
+- `DarkSpotAtBrightHorizonKeepsEdgeAndRefinesToOnePixel` kept the horizon row and chose the left match.
+- `OnlyEarlierWritesSupplyTextureOutsideTheCrop` changed the winner with an earlier Clone and reused that patch.
+- `StrokeAvoidsEveryDabAndKeepsSupportOnOddDecodedGrid` checked every pair of dabs and solved with fractional taps.
+- `PortraitUsesStableTextureOnTheFullSensorGrid` repeated the search and checked convergence on SE245.
+- `InvalidRegionAndNonfiniteCandidatesReportFailure` rejected invalid shapes, a blocked region and nonfinite data.
+- `RefusedStorageSubmitsNoSearch` checked the submission count under a 1 KiB limit.
+- `ReplayNeverSearches` restored the document, rendered it twice and ran full-size batch export with zero new searches.
+- `OnlyCreationAndExplicitSearchRequestAnAnchorThroughReopen` counted two requests across manual editing, local history, project reopen and photo history.
+- `FailedSearchRetainsDraftAndPreviousSourceForManualCorrection` kept the previous source and saved the manual correction after a failed search.
+
+The final run passed 150 of 150 tests in 56.91 s. No tests failed or skipped.
+The builds, GPU check, discovery and final CTest run returned 0. The initial failed run returned 8.
+
+| Target | Passed / discovered | Checks |
+| --- | ---: | --- |
+| `RepairVulkanTest` | 40/40 | Search, Heal, Clone, preview, cache and export |
+| `RepairSessionTest` | 18/18 | Search requests, history, failed releases and reopen |
+| `GpuDagGeometryTest` | 39/39 | Decoded mappings, bounds and dependencies |
+| `VulkanGeometryColorTest` | 14/14 | Post-Lens reads and color conversion |
+| `VulkanComputePipelineCacheTest` | 15/15 | Kernel creation and cache reuse |
+| `VulkanShaderModuleRegistryTest` | 13/13 | Shader inventory and loading |
+| `BrushHistoryTest` | 11/11 | Brush persistence and mixed repair history |
+
+```powershell
+$env:LINK = '/CGTHREADS:2'
+$env:PATH = "$PWD\build\debug\vcpkg_installed\x64-windows\debug\bin;$env:PATH"
+$env:ALCEDO_VULKAN_DEVICE = 'RTX 3080 Laptop'
+$tests = 'RepairVulkanTest','RepairSessionTest','GpuDagGeometryTest','VulkanGeometryColorTest',
+         'VulkanComputePipelineCacheTest','VulkanShaderModuleRegistryTest','BrushHistoryTest'
+foreach ($target in ($tests + 'alcedo_gpu_check')) {
+  cmd /c scripts\msvc_env.cmd --build build\debug --target $target --parallel 4
+}
+& build/debug/altraw/src/alcedo-gpu-check.exe --vulkan
+$pattern = '^(' + ($tests -join '|') + ')\.'
+ctest --test-dir build/debug -N -R $pattern
+ctest --test-dir build/debug -R $pattern -j 1 --no-tests=error --output-on-failure -V
+```
+
+The tests run the session jobs through futures with a local Vulkan device. SH7 owns editor scheduling,
+input and the UI mock. SH8 owns sync. SH9 covers visual review and encoded exports.
+No full suite, physical input, Linux or macOS run.
+
+<details>
+<summary>File sizes and added and removed lines</summary>
+
+```text
+src/app/CMakeLists.txt 915 (+1/-0)
+app/repair_edit_session.cpp 226 (+51/-0)
+compiler/region_requirements.hpp 37 (+4/-0)
+compiler/repair_regions.cpp 187 (+16/-6)
+shader/repair_search.slang 141 (+141/-0)
+vulkan/vulkan_repair_pass.cpp 441 (+215/-0)
+app/repair_edit_session.hpp 90 (+23/-0)
+vulkan/vulkan_repair_pass.hpp 72 (+16/-0)
+vulkan/vulkan_repair_kernels.hpp 73 (+20/-3)
+src/vulkan/CMakeLists.txt 351 (+5/-0)
+tests/app/repair_session_test.cpp 632 (+104/-0)
+tests/edit/CMakeLists.txt 954 (+1/-0)
+tests/edit/runtime/vulkan_repair_scene_test.cpp 617 (+40/-0)
+tests/edit/runtime/vulkan_repair_search_test.cpp 239 (+239/-0)
+tests/ui/CMakeLists.txt 3866 (+2/-1)
+spot_healing_plan.md 1214 (+135/-4)
+```
+
+The existing UI test registration file adds the Vulkan dependency for the session tests.
+The plan keeps each phase with its evidence. Neither file owns the search implementation.
+</details>
 
 ### SH7 Edit spots and strokes
 

@@ -7,14 +7,28 @@
 #include <exception>
 #include <functional>
 #include <future>
+#include <memory>
 #include <optional>
+#include <string>
+#include <vector>
 
 #include "app/editor_session_ports.hpp"
 #include "app/mask_edit_history.hpp"
+#include "edit/geometry/types.hpp"
 #include "edit/history/commit_types.hpp"
 #include "edit/history/pipeline_edit_batch.hpp"
+#include "edit/input/prepared_raw_input.hpp"
+#include "edit/runtime/vulkan/vulkan_render_device.hpp"
 
 namespace altraw {
+
+/// The owner keeps the uncommitted stroke available for a manual source or retry.
+/// The render worker may finish reading it after cancellation.
+struct RepairDraft {
+  std::string          id;
+  std::vector<Vector2> path;
+  float                radius;
+};
 
 /// One owner-thread edit on a leased photo and Version. The history port and its lease must
 /// outlive this session. Finish before switching photo or Version. An exception blocks exit
@@ -29,6 +43,14 @@ class RepairEditSession {
   /// owns its inputs and returns a value. It must never call back into the session.
   using Release = std::function<std::future<RepairChange>()>;
   void               Enqueue(Release release);
+  /// Run the job on the render worker after Lens. Return the accepted edit or propagate
+  /// the search error through the future. The job never accesses the live session.
+  using Search       = std::function<RepairChange(VulkanRenderDevice&, const PreparedRawInput&)>;
+  using SubmitSearch = std::function<std::future<RepairChange>(Search)>;
+  /// Append an automatic Heal after all preceding releases have reached preview.
+  void               EnqueueSpot(std::shared_ptr<const RepairDraft> draft, SubmitSearch submit);
+  /// Explicitly replace only the source of the selected repair, keeping its mode and order.
+  void               EnqueueFindSource(std::string id, SubmitSearch submit);
   /// Publish ready releases in order. Rethrow the first failure until explicitly discarded.
   void               Poll();
   /// Discard the failed release and all input that depends on it. Keep earlier edits.
@@ -50,6 +72,7 @@ class RepairEditSession {
 
  private:
   void                     CheckOpen() const;
+  void QueueSearch(std::shared_ptr<const RepairDraft> draft, std::string id, SubmitSearch submit);
   void                     Drain(bool wait);
   auto                     Preview(RepairChange change) -> bool;
   void                     Edit(const IEditorHistoryPort::MaskDocumentOp& operation);

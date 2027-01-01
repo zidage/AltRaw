@@ -16,6 +16,8 @@
 #include <utility>
 #include <vector>
 
+#include "../edit/input/prepared_raw_test_support.hpp"
+#include "../vulkan/vulkan_test_device.hpp"
 #include "app/pipeline_document_history.hpp"
 #include "app/pipeline_history_applier.hpp"
 #include "app/pipeline_service.hpp"
@@ -28,6 +30,9 @@
 #include "edit/history/pipeline_document_checkpoint.hpp"
 #include "edit/history/pipeline_edit_batch.hpp"
 #include "edit/history/pipeline_history_format.hpp"
+#include "edit/input/raw_input_loader.hpp"
+#include "edit/runtime/graph_compiler.hpp"
+#include "edit/runtime/vulkan/vulkan_develop_pass.hpp"
 #include "json.hpp"
 #include "resources/compat/project_version_reader_012.hpp"
 #include "storage/store/storage_maintenance.hpp"
@@ -37,6 +42,7 @@
 #include "ui/alcedo_main/album_backend/editor_session_history_port.hpp"
 #include "ui/alcedo_main/album_backend/editor_session_pipeline_port.hpp"
 #include "utils/clock/time_provider.hpp"
+#include "vulkan/vulkan_context.hpp"
 
 namespace altraw::ui {
 namespace {
@@ -163,6 +169,104 @@ class RepairSession : public ::testing::Test {
   EditorHistoryGuardHandle guard_;
   std::string              error_;
 };
+
+class RepairSourceSession : public RepairSession {
+ protected:
+  void SetUp() override {
+    RepairSession::SetUp();
+    validation_errors_ = vulkan::VulkanContext::ValidationErrorCount();
+    vulkan::VulkanContext::Create(vulkan::test_support::OptionsOfThisRun());
+  }
+  void TearDown() override {
+    RepairSession::TearDown();
+    vulkan::VulkanContext::Destroy();
+    EXPECT_EQ(vulkan::VulkanContext::ValidationErrorCount(), validation_errors_);
+  }
+  std::uint64_t validation_errors_ = 0;
+};
+
+TEST_F(RepairSourceSession, OnlyCreationAndExplicitSearchRequestAnAnchorThroughReopen) {
+  const auto         input = RawInputLoader::FromDirectRgb(gpu_dag_test::MakeF32RgbaPlane(96, 64),
+                                                           gpu_dag_test::FullSensor(96, 64));
+  VulkanRenderDevice worker;
+  worker.BeginRender();
+  const auto preview = Preview();
+  const auto plan    = GraphCompiler::Compile(preview->Document(), input.CompileSource(), {});
+  ExecuteVulkanDevelop(worker, plan, input, preview->Document());
+  const auto submit = [&](RepairEditSession::Search job) {
+    std::packaged_task<RepairChange()> task([&] { return job(worker, input); });
+    auto                               future = task.get_future();
+    task();
+    return future;
+  };
+  RepairEditSession session(history_, guard_);
+  const auto draft = std::make_shared<const RepairDraft>(RepairDraft{"a", {{20, 30}, {22, 31}}, 3});
+  session.EnqueueSpot(draft, submit);
+  ASSERT_EQ(Preview()->Document().Repairs().size(), 1u);
+  const auto accepted = Preview()->Document().Repairs().front();
+  EXPECT_EQ(accepted.Mode(), RepairMode::Heal);
+  EXPECT_NE(accepted.Source(), draft->path.front());
+  EXPECT_EQ(worker.PassStats().repair_searches, 1u);
+  const RepairOperation manual{"a", draft->path, 3, {74, 42}, RepairMode::Clone, false};
+  ASSERT_TRUE(session.Apply({0, accepted, manual}));
+  EXPECT_EQ(worker.PassStats().repair_searches, 1u);
+  session.EnqueueFindSource("a", submit);
+  const RepairOperation changed{"a", draft->path, 3, accepted.Source(), RepairMode::Clone, false};
+  ExpectRepairs({changed});
+  ASSERT_TRUE(session.Step(true));
+  ExpectRepairs({manual});
+  ASSERT_TRUE(session.Step(false));
+  ASSERT_TRUE(session.Finish());
+  worker.EndRender();
+  worker.WaitIdle();
+  Open();
+  ExpectRepairs({changed});
+  ASSERT_TRUE(history_.Undo(guard_, &error_));
+  ExpectRepairs({});
+  ASSERT_TRUE(history_.Redo(guard_, &error_));
+  ExpectRepairs({changed});
+  EXPECT_EQ(worker.PassStats().repair_searches, 2u);
+}
+
+TEST_F(RepairSourceSession, FailedSearchRetainsDraftAndPreviousSourceForManualCorrection) {
+  const auto input  = RawInputLoader::FromDirectRgb(gpu_dag_test::MakeF32RgbaPlane(64, 64),
+                                                    gpu_dag_test::FullSensor(64, 64));
+  const auto submit = [&](RepairEditSession::Search job) {
+    const auto                         preview = Preview();
+    std::packaged_task<RepairChange()> task([&]() -> RepairChange {
+      VulkanRenderDevice worker;
+      worker.BeginRender();
+      const auto plan = GraphCompiler::CompileStatic(preview->Document(), input.CompileSource());
+      ExecuteVulkanDevelop(worker, plan, input, preview->Document());
+      try {
+        return job(worker, input);
+      } catch (...) {
+        worker.CancelRender();
+        throw;
+      }
+    });
+    auto                               future = task.get_future();
+    task();
+    return future;
+  };
+  RepairEditSession session(history_, guard_);
+  const auto draft = std::make_shared<const RepairDraft>(RepairDraft{"wide", {{32, 32}}, 20});
+  EXPECT_THROW(session.EnqueueSpot(draft, submit), std::runtime_error);
+  ExpectRepairs({});
+  EXPECT_FALSE(session.CanUndo());
+  session.DiscardPending();
+  const RepairOperation manual{draft->id, draft->path,      draft->radius,
+                               {42, 32},  RepairMode::Heal, true};
+  ASSERT_TRUE(session.Apply({0, {}, manual}));
+  EXPECT_THROW(session.EnqueueFindSource("wide", submit), std::runtime_error);
+  EXPECT_THROW(session.Finish(), std::runtime_error);
+  ExpectRepairs({manual});
+  EXPECT_FALSE(Head());
+  session.DiscardPending();
+  ASSERT_TRUE(session.Finish());
+  Open();
+  ExpectRepairs({manual});
+}
 
 TEST_F(RepairSession, RepairUndoRestoresSourceAndOrder) {
   RepairEditSession session(history_, guard_);

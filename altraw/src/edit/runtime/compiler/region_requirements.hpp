@@ -14,6 +14,10 @@
 
 namespace altraw::compiler {
 
+/// Clip a proposed path to the decoded grid and include the valid one-texel boundary.
+auto RepairTargetRegion(std::span<const Vector2> path, float radius,
+                        const ResolvedRenderGeometry& geometry) -> RectI;
+
 /// Select complete post-Lens reads for the padded frame. Reject unsupported source
 /// regions before publishing the frame or allocating any textures.
 auto PlanRepairReads(std::span<const RepairOperation> repairs,

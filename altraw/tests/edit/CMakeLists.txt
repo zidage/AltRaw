@@ -303,6 +303,7 @@ if(ALCEDO_VULKAN_ENABLED)
   alcedo_register_test_target(VulkanGeometryColorTest gpu)
 
   add_executable(RepairVulkanTest
+    ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_repair_search_test.cpp
     ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_repair_test.cpp
     ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_repair_scene_test.cpp)
   target_compile_definitions(RepairVulkanTest PRIVATE

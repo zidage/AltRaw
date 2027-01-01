@@ -7,19 +7,36 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <numbers>
+#include <optional>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
+#include "../compiler/region_requirements.hpp"
+#include "../compiler/scene_memory.hpp"
+#include "edit/geometry/source_geometry.hpp"
 #include "edit/geometry/types.hpp"
+#include "edit/runtime/graph_compiler.hpp"
+#include "edit/runtime/input_memory.hpp"
+#include "edit/runtime/result_content_key.hpp"
+#include "edit/runtime/scene_memory.hpp"
 #include "edit/runtime/texture_format.hpp"
 #include "edit/runtime/vulkan/vulkan_kernel_dispatch.hpp"
+#include "edit/runtime/vulkan/vulkan_memory_transfer.hpp"
+#include "edit/runtime/vulkan/vulkan_repair_index.hpp"
+#include "edit/runtime/vulkan/vulkan_staging_buffers.hpp"
+#include "vulkan/vulkan_context.hpp"
 #include "vulkan/vulkan_repair_kernels.hpp"
 
 namespace altraw {
@@ -172,7 +189,205 @@ void Solve(VulkanRenderDevice& device, std::span<const VulkanRepairInput> inputs
     }
   }
 }
+
+constexpr int  kHalfGrid       = 12;
+constexpr int  kSide           = kHalfGrid * 2 + 1;
+constexpr auto kCandidateBytes = (kSide * kSide + 4) * sizeof(kernels::Candidate);
+
+/// Trace both the prior solves and the temporary storage before submitting any search work.
+void           ReserveSearch(VulkanRenderDevice& device, const ExecutionPlan& plan,
+                             const PreparedRawInput& input, const PipelineDocument& document,
+                             std::size_t path_bytes, std::size_t mask_bytes) {
+  auto&               workspace = device.Workspace();
+  auto&               backend   = workspace.Device();
+  const auto          key       = HashRepairInput(plan, input, document);
+  SceneMemoryBindings bindings;
+  bindings.resident_repair = [&](const RepairRead& read) {
+    return ResidentRepair(workspace, document.Repairs()[read.operation_index], read, key);
+  };
+  const InputRequirementQuery query = VulkanInputRequirements;
+  memory::InputTrace          trace(query, backend.KeepsFreedMemory(), false);
+  trace.stage = "Repair search";
+  trace.Allocate("Proposed path", path_bytes);
+  trace.Allocate("Target and ring", mask_bytes);
+  trace.Allocate("Candidate scores", kCandidateBytes);
+  trace.Stage(path_bytes);
+  trace.Stage(kCandidateBytes);
+  trace.Allocate("Search readback", VulkanStagingBuffers::kMinChunkBytes, InputStorage::Download);
+  memory::TraceRepairs(trace, plan, document, bindings);
+  const auto placement = PlanWithKeptMemory(
+      backend, [&] { return PlanVulkanScene(trace.plan, backend.GrowthLimit(), &backend); });
+  if (placement.status != RenderPlacement::Fits || !placement.actions.empty())
+    throw std::runtime_error("Repair search refused at " + std::string(placement.owner) + ": " +
+                                       placement.reason + ", deficit " + std::to_string(placement.deficit) +
+                                       " bytes");
+  const auto& peak = placement.peak;
+  vulkan::VulkanBlockRequest::ReserveFrame(peak.additional.bytes, peak.host.bytes, 0);
+}
+
+struct Offset {
+  int  x, y;
+  auto operator<=>(const Offset&) const = default;
+};
+
+/// Resolve source support using the saved float anchor, including its rounding at subpixel
+/// positions. Use the same floor and ceil as CompleteRead before issuing any texture read.
+auto CandidateAt(Offset offset, Vector2 anchor, RectI region, const kernels::Search& p, int limit)
+    -> std::optional<kernels::Candidate> {
+  const Vector2 source{anchor.x + offset.x, anchor.y + offset.y};
+  if (source.x < 0 || source.y < 0) return {};
+  const auto dx = (double(source.x) - anchor.x) / p.scale_x;
+  const auto dy = (double(source.y) - anchor.y) / p.scale_y;
+  if (region.x + std::floor(dx) < 0 || region.y + std::floor(dy) < 0 ||
+      region.X1() + std::ceil(dx) > p.image_width || region.Y1() + std::ceil(dy) > p.image_height)
+    return {};
+  return kernels::Candidate{int(std::floor(dx)),
+                            int(std::floor(dy)),
+                            float(dx - std::floor(dx)),
+                            float(dy - std::floor(dy)),
+                            std::hypot(float(offset.x), float(offset.y)) / limit,
+                            -1};
+}
+
+/// Keep only the four best distinct offsets between dispatches. The GPU scores each candidate.
+/// Reduce scalar results in score, distance, row and column order on the render worker.
+auto RankSources(VulkanRenderDevice& device, const kernels::Search& p,
+                 VulkanBackend::Buffer& buffer, const VulkanBackend::Texture2D& sensor,
+                 Vector2 anchor, RectI region, int step) -> RepairSourceMatch {
+  const int                               limit  = kHalfGrid * step;
+  const auto                              kernel = kernels::AllDescriptors()[kernels::Score];
+  const std::array<VulkanImageBinding, 1> images{{{0, &sensor}}};
+  auto&                                   backend = device.Workspace().Device();
+  auto&                                   context = device.CommandContext();
+  std::set<Offset>                        visited;
+  using Rank = std::tuple<float, std::int64_t, int, int>;
+  std::vector<Rank> best;
+  std::uint32_t     tested = 0;
+  for (; step; step /= 2) {
+    std::vector<Offset>             offsets;
+    std::vector<kernels::Candidate> candidates;
+    const auto                      grid = [&](int cx, int cy, int half) {
+      for (int y = -half; y <= half; ++y) {
+        for (int x = -half; x <= half; ++x) {
+          const Offset d{cx + x * step, cy + y * step};
+          if (std::abs(d.x) > limit || std::abs(d.y) > limit || (!d.x && !d.y) ||
+              !visited.insert(d).second)
+            continue;
+          if (auto candidate = CandidateAt(d, anchor, region, p, limit)) {
+            offsets.push_back(d);
+            candidates.push_back(*candidate);
+          }
+        }
+      }
+    };
+    if (best.empty()) {
+      grid(0, 0, kHalfGrid);
+      // A diagonal can beat all coarse axial offsets by rounding. Include the first
+      // translation beyond the covered box on each axis before pruning the grid.
+      for (int sign : {-1, 1}) {
+        const auto dx = std::ceil((region.width - 1) * double(p.scale_x));
+        const auto dy = std::ceil((region.height - 1) * double(p.scale_y));
+        if (dx <= limit) grid(sign * int(dx), 0, 0);
+        if (dy <= limit) grid(0, sign * int(dy), 0);
+      }
+    } else {
+      for (const auto& [score, distance, y, x] : best) grid(x, y, 2);
+    }
+    if (!candidates.empty()) {
+      const auto count = static_cast<std::uint32_t>(candidates.size());
+      tested += count;
+      auto bytes = std::as_writable_bytes(std::span{candidates});
+      backend.UploadBufferRange(buffer, 0, bytes, context);
+      RecordKernelDispatch(backend, context, kernel, images, PushConstantBytes(p), {count});
+      backend.DownloadBufferRange(buffer, 0, bytes, context);
+      for (std::size_t i = 0; i < count; ++i) {
+        const auto score = candidates[i].score;
+        if (!(score >= 0 && std::isfinite(score))) continue;
+        const auto [x, y] = offsets[i];
+        best.emplace_back(score, std::int64_t{x} * x + std::int64_t{y} * y, y, x);
+      }
+      std::ranges::sort(best);
+      if (best.size() > 4) best.resize(4);
+    }
+    if (best.empty())
+      throw std::runtime_error(
+          "No finite, non-overlapping repair source with a supported ring in the search region");
+  }
+  const auto& [score, distance, y, x] = best.front();
+  return {{anchor.x + x, anchor.y + y}, tested};
+}
 }  // namespace
+
+auto FindRepairSource(VulkanRenderDevice& device, const PreparedRawInput& input,
+                      const PipelineDocument& document, std::size_t position,
+                      std::span<const Vector2> path, float radius) -> RepairSourceMatch {
+  auto& workspace = device.Workspace();
+  if (!workspace.IsRendering() || position > document.Repairs().size() || path.empty() ||
+      path.size() > kMaxRepairPoints || !std::isfinite(radius) || radius <= 0 ||
+      std::ranges::any_of(path,
+                          [](Vector2 p) { return !std::isfinite(p.x) || !std::isfinite(p.y); }))
+    throw std::invalid_argument("Invalid repair search request");
+
+  // This read has its own footprint on the sensor grid. No crop, display scale, later
+  // write or stale source of the operation being replaced can affect its dependencies.
+  auto        plan   = GraphCompiler::CompileStatic(document, input.CompileSource());
+  const auto  size   = plan.source.develop_output_extent;
+  const auto  full   = plan.source.full_reference_extent;
+  const auto* sensor = workspace.Images().Find(plan.sensor_linear_output);
+  if (!sensor || sensor->Empty() || sensor->Texture().Format() != TextureFormat::Rgba32f ||
+      sensor->Texture().Width() != size.width || sensor->Texture().Height() != size.height)
+    throw std::runtime_error("Repair search requires the current post-Lens image");
+  auto& g          = plan.geometry;
+  g.decoded_extent = g.render_extent = size;
+  g.full_reference_extent            = full;
+  g.decoded_to_reference             = MakeDecodedToReference(size, full);
+  const auto r                       = compiler::RepairTargetRegion(path, radius, g);
+  const auto area                    = std::size_t(r.width) * r.height;
+  if (!area || area > std::numeric_limits<std::uint32_t>::max() - 64 ||
+      radius > std::max(full.width, full.height))
+    throw std::runtime_error("Repair search requires a visible target and an intact ring");
+
+  const auto step =
+      int(std::bit_ceil(std::clamp(std::uint32_t(std::ceil(radius / 2)), 2u, 65536u)));
+  const auto& m      = g.decoded_to_reference.m;
+  const auto  bounds = [step](int first, int end, unsigned extent, float scale) {
+    const auto margin = std::min(double(extent), std::ceil(kHalfGrid * step / double(scale)) + 1);
+    return std::pair{int(std::max(0.0, first - margin)),
+                     int(std::min(double(extent), end + margin))};
+  };
+  const auto [left, right]  = bounds(r.x, r.X1(), size.width, m[0]);
+  const auto [top, bottom]  = bounds(r.y, r.Y1(), size.height, m[4]);
+  g.required_decoded_region = {left, top, right - left, bottom - top};
+  plan.repair_reads         = compiler::PlanRepairReads(document.Repairs().first(position), g);
+  vulkan::VulkanBlockRequest reservation("Repair search");
+  ReserveSearch(device, plan, input, document, path.size_bytes(), area * sizeof(std::uint32_t));
+  auto  tiles      = BindVulkanRepairs(device, plan, input, document);
+  auto& backend    = workspace.Device();
+  auto& context    = device.CommandContext();
+  auto  points     = backend.CreateBuffer(path.size_bytes());
+  auto  mask       = backend.CreateBuffer(area * sizeof(std::uint32_t));
+  auto  candidates = backend.CreateBuffer(kCandidateBytes);
+  backend.UploadBufferRange(points, 0, std::as_bytes(path), context);
+  const kernels::Search push{points.DeviceAddress(),
+                             mask.DeviceAddress(),
+                             candidates.DeviceAddress(),
+                             tiles.DeviceAddress(),
+                             std::uint32_t(path.size()),
+                             radius,
+                             std::uint32_t(r.x),
+                             std::uint32_t(r.y),
+                             std::uint32_t(r.width),
+                             std::uint32_t(r.height),
+                             size.width,
+                             size.height,
+                             m[0],
+                             m[4]};
+  ++device.PassStats().repair_searches;
+  RecordKernelDispatch(backend, context, kernels::AllDescriptors()[kernels::Outline], {},
+                       PushConstantBytes(push),
+                       WorkgroupsCovering(push.width, push.height, 16, 16));
+  return RankSources(device, push, candidates, sensor->Texture(), path.front(), r, step);
+}
 
 auto SolveVulkanRepairs(VulkanRenderDevice& device, const ResolvedRenderGeometry& geometry,
                         std::span<const VulkanRepairInput> inputs, std::uint32_t sweep_limit)

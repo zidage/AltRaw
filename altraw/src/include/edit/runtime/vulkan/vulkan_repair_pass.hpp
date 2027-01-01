@@ -6,12 +6,15 @@
 #ifdef HAVE_VULKAN
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <vector>
 
 #include "edit/geometry/resolved_render_geometry.hpp"
+#include "edit/graph/pipeline_document.hpp"
 #include "edit/graph/repair_operation.hpp"
+#include "edit/input/prepared_raw_input.hpp"
 #include "edit/runtime/execution_plan.hpp"
 #include "edit/runtime/texture_pool.hpp"
 #include "edit/runtime/vulkan/vulkan_backend.hpp"
@@ -19,6 +22,19 @@
 #include "edit/runtime/vulkan/vulkan_repair_reads.hpp"
 
 namespace altraw {
+
+struct RepairSourceMatch {
+  Vector2       source;
+  std::uint32_t candidates;
+};
+
+/// Search once on the render worker with the current post-Lens image in an open render.
+/// Read only repairs preceding position, irrespective of the view. Borrow the path through
+/// reduction. Throw on invalid input, unavailable storage or no supported source.
+[[nodiscard]] auto FindRepairSource(VulkanRenderDevice& device, const PreparedRawInput& input,
+                                    const PipelineDocument& document, std::size_t position,
+                                    std::span<const Vector2> path, float radius)
+    -> RepairSourceMatch;
 
 /// Borrow one planned read and its immutable input leases for the duration of the solve.
 struct VulkanRepairInput {

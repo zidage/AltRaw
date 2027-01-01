@@ -77,13 +77,13 @@ auto SceneReads(const ResolvedRenderGeometry& geometry) -> RectI {
 
 /// Bound the union of covered texels. Ignore dabs wholly beyond an edge, including
 /// those beside a corner. The inverse scale can differ on the two axes of an odd decode.
-auto CoveredBounds(const RepairOperation& repair, const ResolvedRenderGeometry& geometry) -> RectI {
+auto CoveredBounds(std::span<const Vector2> path, double radius,
+                   const ResolvedRenderGeometry& geometry) -> RectI {
   const auto   size   = geometry.decoded_extent;
   const double sx     = geometry.decoded_to_reference.m[0];
   const double sy     = geometry.decoded_to_reference.m[4];
-  const double radius = repair.Radius();
   RectI        bounds;
-  for (const auto p : repair.Target()) {
+  for (const auto p : path) {
     const double dx = p.x - std::clamp(double(p.x), 0.0, size.width * sx);
     const double dy = p.y - std::clamp(double(p.y), 0.0, size.height * sy);
     if (dx * dx + dy * dy >= radius * radius) continue;
@@ -95,13 +95,18 @@ auto CoveredBounds(const RepairOperation& repair, const ResolvedRenderGeometry& 
   return bounds;
 }
 
+/// Keep the same support for automatic selection and the eventual solve.
+auto WithBoundary(RectI covered, Extent2D size) -> RectI {
+  if (!covered.width || !covered.height) return {};
+  return Clip(covered.x - 1.0, covered.y - 1.0, covered.X1() + 1.0, covered.Y1() + 1.0, size);
+}
+
 /// Translate the clipped target and its valid four-neighbors together. Preserve fractional
 /// offsets for source interpolation. Do not extend the source by repeating an edge.
 auto CompleteRead(std::size_t index, const RepairOperation& repair, RectI covered,
                   const ResolvedRenderGeometry& geometry) -> RepairRead {
   const auto size = geometry.decoded_extent;
-  const auto target =
-      Clip(covered.x - 1.0, covered.y - 1.0, covered.X1() + 1.0, covered.Y1() + 1.0, size);
+  const auto   target = WithBoundary(covered, size);
   const auto   anchor = repair.Target().front();
   const double dx     = (double(repair.Source().x) - anchor.x) / geometry.decoded_to_reference.m[0];
   const double dy     = (double(repair.Source().y) - anchor.y) / geometry.decoded_to_reference.m[4];
@@ -130,6 +135,11 @@ auto CompleteRead(std::size_t index, const RepairOperation& repair, RectI covere
 
 }  // namespace
 
+auto RepairTargetRegion(std::span<const Vector2> path, float radius,
+                        const ResolvedRenderGeometry& geometry) -> RectI {
+  return WithBoundary(CoveredBounds(path, radius, geometry), geometry.decoded_extent);
+}
+
 auto PlanRepairReads(std::span<const RepairOperation> repairs,
                      const ResolvedRenderGeometry&    geometry) -> std::vector<RepairRead> {
   if (repairs.empty()) return {};
@@ -140,7 +150,7 @@ auto PlanRepairReads(std::span<const RepairOperation> repairs,
   for (auto i = repairs.size(); i > 0; --i) {
     const auto& repair = repairs[i - 1];
     if (!repair.Enabled()) continue;
-    const auto covered = CoveredBounds(repair, geometry);
+    const auto covered = CoveredBounds(repair.Target(), repair.Radius(), geometry);
     if (!covered.width || !covered.height) continue;
     const auto writes = [&](RectI region) {
       return WritesRegion(repair, covered, region, geometry.decoded_to_reference);
