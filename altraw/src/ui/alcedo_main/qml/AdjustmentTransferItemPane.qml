@@ -40,6 +40,7 @@ Item {
         case 5: return qsTr("Masks")
         case 6: return qsTr("RAW")
         case 7: return qsTr("Geometry")
+        case 8: return qsTr("Spots")
         }
         return qsTr("Other")
     }

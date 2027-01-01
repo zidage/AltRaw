@@ -97,6 +97,52 @@ auto AdjustmentTransferApplyCoordinator::StartApplyToTargets(
     const altraw::AdjustmentTransferPackage& package, std::vector<sl_element_id_t> target_ids,
     const QString& version_display_name, QString* error,
     std::optional<altraw::EditCommitAttribution> attribution) -> bool {
+  return StartWorker(
+      target_ids, error, false,
+      [package, target_ids, name = version_display_name.toStdString(), attribution](auto& service) {
+        return ApplyPackageToTargets(service, package, target_ids, name, attribution);
+      });
+}
+
+auto AdjustmentTransferApplyCoordinator::StartSpots(std::shared_ptr<const CopiedSpots> source,
+                                                    const QVariantList& targets, QString* error)
+    -> bool {
+  auto project = project_->handler().project();
+  if (!project || (!source && !spots_)) {
+    *error = Tr("Select a source photo.");
+    return false;
+  }
+  std::vector<sl_element_id_t> files;
+  for (const auto& target : targets) files.push_back(target.toUInt());
+  return StartWorker(files, error, true, [project, source, files, sync = spots_](auto& service) {
+    TargetApplyOutcome outcome;
+    try {
+      if (source) {
+        outcome.spots = std::make_shared<SpotSync>(*project, service, source, files);
+      } else {
+        outcome.spots = sync;
+        sync->Apply(*project, service, files, [&](const auto& photo, const auto& graph) {
+          const auto id = photo.ElementId();
+          outcome.result_.applied_ids_.push_back(id);
+          outcome.hdr_by_target_[id]        = IsHdrExportEncoding(*photo.Document().Drt());
+          outcome.edit_state_by_target_[id] = {
+              static_cast<std::int64_t>(graph.GetCommit(*photo.Head()).GetCreatedAtNs()),
+              graph.GetActiveVersionRef().display_name};
+        });
+        for (const auto& [id, row] : sync->Targets())
+          if (row.status == SpotSync::Status::Failed)
+            outcome.result_.failures_.push_back({id, row.reason});
+      }
+    } catch (const std::exception& e) {
+      outcome.error = QString::fromUtf8(e.what());
+    }
+    return outcome;
+  });
+}
+
+auto AdjustmentTransferApplyCoordinator::StartWorker(
+    const std::vector<sl_element_id_t>& target_ids, QString* error, bool spots,
+    std::function<TargetApplyOutcome(PipelineMgmtService&)> run) -> bool {
   if (running_) {
     if (error != nullptr) *error = Tr("Adjustments are already being pasted.");
     return false;
@@ -110,11 +156,11 @@ auto AdjustmentTransferApplyCoordinator::StartApplyToTargets(
   running_ = true;
   emit RunningChanged();
   if (background_tasks_ != nullptr) {
-    const QString reason = Tr("Adjustments are being pasted.");
+    const QString          reason = spots ? Tr("Sync spots") : Tr("Adjustments are being pasted.");
     BackgroundTaskSnapshot snapshot;
     snapshot.kind_             = BackgroundTaskKind::AdjustmentPaste;
     snapshot.state_            = BackgroundTaskState::Running;
-    snapshot.title_            = Tr("Pasting adjustments");
+    snapshot.title_            = spots ? reason : Tr("Pasting adjustments");
     snapshot.detail_           = Tr("%1 images").arg(static_cast<int>(target_ids.size()));
     snapshot.progress_percent_ = -1;
     snapshot.cancelable_       = false;
@@ -133,18 +179,32 @@ auto AdjustmentTransferApplyCoordinator::StartApplyToTargets(
   }
 
   QPointer<AdjustmentTransferApplyCoordinator> self(this);
-  std::thread([self, pipeline_service = std::move(pipeline_service), package,
-               target_ids = std::move(target_ids), name = version_display_name.toStdString(),
-               attribution = std::move(attribution)]() mutable {
-    auto outcome = std::make_shared<TargetApplyOutcome>(
-        ApplyPackageToTargets(*pipeline_service, package, target_ids, name, attribution));
+  std::thread([self, pipeline_service = std::move(pipeline_service), spots, run = std::move(run)] {
+    auto outcome = std::make_shared<TargetApplyOutcome>(run(*pipeline_service));
     QMetaObject::invokeMethod(
         self.data(),
-        [self, outcome]() {
+        [self, outcome, spots]() {
           if (!self) {
             return;
           }
-          const auto result = self->FinishApply(*outcome);
+          auto result = self->FinishApply(*outcome);
+          if (spots) {
+            self->spots_      = outcome->spots;
+            result["message"] = outcome->error;
+            result["success"] = outcome->error.isEmpty() && outcome->result_.failures_.empty();
+            if (self->spots_) {
+              QVariantMap rows;
+              for (const auto& [id, row] : self->spots_->Targets()) {
+                using State = SpotSync::Status;
+                rows.insert(QString::number(id),
+                            QVariantMap{{"ready", row.status == State::Ready},
+                                        {"applied", row.status == State::Applied},
+                                        {"failed", row.status == State::Failed},
+                                        {"reason", Tr(row.reason.c_str())}});
+              }
+              result["photos"] = rows;
+            }
+          }
           const bool failed = !result.value("success").toBool();
           // Readers of the finished task (the automation task tracker) read this result.
           self->finished_task_id_ = self->task_id_;
@@ -158,7 +218,10 @@ auto AdjustmentTransferApplyCoordinator::StartApplyToTargets(
           }
           self->running_ = false;
           emit self->RunningChanged();
-          emit self->ApplyFinished(result);
+          if (spots)
+            emit self->SpotsFinished(result);
+          else
+            emit self->ApplyFinished(result);
         },
         Qt::QueuedConnection);
   }).detach();

@@ -5,7 +5,7 @@
 
 Planned on 2026-12-31. Revised on 2027-01-01. [Feature #1768](https://github.com/zidage/AltRaw/issues/1768) owns SH1 through SH9.
 This standalone plan uses [AltRaw 0aafb8d8d](https://github.com/zidage/AltRaw/tree/0aafb8d8d60efd381079e6db51b1ba88a374f20d).
-SH1 through SH7 are complete. SH8 and SH9 are planned.
+SH1 through SH8 are complete. SH9 is planned.
 
 ## What photographers need
 
@@ -34,7 +34,7 @@ Only the repair belongs to the photo edit. Keep the original file intact.
 5. Keep the source after selection. Only creation, explicit search and dust sync can start a search.
 6. Click Spot Healing beside the Mask tools to open a temporary panel. Radius is the only brush parameter.
 7. Undo individual actions inside the session. Finish writes one photo edit. Cancel restores the opening state.
-8. Let the user correct any source. Keep ordinary copy, paste and presets independent of repairs.
+8. Let the user correct any source. Transfer spots only on explicit selection. Keep repairs out of presets.
 
 A photographer often adjusts white balance or straightens a horizon after removing dust.
 Neither action changes the original texture at a given reference position.
@@ -64,7 +64,7 @@ Paths in this table refer to the audited revision.
 | [Geometry and camera color](../../../../altraw/src/edit/runtime/vulkan/shader/geometry_camera.slang) and [raster color](../../../../altraw/src/edit/runtime/vulkan/shader/display_to_ap1.slang) | Both paths produce ACEScc AP1. The RAW path can combine resampling and color conversion. | Resolve repaired input texels before interpolation. Preserve fusion for unaffected frames. |
 | [Grade lowering](../../../../altraw/src/edit/runtime/compiler/grade_lowering.cpp) | Mask evaluation reads geometry_output and a separate scene input for range selection. | Keep camera reads intact. Let range selection see the repaired scene through its Grade input. |
 | [Brush samples](../../../../altraw/src/include/edit/mask/brush_raster_encoding.hpp) and [overlay](../../../../altraw/src/ui/editor_rhi/editor_overlay_item.cpp) | Brush uses reference pixels. The viewport draws controls above the photo. | Reuse mapping and tip coverage. Keep repair selection separate from Brush history and mask assets. |
-| [Transfer planner](../../../../altraw/src/app/document_transfer_planner.cpp) | Plans changes against the destination document. | Retain destination repairs during ordinary transfers. Add an explicit dust action. |
+| [Transfer planner](../../../../altraw/src/app/document_transfer_planner.cpp) | Plans changes against the destination document. | Retain destination repairs during ordinary transfers. Include spots only when selected. |
 
 [Content keys](../../../../altraw/src/edit/runtime/result_content_key.cpp) separate lens and decode settings from white balance and profile parameters.
 [Runtime invalidation](../../../../altraw/src/edit/runtime/runtime_invalidation.cpp) starts a white balance change at develop_output.
@@ -118,7 +118,7 @@ Viewport                    source O -------- (target)
   Start the next repair anywhere clear of the handles and selected edge. No mode switch is necessary.
   Alt-click (Option-click on macOS) sets a manual source. Give keyboard users the same action in the viewport menu.
   Keep Find source, explicit Clone, Enable, Delete and selection navigation in that menu.
-  Offer Sync spots on completed edits outside the live session. Open the same menu from the viewport or a repair row.
+  Open the same menu from the viewport or a repair row. Copy completed spots in Copy Adjustments.
 - Use Undo and Redo locally while the panel is open. Escape dismisses a menu or cancels an active
   drag or source pick first. Otherwise Escape finishes the session like Enter or Done. Omit Cancel.
   Record one Spot Healing edit with the net count of added, modified and removed repairs.
@@ -283,12 +283,15 @@ Let the pipeline own admission. Propagate its error to the editor or exporter.
 
 ### Dust sync
 
-Select one or more circular Spot Heal targets. Choose **Sync spots** and the destination photos.
+Right-click the source photo and open **Copy Adjustments**. Select **Spot Healing** in the node list.
+Choose one or more enabled circular Heal targets. Select any Grade items to include.
+Open **Paste Adjustments** on the destination selection. Exclude the source photo.
 Show the selection count and any incompatible photos before applying the edit.
 Require matching camera identity when available, reference extent, orientation and lens mapping.
 Reject an ambiguous mapping. Different user crops are valid.
 Keep target positions and radii. Allocate new IDs. Append in the selected document order.
-Search each destination independently. Keep all existing corrections and repairs.
+Search each destination independently. Preserve its repairs. A spot-only paste retains all corrections.
+When adjustments are selected, use the normal new Version and search on the proposed grid.
 Apply the complete selection as one reversible edit per destination through the existing transfer service.
 Report success or failure per photo. Retry only the selected failures on request.
 Never copy rendered pixels or reuse a source from another photo.
@@ -311,7 +314,7 @@ Keep each phase under 2,000 changed lines. Check the combined PR against the rep
 | SH5 | Develop sampling, cache and peak memory | SH4 | 1,150–1,550 | Complete |
 | SH6 | Deterministic source selection without UI | SH5 | 550–800 | Complete |
 | SH7 | Spot Healing beside the Mask tools | SH6 | 1,100–1,500 | Complete |
-| SH8 | Multi-photo transfer and partial failure | SH7 | 650–950 | Planned |
+| SH8 | Multi-photo transfer and partial failure | SH7 | 650–950 | Complete |
 | SH9 | Product verification and evidence | SH8 | 300–550 | Planned |
 
 The source paths below start at `altraw/src/`. Headers start under `include/` there.
@@ -1258,7 +1261,7 @@ connects the view and the hint row. History presentation stays with its existing
 1. Add the explicit operation to `app/adjustment_transfer_service.cpp` and `app/document_transfer_planner.cpp`.
    Read selected circular Heal operations by ID. Validate each mapping before any destination edit.
 2. Use SH6 on each destination. Build one ordered batch with fresh IDs per photo.
-   Apply through the existing transfer and Version publication path. Keep ordinary paste and presets unchanged.
+   Apply through the existing transfer and Version publication path. Keep portable packages and presets independent of repairs.
 3. Connect the selection, compatibility report and retry action from [Dust sync](#dust-sync).
    Preserve successful destinations when a different photo fails.
 
@@ -1268,9 +1271,70 @@ Failure — Incompatible geometry, failed search or write → name the photo and
 Run **T** and **H**. Add `SameSpotUsesDifferentTextureOnRoofAndSky`, `PasteKeepsDestinationRepairs`
 and `FailedSecondSpotLeavesPhotoUnchanged`. Include a mixed selection and a retry.
 
-- [ ] Only selected targets transfer. Undo restores the previous destination. No source pixels cross photos.
+- [x] Only selected targets transfer. Undo restores the previous destination. No source pixels cross photos.
 
-**Completion record** — Pending.
+#### SH8 completion record (2027-01-01)
+
+**Interaction.** The approved revision puts **Spot Healing** in the node list of Copy Adjustments.
+It starts unchecked. Select individual spots or the whole node, alone or with a Grade.
+The right-clicked photo supplies the Version. Paste Adjustments excludes it from the destinations.
+The list checks compatible photos, shows each refusal and offers only failed photos for retry.
+The clipboard retains the selected Version for geometry and keeps spots out of portable presets.
+
+**Success.** Copy → `SelectSpots` → `SpotSync` inspects the proposed destination → `SyncSpots`
+checks it again → full-resolution Vulkan Develop → `FindRepairSource` in document order →
+one EditRepairs batch → one `PersistHistory` call → refresh the successful photos.
+Spot-only paste appends to the current Version. Mixed paste prepares a new Version with
+the selected adjustments and the spot batch as separate undo steps. Both publish together.
+Ordinary Paste keeps the destination repairs through a repair-only parent when needed.
+
+**Failure.** A different camera, orientation, reference grid or lens mapping disables the row.
+A failed search discards the private edits and proposed Version. A refused write leaves the
+destination unchanged. The dialog shows the error beside the filename. Retry rechecks only
+the requested failures and never replays a success.
+
+**Verification.** Windows Debug, NVIDIA GeForce RTX 3080 Laptop GPU, Vulkan validation enabled.
+All builds and both CTest runs exited 0. History and transfer passed 90 of 91 with one skip.
+UI and direct callers passed 60 of 60. The SH8 commit on `docs/spot-healing-plan` adds 1,164 lines and removes 83.
+The 129 × 129 sky and roof inputs produced different source coordinates for the same spot.
+The inverse batch restored the original document including its crop. The second search failed
+without a partial write, including with adjustments. A project with five imported PNGs exercised
+a 1.25 EV Grade, a grid mismatch, two editor leases, one retry and a spot-only append.
+The QML test drives the production dialog with result signals. The controller test uses the
+real service. The button checks now read the visible label and the current theme colors.
+The exposure check resolves the Grade ID assigned at paste. No full suite, physical input,
+manual photo review, Linux or macOS run. The optional packed-project case skipped because
+`ALCEDO_REAL_ADJUSTMENT_PROJECT` was unset. SH9 covers the real-photo checks.
+
+```powershell
+$env:LINK = '/CGTHREADS:4'
+$env:PATH = "$PWD\build\debug\vcpkg_installed\x64-windows\debug\bin;$env:PATH"
+$history = 'AdjustmentTransferControllerTest EditorAdjustmentTransferRealProjectE2eTest PipelineEditBatchTest EditorMiniGitMaterializerTest EditorMiniGitJournalRecoveryTest AdjustmentTransferServiceTest AdjustmentTransferServiceMiniGitTest'
+$ui = 'AdjustmentTransferDialogQmlTest EditorAdjustmentTransferActionsQmlTest AdjustmentTransferDialogModelTest SimplifiedChineseCatalogTest PresetControllerTest EditorSessionHistoryPortTest alcedo_main'
+foreach ($target in "$history $ui".Split(' ')) {
+  cmd /c scripts\msvc_env.cmd --build build\debug --target $target --parallel 4
+}
+ctest --test-dir build/debug -R '^(AdjustmentTransferControllerTest|EditorAdjustmentTransferRealProjectE2eTest|PipelineEditBatchTest|EditorMiniGitMaterializerTest|EditorMiniGitJournalRecoveryTest|AdjustmentTransferServiceTest|AdjustmentTransferServiceMiniGitTest)\.' -j 1 --no-tests=error --output-on-failure
+ctest --test-dir build/debug -R '^((EditorAdjustmentTransferActionsQmlTest|AdjustmentTransferDialogModelTest|SimplifiedChineseCatalogTest|PresetControllerTest)\.|EditorSessionHistoryPortTest\.EditorDocumentPasteTest\.|AdjustmentTransferDialogQmlTest\.[^.]+\.(SpotPaste|LoadsInPaste|TransferSurface|CopyDialog|TransferDialogAction|TransferDialogHas|MasksAppear|CheckboxChanges|TransferDialogUses|SimplifiedChinese))' -j 1 --no-tests=error --output-on-failure
+```
+
+**Review.** The combined clipboard and retry UI increased the estimate. The service owns
+publication, the planner owns search and the existing coordinator owns background work.
+
+**File sizes** (lines, additions/deletions). The existing dialog test shares a single window
+fixture. Keeping the signal test there avoids duplicating that fixture. Translation catalogs
+remain in their existing Qt contexts. All changed production code files stay below 1,000 lines.
+
+| Files | Lines (+/−) in the same order |
+| --- | --- |
+| App CMake, catalog header, lens header | 916 (+2/−1), 212 (+2/−0), 122 (+2/−0) |
+| Service and planner, source then header | 361 (+207/−2), 161 (+83/−3), 759 (+57/−0), 172 (+19/−0) |
+| Apply coordinator and controller, source then header | 452 (+73/−10), 154 (+16/−0), 315 (+38/−6), 153 (+7/−0) |
+| Dialog model source and header, editor history transfer | 563 (+28/−0), 166 (+10/−0), 210 (+16/−5) |
+| Dialog, item pane, AppDialogs, editor actions | 656 (+164/−6), 311 (+1/−0), 622 (+5/−1), 73 (+3/−2) |
+| English and Chinese catalogs | 7,977 (+21/−0), 12,867 (+21/−0) |
+| Controller, dialog and real-project tests | 421 (+127/−20), 1,087 (+49/−14), 587 (+136/−0) |
+| Chinese catalog test and this plan | 503 (+3/−3), 1,446 (+74/−10) |
 
 ### SH9 Verify the workflow
 

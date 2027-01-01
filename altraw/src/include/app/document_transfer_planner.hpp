@@ -4,12 +4,17 @@
 #pragma once
 
 #include <cstdint>
+#include <span>
+#include <string>
+#include <vector>
 
 #include "app/adjustment_transfer_types.hpp"
 #include "app/pipeline_service.hpp"
 #include "edit/graph/graph_ids.hpp"
 #include "edit/graph/pipeline_document.hpp"
+#include "edit/graph/repair_operation.hpp"
 #include "edit/history/pipeline_edit_batch.hpp"
+#include "edit/input/prepared_raw_input.hpp"
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
 #include "edit/mask/brush_stroke.hpp"
 #endif
@@ -111,6 +116,20 @@ struct DocumentTransferPasteOptions {
  */
 class DocumentTransferPlanner {
  public:
+  /// Copy only reference positions and radii in document order. Reject missing or repeated IDs,
+  /// disabled repairs, strokes and Clone before preparing a destination.
+  struct Spot {
+    Vector2 center;
+    float   radius;
+  };
+  [[nodiscard]] static auto SelectSpots(const PipelineDocument&      source,
+                                        std::span<const std::string> ids) -> std::vector<Spot>;
+
+  /// Run full-size Develop and search on a private replay. Discard the replay on any failure.
+  /// Each later search reads earlier repairs. No storage or live editor state is changed.
+  [[nodiscard]] static auto PlanSpots(PipelineDocument& replay, const PreparedRawInput& input,
+                                      std::span<const Spot> spots) -> PipelineEditBatch;
+
   DocumentTransferPlanner() = delete;
 
   /**

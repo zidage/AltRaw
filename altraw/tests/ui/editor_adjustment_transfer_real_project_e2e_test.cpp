@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include <QAbstractItemModel>
+#include <QImage>
 #include <QPoint>
 #include <QQuickItem>
 #include <QQuickWindow>
@@ -14,25 +15,33 @@
 #include <QVariantList>
 #include <QVariantMap>
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <functional>
+#include <span>
 #include <string>
 
 #include "app/adjustment_transfer_service.hpp"
+#include "app/pipeline_history_applier.hpp"
 #include "app/pipeline_service.hpp"
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/graph/pipeline_document.hpp"
+#include "edit/graph/repair_operation.hpp"
 #include "edit/history/commit_graph.hpp"
+#include "edit/history/pipeline_edit_batch.hpp"
 #include "edit/mask/mask_expression.hpp"
 #include "edit/mask/mask_model.hpp"
+#include "image/raster_color_description.hpp"
+#include "io/image/image_loader.hpp"
 #include "support/default_document_render_backend.hpp"
 #include "support/editor_mini_git_project_fixture.hpp"
 #include "support/harness_completing_pipeline_scheduler_port.hpp"
 #include "ui/alcedo_main/album_backend/adjustment_transfer_dialog_model.hpp"
 #include "ui/alcedo_main/album_backend/adjustment_transfer_list_models.hpp"
 #include "ui/main_qml_test_fixture.hpp"
+#include "vulkan/vulkan_test_device.hpp"
 
 namespace altraw::ui::test {
 namespace {
@@ -136,6 +145,133 @@ class RangeTransferTest : public ::testing::Test {
   void                                      TearDown() override { project_.TearDown(); }
   altraw::test::EditorMiniGitProjectFixture project_;
 };
+
+class SpotTransferTest : public vulkan::test_support::VulkanContextTestBase {
+ protected:
+  using Transfer = AdjustmentTransferService;
+  using Planner  = DocumentTransferPlanner;
+  altraw::test::EditorMiniGitProjectFixture project;
+  std::unique_ptr<PipelineMgmtService>      service;
+  void                                      SetUp() override {
+    VulkanContextTestBase::SetUp();
+    vulkan::VulkanContext::Create(vulkan::test_support::OptionsOfThisRun());
+    project.SetUp();
+    project.project().SaveProject(project.meta_path());
+    service = std::make_unique<PipelineMgmtService>(project.storage(),
+                                                                                         altraw::test::kDefaultDocumentRenderBackend);
+  }
+  void TearDown() override {
+    service.reset();
+    project.TearDown();
+    VulkanContextTestBase::TearDown();
+  }
+
+  /// Import equal grids with either flat sky or a horizontal roof edge under the spot.
+  auto Photo(unsigned id, bool roof = false) -> std::filesystem::path {
+    auto   path = project.root_dir() / (std::to_string(id) + ".png");
+    QImage image(129, 129, QImage::Format_RGB32);
+    image.fill(qRgb(128, 128, 128));
+    if (roof)
+      for (int y = 0; y < 63; ++y)
+        for (int x = 0; x < 129; ++x) image.setPixel(x, y, qRgb(240, 240, 240));
+    image.setPixel(64, 64, qRgb(0, 0, 0));
+    EXPECT_TRUE(image.save(QString::fromStdWString(path.wstring())));
+    const auto bytes = ByteBufferLoader::LoadByteBufferFromPath(path);
+    auto       doc   = CreateDefaultRasterPipelineDocument(
+        ResolveRasterColorDescription(std::as_bytes(std::span(bytes)), RasterFileKind::Png));
+    if (roof) doc.Geometry().SetCropRect({0.2f, 0.2f, 0.6f, 0.6f});
+    service->InitializeImageRoot(id, std::move(doc), nullptr);
+    return path;
+  }
+};
+
+TEST_F(SpotTransferTest, SameSpotUsesDifferentTextureOnRoofAndSky) {
+  const auto            sky = Photo(61), roof = Photo(62, true);
+  const auto            original = service->AcquireCommittedSnapshot(62);
+  const auto            mapping  = Transfer::InspectSpots(original->Document(), roof);
+  auto                  source   = CreateDefaultPipelineDocument();
+  const RepairOperation a{"a", {{64.5f, 64.5f}}, 3, {42, 42}, RepairMode::Heal, true};
+  const RepairOperation b{"b", {{32, 32}}, 2, {12, 12}, RepairMode::Heal, true};
+  const RepairOperation c{"c", {{28, 28}}, 2, {10, 10}, RepairMode::Clone, true};
+  const RepairOperation d{"d", {{80, 80}, {81, 81}}, 2, {33, 33}, RepairMode::Heal, true};
+  source.SetRepairs(std::array{&a, &c, &d, &b});
+  for (const auto& invalid : {"c", "d", "unknown"})
+    EXPECT_THROW((void)Planner::SelectSpots(source, std::array{std::string(invalid)}),
+                 std::runtime_error);
+  const auto spots  = Planner::SelectSpots(source, std::array{std::string("b"), std::string("a")});
+  const auto first  = Transfer::SyncSpots(*service, 61, sky, mapping, spots);
+  const auto second = Transfer::SyncSpots(*service, 62, roof, mapping, spots);
+  const auto flat = first->Document().Repairs(), edge = second->Document().Repairs();
+  ASSERT_EQ(flat.size(), 2u);
+  ASSERT_EQ(edge.size(), 2u);
+  EXPECT_NE(flat[0].Source(), edge[0].Source());
+  EXPECT_NE(edge[0].Source(), a.Source());
+  EXPECT_NE(edge[0].Id(), flat[0].Id());
+  EXPECT_NE(edge[0].Id(), a.Id());
+  EXPECT_EQ(edge[0].Target().front(), a.Target().front());
+  EXPECT_EQ(edge[1].Target().front(), b.Target().front());
+  EXPECT_EQ(edge[1].Radius(), b.Radius());
+  const auto stored = service->LoadHistorySnapshot(62);
+  ASSERT_EQ(stored.graph_->CommitCount(), 1u);
+  const auto& commit = stored.graph_->GetCommit(*second->Head());
+  const auto  batch  = PipelineEditBatch::FromJSON(commit.GetPayloadJSON());
+  ASSERT_EQ(batch.changes.size(), 2u);
+  auto        undone = ClonePipelineDocument(second->Document());
+  std::string error;
+  ASSERT_TRUE(ApplyPipelineEditBatch(undone, batch, PipelineEditApplyDirection::Inverse, &error))
+      << error;
+  EXPECT_EQ(undone.ToJson(), original->Document().ToJson());
+}
+
+TEST_F(SpotTransferTest, FailedSecondSpotLeavesPhotoUnchanged) {
+  const auto       photo   = Photo(61);
+  const auto       before  = service->AcquireCommittedSnapshot(61);
+  const auto       mapping = Transfer::InspectSpots(before->Document(), photo);
+  const std::array spots{Planner::Spot{{64.5f, 64.5f}, 3}, Planner::Spot{{64.5f, 64.5f}, 60}};
+  EXPECT_THROW(Transfer::SyncSpots(*service, 61, photo, mapping, spots), std::runtime_error);
+  const auto package  = Transfer::Capture(before->Document());
+  const auto versions = service->LoadHistorySnapshot(61).graph_->GetAllVersionRefs().size();
+  EXPECT_THROW(Transfer::SyncSpots(*service, 61, photo, mapping, spots, {}, &package),
+               std::runtime_error);
+  EXPECT_EQ(service->LoadHistorySnapshot(61).graph_->GetAllVersionRefs().size(), versions);
+  EXPECT_EQ(service->LoadHistorySnapshot(61).graph_->CommitCount(), 0u);
+  EXPECT_EQ(service->AcquireCommittedSnapshot(61)->Document().ToJson(),
+            before->Document().ToJson());
+  auto wrong = mapping;
+  wrong.flip = 3;
+  EXPECT_THROW(Transfer::SyncSpots(*service, 61, photo, wrong, spots), std::runtime_error);
+  wrong        = mapping;
+  wrong.serial = {1};
+  EXPECT_FALSE(mapping.Difference(wrong).empty());
+  wrong = mapping;
+  wrong.warp++;
+  EXPECT_FALSE(mapping.Difference(wrong).empty());
+  EXPECT_EQ(service->LoadHistorySnapshot(61).graph_->CommitCount(), 0u);
+  ASSERT_EQ(Transfer::SyncSpots(*service, 61, photo, mapping, std::span(spots).first(1))
+                ->Document()
+                .Repairs()
+                .size(),
+            1u);
+}
+
+TEST_F(SpotTransferTest, PasteKeepsDestinationRepairs) {
+  const auto photo = Photo(61);
+  const auto mapping =
+      Transfer::InspectSpots(service->AcquireCommittedSnapshot(61)->Document(), photo);
+  const auto            edited = Transfer::SyncSpots(*service, 61, photo, mapping,
+                                                     std::array{Planner::Spot{{64.5f, 64.5f}, 3}});
+  auto                  source = CreateDefaultPipelineDocument();
+  const RepairOperation foreign{"foreign", {{32, 32}}, 2, {12, 12}, RepairMode::Heal, true};
+  source.SetRepairs(std::array{&foreign});
+  const auto  base   = service->LoadHistorySnapshot(61);
+  CommitGraph graph  = *base.graph_;
+  const auto  result = Transfer::PasteAsRootRelativeVersion(graph, base.root_->document,
+                                                            Transfer::Capture(source), "New look");
+  ASSERT_TRUE(result.pasted) << result.error;
+  const auto pasted = service->PersistHistory(base, graph);
+  ASSERT_EQ(pasted->Document().Repairs().size(), 1u);
+  EXPECT_EQ(pasted->Document().Repairs()[0], edited->Document().Repairs()[0]);
+}
 
 TEST_F(RangeTransferTest, PastedExpressionRetainsRangeModes) {
   using Project          = altraw::test::EditorMiniGitProjectFixture;

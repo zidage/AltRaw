@@ -336,6 +336,16 @@
 </context>
 <context>
     <name>AdjustmentTransferDialog</name>
+    <message><source>Applied</source><translation>已应用</translation></message>
+    <message><source>Skipped</source><translation>已跳过</translation></message>
+    <message><source>Select another photo to paste.</source><translation>请选择来源以外的照片。</translation></message>
+    <message><source>%1 applied, %2 failed, %3 skipped</source><translation>已应用 %1 张，失败 %2 张，跳过 %3 张</translation></message>
+    <message><source>Retry selected</source><translation>重试所选</translation></message>
+    <message><source>Done</source><translation>完成</translation></message>
+    <message><source>Destination photos (%1)</source><translation>目标照片（%1）</translation></message>
+    <message><source>Processing photos…</source><translation>正在处理照片…</translation></message>
+    <message><source>Find new sources on each photo.</source><translation>在每张目标照片上重新取样。</translation></message>
+    <message><source>%1 spots selected</source><translation>已选择 %1 个修复点</translation></message>
     <message>
         <source>Save as Preset</source>
         <translation>存储为预设</translation>
@@ -380,6 +390,7 @@
 </context>
 <context>
     <name>AdjustmentTransferItemPane</name>
+    <message><source>Spots</source><translation>修复点</translation></message>
     <message>
         <location filename="../qml/AdjustmentTransferItemPane.qml" line="+19"/>
         <source>Items</source>
@@ -1208,6 +1219,16 @@
 </context>
 <context>
     <name>Alcedo</name>
+    <message><source>Different orientation</source><translation>照片方向不同</translation></message>
+    <message><source>Different camera</source><translation>相机不同</translation></message>
+    <message><source>Different reference grid</source><translation>参考网格不同</translation></message>
+    <message><source>Different lens mapping</source><translation>镜头映射不同</translation></message>
+    <message><source>Spot Healing</source><translation>污点修复</translation></message>
+    <message><source>Spot %1</source><translation>修复点 %1</translation></message>
+    <message><source>%1 px</source><translation>%1 像素</translation></message>
+    <message><source>Select a source photo.</source><translation>请选择来源照片。</translation></message>
+    <message><source>Sync spots</source><translation>同步修复点</translation></message>
+    <message><source>No finite, non-overlapping repair source with a supported ring in the search region</source><translation>搜索区域内没有找到边缘完整且不重叠的有效取样区域。</translation></message>
     <message>
         <source>Not enough memory</source>
         <translation>内存不足</translation>

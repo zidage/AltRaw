@@ -40,8 +40,8 @@ using Catalog         = QMap<QString, CatalogMessages>;
 // to preserve translations outside the changed contexts.
 const QMap<QString, int>& ExpectedContextMessageCounts() {
   static const QMap<QString, int> counts = {
-      {QStringLiteral("AdjustmentTransferDialog"), 8},
-      {QStringLiteral("AdjustmentTransferItemPane"), 14},
+      {QStringLiteral("AdjustmentTransferDialog"), 18},
+      {QStringLiteral("AdjustmentTransferItemPane"), 15},
       {QStringLiteral("AdjustmentTransferNodePane"), 4},
       {QStringLiteral("AdjustmentTransferVersionPane"), 4},
       {QStringLiteral("CollectionsPanel"), 37},
@@ -82,7 +82,7 @@ const QMap<QString, int>& ExpectedContextMessageCounts() {
   return counts;
 }
 
-constexpr int kExpectedTargetMessageTotal = 554;
+constexpr int kExpectedTargetMessageTotal = 565;
 
 /// Parses a Qt TS catalog into context -> messages. Numerus translations keep
 /// their combined <numerusform> text so placeholder checks stay meaningful.

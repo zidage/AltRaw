@@ -492,7 +492,8 @@ def_library(AdjustmentTransferService
         "${ALCEDO_APP_ROOT}/document_transfer_planner.cpp"
     PUBLIC_DEPS PipelineMgmtService EditPipeline EditGraph EditMaskCore PipelineHistory
                 PipelineHistoryApplier
-    PRIVATE_DEPS EditorAdjustmentPipeline EditorPipelineCommandService
+    PRIVATE_DEPS EditorAdjustmentPipeline EditorPipelineCommandService EditRuntimeVulkanPasses
+                 ImageLoader ExifIfdTags Qt6::Core
 )
 
 # Preset files (edit_presets_plan.md, PS1A): the only reader of a preset file, with the safety

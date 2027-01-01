@@ -131,6 +131,8 @@ Item {
         id: adjustmentTransferDialogObj
         blurSource: root.blurSource
         cornerRadius: host.windowCornerRadius
+        transfer: appModules.adjustmentTransfer
+        destinations: root.imageActionsController.pendingAdjustmentPasteTargets
         dialogModel: appModules.adjustmentTransfer.dialogModel
         onCopyAccepted: {
             const result = appModules.adjustmentTransfer.CommitCopy()
@@ -301,7 +303,9 @@ Item {
             {
                 id: "paste-adjustments",
                 label: qsTr("Paste Adjustments"),
-                enabled: appModules.adjustmentTransfer.packageAvailable
+                enabled: (appModules.adjustmentTransfer.packageAvailable
+                         || (appModules.adjustmentTransfer.spotsCopied
+                             && !appModules.editorSession?.repairs?.active))
                          && Number(root.imageActionsController.menuClickedItem.elementId) > 0
             },
             {

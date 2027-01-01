@@ -196,6 +196,16 @@
 </context>
 <context>
     <name>AdjustmentTransferDialog</name>
+    <message><source>Applied</source><translation>Applied</translation></message>
+    <message><source>Skipped</source><translation>Skipped</translation></message>
+    <message><source>Select another photo to paste.</source><translation>Select another photo to paste.</translation></message>
+    <message><source>%1 applied, %2 failed, %3 skipped</source><translation>%1 applied, %2 failed, %3 skipped</translation></message>
+    <message><source>Retry selected</source><translation>Retry selected</translation></message>
+    <message><source>Done</source><translation>Done</translation></message>
+    <message><source>Destination photos (%1)</source><translation>Destination photos (%1)</translation></message>
+    <message><source>Processing photos…</source><translation>Processing photos…</translation></message>
+    <message><source>Find new sources on each photo.</source><translation>Find new sources on each photo.</translation></message>
+    <message><source>%1 spots selected</source><translation>%1 spots selected</translation></message>
     <message>
         <location filename="../qml/AdjustmentTransferDialog.qml" line="+70"/>
         <source>Other</source>
@@ -236,6 +246,7 @@
 </context>
 <context>
     <name>AdjustmentTransferItemPane</name>
+    <message><source>Spots</source><translation>Spots</translation></message>
     <message>
         <location filename="../qml/AdjustmentTransferItemPane.qml" line="+19"/>
         <source>Items</source>
@@ -1031,6 +1042,16 @@
 </context>
 <context>
     <name>Alcedo</name>
+    <message><source>Different orientation</source><translation>Different orientation</translation></message>
+    <message><source>Different camera</source><translation>Different camera</translation></message>
+    <message><source>Different reference grid</source><translation>Different reference grid</translation></message>
+    <message><source>Different lens mapping</source><translation>Different lens mapping</translation></message>
+    <message><source>Spot Healing</source><translation>Spot Healing</translation></message>
+    <message><source>Spot %1</source><translation>Spot %1</translation></message>
+    <message><source>%1 px</source><translation>%1 px</translation></message>
+    <message><source>Select a source photo.</source><translation>Select a source photo.</translation></message>
+    <message><source>Sync spots</source><translation>Sync spots</translation></message>
+    <message><source>No finite, non-overlapping repair source with a supported ring in the search region</source><translation>No finite, non-overlapping repair source with a supported ring in the search region</translation></message>
     <message>
         <source>Not enough memory</source>
         <translation>Not enough memory</translation>

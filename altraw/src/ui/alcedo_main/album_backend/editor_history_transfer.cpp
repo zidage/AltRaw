@@ -9,6 +9,7 @@
 #include <unordered_set>
 #include <utility>
 
+#include "app/adjustment_transfer_service.hpp"
 #include "app/document_transfer.hpp"
 #include "app/document_transfer_planner.hpp"
 #include "app/editor_pipeline_command_service.hpp"
@@ -88,17 +89,27 @@ auto EditorHistoryTransfer::PasteLiveRootRelativeVersion(
     return SetError(error, ex.what());
   }
 
-  // Build phase: the new Version starts at the root, so its document is the replay of the root.
+  // Rebuild just the destination repairs above the import root for the new Version.
+  head_commit_hash_t parent;
+  try {
+    parent = AdjustmentTransferService::PasteParent(graph, state->root->document,
+                                                    &state->document->Document());
+  } catch (const std::exception& ex) {
+    return SetError(error, ex.what());
+  }
   // It is the checkpoint of the persisted Version state and, with the paste batch applied, the
   // pasted document. It stays private until the WAL append below succeeds.
-  auto pasted_document = EditorHistoryState::BuildDocumentForHead(*state, std::nullopt, error);
-  if (!pasted_document) return false;
+  auto pasted_document = EditorHistoryState::BuildDocumentForHead(*state, parent, error);
+  if (!pasted_document) {
+    RestoreLivePastePrior(*state, state_, prior);
+    return false;
+  }
 
   const auto expected_before_version = graph.GetImageEditState();
   altraw::version_ref_id_t new_version_id{};
   try {
-    new_version_id =
-        graph.CreateVersionRefAtRoot(UniqueVersionName(graph, std::move(version_display_name)));
+    new_version_id = graph.CreateVersionRefAtHead(
+        UniqueVersionName(graph, std::move(version_display_name)), parent);
     graph.SetActiveVersionId(new_version_id);
   } catch (const std::exception& ex) {
     RestoreLivePastePrior(*state, state_, prior);

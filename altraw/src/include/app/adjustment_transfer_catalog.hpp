@@ -46,6 +46,7 @@ enum class AdjustmentTransferItemSection : std::uint8_t {
   Raw,
   /// Geometry panel value: crop and rotation.
   Geometry,
+  Spots,
 };
 
 /// Node row kind in the transferable-node column.
@@ -55,6 +56,7 @@ enum class AdjustmentTransferNodeKind : std::uint8_t {
   DrtPost,
   /// The single Develop endpoint row: RAW decode, white balance, lens, and geometry.
   Develop,
+  Spots,  ///< Copy dialog only. No graph node or preset record.
 };
 
 /**

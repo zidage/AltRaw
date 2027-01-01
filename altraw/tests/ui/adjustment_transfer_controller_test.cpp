@@ -12,15 +12,19 @@
 #include <gtest/gtest.h>
 
 #include <QSignalSpy>
+#include <array>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
+#include "app/adjustment_transfer_service.hpp"
 #include "app/editor_pipeline_command_service.hpp"
 #include "app/pipeline_service.hpp"
 #include "edit/history/commit_graph.hpp"
 #include "edit/history/commit_types.hpp"
+#include "support/document_transfer_test_support.hpp"
 #include "ui/album_backend_populated_project_fixture.hpp"
 #include "ui/album_backend_test_fixture.hpp"
 #include "ui/alcedo_main/album_backend/adjustment_transfer_apply_coordinator.hpp"
@@ -31,6 +35,7 @@
 #include "ui/alcedo_main/album_backend/library_module.hpp"
 #include "ui/alcedo_main/album_backend/project_module.hpp"
 #include "ui/saved_project_invariants.hpp"
+#include "vulkan/vulkan_test_device.hpp"
 
 namespace altraw::ui::test {
 namespace {
@@ -91,16 +96,16 @@ class AdjustmentTransferControllerTest : public ApplicationModuleHostTestFixture
     ApplicationModuleHostTestFixture::TearDown();
   }
 
-  auto LoadSeededBackend(ApplicationModuleHost& backend, std::size_t image_count = 2)
+  auto LoadTestProject(ApplicationModuleHost& backend, std::size_t image_count = 2)
       -> std::optional<PopulatedProject> {
-    auto seeded = CreatePopulatedPackedProject(temp_dir_, {}, image_count);
-    if (!seeded.has_value()) {
+    auto loaded = CreatePopulatedPackedProject(temp_dir_, {}, image_count);
+    if (!loaded.has_value()) {
       return std::nullopt;
     }
-    if (!LoadPackedProject(backend, seeded->packed_path_)) {
+    if (!LoadPackedProject(backend, loaded->packed_path_)) {
       return std::nullopt;
     }
-    return seeded;
+    return loaded;
   }
 };
 
@@ -111,10 +116,10 @@ class AdjustmentTransferControllerTest : public ApplicationModuleHostTestFixture
 
 TEST_F(AdjustmentTransferControllerTest, CopyDoesNotSaveOrRenderSourceImage) {
   ApplicationModuleHost backend;
-  auto                  seeded = LoadSeededBackend(backend, 2);
-  ASSERT_TRUE(seeded.has_value());
-  ASSERT_GE(seeded->images_.size(), 2u);
-  const auto source   = seeded->images_.front();
+  auto                  loaded = LoadTestProject(backend, 2);
+  ASSERT_TRUE(loaded.has_value());
+  ASSERT_GE(loaded->images_.size(), 2u);
+  const auto source   = loaded->images_.front();
 
   auto*      transfer = backend.adjustment_transfer();
   ASSERT_NE(transfer, nullptr);
@@ -153,7 +158,7 @@ TEST_F(AdjustmentTransferControllerTest, CopyDoesNotSaveOrRenderSourceImage) {
 
 TEST_F(AdjustmentTransferControllerTest, ClosingProjectClearsCopyAndPreparedSourceBeforeReopen) {
   ApplicationModuleHost backend;
-  const auto            project = LoadSeededBackend(backend, 1);
+  const auto            project = LoadTestProject(backend, 1);
   ASSERT_TRUE(project);
   auto*      transfer = backend.adjustment_transfer();
   const auto id       = static_cast<uint>(project->images_.front().file_id_);
@@ -182,9 +187,9 @@ TEST_F(AdjustmentTransferControllerTest, ClosingProjectClearsCopyAndPreparedSour
 
 TEST_F(AdjustmentTransferControllerTest, CopyFailureKeepsPriorPackage) {
   ApplicationModuleHost backend;
-  auto                  seeded = LoadSeededBackend(backend, 1);
-  ASSERT_TRUE(seeded.has_value());
-  const auto source   = seeded->images_.front();
+  auto                  loaded = LoadTestProject(backend, 1);
+  ASSERT_TRUE(loaded.has_value());
+  const auto source   = loaded->images_.front();
 
   auto*      transfer = backend.adjustment_transfer();
   ASSERT_TRUE(transfer->PrepareCopy(static_cast<uint>(source.file_id_)).value("success").toBool());
@@ -210,9 +215,9 @@ TEST_F(AdjustmentTransferControllerTest, CopyFailureKeepsPriorPackage) {
 
 TEST_F(AdjustmentTransferControllerTest, ControllerNoLongerOwnsTransferRowFormatting) {
   ApplicationModuleHost backend;
-  auto                  seeded = LoadSeededBackend(backend, 1);
-  ASSERT_TRUE(seeded.has_value());
-  const auto source   = seeded->images_.front();
+  auto                  loaded = LoadTestProject(backend, 1);
+  ASSERT_TRUE(loaded.has_value());
+  const auto source   = loaded->images_.front();
 
   auto*      transfer = backend.adjustment_transfer();
   ASSERT_TRUE(transfer->PrepareCopy(static_cast<uint>(source.file_id_)).value("success").toBool());
@@ -237,10 +242,10 @@ TEST_F(AdjustmentTransferControllerTest, ControllerNoLongerOwnsTransferRowFormat
 
 TEST_F(AdjustmentTransferControllerTest, MultiTargetCoordinatorRefreshesOnlySuccessfulTargets) {
   ApplicationModuleHost backend;
-  auto                  seeded = LoadSeededBackend(backend, 2);
-  ASSERT_TRUE(seeded.has_value());
-  const auto source   = seeded->images_.at(0);
-  const auto target   = seeded->images_.at(1);
+  auto                  loaded = LoadTestProject(backend, 2);
+  ASSERT_TRUE(loaded.has_value());
+  const auto source   = loaded->images_.at(0);
+  const auto target   = loaded->images_.at(1);
 
   auto*      transfer = backend.adjustment_transfer();
   ASSERT_TRUE(transfer->PrepareCopy(static_cast<uint>(source.file_id_)).value("success").toBool());
@@ -308,6 +313,108 @@ TEST_F(AdjustmentTransferControllerTest, MultiTargetCoordinatorRefreshesOnlySucc
     }
   }
   EXPECT_TRUE(found_pasted_version);
+}
+
+TEST_F(AdjustmentTransferControllerTest, MixedSelectionRetriesOnlyRequestedFailures) {
+  const auto errors = vulkan::VulkanContext::ValidationErrorCount();
+  vulkan::VulkanContext::Create(vulkan::test_support::OptionsOfThisRun());
+  struct Cleanup {
+    ~Cleanup() { vulkan::VulkanContext::Destroy(); }
+  } cleanup;
+  ApplicationModuleHost backend;
+  ASSERT_TRUE(CreateTestProject(backend));
+  auto paths = WritePngPhotos(temp_dir_ / "photos", "dust", 4, QSize(129, 129));
+  paths.push_back(WritePngPhotos(temp_dir_ / "photos", "other", 1, QSize(100, 96)).at(0));
+  ASSERT_TRUE(ImportAndWait(backend, paths));
+  std::map<QString, uint> files;
+  for (const auto& item : backend.library()->Thumbnails()) {
+    const auto row                          = item.toMap();
+    files[row.value("fileName").toString()] = row.value("elementId").toUInt();
+  }
+  ASSERT_EQ(files.size(), 5u);
+  const auto source = files.at("dust0.png"), good = files.at("dust1.png"),
+             busy = files.at("dust2.png"), later = files.at("dust3.png"),
+             other   = files.at("other0.png");
+  auto       service = backend.project()->handler().pipeline_service();
+  const auto mapping = AdjustmentTransferService::InspectSpots(
+      service->AcquireCommittedSnapshot(source)->Document(), paths[0]);
+  const auto grade  = altraw::test::MakeExposureTransferPackage(1.25);
+  const auto edited = AdjustmentTransferService::SyncSpots(
+      *service, source, paths[0], mapping,
+      std::array{DocumentTransferPlanner::Spot{{64.5f, 64.5f}, 3}}, {}, &grade);
+  auto*      transfer = backend.adjustment_transfer();
+  QSignalSpy finished(transfer, &AdjustmentTransferController::spotsFinished);
+  QSignalSpy refreshed(transfer->apply_coordinator(),
+                       &AdjustmentTransferApplyCoordinator::TargetRefreshed);
+  ASSERT_TRUE(transfer->PrepareCopy(source).value("success").toBool());
+  auto* model = transfer->dialog_model();
+  EXPECT_FALSE(model->spotsSelected());
+  model->ClearAll();
+  model->SetNodeChecked("photo.spots", true);
+  ASSERT_EQ(model->SelectedSpots().size(), 1u);
+  model->SetNodeChecked(model->focused_node_id(), true);
+  ASSERT_TRUE(transfer->CommitCopy().value("success").toBool());
+  EXPECT_TRUE(transfer->spotsCopied());
+  EXPECT_FALSE(transfer->package_available());
+  const auto rows = transfer->package_summary();
+  ASSERT_GT(rows.size(), 1);
+  ASSERT_TRUE(transfer->PrepareCopy(good).value("success").toBool());
+  model->ClearAll();
+  EXPECT_FALSE(transfer->CommitCopy().value("success").toBool());
+  ASSERT_EQ(transfer->package_summary(), rows);
+  const auto before = CaptureSourceHistory(good, service.get());
+  const auto run    = [&](bool inspect, const QVariantList& targets) {
+    const auto error = transfer->syncSpots(inspect, targets);
+    EXPECT_TRUE(error.isEmpty()) << error.toStdString();
+    EXPECT_FALSE(backend.interaction_policy()->CanPasteAdjustments());
+    if (!error.isEmpty() || !finished.wait(60000)) return QVariantMap{};
+    return finished.takeFirst().front().toMap();
+  };
+  const auto inspect = run(true, {source, good, good, busy, later, other});
+  const auto photos  = inspect.value("photos").toMap();
+  ASSERT_EQ(photos.size(), 4) << inspect.value("message").toString().toStdString();
+  EXPECT_FALSE(photos.value(QString::number(other)).toMap().value("ready").toBool());
+  EXPECT_TRUE(refreshed.empty());
+  const auto firstLease  = service->AcquireEditorLease(busy);
+  const auto secondLease = service->AcquireEditorLease(later);
+  const auto result      = run(false, {good, busy, later});
+  EXPECT_EQ(result.value("failureCount").toInt(), 2);
+  EXPECT_EQ(result.value("appliedCount").toInt(), 1);
+  service->ReleaseEditorLease(busy);
+  service->ReleaseEditorLease(later);
+  const auto saved = service->AcquireCommittedSnapshot(good);
+  ASSERT_EQ(saved->Document().Repairs().size(), 1u);
+  EXPECT_TRUE(service->AcquireCommittedSnapshot(busy)->Document().Repairs().empty());
+  const auto     mixed = CaptureSourceHistory(good, service.get());
+  nlohmann::json exposure;
+  std::string    error;
+  const auto target = CompleteCurrentPanelParameterTarget(saved->Document(), "exposure", &error);
+  ASSERT_TRUE(target) << error;
+  ASSERT_TRUE(ReadEditorParameterJson(saved->Document(), *target, &exposure, &error)) << error;
+  EXPECT_EQ(exposure.at("exposure_ev"), 1.25);
+  EXPECT_EQ(mixed.version_count, before.version_count + 1);
+  EXPECT_NE(mixed.active_version_id, before.active_version_id);
+  EXPECT_EQ(CaptureSourceHistory(busy, service.get()).version_count, before.version_count);
+  EXPECT_FALSE(run(false, {good}).value("message").toString().isEmpty());
+  EXPECT_EQ(run(false, {busy}).value("appliedCount").toInt(), 1);
+  EXPECT_EQ(service->AcquireCommittedSnapshot(good)->Head(), saved->Head());
+  EXPECT_EQ(service->AcquireCommittedSnapshot(busy)->Document().Repairs().size(), 1u);
+  EXPECT_TRUE(service->AcquireCommittedSnapshot(later)->Document().Repairs().empty());
+  EXPECT_TRUE(service->AcquireCommittedSnapshot(other)->Document().Repairs().empty());
+  EXPECT_EQ(service->AcquireCommittedSnapshot(source)->Head(), edited->Head());
+  ASSERT_EQ(refreshed.size(), 2);
+  EXPECT_EQ(refreshed.front().front().toUInt(), good);
+  EXPECT_EQ(refreshed.back().front().toUInt(), busy);
+  transfer->closeSpots();
+  ASSERT_TRUE(transfer->PrepareCopy(source).value("success").toBool());
+  model->ClearAll();
+  model->SetNodeChecked("photo.spots", true);
+  ASSERT_TRUE(transfer->CommitCopy().value("success").toBool());
+  ASSERT_EQ(run(true, {good}).value("photos").toMap().size(), 1);
+  ASSERT_EQ(run(false, {good}).value("appliedCount").toInt(), 1);
+  EXPECT_EQ(service->AcquireCommittedSnapshot(good)->Document().Repairs().size(), 2u);
+  EXPECT_EQ(CaptureSourceHistory(good, service.get()).active_version_id, mixed.active_version_id);
+  EXPECT_EQ(vulkan::VulkanContext::ValidationErrorCount(), errors);
 }
 
 }  // namespace
