@@ -193,16 +193,26 @@ set(ALCEDO_EDITOR_HISTORY_PORT_SOURCES
     ${CMAKE_SOURCE_DIR}/altraw/src/ui/alcedo_main/album_backend/editor_history_checkpoint.cpp
     ${CMAKE_SOURCE_DIR}/altraw/src/ui/alcedo_main/album_backend/editor_history_commit_presentation.cpp
     ${CMAKE_SOURCE_DIR}/altraw/src/ui/alcedo_main/album_backend/editor_session_pipeline_port.cpp)
+add_library(EditorToolTestPorts STATIC ${ALCEDO_EDITOR_HISTORY_PORT_SOURCES})
+target_include_directories(EditorToolTestPorts PUBLIC ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR})
+target_link_libraries(EditorToolTestPorts PUBLIC EditorSessionService EditorComparisonService
+  AiMaskAnalysisImage BrowserPreviewImage EditorComparisonInputs AdjustmentTransferService
+  EditorWorkingDocument EditorSessionEditController EditorNodeGraphDraft EditorNodeGraphProjection
+  EditorAdjustmentPipeline EditorPipelineCommandService EditorPanelProjection PipelineHistoryApplier
+  EditGraph EditMaskCore EditorMiniGitMaterializer PipelineMgmtService ProjectService PipelineHistory
+  EditPipeline EditRuntime EditRuntimeVulkanPasses)
+add_executable(RepairSessionTest ${ALCEDO_TEST_ROOT}/app/repair_session_test.cpp)
+target_link_libraries(RepairSessionTest PRIVATE EditorToolTestPorts GTest::gtest_main)
+set_target_properties(RepairSessionTest PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/altraw/tests"
+  RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/altraw/tests"
+  RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/altraw/tests")
+alcedo_ui_gtest_discover_tests(RepairSessionTest TEST_PREFIX "RepairSessionTest."
+  PROPERTIES LABELS "editor_history;editor_session;repair")
+alcedo_register_test_target(RepairSessionTest ui)
 if(ALCEDO_ENABLE_BRUSH_MASK)
-  add_library(BrushEditorTestPorts STATIC ${ALCEDO_EDITOR_HISTORY_PORT_SOURCES}
+  target_sources(EditorToolTestPorts PRIVATE
     ${CMAKE_SOURCE_DIR}/altraw/src/ui/alcedo_main/album_backend/editor_session_mask_asset_port.cpp)
-  target_include_directories(BrushEditorTestPorts PUBLIC ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR})
-  target_link_libraries(BrushEditorTestPorts PUBLIC EditorSessionService EditorComparisonService
-    AiMaskAnalysisImage BrowserPreviewImage EditorComparisonInputs AdjustmentTransferService
-    EditorWorkingDocument EditorSessionEditController EditorNodeGraphDraft EditorNodeGraphProjection
-    EditorAdjustmentPipeline EditorPipelineCommandService EditorPanelProjection PipelineHistoryApplier
-    EditGraph EditMaskCore EditorMiniGitMaterializer PipelineMgmtService ProjectService PipelineHistory
-    EditPipeline EditRuntime EditRuntimeVulkanPasses)
   add_executable(BrushHistoryTest ${ALCEDO_TEST_ROOT}/edit/history/brush_history_test.cpp)
   add_executable(BrushSessionTest ${ALCEDO_TEST_ROOT}/app/brush_session_test.cpp)
   add_dependencies(BrushSessionTest AlcedoVulkanKernels)
@@ -210,7 +220,7 @@ if(ALCEDO_ENABLE_BRUSH_MASK)
       ${ALCEDO_TEST_ROOT}/app/brush_history_cost_test.cpp)
   add_dependencies(BrushTransferTest AlcedoVulkanKernels)
   foreach(target BrushHistoryTest BrushSessionTest BrushTransferTest)
-    target_link_libraries(${target} PRIVATE BrushEditorTestPorts GTest::gtest_main)
+    target_link_libraries(${target} PRIVATE EditorToolTestPorts GTest::gtest_main)
     set_target_properties(${target} PROPERTIES
       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/altraw/tests"
       RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/altraw/tests"

@@ -126,6 +126,32 @@ auto RepairOperation::ToJson() const -> Json {
           {"enabled", enabled_}};
 }
 
+auto RepairOperation::operator==(const RepairOperation& other) const -> bool {
+  return id_ == other.id_ && radius_ == other.radius_ && source_ == other.source_ &&
+         mode_ == other.mode_ && enabled_ == other.enabled_ &&
+         (target_ == other.target_ || *target_ == *other.target_);
+}
+
+auto RepairOperation::FromJson(const Json& item, std::size_t remaining) -> RepairOperation {
+  if (!item.is_object() || item.size() != 6 || !item.contains("id") || !item["id"].is_string() ||
+      !item.contains("enabled") || !item["enabled"].is_boolean() || !item.contains("target") ||
+      !item["target"].is_array() || !item.contains("source") || !item.contains("mode") ||
+      !item.contains("radius")) {
+    throw std::runtime_error("Invalid repair record");
+  }
+  const auto& id   = item["id"].get_ref<const std::string&>();
+  const auto& path = item["target"];
+  CheckCount(path.size(), remaining);
+  std::vector<Vector2> target;
+  target.reserve(path.size());
+  for (const auto& point : path) {
+    target.push_back(ReadPoint(point));
+  }
+  return RepairOperation(id, std::move(target), ReadScalar(item["radius"]),
+                         ReadPoint(item["source"]), ReadMode(item["mode"]),
+                         item["enabled"].get<bool>());
+}
+
 auto ReadRepairs(const Json& value) -> std::shared_ptr<const std::vector<RepairOperation>> {
   if (!value.is_array() || value.size() > kMaxRepairOperations) {
     throw std::runtime_error("Expected a bounded array of repairs");
@@ -137,27 +163,12 @@ auto ReadRepairs(const Json& value) -> std::shared_ptr<const std::vector<RepairO
   std::unordered_set<std::string_view> ids;
   std::size_t                          remaining = kMaxRepairPoints;
   for (const auto& item : value) {
-    if (!item.is_object() || item.size() != 6 || !item.contains("id") || !item["id"].is_string() ||
-        !item.contains("enabled") || !item["enabled"].is_boolean() || !item.contains("target") ||
-        !item["target"].is_array() || !item.contains("source") || !item.contains("mode") ||
-        !item.contains("radius")) {
-      throw std::runtime_error("Invalid repair record");
+    auto repair = RepairOperation::FromJson(item, remaining);
+    remaining -= repair.Target().size();
+    repairs.push_back(std::move(repair));
+    if (!ids.insert(repairs.back().Id()).second) {
+      throw std::runtime_error("Duplicate repair ID: " + std::string(repairs.back().Id()));
     }
-    const auto& id = item["id"].get_ref<const std::string&>();
-    if (!ids.insert(id).second) {
-      throw std::runtime_error("Duplicate repair ID: " + id);
-    }
-    const auto& path = item["target"];
-    CheckCount(path.size(), remaining);
-    remaining -= path.size();
-    std::vector<Vector2> target;
-    target.reserve(path.size());
-    for (const auto& point : path) {
-      target.push_back(ReadPoint(point));
-    }
-    repairs.emplace_back(id, std::move(target), ReadScalar(item["radius"]),
-                         ReadPoint(item["source"]), ReadMode(item["mode"]),
-                         item["enabled"].get<bool>());
   }
   return std::make_shared<const std::vector<RepairOperation>>(std::move(repairs));
 }

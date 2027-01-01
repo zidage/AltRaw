@@ -15,10 +15,11 @@ namespace altraw {
 namespace {
 
 /// Replace the destination only after the complete metadata has reached the temporary file.
-void SaveMetadata(const std::filesystem::path& path, nlohmann::json& metadata, bool mixer) {
-  if (mixer) {
-    metadata["project_file_version"]               = kMixerProjectFileVersion;
-    metadata["project_file_max_supported_version"] = kMixerProjectFileVersion;
+void SaveMetadata(const std::filesystem::path& path, nlohmann::json& metadata,
+                  std::string_view required) {
+  if (!required.empty()) {
+    metadata["project_file_version"]               = required;
+    metadata["project_file_max_supported_version"] = required;
   }
   const auto bytes = metadata.dump(4);
   QSaveFile  output(QString::fromStdU16String(path.u16string()));
@@ -33,29 +34,34 @@ void SaveMetadata(const std::filesystem::path& path, nlohmann::json& metadata, b
 
 }  // namespace
 
-ProjectMetadataWriter::ProjectMetadataWriter(std::filesystem::path path, bool requires_mixer)
-    : path_(std::move(path)), requires_mixer_(requires_mixer) {}
+ProjectMetadataWriter::ProjectMetadataWriter(std::filesystem::path path, std::string_view version)
+    : path_(std::move(path)),
+      required_version_(version == kRepairProjectFileVersion  ? kRepairProjectFileVersion
+                        : version == kMixerProjectFileVersion ? kMixerProjectFileVersion
+                                                              : std::string_view{}) {}
 
-void ProjectMetadataWriter::RequireMixer() {
+void ProjectMetadataWriter::Require(ProjectFeature feature) {
   std::lock_guard lock(mutex_);
-  if (requires_mixer_) return;
+  const auto      required =
+      feature == ProjectFeature::Repairs ? kRepairProjectFileVersion : kMixerProjectFileVersion;
+  if (required_version_ == kRepairProjectFileVersion || required_version_ == required) return;
   std::ifstream input(path_);
-  if (!input) throw std::runtime_error("Cannot read project metadata before writing a Mixer");
+  if (!input) throw std::runtime_error("Cannot read project metadata before writing edit history");
   auto metadata = nlohmann::json::parse(input);
   input.close();
   if (!metadata.contains("project_file_version") ||
       !metadata.at("project_file_version").is_string() || !metadata.contains("db_path") ||
       !metadata.at("db_path").is_string()) {
-    throw std::runtime_error("Invalid project metadata before writing a Mixer");
+    throw std::runtime_error("Invalid project metadata before writing edit history");
   }
-  SaveMetadata(path_, metadata, true);
-  requires_mixer_ = true;
+  SaveMetadata(path_, metadata, required);
+  required_version_ = required;
 }
 
 void ProjectMetadataWriter::Write(const std::filesystem::path& path, nlohmann::json metadata,
                                   bool workspace) {
   std::lock_guard lock(mutex_);
-  SaveMetadata(path, metadata, requires_mixer_);
+  SaveMetadata(path, metadata, required_version_);
   if (workspace) path_ = path;
 }
 

@@ -70,6 +70,7 @@ auto PipelineEditChangeKindFromText(std::string_view text) -> PipelineEditChange
   if (text == "replace_mask_source") {
     return PipelineEditChangeKind::ReplaceMaskSource;
   }
+  if (text == "repair") return PipelineEditChangeKind::Repair;
   if (text == "set_mask_expression") return PipelineEditChangeKind::SetMaskExpression;
   if (text == "set_mask_field") {
     return PipelineEditChangeKind::SetMaskField;
@@ -108,8 +109,10 @@ auto PipelineEditChangeCompatible(PipelineEditOperationKind operation,
       return change == PipelineEditChangeKind::SetMaskExpression;
     case PipelineEditOperationKind::SetMaskField:
       return change == PipelineEditChangeKind::SetMaskField;
+    case PipelineEditOperationKind::EditRepairs:
+      return change == PipelineEditChangeKind::Repair;
     case PipelineEditOperationKind::Paste:
-      return true;
+      return change != PipelineEditChangeKind::Repair;
     case PipelineEditOperationKind::EditNodeGraph:
       return change == PipelineEditChangeKind::NodeGraphTopologyChange;
   }
@@ -199,6 +202,11 @@ auto EncodePipelineEditChange(const PipelineEditChange& change) -> nlohmann::jso
                   {"kind", "replace_mask_source"},
                   {"mask_id", std::string{typed.mask_id.Value()}},
                   {"node_id", std::string{typed.node_id.Value()}}};
+        } else if constexpr (std::is_same_v<Typed, RepairChange>) {
+          return {{"kind", "repair"},
+                  {"position", typed.position},
+                  {"before", typed.before ? typed.before->ToJson() : nlohmann::json(nullptr)},
+                  {"after", typed.after ? typed.after->ToJson() : nlohmann::json(nullptr)}};
         } else if constexpr (std::is_same_v<Typed, SetMaskExpressionChange>) {
           return {{"kind", "set_mask_expression"},
                   {"node_id", std::string{typed.node_id.Value()}},
@@ -422,6 +430,16 @@ auto DecodePipelineEditChange(const nlohmann::json& json) -> PipelineEditChange 
           CanonicalMaskSourceJson(json.at("before_source"), "ReplaceMaskSource before_source");
       change.after_source =
           CanonicalMaskSourceJson(json.at("after_source"), "ReplaceMaskSource after_source");
+      ValidatePipelineEditChange(change);
+      return change;
+    }
+    case PipelineEditChangeKind::Repair: {
+      RequireExactObjectKeys(json, {"kind", "position", "before", "after"}, "Repair");
+      RepairChange change;
+      change.position = RequireNonNegativeUint32(json, "position", "Repair");
+      if (!json.at("before").is_null())
+        change.before = RepairOperation::FromJson(json.at("before"));
+      if (!json.at("after").is_null()) change.after = RepairOperation::FromJson(json.at("after"));
       ValidatePipelineEditChange(change);
       return change;
     }

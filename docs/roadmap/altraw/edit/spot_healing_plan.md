@@ -5,7 +5,7 @@
 
 Planned on 2026-12-31. Revised on 2027-01-01. [Feature #1768](https://github.com/zidage/AltRaw/issues/1768) owns SH1 through SH9.
 This standalone plan uses [AltRaw 0aafb8d8d](https://github.com/zidage/AltRaw/tree/0aafb8d8d60efd381079e6db51b1ba88a374f20d).
-SH1 is complete. SH2 through SH9 are planned.
+SH1 and SH2 are complete. SH3 through SH9 are planned.
 
 ## What photographers need
 
@@ -168,7 +168,7 @@ Keep a single list in `PipelineDocument`. Omit the optional `repairs` field when
 Preserve the current canonical bytes and root IDs for documents without repairs.
 Read an absent field as empty. Reject invalid present fields before publication.
 Use the existing project compatibility check to require a newer reader for repair data.
-At this revision the next project level is 0.20.0. Recheck availability before SH2.
+Repairs require project version 0.20.0. Mixer projects without repairs still use 0.19.0.
 Persist the requirement before the first repair journal write. Keep it while history can reference repairs.
 An older build must refuse the project before recovery. Keep existing document and root identities for old records.
 Do not rewrite old history or store rendered patches in the database.
@@ -286,16 +286,16 @@ Never copy rendered pixels or reuse a source from another photo.
 ## Implementation phases
 
 Read [AGENTS.md](../../../../AGENTS.md) and the applicable skills again before each phase.
-Use one implementation branch and PR for all phases of #1768. Commit each completed phase there.
-The documentation PR records the plan only. Keep the issue open until implementation verification.
-Update the issue and implementation PR bodies. Record evidence below each phase.
+Use [PR #1769](https://github.com/zidage/AltRaw/pull/1769) and `docs/spot-healing-plan` for the plan and all phases of #1768.
+Commit each completed phase there. Keep #1768 open through product verification.
+Update both bodies and record evidence below each phase.
 Each estimate includes code, tests, resources, build registration and the completion record.
 Keep each phase under 2,000 changed lines. Check the combined PR against the repository limit before each commit.
 
 | Phase | Result and reason for separate review | Requires | Lines | Status |
 | --- | --- | --- | ---: | --- |
 | SH1 | Document values and compatibility before mutations | Audit | 550–800 | Complete |
-| SH2 | Local Undo and atomic session publication | SH1 | 800–1,050 | Planned |
+| SH2 | Local Undo and atomic session publication | SH1 | 800–1,050 | Complete |
 | SH3 | Region planning and independent reads before solving | SH2 | 900–1,200 | Planned |
 | SH4 | Numerical behavior independent of scheduling | SH3 | 850–1,150 | Planned |
 | SH5 | Develop sampling, cache and peak memory | SH4 | 1,150–1,550 | Planned |
@@ -410,9 +410,104 @@ Run **H**, **D**, **B** and **S**. Add `RepairUndoRestoresSourceAndOrder`, `Repa
 `OlderReaderRefusesBeforeRecovery`, `UndoThenNewStrokeDropsRedo` and `FailedFinishRetriesOnce`.
 Inject each write failure. Test Cancel after several releases and a session with no net change.
 
-- [ ] Finish produces one reversible photo edit for a changed session. Cancel and net-zero sessions produce none.
+- [x] Finish produces one reversible photo edit for a changed session. Cancel and net-zero sessions produce none.
 
-**Completion record** — Pending.
+##### SH2 completion record (2027-01-01)
+
+**Complete** on `docs/spot-healing-plan` after `0a8e21bf4`. [PR #1769](https://github.com/zidage/AltRaw/pull/1769)
+contains the plan, the original SH1 commit and this phase. The SH2 diff adds 1,202 lines and removes 126.
+
+[RepairChange](../../../../altraw/src/include/edit/history/pipeline_edit_batch.hpp) identifies an
+insert, replacement or removal by position and the two optional sides. A replacement keeps its ID.
+[Replay](../../../../altraw/src/app/pipeline_history_applier.cpp) checks each intermediate position,
+ID, previous value, count and point budget using references to the document and batch.
+It installs the result once. Frozen previews retain their original paths. Ordinary Paste rejects repair changes.
+
+[RepairEditSession](../../../../altraw/src/app/repair_edit_session.cpp) uses the history port's
+`WithWorkingDocument` and its existing publication callback. This keeps pending input out of
+checkpoints and committed snapshots. The owner starts each release after publishing the previous one.
+Undo and Redo use `MaskEditHistory`. Finish compares the current values with the inverse order of
+references from the applied steps. No second document or persistent list is needed.
+The combined batch uses the existing history presentation and render rules.
+The caller must Finish or Cancel before releasing the lease. SH7 connects the tool to the editor controls.
+
+```text
+Release -> Preview -> ApplyPipelineEditBatch -> SetRepairs -> EditorWorkingDocument::PublishPreview
+Three edits -> local Undo -> Finish -> two changes -> PublishAppliedTypedBatch
+  -> ProtectProjectEdit -> ProjectMetadataWriter::Require -> journal append -> one photo head
+Reopen -> journal replay -> PersistEditorHistory -> clear journal -> next open reads checkpoint
+Bad expected value -> reject order before publication -> previous preview and cursor remain
+Metadata or journal failure -> no new head -> retain steps and preview -> retry once or Cancel
+Failed release -> stop dependent work -> discard pending input before continuing
+Cancel -> drop pending results -> restore opening order -> no journal write
+```
+
+The first durable repair requires project metadata 0.20.0. The same check covers database commits
+outside the active Version, roots and checkpoints. An earlier successful upgrade survives a failed
+journal write. Brush and Mixer saves retain it. The document, checkpoint and journal format numbers stay unchanged.
+
+**Windows Debug verification** with the Brush Mask option on. The required H, D, B and S groups passed 454/454.
+The combined run passed 703/704 in 135.00 s (CTest exit 8). No tests skipped.
+All 17 new tests passed. The one failure among 250 additional tests is [#555](https://github.com/zidage/AltRaw/issues/555).
+[`CheckoutAndPasteHashesAreUnchanged`](https://github.com/zidage/AltRaw/issues/555) returned Paste head
+`c609b37491b4f7a2af7d146f7d0694c7` and chain `6066b2afb0170a803d22c19dca59cfa2`.
+Both match the [recorded clean base run](https://github.com/zidage/AltRaw/blob/0aafb8d8d60efd381079e6db51b1ba88a374f20d/docs/roadmap/altraw/edit/brush_mask_architecture_master_plan.md#L660-L667).
+The expected values stay unchanged.
+
+| Target | Passed / discovered | Checks |
+| --- | ---: | --- |
+| `RepairSessionTest` | 16/16 | Repair replay, local history, write failures, Versions and restart |
+| `BrushHistoryTest` | 11/11 | Brush storage, recovery and mixed repair history |
+| `PipelineEditBatchTest` | 30/30 | Typed batch validation and serialization |
+| `EditorMiniGitMaterializerTest` | 17/17 | Database writes and journal truncation |
+| `EditorMiniGitJournalRecoveryTest` | 11/11 | Recovery of missing or interrupted journal records |
+| `GpuDagModelGraphTest` | 299/299 | Graph structure and document values |
+| `PipelineDocumentCheckpointTest` | 38/38 | Checkpoints, roots, compatibility and Mixer metadata |
+| `BrushCanonicalSamplerTest` | 10/10 | Stroke samples, endpoints and cancellation |
+| `BrushSessionTest` | 22/22 | Brush sessions, local history and navigation |
+| `BrushSourceFormatBoundaryTest` | 9/9 | Brush format identities and rejected inputs |
+| `ProjectServiceTest` | 11/11 | Workspace creation, saves and unsupported versions |
+| `ProjectPackageBackendTest` | 8/8 | Package integrity and workspace extraction |
+| `CommitGraphTest` | 52/52 | Commit identities, Version heads and replay |
+| `EditorSessionHistoryPortTest` | 158/159 | Editor history, applied previews and Version checkout |
+| `ProjectCompatibilityTest` | 11/11 | Opening projects from earlier releases |
+
+- `RepairUndoRestoresSourceAndOrder` checks the applied prefix, a single photo commit, Clone,
+  disabled repairs, independent frozen previews and complete photo Undo and Redo.
+- `UndoThenNewStrokeDropsRedo` checks a rejected insertion and an unchanged replacement before branching.
+- `FailedFinishRetriesOnce` checks a missing metadata file and a directory at the journal path.
+  `LockedMetadataStopsReplacementBeforeJournalAppend` denies replacement on Windows.
+  `FailedWriteBlocksVersionSwitchUntilRetry` checks that the old Version stays active.
+- `RepairJournalSurvivesRestart` opens the project twice and checks the stored checkpoint and head.
+  `OlderReaderRefusesBeforeRecovery` checks the written version with the historical parser and the
+  0.19.0 reader limit. It does not launch an older executable.
+- The remaining tests cover transient duplicates, malformed payloads, cancellation, net-zero edits,
+  release ordering and late results, independent Versions, package reopen and mixed Brush history.
+
+```powershell
+$env:LINK = '/CGTHREADS:2'
+$env:PATH = "$PWD\build\debug\vcpkg_installed\x64-windows\debug\bin;$env:PATH"
+$targets = 'RepairSessionTest BrushHistoryTest PipelineEditBatchTest EditorMiniGitMaterializerTest EditorMiniGitJournalRecoveryTest GpuDagModelGraphTest PipelineDocumentCheckpointTest BrushCanonicalSamplerTest BrushSessionTest BrushSourceFormatBoundaryTest ProjectServiceTest ProjectPackageBackendTest CommitGraphTest EditorSessionHistoryPortTest ProjectCompatibilityTest'.Split(' ')
+foreach ($target in $targets) {
+  cmd /c scripts\msvc_env.cmd --build build\debug --target $target --parallel 4
+}
+$pattern = '^(' + ($targets -join '|') + ')\.'
+ctest --test-dir build/debug -N -R $pattern
+ctest --test-dir build/debug -R $pattern -j 1 --no-tests=error --output-on-failure
+ctest --test-dir build/debug -R '^(RepairSessionTest|BrushHistoryTest|PipelineEditBatchTest|EditorMiniGitMaterializerTest|EditorMiniGitJournalRecoveryTest|GpuDagModelGraphTest|PipelineDocumentCheckpointTest|BrushCanonicalSamplerTest|BrushSessionTest)\.' -j 1 --no-tests=error --output-on-failure
+foreach ($brush in 'OFF','ON') {
+  cmd /c scripts\msvc_env.cmd --preset win_debug -DALCEDO_BUILD_TESTS=ON -DALCEDO_ENABLE_BRUSH_MASK=$brush
+  cmd /c scripts\msvc_env.cmd --build build\debug --target BrushCanonicalSamplerTest --parallel 4
+  ctest --test-dir build/debug -R '^BrushCanonicalSamplerTest\.' -j 1 --no-tests=error --output-on-failure
+}
+```
+
+The required rerun passed 454/454 in 73.45 s. The sampler passed 5/5 with Brush Mask off and
+10/10 after restoring it. All builds and these separate test runs returned 0.
+The new session has 175 implementation lines, 67 header lines and 528 test lines.
+The existing package reader and journal exceed 1,000 lines. Their changes only check the reader requirement.
+The long test files retain their version assertions and CMake registration. New session tests are separate.
+No full suite, Linux, macOS, QML input, photo review or repair rendering ran in this phase.
 
 ### SH3 Read repair regions
 

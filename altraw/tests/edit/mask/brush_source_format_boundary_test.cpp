@@ -47,7 +47,7 @@ auto PrimaryGradeJson(nlohmann::json& document_json) -> nlohmann::json& {
 TEST(BrushSourceFormatBoundary, CurrentHistoryIdentitiesMatchPublishedConstants) {
   EXPECT_EQ(kProjectFileVersion, "0.17.0");
   EXPECT_EQ(kMinSupportedProjectFileVersion, "0.10.0");
-  EXPECT_EQ(kMaxSupportedProjectFileVersion, "0.18.0");
+  EXPECT_EQ(kBrushProjectFileVersion, "0.18.0");
   EXPECT_EQ(kPackedProjectFormatVersion, 7u);
   EXPECT_EQ(kPipelineDocumentFormatVersion, 7u);
   EXPECT_EQ(kImageEditSchemaVersion, 5u);

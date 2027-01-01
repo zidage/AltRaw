@@ -13,6 +13,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 
 #include "color/color_encoding_catalog.hpp"
@@ -25,6 +26,21 @@
 #include "edit/operators/models/tone_curve_presets.hpp"
 
 namespace altraw {
+
+void PipelineDocument::SetRepairs(std::span<const RepairOperation* const> order) {
+  if (order.size() > kMaxRepairOperations) throw std::runtime_error("Too many repairs");
+  std::unordered_set<std::string_view> ids;
+  std::size_t                          remaining = kMaxRepairPoints;
+  auto                                 result    = std::make_shared<std::vector<RepairOperation>>();
+  result->reserve(order.size());
+  for (const auto* repair : order) {
+    if (!repair || !ids.insert(repair->Id()).second || repair->Target().size() > remaining)
+      throw std::runtime_error("Invalid repair list");
+    remaining -= repair->Target().size();
+    result->push_back(*repair);
+  }
+  repairs_ = std::move(result);
+}
 
 auto ReadSceneNode(const nlohmann::json& node) -> std::unique_ptr<INodeModel> {
   if (!node.contains("type") || !node.at("type").is_string()) {

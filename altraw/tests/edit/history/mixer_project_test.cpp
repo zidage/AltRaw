@@ -124,8 +124,8 @@ TEST(SceneMixer, JournalRequiresNewReaderBeforeFirstByteAndSurvivesRecovery) {
     auto                graph = std::make_shared<CommitGraph>(
         storage->OpenSession().CommitGraph().CreateRootPipelinePersisted(
             42, CreateDefaultPipelineDocument()));
-    auto                  journal = std::make_shared<MiniGitJournal>(wal, [&] {
-      service.RequireMixerVersion();
+    auto journal = std::make_shared<MiniGitJournal>(wal, [&](ProjectFeature feature) {
+      service.RequireProjectFeature(feature);
       EXPECT_EQ(ProjectVersion(meta), "0.19.0");
       EXPECT_FALSE(std::filesystem::exists(wal));
     });
@@ -165,7 +165,8 @@ TEST(SceneMixer, MissingMetadataStopsRootCommitAndJournalWithoutMovingHead) {
   const auto batch    = MixerInsertion();
   const auto old_head = graph->GetActiveVersionRef().head_commit_hash;
   std::filesystem::rename(meta, temp / "old.json");
-  auto journal = std::make_shared<MiniGitJournal>(wal, [&] { storage->RequireMixerVersion(); });
+  auto journal = std::make_shared<MiniGitJournal>(
+      wal, [&](ProjectFeature feature) { storage->RequireProjectFeature(feature); });
   MiniGitWorkingHistory history(graph, journal);
   const auto            failed = history.AppendEdit(batch);
   EXPECT_FALSE(failed.committed);

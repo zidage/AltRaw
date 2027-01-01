@@ -7,8 +7,8 @@
 #include <utility>
 
 namespace altraw {
-Storage::Storage(std::filesystem::path db_path, std::function<void()> require_mixer_version)
-    : require_mixer_version_(std::move(require_mixer_version)),
+Storage::Storage(std::filesystem::path db_path, std::function<void(ProjectFeature)> require_version)
+    : require_version_(std::move(require_version)),
       database_(db_path),
       element_store_(database_),
       folder_entry_store_(database_),
@@ -24,13 +24,14 @@ Storage::Storage(std::filesystem::path db_path, std::function<void()> require_mi
       maintenance_(database_),
       project_maintenance_(database_) {}
 
-void Storage::RequireMixerVersion() const {
-  if (!require_mixer_version_) throw std::runtime_error("Mixer requires project metadata");
-  require_mixer_version_();
+void Storage::RequireProjectFeature(ProjectFeature feature) const {
+  if (!require_version_) throw std::runtime_error("Edit requires project metadata");
+  require_version_(feature);
 }
 
 auto Storage::OpenSession() -> StorageSession {
-  return StorageSession(database_, [this] { RequireMixerVersion(); });
+  return StorageSession(database_,
+                        [this](ProjectFeature feature) { RequireProjectFeature(feature); });
 }
 
 auto Storage::Maintenance() -> StorageMaintenance& { return maintenance_; }

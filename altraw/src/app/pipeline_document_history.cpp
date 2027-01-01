@@ -128,6 +128,7 @@ auto RenderReasonForBatch(const PipelineEditBatch& batch) -> std::optional<Edito
     case PipelineEditOperationKind::SetMaskExpression:
     case PipelineEditOperationKind::SetMaskField:
       return EditorRenderReason::SettledMaskEdit;
+    case PipelineEditOperationKind::EditRepairs:
     case PipelineEditOperationKind::SetParameter:
     case PipelineEditOperationKind::SetNodeEnabled:
     case PipelineEditOperationKind::SetNodeMix:

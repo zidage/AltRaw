@@ -70,12 +70,15 @@ class PipelineDocument {
   [[nodiscard]] auto FormatVersion() const -> std::uint32_t { return format_version_; }
   [[nodiscard]] auto Geometry() -> ImageGeometryModel& { return geometry_; }
   [[nodiscard]] auto Geometry() const -> const ImageGeometryModel& { return geometry_; }
-  /// Ordered photo repairs. The view lives until document destruction or replacement.
+  /// Ordered photo repairs. The view lives until the next repair edit or document replacement.
   /// Frozen documents share the immutable list and its sample bodies.
   [[nodiscard]] auto Repairs() const -> std::span<const RepairOperation> {
     if (!repairs_) return {};
     return *repairs_;
   }
+  /// Install validated evaluation order on the owner thread. Share paths with frozen readers.
+  /// Throw before publication for a duplicate, null operation or excessive list or path size.
+  void               SetRepairs(std::span<const RepairOperation* const> order);
   [[nodiscard]] auto Graph() -> PipelineGraph& { return graph_; }
   [[nodiscard]] auto Graph() const -> const PipelineGraph& { return graph_; }
 

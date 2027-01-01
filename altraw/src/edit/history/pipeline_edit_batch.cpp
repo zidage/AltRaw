@@ -58,6 +58,8 @@ auto PipelineEditOperationKindText(PipelineEditOperationKind kind) -> std::strin
       return "remove_mask";
     case PipelineEditOperationKind::ReplaceMaskSource:
       return "replace_mask_source";
+    case PipelineEditOperationKind::EditRepairs:
+      return "edit_repairs";
     case PipelineEditOperationKind::SetMaskExpression:
       return "set_mask_expression";
     case PipelineEditOperationKind::SetMaskField:
@@ -104,6 +106,7 @@ auto PipelineEditOperationKindFromText(std::string_view text) -> PipelineEditOpe
   if (text == "replace_mask_source") {
     return PipelineEditOperationKind::ReplaceMaskSource;
   }
+  if (text == "edit_repairs") return PipelineEditOperationKind::EditRepairs;
   if (text == "set_mask_expression") return PipelineEditOperationKind::SetMaskExpression;
   if (text == "set_mask_field") {
     return PipelineEditOperationKind::SetMaskField;
@@ -141,6 +144,8 @@ auto PipelineEditChangeKindText(PipelineEditChangeKind kind) -> std::string_view
       return "remove_mask";
     case PipelineEditChangeKind::ReplaceMaskSource:
       return "replace_mask_source";
+    case PipelineEditChangeKind::Repair:
+      return "repair";
     case PipelineEditChangeKind::SetMaskExpression:
       return "set_mask_expression";
     case PipelineEditChangeKind::SetMaskField:
@@ -179,6 +184,8 @@ auto PipelineEditChangeKindOf(const PipelineEditChange& change) -> PipelineEditC
           return PipelineEditChangeKind::ReplaceMaskSource;
         } else if constexpr (std::is_same_v<Typed, SetMaskExpressionChange>) {
           return PipelineEditChangeKind::SetMaskExpression;
+        } else if constexpr (std::is_same_v<Typed, RepairChange>) {
+          return PipelineEditChangeKind::Repair;
         } else if constexpr (std::is_same_v<Typed, SetMaskFieldChange>) {
           return PipelineEditChangeKind::SetMaskField;
         } else if constexpr (std::is_same_v<Typed, NodeGraphTopologyChange>) {

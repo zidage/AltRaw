@@ -18,6 +18,7 @@
 #include "edit/history/commit_graph.hpp"
 #include "edit/history/edit_commit.hpp"
 #include "edit/history/edit_commit_attribution.hpp"
+#include "edit/history/pipeline_history_format.hpp"
 #include "edit/history/version_ref.hpp"
 #include "json.hpp"
 #include "storage/mapper/duckorm/duckdb_types.hpp"
@@ -90,8 +91,8 @@ struct EncodedRootPipeline {
  */
 class CommitGraphStore {
  public:
-  explicit CommitGraphStore(duckorm::Connection&  conn,
-                            std::function<void()> require_mixer_version = {});
+  explicit CommitGraphStore(duckorm::Connection&                conn,
+                            std::function<void(ProjectFeature)> require_version = {});
 
   auto GetCommit(const commit_hash_t& commit_hash) -> std::optional<EditCommit>;
   auto CountCommits() -> std::uint64_t;
@@ -234,7 +235,7 @@ class CommitGraphStore {
                            const std::function<void()>&         write_rows = {});
 
  private:
-  std::function<void()> require_mixer_version_;
+  std::function<void(ProjectFeature)> require_version_;
   duckorm::Connection& conn_;
   EditCommitMapper     commit_mapper_;
   VersionRefMapper     version_ref_mapper_;

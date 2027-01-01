@@ -43,6 +43,13 @@ class RepairOperation {
   [[nodiscard]] auto        Mode() const -> RepairMode { return mode_; }
   [[nodiscard]] auto        Enabled() const -> bool { return enabled_; }
 
+  /// Compare all saved values, including the ordered points of independently decoded paths.
+  [[nodiscard]] auto        operator==(const RepairOperation& other) const -> bool;
+
+  /// Decode one operation within the remaining document point budget.
+  [[nodiscard]] static auto FromJson(const nlohmann::json& item,
+                                     std::size_t remaining = kMaxRepairPoints) -> RepairOperation;
+
   /// Encode the chosen source and ordered positions without any Brush or search state.
   [[nodiscard]] auto        ToJson() const -> nlohmann::json;
 

@@ -814,6 +814,8 @@ def_library(EditorMaskCoveragePreview
 
 def_library(EditorSessionService
     SOURCES
+        "${ALCEDO_APP_ROOT}/repair_edit_session.cpp"
+        "${ALCEDO_INCLUDE_ROOT}/app/repair_edit_session.hpp"
         "${ALCEDO_APP_ROOT}/editor_mask_edit.cpp"
         "${ALCEDO_APP_ROOT}/editor_session_service.cpp"
         "${ALCEDO_APP_ROOT}/editor_render_coordinator.cpp"

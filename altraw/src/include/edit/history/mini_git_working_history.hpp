@@ -17,6 +17,7 @@
 #include "edit/history/commit_graph.hpp"
 #include "edit/history/edit_commit_attribution.hpp"
 #include "edit/history/pipeline_edit_batch.hpp"
+#include "edit/history/pipeline_history_format.hpp"
 
 namespace altraw {
 
@@ -77,10 +78,10 @@ class IMiniGitJournalAppender {
 class MiniGitJournal final : public IMiniGitJournalAppender {
  public:
   MiniGitJournal() = default;
-  /// A durable Mixer append requires a successful metadata update before opening the log.
-  explicit MiniGitJournal(std::filesystem::path path,
-                          std::function<void()> require_mixer_version = {})
-      : path_(std::move(path)), require_mixer_version_(std::move(require_mixer_version)) {}
+  /// A durable Mixer or repair append requires a successful metadata update before opening the log.
+  explicit MiniGitJournal(std::filesystem::path               path,
+                          std::function<void(ProjectFeature)> require_version = {})
+      : path_(std::move(path)), require_version_(std::move(require_version)) {}
 
   auto Append(const MiniGitJournalRecord& record, std::string* error) -> bool override;
 
@@ -132,7 +133,7 @@ class MiniGitJournal final : public IMiniGitJournalAppender {
 
   mutable std::mutex                mutex_;
   std::filesystem::path             path_;
-  std::function<void()>             require_mixer_version_;
+  std::function<void(ProjectFeature)> require_version_;
   std::vector<MiniGitJournalRecord> records_;
   std::uint64_t                     next_sequence_ = 1;
 };

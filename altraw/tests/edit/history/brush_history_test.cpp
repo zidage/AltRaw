@@ -18,9 +18,12 @@
 #include "app/editor_save_checkpoint_coordinator.hpp"
 #include "app/project_mask_asset_reader.hpp"
 #include "app/project_service.hpp"
+#include "app/repair_edit_session.hpp"
 #include "edit/graph/color_grade_node_model.hpp"
+#include "edit/graph/repair_operation.hpp"
 #include "edit/history/mini_git_working_history.hpp"
 #include "edit/mask/brush_state.hpp"
+#include "json.hpp"
 #include "storage/mapper/duckorm/duckdb_orm.hpp"
 #include "support/editor_history_port_test_reads.hpp"
 #include "support/storage_test_access.hpp"
@@ -125,6 +128,24 @@ class BrushHistoryTest : public ::testing::Test {
   NodeId                       grade_{"grade.primary"};
   std::string                  error_;
 };
+
+TEST_F(BrushHistoryTest, BrushSavePreservesRepairHistoryAfterPhotoUndo) {
+  RepairEditSession edit(history_, guard_);
+  edit.Apply({0, {}, RepairOperation{"dust", {{12, 13}}, 2, {22, 23}, RepairMode::Heal, true}});
+  ASSERT_TRUE(edit.Finish());
+  ASSERT_TRUE(history_.Undo(guard_, &error_)) << error_;
+  const auto key = Store(1);
+  ASSERT_TRUE(Publish(key)) << error_;
+  const auto meta = dir_ / "project.json";
+  project_->SaveProject(meta);
+  auto saved = nlohmann::json::parse(std::ifstream(meta));
+  EXPECT_GT(saved.at("data_summary").at("tables").at("BrushObject").at("rows").get<int>(), 0);
+  EXPECT_EQ(saved.at("project_file_version"), "0.20.0");
+  Open();
+  EXPECT_EQ(Key(), key);
+  EXPECT_TRUE(test::EditorWorkingPreview(*pipeline_, 52)->Document().Repairs().empty());
+  EXPECT_EQ(test::EditorHistoryGraph(history_, 52)->CommitCount(), 2u);
+}
 
 TEST_F(BrushHistoryTest, CheckoutReadsOnlyChangedTilesWhenWarm) {
   auto first = Store(1, true);

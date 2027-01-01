@@ -13,6 +13,7 @@
 #include "edit/geometry/types.hpp"
 #include "edit/graph/graph_ids.hpp"
 #include "edit/graph/pipeline_document.hpp"
+#include "edit/graph/repair_operation.hpp"
 #include "edit/history/pipeline_history_format.hpp"
 #include "edit/mask/mask_expression.hpp"
 #include "edit/mask/mask_id.hpp"
@@ -37,6 +38,7 @@ enum class PipelineEditOperationKind : std::uint8_t {
   EditNodeGraph,
   SetNodeDeletionProtection,
   SetMaskExpression,
+  EditRepairs,
 };
 
 /// Discriminator for one stored typed change.
@@ -55,6 +57,7 @@ enum class PipelineEditChangeKind : std::uint8_t {
   NodeGraphTopologyChange,
   SetNodeDeletionProtection,
   SetMaskExpression,
+  Repair,
 };
 
 /// Owner of one stored parameter write. Unspecified is not a legal stored value.
@@ -295,11 +298,21 @@ struct SetMaskFieldChange {
   auto           operator==(const SetMaskFieldChange&) const -> bool = default;
 };
 
+/// Insert when before is absent, remove when after is absent, otherwise replace the same ID.
+/// Position is relative to the list after all preceding changes in this batch.
+struct RepairChange {
+  std::uint32_t                  position = 0;
+  std::optional<RepairOperation> before;
+  std::optional<RepairOperation> after;
+  auto                           operator==(const RepairChange&) const -> bool = default;
+};
+
 using PipelineEditChange =
     std::variant<SetParameterChange, SetNodeEnabledChange, SetNodeMixChange, RenameColorGradeChange,
                  AddColorGradeChange, RemoveColorGradeChange, ReconnectColorGradeChange,
                  AddMaskChange, RemoveMaskChange, ReplaceMaskSourceChange, SetMaskFieldChange,
-                 NodeGraphTopologyChange, SetNodeDeletionProtectionChange, SetMaskExpressionChange>;
+                 NodeGraphTopologyChange, SetNodeDeletionProtectionChange, SetMaskExpressionChange,
+                 RepairChange>;
 
 /**
  * @brief Saved identity used by history rows. Never reads a live document.

@@ -349,9 +349,10 @@ ProjectService::ProjectService(const std::filesystem::path& db_path,
                                const std::filesystem::path& meta_path, ProjectOpenMode open_mode)
     : db_path_(db_path), meta_path_(meta_path) {
   const auto create_new_project = [this]() {
-    metadata_writer_ = std::make_shared<ProjectMetadataWriter>(meta_path_, false);
-    storage_         = std::make_shared<Storage>(db_path_,
-                                                 [writer = metadata_writer_] { writer->RequireMixer(); });
+    metadata_writer_ = std::make_shared<ProjectMetadataWriter>(meta_path_, kProjectFileVersion);
+    storage_         = std::make_shared<Storage>(
+        db_path_,
+        [writer = metadata_writer_](ProjectFeature feature) { writer->Require(feature); });
     pool_service_ = std::make_shared<ImagePoolService>(storage_, 0);
     RecreateSleeveService(0);
     filter_service_ = std::make_shared<SleeveFilterService>(storage_);
@@ -533,10 +534,9 @@ void ProjectService::LoadProject(const std::filesystem::path& meta_path) {
           : 0;
 
   metadata_writer_ = std::make_shared<ProjectMetadataWriter>(
-      meta_path,
-      metadata.at("project_file_version").get<std::string>() == kMixerProjectFileVersion);
-  storage_ =
-      std::make_shared<Storage>(db_path_, [writer = metadata_writer_] { writer->RequireMixer(); });
+      meta_path, metadata.at("project_file_version").get_ref<const std::string&>());
+  storage_ = std::make_shared<Storage>(
+      db_path_, [writer = metadata_writer_](ProjectFeature feature) { writer->Require(feature); });
 
   // #1535: a damaged photo stack does not stop the open. Library reads show its members as
   // ordinary photos; ProjectModule reports the stacks in the project_rows_skipped record.
