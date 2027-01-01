@@ -7,10 +7,12 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
 #include "edit/geometry/resolved_render_geometry.hpp"
+#include "edit/geometry/types.hpp"
 #include "edit/graph/graph_ids.hpp"
 #include "edit/mask/mask_id.hpp"
 #include "edit/operators/models/operator_type_id.hpp"
@@ -321,6 +323,16 @@ struct FrameRead {
   NodeId        owner;
 };
 
+/// Decoded texels for one operation in the frame document. Target includes its exterior
+/// neighbors. Source includes both taps on each axis with a fractional translation.
+struct RepairRead {
+  std::size_t operation_index;
+  RectI       target;
+  RectI       source;
+  /// Offset from the first source texel center to the sample for the first target texel.
+  Vector2     source_fraction;
+};
+
 /// Indices and observations for one request only. The static cache holds neither.
 struct FrameReads {
   std::vector<FrameRead>   roots;
@@ -361,6 +373,8 @@ struct FrameReads {
 struct ExecutionPlan {
   StaticPlanKey                  static_key{};
   FrameReads                     frame_reads;
+  /// Post-Lens reads for the padded view, in document order. Empty on a static plan.
+  std::vector<RepairRead>        repair_reads;
   std::vector<GpuPassDesc>       passes;
   GraphValueId                   sensor_linear_output{NodeId{"develop"}, PortId{"sensor_linear"}};
   GraphValueId                   geometry_output{NodeId{"geometry"}, PortId{"scene_source"}};
@@ -446,6 +460,10 @@ struct ExecutionPlan {
     }
     return nullptr;
   }
+
+  /// Borrow the frame's patches only when uncached scene geometry needs its sensor input.
+  [[nodiscard]] auto RequiredRepairReads(const FrameReads& reads) const
+      -> std::span<const RepairRead>;
 
   /// The ACEScc input selected by the DRT edge, including any disabled Grade aliases.
   [[nodiscard]] auto SceneInputForDrt() const -> GraphValueId { return drt.scene_input; }

@@ -168,6 +168,7 @@ set(EDIT_RUNTIME_SRCS
     ${ALCEDO_SRC_ROOT}/edit/runtime/compiler/mixer_lowering.cpp
     ${ALCEDO_SRC_ROOT}/edit/runtime/compiler/frame_reads.cpp
     ${ALCEDO_SRC_ROOT}/edit/runtime/compiler/region_requirements.cpp
+    ${ALCEDO_SRC_ROOT}/edit/runtime/compiler/repair_regions.cpp
     ${ALCEDO_SRC_ROOT}/edit/runtime/compiler/pass_schedule.cpp
     ${ALCEDO_SRC_ROOT}/edit/runtime/compiler/value_lifetime.cpp
     ${ALCEDO_SRC_ROOT}/edit/runtime/compiler/work_slot_allocator.cpp
@@ -321,6 +322,7 @@ if(ALCEDO_VULKAN_ENABLED)
                 ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_film_print_pass.cpp
                 ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_frame_presenter.cpp
                 ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_geometry_camera_pass.cpp
+                ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_repair_reads.cpp
                 ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_local_tone_pass.cpp
                 ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_mask_pass.cpp
                 ${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/vulkan_neighbor_dispatch.cpp

@@ -5,10 +5,19 @@
 
 #include <cstdint>
 #include <functional>
+#include <span>
+#include <vector>
 
+#include "edit/graph/repair_operation.hpp"
+#include "edit/runtime/execution_plan.hpp"
 #include "edit/runtime/graph_compiler.hpp"
 
 namespace altraw::compiler {
+
+/// Select complete post-Lens reads for the padded frame. Reject unsupported source
+/// regions before publishing the frame or allocating any textures.
+auto PlanRepairReads(std::span<const RepairOperation> repairs,
+                     const ResolvedRenderGeometry&    geometry) -> std::vector<RepairRead>;
 
 /// Resolve required inputs once, including neighborhood support only for a region request.
 auto ResolveReads(const ExecutionPlan& plan, const PipelineDocument& document,

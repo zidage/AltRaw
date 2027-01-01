@@ -288,6 +288,7 @@ if(ALCEDO_VULKAN_ENABLED)
   # GeometryResample, CameraToAp1, the raster input, and DisplayToAp1 of Vulkan against the host
   # evaluation and OpenColorIO (#1036, phase VK7). Only test targets link OpenColorIO.
   add_executable(VulkanGeometryColorTest
+    ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_repair_reads_test.cpp
     ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_geometry_color_test.cpp)
   target_include_directories(VulkanGeometryColorTest PUBLIC ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR})
   target_link_libraries(VulkanGeometryColorTest PRIVATE
@@ -765,6 +766,7 @@ alcedo_register_test_target(PipelineDocumentCopyCostTest edit)
 
 # GPU DAG Phase G3: RenderGeometryResolver (CPU).
 add_executable(GpuDagGeometryTest
+  ${ALCEDO_TEST_ROOT}/edit/runtime/repair_regions_test.cpp
   ${ALCEDO_TEST_ROOT}/edit/geometry/crop_frame_test.cpp
   ${ALCEDO_TEST_ROOT}/edit/geometry/render_geometry_resolver_test.cpp
   ${ALCEDO_TEST_ROOT}/edit/geometry/sampling_and_document_test.cpp

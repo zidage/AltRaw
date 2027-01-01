@@ -113,6 +113,8 @@ void GraphCompiler::BindFrameGeometry(ExecutionPlan& plan, const PipelineDocumen
   }
   const bool resample = !IsIdentityResample(padded.geometry);
   if (!resample) reads.aliases.emplace(plan.geometry_output, plan.sensor_linear_output);
+  // Resolve the neighborhood first. A distant source never enlarges the scene work images.
+  plan.repair_reads             = compiler::PlanRepairReads(document.Repairs(), padded.geometry);
   plan.output_geometry          = output;
   plan.geometry                 = std::move(padded.geometry);
   plan.output_region            = padded.output_region;

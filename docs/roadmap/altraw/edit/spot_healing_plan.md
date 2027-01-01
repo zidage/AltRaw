@@ -5,7 +5,7 @@
 
 Planned on 2026-12-31. Revised on 2027-01-01. [Feature #1768](https://github.com/zidage/AltRaw/issues/1768) owns SH1 through SH9.
 This standalone plan uses [AltRaw 0aafb8d8d](https://github.com/zidage/AltRaw/tree/0aafb8d8d60efd381079e6db51b1ba88a374f20d).
-SH1 and SH2 are complete. SH3 through SH9 are planned.
+SH1 through SH3 are complete. SH4 through SH9 are planned.
 
 ## What photographers need
 
@@ -296,7 +296,7 @@ Keep each phase under 2,000 changed lines. Check the combined PR against the rep
 | --- | --- | --- | ---: | --- |
 | SH1 | Document values and compatibility before mutations | Audit | 550–800 | Complete |
 | SH2 | Local Undo and atomic session publication | SH1 | 800–1,050 | Complete |
-| SH3 | Region planning and independent reads before solving | SH2 | 900–1,200 | Planned |
+| SH3 | Region planning and independent reads before solving | SH2 | 900–1,200 | Complete |
 | SH4 | Numerical behavior independent of scheduling | SH3 | 850–1,150 | Planned |
 | SH5 | Develop sampling, cache and peak memory | SH4 | 1,150–1,550 | Planned |
 | SH6 | Deterministic source selection without UI | SH5 | 550–800 | Planned |
@@ -525,9 +525,81 @@ Failure — Missing source support → return the offending repair ID and region
 Run **G**. Add `DistantSourceKeepsSmallReadRegions`, `EarlierOffscreenRepairFeedsVisibleSource`
 and `RotatedCropKeepsReferenceCenters`. Test a clipped stroke, an image corner and nonintegral scale.
 
-- [ ] The complete boundary remains available. Moving a source farther away does not grow the view margin.
+- [x] The complete boundary remains available. Moving a source farther away does not grow the view margin.
 
-**Completion record** — Pending.
+##### SH3 completion record (2027-01-01)
+
+**Complete** on `docs/spot-healing-plan` after `875c71662` in [PR #1769](https://github.com/zidage/AltRaw/pull/1769).
+This phase adds 781 lines and removes 4.
+
+[PlanRepairReads](../../../../altraw/src/edit/runtime/compiler/repair_regions.cpp) uses the padded
+frame and the Geometry filter taps. It visits enabled repairs backwards and tests the covered
+discs against each required rectangle. A test reproduced an invalid source request in the empty
+space between two dabs. Testing the discs after the bounding box check removed this false dependency.
+The frame owns only operation indices, two rectangles per repair and the fractional source offsets.
+
+Clip target coverage to the decoded image. Add one texel for the valid four-neighbors.
+Translate that region by the source offset on each axis of the decoded grid.
+A fractional translation needs one additional source texel on that axis for bilinear sampling.
+Keep those texels even for an export with bicubic Geometry. The solve precedes Geometry.
+[RequiredRepairReads](../../../../altraw/src/edit/runtime/compiler/frame_reads.cpp) borrows the ordered
+reads when the scene needs Geometry. A camera observation alone uses the original input.
+
+[ReadVulkanRepairPatches](../../../../altraw/src/edit/runtime/vulkan/vulkan_repair_reads.cpp)
+acquires both textures before it records either copy. Both reads use the original RGBA32F
+sensor image. The internal reader does not submit commands, run Camera Color or change the scene.
+SH4 owns solving. SH5 owns reading earlier solved pixels, memory admission and rendering the result.
+
+```text
+BindFrameGeometry -> ResolveReads -> PadRenderGeometry -> PlanRepairReads
+  -> earlier target and source dependencies -> document order -> RequiredRepairReads
+ExecuteVulkanDevelop -> sensor_linear_output -> ReadVulkanRepairPatches
+  -> CopyTexture2DRegion twice -> two leased patches on the decoded grid
+Missing source tap -> report repair ID and required rectangle -> retain previous frame
+Invalid region -> reject before allocation
+Second allocation fails -> release first lease -> return allocation error -> caller cancels recording
+```
+
+**Windows Debug** on NVIDIA GeForce RTX 3080 Laptop GPU, driver 610.62, Brush Mask on.
+Group G passed 410 of 411 discovered tests in 86.51 s. All 15 new tests also passed separately. No test failed.
+`FilmGrainPlanLabTest.LabValuesAreConfigured` skipped because `ALCEDO_FILM_PRINT_EXPECTED_DIR` was unset.
+
+| Target | Passed / discovered | Evidence |
+| --- | ---: | --- |
+| `GpuDagGeometryTest` | 39/39 | 11 new tests plus crop, rotation and view requests |
+| `GpuDagRawInputTest` | 357/358 | Input layout, frame dependencies, scheduling and static plans |
+| `VulkanGeometryColorTest` | 14/14 | Four new patch tests plus Geometry, RAW and raster color |
+
+- `DistantSourceKeepsSmallReadRegions` moved the source 640 pixels. Both rectangles stayed
+  11 by 11. The view margin, output region, decoded footprint and scene bytes stayed unchanged.
+- `EarlierOffscreenRepairFeedsVisibleSource` retained indices 1, 3 and 4 through a source
+  boundary. A separate stroke test covered an earlier write at the target boundary.
+- `RotatedCropKeepsReferenceCenters` checked a 1001 by 799 reference, 421 by 313 decode,
+  27° rotation and 0.63 render scale. The recovered source was within 0.0001 reference pixel.
+- The other region tests checked a gap, clipped corners, Sharpen support, both filters,
+  a missing source tap, byte overflow and a camera observation on a cache hit.
+- A 96 by 64 Develop input at 0.63 scale produced a 9 by 9 target and a 10 by 10 source.
+  The two leases added 2,896 bytes. Every channel matched its post-Lens texel.
+  Further tests checked negative and HDR values, unchanged input, invalid reads and allocation failure.
+
+```powershell
+$env:LINK = '/CGTHREADS:2'
+$env:PATH = "$PWD\build\debug\vcpkg_installed\x64-windows\debug\bin;$env:PATH"
+$env:ALCEDO_VULKAN_DEVICE = 'RTX 3080 Laptop'
+foreach ($target in 'GpuDagGeometryTest','GpuDagRawInputTest','VulkanGeometryColorTest') {
+  cmd /c scripts\msvc_env.cmd --build build\debug --target $target --parallel 4
+}
+foreach ($pattern in '^GpuDagGeometryTest\.RepairRegions\.', '^VulkanGeometryColorTest\.VulkanRepairReads\.',
+         '^(GpuDagGeometryTest|GpuDagRawInputTest|VulkanGeometryColorTest)\.') {
+  ctest --test-dir build/debug -N -R $pattern
+  ctest --test-dir build/debug -R $pattern -j 1 --no-tests=error --output-on-failure
+}
+```
+
+All final builds, discovery and test commands returned 0. The new planner has 157 lines.
+The Vulkan reader has 48 implementation lines and 29 header lines. Its tests and the planner tests
+have 184 and 238 lines. No changed file exceeds 1,000 lines.
+No full suite, Linux, macOS, manual UI input, photo review or end-to-end repair render ran here.
 
 ### SH4 Solve and blend
 
