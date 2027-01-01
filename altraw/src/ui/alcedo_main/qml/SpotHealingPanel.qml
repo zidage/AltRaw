@@ -20,7 +20,7 @@ ColumnLayout {
     EditorDragSlider {
         objectName: "repairRadiusControl"
         partName: "repairRadius"
-        label: qsTr("Radius")
+        label: qsTr("Brush radius")
         from: 1
         to: 128
         defaultValue: 24
@@ -83,9 +83,19 @@ ColumnLayout {
                 height: appTheme.layerIconHitSize + appTheme.spaceMd
                 radius: appTheme.controlRadiusSmall
                 color: chosen ? appTheme.editorListSelectedFillColor
-                              : hover.hovered ? appTheme.hoverColor : "transparent"
+                              : hover.hovered || root.tool.nearby === index ? appTheme.hoverColor : "transparent"
                 enabled: !root.tool.waiting
-                HoverHandler { id: hover }
+                HoverHandler {
+                    id: hover
+                    onHoveredChanged: if (root.tool) root.tool.previewRow(row.index, hovered)
+                }
+                TapHandler {
+                    acceptedButtons: Qt.RightButton
+                    onTapped: point => {
+                        root.tool.select(row.index)
+                        root.tool.menuRequested(point.scenePosition)
+                    }
+                }
                 TapHandler { onTapped: root.tool.select(row.index) }
                 Accessible.role: Accessible.ListItem
                 Accessible.name: qsTr("%1 %2, %3 px").arg(index + 1).arg(name).arg(pixels)
@@ -111,7 +121,7 @@ ColumnLayout {
                         elide: Text.ElideRight
                     }
                     Label {
-                        text: row.pixels + " px"
+                        text: (row.chosen && root.tool.resizing ? root.tool.resizing : row.pixels) + " px"
                         font.family: appTheme.headlineFontFamily
                         color: row.ink
                         opacity: row.applied ? 0.7 : 0.45

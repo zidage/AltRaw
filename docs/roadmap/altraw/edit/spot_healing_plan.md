@@ -85,14 +85,14 @@ Extend those checks where Spot Healing changes a caller.
 
 ## Interaction
 
-The user approved the second mock on 2027-01-01. Put the Tabler bandage beside the Mask tools.
+The user approved the simplified interaction on 2027-01-01. Put the Tabler bandage beside the Mask tools.
 Keep the selected node and the rail. Slide the navigation strip to a temporary page as for Mask.
 Show the tool on any editable photo without requiring a Develop or Grade selection.
 
 ```text
 Node name                   [Radial] [Gradient] [Brush] [AI] [Spot Healing]
 Navigation                  [Spot Healing]
-Temporary page              Radius     [-----------]       24 px
+Temporary page              Brush radius [---------]       24 px
                             Repairs in order    [Show or hide] [Delete]
 Fixed footer                [                Done                 ]
 
@@ -107,16 +107,21 @@ Viewport                    source O -------- (target)
   Capture the radius at press for the whole stroke. A slider change alone creates no photo edit.
   Do not expose diameter, feather, opacity, hardness or strength.
   Below Radius, show a scrolling list with order, shape, mode and radius.
-  Select a row to show its guides. Let each row enable, disable or delete that repair.
+  Hover over a row to preview its guides. Select it to show the repair. Center a target outside the
+  viewport without changing zoom. Let each row enable, disable or delete that repair.
 - Click for a disc. Drag for a continuous stroke with one source offset.
   Draw the cursor immediately. On release, keep the target visible while the worker prepares a preview.
   Accept consecutive releases in order. A failed release must not let later work use an incorrect image.
-- Show guides only for the selected repair. Drag the source or target independently.
+- Show one set of guides. Reveal the target handle of a nearby repair and highlight its row.
+  Click its center to select it. Drag the source or target independently. Drag the solid edge
+  to resize a spot or the entire stroke. Keep Brush radius for new strokes only.
+  Start the next repair anywhere clear of the handles and selected edge. No mode switch is necessary.
   Alt-click (Option-click on macOS) sets a manual source. Give keyboard users the same action in the viewport menu.
   Keep Find source, explicit Clone, Enable, Delete and selection navigation in that menu.
-  Offer Sync spots on completed edits outside the live session. Keep source and mode changes in the viewport menu.
-- Use Undo and Redo locally while the panel is open. Escape during drawing cancels only that stroke.
-  Otherwise Escape discards the session. Omit a Cancel button. Enter or Done finishes it.
+  Offer Sync spots on completed edits outside the live session. Open the same menu from the viewport or a repair row.
+- Use Undo and Redo locally while the panel is open. Escape dismisses a menu or cancels an active
+  drag or source pick first. Otherwise Escape finishes the session like Enter or Done. Omit Cancel.
+  Record one Spot Healing edit with the net count of added, modified and removed repairs.
   Hide guides on exit. Restore shortcut ownership. Leave text input and graph shortcuts intact elsewhere.
 - Disable actions without a valid selection. Report a failed search beside the target.
   Keep the draft for manual source selection, explicit retry or discard. Never silently switch to Clone.
@@ -1080,7 +1085,7 @@ The plan keeps each phase with its evidence. Neither file owns the search implem
 
 Success — Bandage beside Mask tools → temporary panel → local previews → Done → one photo edit → previous page.
 Failure — Search error → retain the draft. Failed Finish → keep the panel and local history.
-Cancel → restore the opening repairs and prior page. Block publication to a different photo.
+Service cancellation restores the opening repairs and prior page. Block publication to a different photo.
 
 Run **U**, **B**, **S** and **V**. Add `BrushOpensRadiusOnlyPanel`, `EscapeDropsOnlyActiveStroke`,
 `PhotoSwitchFinishesBeforeLeaving` and `CancelRestoresOpeningRepairs`.
@@ -1093,8 +1098,8 @@ Check real input at fit and 100% on a narrow and wide window.
 The second mock replaced the Develop entry with a bandage beside the Mask tools.
 The icon opens a temporary page of the same navigation rail. Radius is the only
 brush setting. The list follows document order. Each row selects the guides,
-toggles the repair or removes it. Done stays below the scrolling area. Escape
-drops an active stroke first and otherwise restores the opening state.
+toggles the repair or removes it. Done stays below the scrolling area. The [interaction update](#sh7-interaction-update)
+replaces the original Escape behavior.
 
 The editor owner accepts releases in order. The render worker uses the prepared
 input for the displayed photo and its post-Lens image. It returns a source to the
@@ -1196,6 +1201,57 @@ The existing session, controller, scheduler and workspace files connect their ow
 The new input model owns selection and drawing. Separate QML components own the panel
 and viewport menu. Registration, translation and design files stay with their modules.
 </details>
+
+##### SH7 interaction update
+
+On 2027-01-01 the user approved direct editing on the photograph after a desktop review.
+The previous interface let a click on an old target add another spot. Offscreen selections
+were invisible. Escape discarded the entire session. A pointer outside the viewport could
+leave a partial circle on a zoomed photo. The history displayed a generic Edit label.
+
+The brush always sets the radius of the next mark. The target outline changes the selected
+repair. This keeps continuous painting independent of selection. The row menu reuses the
+viewport commands. A hover preview never changes the keyboard source.
+
+- Success path. Pointer input reaches EditorRepairControls. The owner maps the target and
+  source to reference pixels. A resize measures the shortest distance to the sampled path.
+  One release makes one local change. Finish publishes the batch. History compares the first
+  and last values for each ID, so several drags do not inflate the counts.
+- Cancellation and failure. Escape during a drag clears the preview. Invalid placement
+  leaves the stored repair intact. A failed search keeps its draft and blocks Finish.
+  Normal Escape, Done and photo changes preserve completed work.
+- Windows Debug. Build each target below and alcedo_studio_test_host separately with
+  `cmd /c scripts\msvc_env.cmd --build build\debug --target <target> --parallel 4`.
+  Rebuild SimplifiedChineseCatalogTest to refresh its compiled translation file before CTest.
+
+```powershell
+$env:PATH = "$PWD\build\debug\vcpkg_installed\x64-windows\debug\bin;$env:PATH"
+ctest --test-dir build/debug -R '^(RepairControlsTest|RepairSessionTest|SimplifiedChineseCatalogTest|PipelineEditBatchTest|EditorSessionHistoryPortTest\.EditorHistoryCommitPresentationTest)\.' -j 1 --no-tests=error --output-on-failure
+```
+
+All 76 checks passed. RepairControlsTest passed 9, RepairSessionTest 21, PipelineEditBatchTest 30,
+EditorSessionHistoryPortTest.EditorHistoryCommitPresentationTest 4 and SimplifiedChineseCatalogTest 12.
+The first catalog run used an older compiled translation. Rebuilding the catalog corrected it.
+
+Computer Use operated the visible Debug test host with copies of DSC00132.ARW and DSC00830.ARW.
+The host used an RTX 3080 Laptop GPU with Vulkan validation and a Qt scale factor of 0.78.
+At 100%, dragging a spot from 22 to 50 px left the next stroke at 22 px. Clicking the old
+target kept two rows. Moving its source and switching the stroke to Clone worked. Escape
+returned to Detail. History showed Spot Healing and Added 2. At 190%, selecting an offscreen
+stroke centered it without changing zoom. Resizing from 22 to 41 px took one Undo and one Redo.
+The upper-left corner stayed clear when Brush radius changed to 62 px outside the viewport.
+Done produced Added 1, Modified 1. Switching photos preserved a disabled repair on the first
+photo and left the second photo unchanged.
+
+The final build also checked hover with keyboard input. While the pointer was on row 1,
+Shift+F10 opened the menu at target 2. Pick source and the arrow key acted on row 2.
+After Escape and reopen, row 1 remained disabled and row 2 retained its new 40 px radius.
+The known initial frame warning in [#1748](https://github.com/zidage/AltRaw/issues/1748) remains.
+Tests cover deletion and Escape during a drag. The desktop runs did not exercise those two actions.
+No full suite, other platform or packaged application run.
+
+The changes add 134 lines and remove 26 in the repair input owner. The existing workspace
+connects the view and the hint row. History presentation stays with its existing formatter.
 
 ### SH8 Sync dust spots
 

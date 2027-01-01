@@ -106,6 +106,10 @@ Item {
                                                  || (root.hasImage && root.comparisonShown))
     readonly property var repairs: editorSession?.repairs ?? null
     readonly property bool repairing: !!repairs?.active && editorEditControlsEnabled
+    Connections {
+        target: root.repairs
+        function onCenterRequested(uv) { editorInteraction.centerOnImagePoint(uv.x, uv.y) }
+    }
     onRepairingChanged: {
         if (repairing) {
             if (eyedropper) eyedropper.disarm()
@@ -661,8 +665,9 @@ Item {
                         // shows that bitmap cursor, so it is not applied here.
                         // The AI Mask tool draws its own cursor in aiMaskInputOverlay.
                         // An armed eyedropper shows a cross.
-                        cursorShape: (root.repairing && (!root.repairs.failed || root.repairs.picking))
-                                     || root.aiMaskOwnsLeftButton || brushCursor.visible
+                        cursorShape: root.repairing && (!root.repairs.failed || root.repairs.picking)
+                                     ? root.repairs.pointerShape
+                                     : root.aiMaskOwnsLeftButton || brushCursor.visible
                                      ? Qt.BlankCursor
                                      : root.brush && root.brush.pan ? Qt.OpenHandCursor
                                      : root.brush && root.brush.mode === "move" ? Qt.SizeAllCursor
@@ -1362,9 +1367,26 @@ Item {
                     id: colorProbeReadout
                     Layout.fillWidth: true
                     Layout.preferredHeight: implicitHeight
-                    visible: root.colorProbeShown || !!root.brush
+                    visible: !root.repairing && (root.colorProbeShown || !!root.brush)
                     brush: root.brush
                     probe: root.colorProbeShown ? root.colorProbe : null
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: colorProbeReadout.implicitHeight
+                    visible: root.repairing
+                    verticalAlignment: Text.AlignVCenter
+                    horizontalAlignment: Text.AlignHCenter
+                    color: appTheme.textMutedColor
+                    font.family: appTheme.uiFontFamily
+                    font.pixelSize: appTheme.fontSizeBody
+                    elide: Text.ElideRight
+                    text: !visible ? "" : root.repairs.resizing
+                          ? qsTr("Radius %1 px").arg(root.repairs.resizing)
+                          : root.repairs.picking ? qsTr("Click to set the source")
+                          : root.repairs.selected < 0 ? qsTr("Click to heal a spot or drag to paint")
+                          : qsTr("Drag the edge to resize, drag the source to resample or right-click for more")
                 }
 
                 EditorFilmstrip {

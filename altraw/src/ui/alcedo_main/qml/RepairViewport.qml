@@ -22,7 +22,16 @@ Item {
     }
     TapHandler {
         acceptedButtons: Qt.RightButton
-        onTapped: (point) => root.openMenu(point.position)
+        onTapped: point => {
+            root.tool.selectAt(point.position)
+            root.openMenu(point.position)
+        }
+    }
+    Connections {
+        target: root.tool
+        function onMenuRequested(scenePoint) {
+            root.openMenu(root.mapFromItem(null, scenePoint.x, scenePoint.y), true)
+        }
     }
     AppContextMenu {
         id: menu

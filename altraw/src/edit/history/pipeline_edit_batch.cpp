@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -318,6 +319,33 @@ auto ProjectPipelineEditHistory(const PipelineEditBatch& batch) -> PipelineEditH
   row.operation_kind    = batch.operation_kind;
   row.presentation_key  = batch.presentation_key;
   row.presentation_args = batch.presentation_args;
+  if (batch.operation_kind == PipelineEditOperationKind::EditRepairs) {
+    // Only the first and final values per ID matter, even after multiple drags or deletion.
+    struct Ends {
+      const RepairChange* first;
+      const RepairChange* last;
+    };
+    std::unordered_map<std::string_view, Ends> by_id;
+    for (const auto& item : batch.changes) {
+      const auto& edit = std::get<RepairChange>(item);
+      const auto  id   = edit.before ? edit.before->Id() : edit.after->Id();
+      by_id.try_emplace(id, Ends{&edit, &edit}).first->second.last = &edit;
+    }
+    int added = 0, modified = 0, removed = 0;
+    for (const auto& [id, ends] : by_id) {
+      const auto& before = ends.first->before;
+      const auto& after  = ends.last->after;
+      if (before == after) continue;
+      if (!before)
+        ++added;
+      else if (!after)
+        ++removed;
+      else
+        ++modified;
+    }
+    row.presentation_args = {{"added", added}, {"modified", modified}, {"removed", removed}};
+    return row;
+  }
   row.node_display_name = StringArg(batch.presentation_args, "node_display_name");
   row.mask_display_name = StringArg(batch.presentation_args, "mask_display_name");
   const auto member     = std::find_if(

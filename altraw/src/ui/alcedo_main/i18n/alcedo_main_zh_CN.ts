@@ -7105,6 +7105,10 @@ Refresh the library afterwards; they are listed under the User category. Import 
 </context>
 <context>
     <name>EditorWorkspace</name>
+    <message><source>Radius %1 px</source><translation>半径 %1 px</translation></message>
+    <message><source>Click to set the source</source><translation>单击设置取样位置</translation></message>
+    <message><source>Click to heal a spot or drag to paint</source><translation>单击点修，拖动绘制</translation></message>
+    <message><source>Drag the edge to resize, drag the source to resample or right-click for more</source><translation>拖动实线边缘调整大小，拖动虚线中心换取样，右键查看更多</translation></message>
     <message>
         <location filename="../qml/EditorWorkspace.qml" line="+133"/>
         <source>Editor viewport</source>
@@ -12802,8 +12806,8 @@ The verified backup was restored and reopened.</source>
 </context>
 <context>
     <name>SpotHealingPanel</name>
+    <message><source>Brush radius</source><translation>画笔半径</translation></message>
     <message><source>Spot Healing</source><translation>污点修复</translation></message>
-    <message><source>Radius</source><translation>半径</translation></message>
     <message><source>Repairs</source><translation>修复点</translation></message>
     <message><source>No repairs</source><translation>暂无修复点</translation></message>
     <message><source>Clone stroke</source><translation>仿制笔触</translation></message>
@@ -12830,5 +12834,13 @@ The verified backup was restored and reopened.</source>
     <message><source>Could not find a source</source><translation>找不到合适的源点</translation></message>
     <message><source>Retry</source><translation>重试</translation></message>
     <message><source>Discard</source><translation>丢弃</translation></message>
+</context>
+<context>
+    <name>RepairHistory</name>
+    <message><source>Spot Healing</source><translation>污点修复</translation></message>
+    <message><source>Added %1</source><translation>新增 %1 处</translation></message>
+    <message><source>Modified %1</source><translation>修改 %1 处</translation></message>
+    <message><source>Removed %1</source><translation>删除 %1 处</translation></message>
+    <message><source>, </source><translation>，</translation></message>
 </context>
 </TS>

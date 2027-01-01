@@ -16,9 +16,14 @@
 #include <utility>
 #include <vector>
 
+#include "app/editor_history_types.hpp"
+#include "app/pipeline_document_history.hpp"
+#include "edit/history/pipeline_edit_batch.hpp"
+#include "ui/alcedo_main/album_backend/editor_history_commit_presentation.hpp"
 #include "ui/alcedo_main/album_backend/editor_repair_controls.hpp"
 #include "ui/alcedo_main/app_theme.hpp"
 #include "ui/alcedo_main/shortcut_registry.hpp"
+#include "ui/editor_rhi/editor_overlay_item.hpp"
 
 namespace altraw::ui {
 namespace {
@@ -89,6 +94,24 @@ TEST_F(RepairControls, BrushOpensRadiusOnlyPanel) {
   EXPECT_TRUE(viewport->property("scope").toString().isEmpty());
 }
 
+TEST_F(RepairControls, BrushOutlineDisappearsOutsideViewportEvenWhenPhotoExtendsPastEdges) {
+  view.zoom = 2.02f;
+  editor_rhi::EditorOverlayItem overlay;
+  overlay.setSize({640, 480});
+  owner->bindOverlay(&overlay);
+  owner->hover({100, 150});
+  ASSERT_FALSE(overlay.lastMaskSceneGeometry().selected_guides.empty());
+  for (const QPointF point : {QPointF{-1, -1}, QPointF{641, 150}}) {
+    ASSERT_TRUE(MaskEditGeometry::MapItemToReference(view, point, false));
+    owner->hover(point);
+    EXPECT_TRUE(overlay.lastMaskSceneGeometry().selected_guides.empty());
+    owner->setRadius(64);
+    EXPECT_TRUE(overlay.lastMaskSceneGeometry().selected_guides.empty());
+  }
+  owner->hover({2, 2});
+  EXPECT_FALSE(overlay.lastMaskSceneGeometry().selected_guides.empty());
+}
+
 TEST_F(RepairControls, EscapeDropsOnlyActiveStroke) {
   owner->press({100, 150}, false);
   owner->move({110, 150}, false);
@@ -104,7 +127,7 @@ TEST_F(RepairControls, EscapeDropsOnlyActiveStroke) {
   ASSERT_GT(inputs.back().draft->path.size(), 1u);
   EXPECT_EQ(inputs.back().draft->radius, 8);
   owner->escape();
-  EXPECT_EQ(inputs.back().kind, Kind::Cancel);
+  EXPECT_EQ(inputs.back().kind, Kind::Finish);
 }
 
 TEST_F(RepairControls, FailedSpotKeepsDraftUntilValidManualSource) {
@@ -125,6 +148,101 @@ TEST_F(RepairControls, FailedSpotKeepsDraftUntilValidManualSource) {
   ASSERT_TRUE(inputs.back().change.after);
   EXPECT_EQ(inputs.back().change.after->Id(), draft->id);
   EXPECT_NEAR(inputs.back().change.after->Source().x, 300, 0.01);
+}
+
+TEST_F(RepairControls, SelectingOldTargetAndResizingItsEdgeLeavesBrushAndSourceAlone) {
+  RepairOperation        a{"a", {{120, 160}}, 16, {240, 160}, RepairMode::Heal, true};
+  RepairOperation        b{"b", {{320, 220}, {350, 220}}, 10, {420, 220}, RepairMode::Clone, true};
+  const RepairOperation* list[] = {&a, &b};
+  photo.SetRepairs(list);
+  Notify({true});
+  owner->setRadius(24);
+  owner->hover({121, 161});
+  EXPECT_EQ(owner->nearby(), 0);
+  owner->press({120, 160}, false);
+  owner->move({120, 160}, true);
+  EXPECT_EQ(owner->selected(), 0);
+  EXPECT_EQ(inputs.size(), 1u);
+  owner->press({136, 160}, false);
+  owner->move({152, 160}, false);
+  EXPECT_EQ(owner->resizing(), 32);
+  owner->move({152, 160}, true);
+  ASSERT_TRUE(inputs.back().change.after);
+  EXPECT_EQ(inputs.back().change.after->Radius(), 32);
+  EXPECT_EQ(inputs.back().change.after->Source(), a.Source());
+  EXPECT_EQ(owner->radius(), 24);
+  owner->selectAt({320, 220});
+  EXPECT_EQ(owner->selected(), 1);
+  owner->press({335, 230}, false);
+  owner->move({335, 242}, true);
+  ASSERT_TRUE(inputs.back().change.after);
+  EXPECT_EQ(inputs.back().change.after->Radius(), 22);
+  EXPECT_EQ(inputs.back().change.after->Mode(), RepairMode::Clone);
+  owner->press({335, 230}, false);
+  owner->escape();
+  owner->move({335, 246}, true);
+  EXPECT_EQ(inputs.size(), 3u);
+  owner->press({190, 300}, false);
+  owner->move({190, 300}, true);
+  ASSERT_EQ(inputs.back().kind, Kind::Spot);
+  EXPECT_EQ(inputs.back().draft->radius, 24);
+}
+
+TEST_F(RepairControls, HoveringAnotherRowKeepsKeyboardPlacementOnTheSelectedRepair) {
+  RepairOperation        a{"a", {{120, 160}}, 16, {240, 160}, RepairMode::Heal, true};
+  RepairOperation        b{"b", {{320, 220}}, 10, {420, 220}, RepairMode::Clone, true};
+  const RepairOperation* list[] = {&a, &b};
+  photo.SetRepairs(list);
+  Notify({true});
+  const auto selectedTarget = owner->target();
+  owner->previewRow(0, true);
+  EXPECT_EQ(owner->target(), selectedTarget);
+  owner->pickSource();
+  owner->nudgeSource("Right");
+  owner->confirmSource();
+  ASSERT_TRUE(inputs.back().change.after);
+  EXPECT_EQ(inputs.back().change.after->Id(), "b");
+  EXPECT_NEAR(inputs.back().change.after->Source().x, 421, 0.01);
+}
+
+TEST_F(RepairControls, OnlySelectingAnOffscreenRowRequestsCentering) {
+  RepairOperation        a{"a", {{80, 120}}, 8, {180, 120}, RepairMode::Heal, true};
+  RepairOperation        b{"b", {{320, 240}}, 8, {420, 240}, RepairMode::Heal, true};
+  const RepairOperation* list[] = {&a, &b};
+  photo.SetRepairs(list);
+  view.zoom = 2.f;
+  Notify({true});
+  QSignalSpy centered(owner.get(), &EditorRepairControls::centerRequested);
+  owner->previewRow(0, true);
+  EXPECT_EQ(owner->selected(), 1);
+  owner->previewRow(0, false);
+  owner->select(1);
+  EXPECT_TRUE(centered.empty());
+  owner->select(0);
+  ASSERT_EQ(centered.size(), 1);
+  const auto uv = centered.front().front().toPointF();
+  EXPECT_NEAR(uv.x(), .125, 1e-4);
+  EXPECT_NEAR(uv.y(), .25, 1e-4);
+}
+
+TEST_F(RepairControls, HistoryCountsNetChangesPerRepairAcrossDragsAndRemovals) {
+  RepairOperation a{"a", {{120, 120}}, 8, {200, 120}, RepairMode::Heal, true};
+  RepairOperation resized{"a", {{120, 120}}, 12, {200, 120}, RepairMode::Heal, true};
+  RepairOperation b{"b", {{320, 240}}, 8, {420, 240}, RepairMode::Clone, true};
+  RepairOperation c{"c", {{250, 250}}, 8, {400, 240}, RepairMode::Heal, true};
+  const auto      kind  = PipelineEditOperationKind::EditRepairs;
+  const auto      batch = PipelineEditBatch::Make(
+      kind,
+      {RepairChange{0, a, resized}, RepairChange{1, b, {}}, RepairChange{1, {}, c},
+            RepairChange{0, resized, a}, RepairChange{0, a, resized}},
+      PresentationKeyForOperation(kind));
+  const auto          row = ProjectPipelineEditHistory(batch);
+  EditorHistoryCommit commit;
+  commit.presentation_key       = row.presentation_key;
+  commit.presentation_args_json = row.presentation_args.dump();
+  const auto result             = PresentEditorHistoryCommit(commit);
+  EXPECT_EQ(result.display_name, "Spot Healing");
+  EXPECT_EQ(result.delta_text, "Added 1, Modified 1, Removed 1");
 }
 
 TEST_F(RepairControls, RowsSelectMoveToggleAndDeleteInPhotoOrder) {

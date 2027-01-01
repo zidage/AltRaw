@@ -7,6 +7,7 @@
 #include <QPainterPath>
 #include <QSettings>
 #include <QUuid>
+#include <QVector2D>
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -21,6 +22,22 @@ namespace altraw::ui {
 namespace {
 constexpr auto preference = "editor/spotHealing/radius";
 enum Role { Shape = Qt::UserRole + 1, Clone, Visible, Size };
+// Use the same round caps and straight segments as the displayed stroke.
+float DistanceToPath(std::span<const Vector2> path, Vector2 point) {
+  const QVector2D p(point.x, point.y);
+  QVector2D       a(path.front().x, path.front().y);
+  float           distance = (p - a).lengthSquared();
+  for (const auto& v : path.subspan(1)) {
+    const QVector2D b(v.x, v.y), ab = b - a;
+    const float     d = ab.lengthSquared();
+    if (d > 0) {
+      const float t = std::clamp(QVector2D::dotProduct(p - a, ab) / d, 0.f, 1.f);
+      distance      = std::min(distance, (p - a - t * ab).lengthSquared());
+    }
+    a = b;
+  }
+  return std::sqrt(distance);
+}
 }  // namespace
 EditorRepairControls::EditorRepairControls(Submit submit, Photo photo, Mapping mapping,
                                            QObject* parent)
@@ -96,7 +113,10 @@ void EditorRepairControls::Observe(RepairNotice notice) {
   const auto old_rows = Rows();
   const auto rows     = doc ? doc->Repairs() : std::span<const RepairOperation>{};
   bool       reset    = rows.data() != old_rows.data() || rows.size() != old_rows.size();
-  if (reset) beginResetModel();
+  if (reset) {
+    preview_ = -1;
+    beginResetModel();
+  }
   if (rows.size() > old_rows.size())
     selected_ = int(rows.size()) - 1;
   else if (selected_ >= 0) {
@@ -125,8 +145,8 @@ void EditorRepairControls::finish() {
 void EditorRepairControls::escape() {
   if (drag_ != Drag::None || picking_)
     cancelInput();
-  else if (active())
-    Send({Kind::Cancel});
+  else
+    finish();
 }
 void EditorRepairControls::setRadius(int pixels) {
   pixels = std::clamp(pixels, 1, 128);
@@ -139,19 +159,29 @@ void EditorRepairControls::setRadius(int pixels) {
 void EditorRepairControls::select(int index) {
   if (waiting() || index < 0 || index >= rowCount() || drag_ != Drag::None) return;
   selected_ = index;
+  preview_         = -1;
+  picking_         = false;
+  const auto view  = mapping_();
+  const auto point = MaskEditGeometry::MapReferenceToItem(view, Rows()[index].Target().front());
+  if (point &&
+      !QRectF(0, 0, view.widget.widget_width, view.widget.widget_height).contains(*point)) {
+    if (auto sample = MaskEditGeometry::MapItemToReference(view, *point, false))
+      emit centerRequested({sample->photograph_uv.x, sample->photograph_uv.y});
+  }
   Draw();
   emit changed();
 }
 
 void EditorRepairControls::Replace(int row, Vector2 source, Vector2 delta, RepairMode mode,
-                                   bool enabled) {
+                                   bool enabled, std::optional<float> radius) {
   const auto&          old = Rows()[row];
   std::vector<Vector2> path(old.Target().begin(), old.Target().end());
   for (auto& p : path) {
     p.x += delta.x;
     p.y += delta.y;
   }
-  Place(row, &old, std::string(old.Id()), std::move(path), old.Radius(), source, mode, enabled);
+  Place(row, &old, std::string(old.Id()), std::move(path), radius.value_or(old.Radius()), source,
+        mode, enabled);
 }
 
 void EditorRepairControls::Place(int row, const RepairOperation* old, std::string id,
@@ -202,8 +232,11 @@ void EditorRepairControls::discard() {
 }
 void EditorRepairControls::pickSource() {
   if (!notice_.draft && selected_ < 0) return;
+  preview_ = -1;
   picking_ = true;
-  cursor_  = notice_.draft ? target_ : source_;
+  cursor_  = notice_.draft
+                 ? std::optional<QPointF>(target_)
+                 : MaskEditGeometry::MapReferenceToItem(mapping_(), Rows()[selected_].Source());
   Draw();
   emit changed();
 }
@@ -246,6 +279,61 @@ void EditorRepairControls::bindOverlay(QObject* overlay) {
     });
   Draw();
 }
+void EditorRepairControls::previewRow(int index, bool hovered) {
+  if (waiting() || drag_ != Drag::None || picking_ || (!hovered && preview_ != index)) return;
+  preview_ = hovered && index >= 0 && index < rowCount() ? index : -1;
+  Draw();
+}
+
+auto EditorRepairControls::HitTest(const MaskEditViewMapping& view, QPointF point) const -> Hit {
+  const auto sample = MaskEditGeometry::MapItemToReference(view, point, false);
+  if (!sample || waiting() || picking_) return {};
+  const auto p    = sample->reference_pixels;
+  const auto edge = MaskEditGeometry::MapReferenceToItem(view, {p.x + 1, p.y});
+  if (!edge) return {};
+  const double scale = QLineF(*edge, point).length();
+  if (scale <= 0) return {};
+  constexpr auto hit = kMaskOverlayHandleRadiusLogicalPx + 1;
+  Hit            result;
+  double         nearest = 2 * kMaskOverlayHandleHitRadiusLogicalPx;
+  if (selected_ >= 0) {
+    const auto& op = Rows()[selected_];
+    auto        s  = op.Source();
+    nearest        = std::hypot(s.x - p.x, s.y - p.y) * scale;
+    if (nearest <= hit)
+      result = {selected_, Drag::Source};
+    else
+      nearest = 2 * kMaskOverlayHandleHitRadiusLogicalPx;
+  }
+  for (int i = rowCount() - 1; i >= 0; --i) {
+    const auto a        = Rows()[i].Target().front();
+    const auto distance = std::hypot(a.x - p.x, a.y - p.y) * scale;
+    if (distance < nearest) {
+      result  = {i, distance <= hit ? Drag::Target : Drag::None};
+      nearest = distance;
+    }
+  }
+  if (selected_ >= 0 && result.action != Drag::Source) {
+    const auto& op  = Rows()[selected_];
+    const float d   = DistanceToPath(op.Target(), p);
+    const auto  gap = std::abs(d - op.Radius()) * scale;
+    if (gap <= kMaskOverlayHandleRadiusLogicalPx && gap < nearest) return {selected_, Drag::Resize};
+  }
+  return result;
+}
+
+int EditorRepairControls::pointerShape() const {
+  const auto action = drag_ == Drag::None ? hover_action_ : drag_;
+  if (action == Drag::Resize) return Qt::SizeHorCursor;
+  if (action == Drag::Target || action == Drag::Source) return Qt::SizeAllCursor;
+  return Qt::BlankCursor;
+}
+
+void EditorRepairControls::selectAt(QPointF point) {
+  const auto hit = HitTest(mapping_(), point);
+  if (hit.action == Drag::Target) select(hit.row);
+}
+
 void EditorRepairControls::hover(QPointF point) {
   cursor_ = point;
   if (active() && drag_ == Drag::None) Draw();
@@ -264,12 +352,15 @@ void EditorRepairControls::press(QPointF point, bool manual) {
   start_      = p->reference_pixels;
   delta_      = {};
   cursor_     = point;
-  if (!waiting() && selected_ >= 0) {
-    const auto s = QLineF(source_, point).length(), t = QLineF(target_, point).length();
-    if (std::min(s, t) <= kMaskOverlayHandleHitRadiusLogicalPx) {
-      drag_ = s < t ? Drag::Source : Drag::Target;
-      return;
-    }
+  preview_       = -1;
+  const auto hit = HitTest(view, point);
+  if (hit.action != Drag::None) {
+    selected_      = hit.row;
+    drag_          = hit.action;
+    resize_radius_ = qRound(Rows()[selected_].Radius());
+    Draw();
+    emit changed();
+    return;
   }
   drag_    = Drag::Paint;
   outside_ = false;
@@ -304,8 +395,11 @@ void EditorRepairControls::move(QPointF point, bool release) {
     }
   } else {
     if (p) delta_ = {p->reference_pixels.x - start_.x, p->reference_pixels.y - start_.y};
+    if (p && drag_ == Drag::Resize && selected_ >= 0)
+      resize_radius_ = std::clamp(
+          qRound(DistanceToPath(Rows()[selected_].Target(), p->reference_pixels)), 1, 128);
     if (release) {
-      if (p && selected_ >= 0) {
+      if (p && selected_ >= 0 && delta_ != Vector2{}) {
         const auto& op     = Rows()[selected_];
         auto        source = op.Source();
         if (drag_ == Drag::Source) {
@@ -313,7 +407,8 @@ void EditorRepairControls::move(QPointF point, bool release) {
           source.y += delta_.y;
         }
         Replace(selected_, source, drag_ == Drag::Target ? delta_ : Vector2{}, op.Mode(),
-                op.Enabled());
+                op.Enabled(),
+                drag_ == Drag::Resize ? std::optional<float>(resize_radius_) : std::nullopt);
       }
       drag_ = Drag::None;
     }
@@ -348,20 +443,21 @@ void EditorRepairControls::Draw() {
     for (const auto& polygon : shape.toSubpathPolygons())
       display.selected_contours.push_back({{polygon.begin(), polygon.end()}, dashed});
   };
+  const int  shown = preview_ >= 0 ? preview_ : selected_;
   const auto draw = [&](auto samples, float radius, auto pos, std::optional<Vector2> source) {
     if (samples.empty()) return;
     auto p      = pos(samples.front());
     auto center = project(p);
     if (!center) return;
-    target_        = *center;
+    if (shown == selected_ || notice_.draft) target_ = *center;
     const auto   r = scale(p, radius);
     QPainterPath path;
-    path.moveTo(target_);
+    path.moveTo(*center);
     for (const auto& d : samples)
       if (auto q = project(pos(d))) path.lineTo(*q);
     QPainterPath shape;
     if (path.isEmpty())
-      shape.addEllipse(target_, r, r);
+      shape.addEllipse(*center, r, r);
     else {
       QPainterPathStroker pen;
       pen.setWidth(2 * r);
@@ -371,14 +467,13 @@ void EditorRepairControls::Draw() {
     }
     outline(shape, false);
     using Id = MaskOverlayHandleId;
-    display.handles.push_back({Id::RepairTarget, target_});
+    display.handles.push_back({Id::RepairTarget, *center});
     if (source) {
       auto item = project(*source);
       if (!item) return;
-      source_ = *item;
-      display.handles.push_back({Id::RepairSource, source_, MaskOverlayHandleShape::Ring});
-      outline(shape.translated(source_ - target_), true);
-      QLineF line(target_, source_);
+      display.handles.push_back({Id::RepairSource, *item, MaskOverlayHandleShape::Ring});
+      outline(shape.translated(*item - *center), true);
+      QLineF line(*center, *item);
       if (line.length() > 2 * r) {
         auto inset = r / line.length();
         display.selected_guides.push_back({Id::None, line.pointAt(inset), line.pointAt(1 - inset)});
@@ -390,15 +485,15 @@ void EditorRepairControls::Draw() {
     draw(samples, samples.front().radius, [](auto d) { return Vector2{d.local_x, d.local_y}; }, {});
   } else if (notice_.draft) {
     draw(std::span(notice_.draft->path), notice_.draft->radius, [](Vector2 p) { return p; }, {});
-  } else if (selected_ >= 0) {
-    const auto& op     = Rows()[selected_];
+  } else if (shown >= 0) {
+    const auto& op     = Rows()[shown];
     auto        source = op.Source();
     if (drag_ == Drag::Source) {
       source.x += delta_.x;
       source.y += delta_.y;
     }
     draw(
-        op.Target(), op.Radius(),
+        op.Target(), resizing() ? float(resizing()) : op.Radius(),
         [&](Vector2 p) {
           if (drag_ == Drag::Target) {
             p.x += delta_.x;
@@ -408,7 +503,20 @@ void EditorRepairControls::Draw() {
         },
         source);
   }
-  if (cursor_ && drag_ == Drag::None && (!failed() || picking_)) {
+  nearby_       = -1;
+  hover_action_ = Drag::None;
+  if (cursor_ && drag_ == Drag::None && cursor_->x() >= 0 && cursor_->y() >= 0) {
+    const auto hit = HitTest(view, *cursor_);
+    nearby_        = hit.row;
+    hover_action_  = hit.action;
+    if (nearby_ >= 0 && nearby_ != shown) {
+      if (auto pos = project(Rows()[nearby_].Target().front()))
+        display.handles.push_back({MaskOverlayHandleId::RepairTarget, *pos});
+    }
+  }
+  // A zoomed photograph can extend past the viewport, including the hover exit point.
+  if (hover_action_ == Drag::None && cursor_ && display.clip_rect.contains(*cursor_) &&
+      drag_ == Drag::None && (!failed() || picking_)) {
     if (auto sample = MaskEditGeometry::MapItemToReference(view, *cursor_, false)) {
       auto         r = scale(sample->reference_pixels,
                      picking_ ? (notice_.draft ? notice_.draft->radius : Rows()[selected_].Radius())
