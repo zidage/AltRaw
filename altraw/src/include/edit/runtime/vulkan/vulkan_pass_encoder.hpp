@@ -14,6 +14,7 @@
 #include "edit/runtime/vulkan/vulkan_mask_pass.hpp"
 #include "edit/runtime/vulkan/vulkan_mixer_pass.hpp"
 #include "edit/runtime/vulkan/vulkan_primary_grade_pass.hpp"
+#include "edit/runtime/vulkan/vulkan_repair_index.hpp"
 
 namespace altraw {
 
@@ -38,9 +39,10 @@ struct PassEncoder<VulkanBackend, GpuPassKind::UploadRgb> {
 
 template <>
 struct PassEncoder<VulkanBackend, GpuPassKind::GeometryResample> {
-  static void Encode(VulkanRenderDevice& device, const ExecutionPlan& plan, const PreparedRawInput&,
-                     const PipelineDocument&) {
-    ExecuteVulkanGeometryResample(device, plan);
+  static void Encode(VulkanRenderDevice& device, const ExecutionPlan& plan,
+                     const PreparedRawInput& input, const PipelineDocument& document) {
+    auto tiles = BindVulkanRepairs(device, plan, input, document);
+    ExecuteVulkanGeometryResample(device, plan, tiles.DeviceAddress());
   }
 };
 
@@ -53,8 +55,9 @@ struct PassEncoder<VulkanBackend, GpuPassKind::CameraToAp1> {
 
   /// This pass and GeometryResample in one dispatch, without `plan.geometry_output`.
   static void EncodeWithGeometry(VulkanRenderDevice& device, const ExecutionPlan& plan,
-                                 const PipelineDocument& document) {
-    ExecuteVulkanGeometryCameraColor(device, plan, document);
+                                 const PipelineDocument& document, const PreparedRawInput& input) {
+    auto tiles = BindVulkanRepairs(device, plan, input, document);
+    ExecuteVulkanGeometryCameraColor(device, plan, document, tiles.DeviceAddress());
   }
 };
 

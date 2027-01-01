@@ -130,6 +130,8 @@ class Definitions {
       }
     }
     for (const auto& [id, source] : reads.aliases) {
+      if (id == plan.geometry_output && !plan.repair_reads.empty())
+        throw std::runtime_error("Repaired Geometry cannot alias the sensor image");
       auto& alias = Lookup(id);
       auto& input = Lookup(source);
       // Only an inactive adjustment can use an ordinary scene for U. Its mix still

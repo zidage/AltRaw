@@ -302,9 +302,14 @@ if(ALCEDO_VULKAN_ENABLED)
     PROPERTIES LABELS "gpu;edit;runtime;vulkan;color")
   alcedo_register_test_target(VulkanGeometryColorTest gpu)
 
-  add_executable(RepairVulkanTest ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_repair_test.cpp)
+  add_executable(RepairVulkanTest
+    ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_repair_test.cpp
+    ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_repair_scene_test.cpp)
+  target_compile_definitions(RepairVulkanTest PRIVATE
+    ALCEDO_LENS_PROFILE_DB_DIR="${ALCEDO_SRC_DIR}/config/lens_calib"
+    ALCEDO_RASTER_FIXTURE_DIR="${ALCEDO_TEST_ROOT}/resources/raster")
   target_include_directories(RepairVulkanTest PRIVATE ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR})
-  target_link_libraries(RepairVulkanTest PRIVATE GTest::gtest_main EditRuntimeVulkanPasses EditGraph)
+  target_link_libraries(RepairVulkanTest PRIVATE GTest::gtest_main EditRuntimeVulkanPasses EditInput EditGraph)
   add_dependencies(RepairVulkanTest AlcedoVulkanKernels)
   gtest_discover_tests(RepairVulkanTest TEST_PREFIX "RepairVulkanTest."
     DISCOVERY_TIMEOUT 60 PROPERTIES LABELS "gpu;edit;runtime;vulkan;repair")

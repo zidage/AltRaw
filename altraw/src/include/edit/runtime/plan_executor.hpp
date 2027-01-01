@@ -283,11 +283,14 @@ class PlanExecutor {
           ++stats.geometry_execute;
         }
       }
-      // The camera RGB is the bound geometry value (executed or valid), on the render grid of the
-      // edit frame. CameraToAp1 releases it with ExactRelease, so the sample is recorded first.
+      // White balance samples original camera RGB on the render grid before releasing Lens.
       if (point_sample != nullptr && point_sample->stage == PipelineSampleStage::DevelopCameraRgb) {
-        RecordPipelinePointSample(device, FrameSceneBinding::CachedImage(plan.geometry_output), {},
+        const auto camera =
+            plan.repair_reads.empty() ? plan.geometry_output : OriginalCameraImage(device, plan);
+        RecordPipelinePointSample(device, FrameSceneBinding::CachedImage(camera), {},
                                   *point_sample);
+        if (camera != plan.geometry_output && camera != plan.sensor_linear_output)
+          workspace.ReleaseConsumedImage(camera);
       }
       if (exact_release && plan.encode_geometry_resample && !geometry_with_color) {
         workspace.Device().SynchronizeRecordedWork(device.CommandContext());
@@ -312,7 +315,7 @@ class PlanExecutor {
             PassEncoder<Backend, GpuPassKind::DisplayToAp1>::Encode(device, plan, input, document);
           } else if (geometry_with_color) {
             PassEncoder<Backend, GpuPassKind::CameraToAp1>::EncodeWithGeometry(device, plan,
-                                                                               document);
+                                                                               document, input);
             ++stats.geometry_execute;
           } else {
             PassEncoder<Backend, GpuPassKind::CameraToAp1>::Encode(device, plan, input, document);

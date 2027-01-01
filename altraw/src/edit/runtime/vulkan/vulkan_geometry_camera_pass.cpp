@@ -40,9 +40,12 @@ auto ImageBindings(const VulkanBackend::Texture2D& source,
 }
 
 /// The sampling part of the push constants of @p plan.
-auto GeometryPushConstants(const ExecutionPlan& plan) -> kernels::GeometryResamplePushConstants {
+auto GeometryPushConstants(const ExecutionPlan& plan, VkDeviceAddress tiles)
+    -> kernels::GeometryResamplePushConstants {
   const auto&                            gpu = plan.geometry.gpu_data;
   kernels::GeometryResamplePushConstants push;
+  push.tiles          = tiles;
+  push.identity       = IsIdentityResample(plan.geometry);
   push.m00            = gpu.render_to_decoded[0];
   push.m01            = gpu.render_to_decoded[1];
   push.m02            = gpu.render_to_decoded[2];
@@ -99,7 +102,9 @@ auto UploadCameraColor(VulkanRenderDevice& device, const PipelineDocument& docum
 
 }  // namespace
 
-void ExecuteVulkanGeometryResample(VulkanRenderDevice& device, const ExecutionPlan& plan) {
+void ExecuteVulkanGeometryResample(VulkanRenderDevice& device, const ExecutionPlan& plan,
+                                   VkDeviceAddress tiles) {
+  if (!tiles && !plan.repair_reads.empty()) throw std::runtime_error("Missing repair index");
   auto& workspace = device.Workspace();
   if (!workspace.IsRendering()) {
     throw std::runtime_error("ExecuteVulkanGeometryResample: BeginRender has not been called");
@@ -121,7 +126,7 @@ void ExecuteVulkanGeometryResample(VulkanRenderDevice& device, const ExecutionPl
     throw std::runtime_error("ExecuteVulkanGeometryResample: sensor texture lost during acquire");
   }
 
-  const auto push   = GeometryPushConstants(plan);
+  const auto push   = GeometryPushConstants(plan, tiles);
   const auto images = ImageBindings(sensor->Texture(), destination.Texture());
   RecordKernelDispatch(workspace.Device(), device.CommandContext(),
                        kernels::GeometryResampleDescriptor(), images, PushConstantBytes(push),
@@ -129,8 +134,25 @@ void ExecuteVulkanGeometryResample(VulkanRenderDevice& device, const ExecutionPl
                                           kernels::kGroupSize, kernels::kGroupSize));
 }
 
+auto OriginalCameraImage(VulkanRenderDevice& device, const ExecutionPlan& plan) -> GraphValueId {
+  if (IsIdentityResample(plan.geometry)) return plan.sensor_linear_output;
+  auto&              workspace = device.Workspace();
+  const GraphValueId id{plan.geometry_output.producer, PortId{"camera_sample"}};
+  const auto         push = GeometryPushConstants(plan, 0);
+  auto&       destination = AcquireRgba(workspace, id, push.render_width, push.render_height);
+  const auto* sensor      = workspace.Images().Find(plan.sensor_linear_output);
+  if (!sensor || sensor->Empty()) throw std::runtime_error("Missing camera sample input");
+  const auto images = ImageBindings(sensor->Texture(), destination.Texture());
+  RecordKernelDispatch(workspace.Device(), device.CommandContext(),
+                       kernels::GeometryResampleDescriptor(), images, PushConstantBytes(push),
+                       WorkgroupsCovering(push.render_width, push.render_height,
+                                          kernels::kGroupSize, kernels::kGroupSize));
+  return id;
+}
+
 void ExecuteVulkanGeometryCameraColor(VulkanRenderDevice& device, const ExecutionPlan& plan,
-                                      const PipelineDocument& document) {
+                                      const PipelineDocument& document, VkDeviceAddress tiles) {
+  if (!tiles && !plan.repair_reads.empty()) throw std::runtime_error("Missing repair index");
   constexpr const char* kOperation = "ExecuteVulkanGeometryCameraColor";
   auto&                 workspace  = device.Workspace();
   if (!workspace.IsRendering()) {
@@ -144,7 +166,7 @@ void ExecuteVulkanGeometryCameraColor(VulkanRenderDevice& device, const Executio
   kernels::GeometryCameraPushConstants push;
   push.camera_to_ap1 = color.camera_to_ap1;
   push.dng_profile   = color.dng_profile;
-  push.geometry      = GeometryPushConstants(plan);
+  push.geometry      = GeometryPushConstants(plan, tiles);
   auto&      output  = AcquireRgba(workspace, plan.develop_output, push.geometry.render_width,
                                    push.geometry.render_height);
   // The acquire can move the leases of the cache: find the source after it.

@@ -26,6 +26,8 @@ struct Patch {
   float           radius;
   std::uint32_t   x, y, image_width, image_height;
   float           scale_x, scale_y, fraction_x, fraction_y;
+  VkDeviceAddress tiles, output;
+  std::uint32_t   source_x, source_y, before, reserved = 0;
 };
 struct Solve {
   VkDeviceAddress grids;
@@ -37,7 +39,7 @@ struct Status {
   float                magnitude;
   std::array<float, 3> residual;
 };
-static_assert(sizeof(Grid) == 40 && sizeof(Patch) == 88 && sizeof(Solve) == 16 &&
+static_assert(sizeof(Grid) == 40 && sizeof(Patch) == 120 && sizeof(Solve) == 16 &&
               sizeof(Status) == 24);
 
 /// Keep the image descriptors out of the inner loop.

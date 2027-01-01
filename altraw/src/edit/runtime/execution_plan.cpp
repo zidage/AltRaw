@@ -3,6 +3,7 @@
 
 #include "edit/runtime/execution_plan.hpp"
 
+#include <limits>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -358,6 +359,23 @@ void ValidateExecutionPlan(const ExecutionPlan& plan) {
                    CompiledValueKind::Mask);
     }
   }
+}
+
+auto ExecutionPlan::RepairIndexWords() const -> std::size_t {
+  if (repair_reads.empty()) return 0;
+  const auto tiles   = [](std::uint64_t n) { return (n + kRepairTileSize - 1) / kRepairTileSize; };
+  const auto size    = geometry.decoded_extent;
+  auto       words   = tiles(size.width) * tiles(size.height);
+  constexpr auto max = std::numeric_limits<std::uint32_t>::max() / sizeof(std::uint32_t);
+  for (const auto& read : repair_reads) {
+    const auto r = read.target;
+    const auto count =
+        (tiles(r.X1()) - r.x / kRepairTileSize) * (tiles(r.Y1()) - r.y / kRepairTileSize);
+    if (words > max || count > (max - words) / 8)
+      throw std::overflow_error("Repair tile index exceeds addressable range");
+    words += count * 8;
+  }
+  return words;
 }
 
 auto CollectParameterSlotKeys(const ExecutionPlan& plan) -> std::vector<ParameterSlotKey> {

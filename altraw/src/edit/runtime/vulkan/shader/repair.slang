@@ -1,6 +1,8 @@
 //  Copyright 2027 Yurun Zi
 //  SPDX-License-Identifier: Apache-2.0
 
+#include "repair_sample.slangh"
+
 [[vk::binding(0, 0)]] [vk::image_format("rgba32f")] RWTexture2D<float4> target;
 [[vk::binding(1, 0)]] [vk::image_format("rgba32f")] RWTexture2D<float4> source;
 [[vk::binding(2, 0)]] [vk::image_format("rgba32f")] RWTexture2D<float4> result;
@@ -19,6 +21,9 @@ struct Patch {
   float radius;
   uint2 origin, image_size;
   float2 scale, fraction;
+  uint64_t tiles, output_address;
+  uint2 source_origin;
+  uint before, reserved;
 };
 struct Solve {
   uint64_t grids;
@@ -107,12 +112,17 @@ void repair_coverage(uint3 id : SV_DispatchThreadID, uniform Patch p) {
 }
 
 // The source rectangle starts at floor(offset). Never fetch a tap with zero weight.
-static float3 AlignedSource(uint2 xy, float2 f) {
-  float3 a = source[xy].rgb;
-  if (f.x > 0) a = lerp(a, source[xy + uint2(1, 0)].rgb, f.x);
+static float3 SourceTap(Patch p, uint2 xy) {
+  return ResolveRepair(source[xy], p.source_origin + xy, p.image_size.x, p.tiles, p.before).rgb;
+}
+
+static float3 AlignedSource(uint2 xy, Patch p) {
+  float2 f = p.fraction;
+  float3 a = SourceTap(p, xy);
+  if (f.x > 0) a = lerp(a, SourceTap(p, xy + uint2(1, 0)), f.x);
   if (f.y == 0) return a;
-  float3 b = source[xy + uint2(0, 1)].rgb;
-  if (f.x > 0) b = lerp(b, source[xy + 1].rgb, f.x);
+  float3 b = SourceTap(p, xy + uint2(0, 1));
+  if (f.x > 0) b = lerp(b, SourceTap(p, xy + 1), f.x);
   return lerp(a, b, f.y);
 }
 
@@ -133,7 +143,7 @@ void repair_difference(uint3 id : SV_DispatchThreadID, uniform Patch p) {
   uint i = id.y * g.width + id.x;
   float3 d = 0;
   if (((float*)g.coverage)[i] == 0 && OnBoundary(g, id.xy, i)) {
-    d = target[id.xy].rgb - AlignedSource(id.xy, p.fraction);
+    d = ResolveRepair(target[id.xy], p.origin + id.xy, p.image_size.x, p.tiles, p.before).rgb - AlignedSource(id.xy, p);
     CheckFinite(g, float4(d, 0));
     Status* status = (Status*)g.status;
     InterlockedOr(status->boundary, 1u);
@@ -194,12 +204,13 @@ void repair_composite(uint3 id : SV_DispatchThreadID, uniform Patch p) {
   if (id.x >= g.width || id.y >= g.height) return;
   uint i = id.y * g.width + id.x;
   float weight = ((float*)g.coverage)[i];
-  float4 value = target[id.xy];
+  float4 value = ResolveRepair(target[id.xy], p.origin + id.xy, p.image_size.x, p.tiles, p.before);
   if (weight > 0) {
-    float3 rgb = AlignedSource(id.xy, p.fraction);
+    float3 rgb = AlignedSource(id.xy, p);
     if (g.correction != 0) rgb += ((float4*)g.correction)[i].rgb;
     value.rgb = weight == 1 ? rgb : lerp(value.rgb, rgb, weight);
   }
   CheckFinite(g, value);
   result[id.xy] = value;
+  if (p.output_address != 0) ((float4*)p.output_address)[i] = float4(value.rgb, weight);
 }

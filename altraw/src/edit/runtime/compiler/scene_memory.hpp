@@ -8,6 +8,10 @@
 #include "memory_trace.hpp"
 
 namespace altraw::memory {
+/// Budget selected patches before Geometry. Existing entries require no device growth.
+void TraceRepairs(InputTrace& trace, const ExecutionPlan& plan, const PipelineDocument& document,
+                  const SceneMemoryBindings& bindings);
+
 /// Continue from the prepared AP1 range, preserving pending uploads and retained backing.
 void TraceScene(InputTrace& trace, const ExecutionPlan& plan, const BoundScene& bound,
                 const PipelineDocument& document, const PipelineApplyRequest& request,

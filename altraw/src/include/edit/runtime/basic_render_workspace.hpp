@@ -254,6 +254,15 @@ class BasicRenderWorkspace {
       return;
     }
     invalidation_.CollectAndPropagate(plan, document, input, *lut_resources_);
+    // Keep offscreen patches, but release results of deleted or disabled operations.
+    values_.EraseIf([&](const GraphValueId& id) {
+      const auto port = id.output_port.Value();
+      if (id.producer != plan.geometry_output.producer || !port.starts_with("repair."))
+        return false;
+      return std::ranges::none_of(document.Repairs(), [&](const auto& op) {
+        return op.Enabled() && op.Id() == port.substr(7);
+      });
+    });
     // BeginRender waited for the previous submission. Retire invalid results
     // even when sensor Develop is a cache hit; matching allocations remain reusable.
     DropUnusablePublishedImages();

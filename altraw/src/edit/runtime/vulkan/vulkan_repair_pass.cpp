@@ -94,7 +94,12 @@ auto Prepare(VulkanRenderDevice& device, const ResolvedRenderGeometry& geometry,
       m[0],
       m[4],
       read.source_fraction.x,
-      read.source_fraction.y};
+      read.source_fraction.y,
+      input.tiles,
+      input.output,
+      std::uint32_t(read.source.x),
+      std::uint32_t(read.source.y),
+      static_cast<std::uint32_t>(read.batch_begin)};
   return work;
 }
 

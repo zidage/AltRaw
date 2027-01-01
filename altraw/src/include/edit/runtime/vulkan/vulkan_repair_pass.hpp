@@ -25,6 +25,9 @@ struct VulkanRepairInput {
   const RepairOperation&     operation;
   const RepairRead&          read;
   const VulkanRepairPatches& patches;
+  /// Optional sparse index and separate RGB plus coverage destination. Both live through solve.
+  VkDeviceAddress            tiles  = 0;
+  VkDeviceAddress            output = 0;
 };
 
 /// Own the entire target rectangle, including unchanged exterior texels.

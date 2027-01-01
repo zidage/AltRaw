@@ -5,7 +5,7 @@
 
 Planned on 2026-12-31. Revised on 2027-01-01. [Feature #1768](https://github.com/zidage/AltRaw/issues/1768) owns SH1 through SH9.
 This standalone plan uses [AltRaw 0aafb8d8d](https://github.com/zidage/AltRaw/tree/0aafb8d8d60efd381079e6db51b1ba88a374f20d).
-SH1 through SH4 are complete. SH5 through SH9 are planned.
+SH1 through SH5 are complete. SH6 through SH9 are planned.
 
 ## What photographers need
 
@@ -298,7 +298,7 @@ Keep each phase under 2,000 changed lines. Check the combined PR against the rep
 | SH2 | Local Undo and atomic session publication | SH1 | 800–1,050 | Complete |
 | SH3 | Region planning and independent reads before solving | SH2 | 900–1,200 | Complete |
 | SH4 | Numerical behavior independent of scheduling | SH3 | 850–1,150 | Complete |
-| SH5 | Develop sampling, cache and peak memory | SH4 | 1,150–1,550 | Planned |
+| SH5 | Develop sampling, cache and peak memory | SH4 | 1,150–1,550 | Complete |
 | SH6 | Deterministic source selection without UI | SH5 | 550–800 | Planned |
 | SH7 | Temporary Develop panel and brush input | SH6 | 1,100–1,500 | Planned |
 | SH8 | Multi-photo transfer and partial failure | SH7 | 650–950 | Planned |
@@ -741,9 +741,175 @@ Hold the decoded grid and visible targets constant. Require zero new searches an
 Check that a source edit recomputes only affected repairs and keeps the Lens result.
 Change a Lens setting separately. Verify that the repaired input updates without another search.
 
-- [ ] All consumers see the expected input. The measured managed peak fits the plan. Empty frames incur no repair work.
+- [x] All consumers see the expected input. The measured managed peak fits the plan. Empty frames incur no repair work.
 
-**Completion record** — Pending.
+##### SH5 completion record (2027-01-01)
+
+**Complete** on `docs/spot-healing-plan` after `ff3fb23ee` in [PR #1769](https://github.com/zidage/AltRaw/pull/1769).
+This phase adds 1,252 lines and removes 54 across 38 files.
+
+The static graph still connects Lens, Geometry and color. Frame binding selects the repairs for
+the padded view. Identity Geometry aliases the sensor only when no repair contributes.
+Each patch key combines the sensor and Lens settings, decoded grid, reference mapping,
+operation and earlier writes that can reach its target, boundary or source. The ordered list
+invalidates Geometry and its consumers. Changing white balance or the view keeps the patch keys.
+Deleted and disabled entries leave the workspace. Offscreen results can stay for the return view.
+
+[BindVulkanRepairs](../../../../altraw/src/edit/runtime/vulkan/vulkan_repair_index.cpp)
+groups consecutive independent reads and waits for each group's status before the next group.
+Each cached buffer holds linear RGB and coverage. Each 64 by 64 tile points to intersecting patches
+in reverse order. [ResolveRepair](../../../../altraw/src/edit/runtime/vulkan/shader/repair_sample.slangh)
+takes RGB from the latest covered texel and alpha from Lens. It resolves each source tap before
+interpolation. A group reads only earlier groups. Geometry can read all completed groups.
+Separate and fused dispatches use the same function. A white balance request reads the sensor
+directly at identity or resamples the original camera image once at the requested transform.
+
+```text
+BindFrameGeometry -> PlanRepairReads -> InspectScene -> TraceRepairs -> PlanVulkanScene
+  -> BindVulkanRepairs -> retained patch or ReadVulkanRepairPatches and SolveVulkanRepairs
+  -> ResolveRepair -> Geometry -> CameraToAp1 or DisplayToAp1 -> Grades, Mixers or direct DRT
+DeviceLimit -> refuse before submission -> CancelRender -> no display image
+Missing exterior boundary -> ReadStatus and Solve -> discard unpublished groups
+  -> release patch leases -> CancelRender -> report the repair ID and reason
+```
+
+The memory plan includes the tile index, cached buffers, input and composite textures, path,
+coverage, correction, grids, staging and status. A resident patch needs no new solve storage.
+The trace conservatively counts patch textures the pool may keep across groups.
+The GPU receives no full-frame copy per repair. Only the last successful group publishes the new patches. The caller can correct the document and retry.
+
+**Windows Debug verification** used Vulkan 1.4.341 with validation on, NVIDIA GeForce RTX 3080
+Laptop GPU and driver 610.62. The start check created 127 pipelines, including five repair kernels.
+The Bayer check reported zero nonfinite values.
+
+Two dependent Heal operations on a 192 by 96 input produced a 48 by 48 crop.
+The first target lay outside the crop. Both modes made 16 repair allocations.
+These peaks cover managed device allocations for this request.
+
+| Export allocation mode | Planned bytes | Measured bytes |
+| --- | ---: | ---: |
+| Independent | 692,336 | 692,336 |
+| Queue reuse | 842,256 | 829,968 |
+
+The following `RepairVulkanTest.RepairScene` checks passed. Each drag kept the decoded grid
+and visible target fixed. After warm-up the five 30-step runs made zero searches and zero solves.
+The source coordinates came from the document. Automatic search belongs to SH6.
+
+- `EmptyListKeepsPassesAndAllocations` Empty and disabled lists keep the same passes and allocation counts. Both use the identity alias.
+- `IdentitySamplingIncludesRepairs` Adding and removing the only repair changes the displayed pixels with one static compilation and one sensor render.
+- `WhiteBalanceDragReusesRepairs` Thirty temperature changes and thirty tint changes run camera color 61 times including warm-up. Geometry runs once.
+- `RotationReusesResidentPatches` Thirty crop changes and thirty rotations reuse the same patch 60 times.
+- `GradeChangeReusesResidentRepair` Thirty exposure edits reuse camera color. Releasing the session requires one more solve.
+- `ReturningToAnEarlierViewReusesItsPatchAndOmitsSolverMemory` Panning between two spots solves each once. Returning needs the index and cached pixels without solver scratch.
+- `EditedSourceOnlyRecomputesDependentReads` Changing the first source repeats two of three solves and retains the Lens image.
+- `LensChangeRefreshesThePatchWithoutMovingItsSource` Lens correction changes the copied value and recomputes Heal and Clone at the saved coordinates.
+- `LatestCoveredTapWinsAcrossGapsOrderAndFractionalReads` Reordering overlapping patches changes the fractional read. The gap between two dabs preserves earlier writes.
+- `CameraSampleKeepsOriginalPixelsOnColdAndCachedViews` White balance reads original camera values at full scale and 0.8 scale while Geometry shows the correction.
+- `BothBranchesReadOneRepair` Parallel and Layer mixers share one solve across both inputs with the first Grade disabled.
+- `SerialRangeAndDirectDisplayReadTheCorrection` Serial Grades change range coverage from 0 to 255. Direct DRT also displays the correction.
+- `RasterConvertsRepairedLinearTexels` A PNG uses the copied linear value before conversion to AP1.
+- `PreviewThumbnailAndExportResolveEveryTapBeforeColor` Separate and fused results match a clean input within 2e-5 at 0 and 12.5 degrees, for a 79-pixel preview and full-size export.
+- `PeakIncludesOffscreenDependencies` The measured peak fits the plan when a visible spot uses another repair outside the crop.
+- `RefusedAdmissionSubmitsNothingAndReportsTheLimit` A 1 KiB limit returns DeviceLimit with no submission or display image.
+- `FailedSecondGroupReleasesReadsAndPublishesNoPatch` A missing exterior boundary releases all leases. Retrying the first repair requires a new solve.
+
+The initial run discovered 657 tests. It passed 652 with one timing failure, two skips and two disabled tests. After the additional return-view check, all 31 repair tests passed, including 17 new scene tests.
+The initial CTest run took 284.98 s and returned 8. The isolated rerun and final repair suite
+returned 0. The latter took 17.74 s with no skips. Build, discovery and the GPU check returned 0.
+
+`FullResolutionExportStaysInTheSubmissionBudget` on an unretouched Nikon Z8 input reached 8.273, 6.653 and 8.268 ms against the 8 ms limit ([#1308](https://github.com/zidage/AltRaw/issues/1308)). The isolated rerun passed in 7.33 s with 7.705, 6.803 and 6.069 ms. The threshold and image settings stayed unchanged.
+
+`MixerBranchCountsReportPeakStorage` needs Release. `LabValuesAreConfigured` needs `ALCEDO_FILM_PRINT_EXPECTED_DIR`. `ThreeGradesKeepTwoWorkBuffersDuringExposureChanges` and `ExposureChangesRenderFullSizeAndInspectionRegions` are disabled in the source.
+
+| Test executable | Passed / discovered | Behavior |
+| --- | ---: | --- |
+| G / `GpuDagGeometryTest` | 39/39 | Resolves decoded mappings, crop bounds, filter support and repair dependencies. |
+| G / `GpuDagRawInputTest` | 357/358 | Checks prepared inputs, static compilation, content keys and invalidation. |
+| G / `VulkanGeometryColorTest` | 14/14 | Reads post-Lens patches and converts the sampled image. |
+| V / `RepairVulkanTest` | 31/31 | Checks Heal, Clone, scene integration, reuse, placement and failures. |
+| R / `RenderMemoryPlanTest` | 61/61 | Checks allocation schedules against the last use of each resource. |
+| R / `GraphImageCacheRetentionTest` | 22/22 | Reuses valid leases and releases expired results. |
+| R / `VulkanPrimaryGradeTest` | 52/55 | Checks Grade execution, Mixer inputs and scene transfers. |
+| R / `VulkanGradeDetailTest` | 18/18 | Checks neighborhood operations, detail processing and their scratch space. |
+| R / `VulkanExportTest` | 19/20 initially | Checks export placement, readback and submission timing. |
+| `VulkanPipelinePointSampleTest` | 12/12 | Checks camera and Grade samples on cold and cached renders. |
+| `VulkanComputePipelineCacheTest` | 15/15 | Builds the catalog and checks pipeline reuse. |
+| `VulkanShaderModuleRegistryTest` | 13/13 | Loads the registered shader modules and checks their inventory. |
+
+```powershell
+$env:LINK = '/CGTHREADS:2'
+$env:PATH = "$PWD\build\debug\vcpkg_installed\x64-windows\debug\bin;$env:PATH"
+$env:ALCEDO_VULKAN_DEVICE = 'RTX 3080 Laptop'
+$tests = 'GpuDagGeometryTest','GpuDagRawInputTest','VulkanGeometryColorTest',
+         'RenderMemoryPlanTest','GraphImageCacheRetentionTest','VulkanPrimaryGradeTest',
+         'VulkanGradeDetailTest','VulkanExportTest','VulkanPipelinePointSampleTest',
+         'VulkanComputePipelineCacheTest','VulkanShaderModuleRegistryTest','RepairVulkanTest'
+foreach ($target in ($tests + 'alcedo_gpu_check')) {
+  cmd /c scripts\msvc_env.cmd --build build\debug --target $target --parallel 4
+}
+& build/debug/altraw/src/alcedo-gpu-check.exe --vulkan
+$pattern = '^(' + ($tests -join '|') + ')\.'
+ctest --test-dir build/debug -N -R $pattern
+ctest --test-dir build/debug -R $pattern -j 1 --no-tests=error --output-on-failure
+ctest --test-dir build/debug -j 1 -R '^VulkanExportTest\.VulkanExportTest\.FullResolutionExportStaysInTheSubmissionBudget$' --no-tests=error -V
+cmd /c scripts\msvc_env.cmd --build build\debug --target RepairVulkanTest --parallel 4
+ctest --test-dir build/debug -N -R '^RepairVulkanTest\.'
+ctest --test-dir build/debug -R '^RepairVulkanTest\.' -j 1 --no-tests=error --output-on-failure -V
+```
+
+The scene tests exercise the interactive and batch renderers with controlled input and a PNG.
+They do not exercise the thumbnail service, encoded photo files or physical input.
+No full suite, manual photo review, Linux or macOS run. SH9 covers real-photo workflow checks.
+
+<details>
+<summary>File sizes after this phase with added and removed lines</summary>
+
+```text
+edit/CMakeLists.txt 343 (+1/-0)
+runtime/compiler/frame_reads.cpp 199 (+3/-2)
+runtime/compiler/input_memory.cpp 475 (+7/-1)
+runtime/compiler/region_requirements.cpp 130 (+5/-2)
+runtime/compiler/repair_regions.cpp 177 (+20/-0)
+runtime/compiler/scene_memory.cpp 697 (+70/-0)
+runtime/compiler/scene_memory.hpp 20 (+4/-0)
+runtime/compiler/value_lifetime.cpp 294 (+2/-0)
+runtime/execution_plan.cpp 422 (+18/-0)
+runtime/graph_compiler.cpp 288 (+1/-0)
+runtime/result_content_key.cpp 707 (+31/-0)
+runtime/runtime_invalidation.cpp 488 (+3/-0)
+runtime/vulkan/shader/geometry_camera.slang 108 (+8/-5)
+runtime/vulkan/shader/geometry_sample.slangh 79 (+11/-9)
+runtime/vulkan/shader/repair.slang 216 (+19/-8)
+runtime/vulkan/shader/repair_sample.slangh 25 (+25/-0)
+runtime/vulkan/vulkan_geometry_camera_pass.cpp 214 (+27/-5)
+runtime/vulkan/vulkan_memory_transfer.cpp 466 (+8/-0)
+runtime/vulkan/vulkan_repair_index.cpp 126 (+126/-0)
+runtime/vulkan/vulkan_repair_pass.cpp 226 (+6/-1)
+include/runtime/basic_render_workspace.hpp 622 (+9/-0)
+include/runtime/execution_plan.hpp 535 (+8/-0)
+include/runtime/gpu_node_pass_stats.hpp 81 (+5/-0)
+include/runtime/node_result_cache.hpp 117 (+11/-0)
+include/runtime/plan_executor.hpp 690 (+7/-4)
+include/runtime/result_content_key.hpp 172 (+7/-0)
+include/runtime/runtime_invalidation.hpp 238 (+1/-0)
+include/runtime/scene_memory.hpp 49 (+2/-0)
+include/runtime/vulkan/vulkan_backend.hpp 812 (+4/-0)
+include/runtime/vulkan/vulkan_geometry_camera_pass.hpp 70 (+8/-2)
+include/runtime/vulkan/vulkan_pass_encoder.hpp 138 (+8/-5)
+include/runtime/vulkan/vulkan_repair_index.hpp 23 (+23/-0)
+include/runtime/vulkan/vulkan_repair_pass.hpp 56 (+3/-0)
+include/vulkan/vulkan_geometry_camera_kernels.hpp 94 (+4/-3)
+include/vulkan/vulkan_repair_kernels.hpp 56 (+3/-1)
+tests/edit/CMakeLists.txt 953 (+7/-2)
+tests/edit/runtime/vulkan_repair_scene_test.cpp 577 (+577/-0)
+spot_healing_plan.md 1083 (+170/-4)
+```
+
+The plan retains the design and the evidence for each phase. The shared test build file
+only registers the new source, fixture locations and input library. The largest new file
+contains the scene tests. The numerical solver tests remain separate.
+
+</details>
 
 ### SH6 Find a source
 

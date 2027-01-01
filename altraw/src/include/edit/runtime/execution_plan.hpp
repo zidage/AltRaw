@@ -17,6 +17,7 @@
 #include "edit/mask/mask_id.hpp"
 #include "edit/operators/models/operator_type_id.hpp"
 #include "edit/runtime/compiled_mask_stack.hpp"
+#include "edit/runtime/content_key.hpp"
 #include "edit/runtime/develop_compile_source.hpp"
 #include "edit/runtime/parameter_binding.hpp"
 #include "edit/runtime/pass_kind.hpp"
@@ -331,6 +332,10 @@ struct RepairRead {
   RectI       source;
   /// Offset from the first source texel center to the sample for the first target texel.
   Vector2     source_fraction;
+  /// Operation and all preceding writes to its two inputs, independent of the viewport.
+  ContentKey  content{};
+  /// First index of a consecutive group whose operations can run together.
+  std::size_t batch_begin = 0;
 };
 
 /// Indices and observations for one request only. The static cache holds neither.
@@ -375,6 +380,9 @@ struct ExecutionPlan {
   FrameReads                     frame_reads;
   /// Post-Lens reads for the padded view, in document order. Empty on a static plan.
   std::vector<RepairRead>        repair_reads;
+  /// Number of 32-bit words for the tile heads and their patch records. Checked before allocation.
+  [[nodiscard]] auto             RepairIndexWords() const -> std::size_t;
+  static constexpr int           kRepairTileSize = 64;
   std::vector<GpuPassDesc>       passes;
   GraphValueId                   sensor_linear_output{NodeId{"develop"}, PortId{"sensor_linear"}};
   GraphValueId                   geometry_output{NodeId{"geometry"}, PortId{"scene_source"}};

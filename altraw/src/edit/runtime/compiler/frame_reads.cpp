@@ -27,8 +27,9 @@ void AddObservations(const ExecutionPlan& plan, FrameObservations observations,
   }
   if (const auto* sample = observations.sample) {
     if (sample->stage == PipelineSampleStage::DevelopCameraRgb) {
-      roots.push_back(
-          {FrameReadKind::CameraRgb, plan.geometry_output, plan.geometry_output.producer});
+      roots.push_back({FrameReadKind::CameraRgb,
+                       plan.repair_reads.empty() ? plan.geometry_output : plan.sensor_linear_output,
+                       plan.geometry_output.producer});
     } else if (const auto* grade = plan.FindGrade(sample->grade_id)) {
       const auto kind = sample->stage == PipelineSampleStage::GradeInput ? FrameReadKind::GradeInput
                                                                          : FrameReadKind::HlsInput;

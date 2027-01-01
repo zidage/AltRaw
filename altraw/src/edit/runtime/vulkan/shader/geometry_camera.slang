@@ -13,7 +13,7 @@
 [[vk::binding(0, 0)]] [vk::image_format("rgba32f")] RWTexture2D<float4> source;
 [[vk::binding(1, 0)]] [vk::image_format("rgba32f")] RWTexture2D<float4> destination;
 
-// GeometryResamplePushConstants: 60 bytes, the OpenCL GeometryResampleParams.
+// GeometryResamplePushConstants: 72 bytes, the OpenCL GeometryResampleParams.
 struct GeometryResamplePushConstants {
   float m00;  // render_to_decoded, row-major 2 x 3
   float m01;
@@ -30,14 +30,15 @@ struct GeometryResamplePushConstants {
   float border_b;
   float border_a;
   uint  use_bicubic;
+  uint  identity;
+  uint64_t tiles;
 };
 
-// GeometryCameraPushConstants: 80 bytes.
+// GeometryCameraPushConstants: 88 bytes.
 struct GeometryCameraPushConstants {
   float*                        camera_to_ap1;  // as CameraColorPushConstants
   float*                        dng_profile;
   GeometryResamplePushConstants geometry;
-  uint                          reserved;
 };
 
 // CameraColorPushConstants: 24 bytes.
@@ -50,6 +51,8 @@ struct CameraColorPushConstants {
 
 // The decoded image at render_to_decoded of the center of the render texel @p id.
 static float4 ResampleGeometry(uint2 id, GeometryResamplePushConstants push) {
+  if (push.identity != 0)
+    return ResolveRepair(source[id], id, push.decoded_width, push.tiles, 0xffffffffu);
   const float  cx     = float(id.x) + 0.5f;
   const float  cy     = float(id.y) + 0.5f;
   const float  sx     = push.m00 * cx + push.m01 * cy + push.m02;
@@ -57,8 +60,8 @@ static float4 ResampleGeometry(uint2 id, GeometryResamplePushConstants push) {
   const float4 border = float4(push.border_r, push.border_g, push.border_b, push.border_a);
   const int    width  = int(push.decoded_width);
   const int    height = int(push.decoded_height);
-  return push.use_bicubic != 0u ? BicubicSample(source, width, height, sx, sy, border)
-                                : BilinearSample(source, width, height, sx, sy, border);
+  return push.use_bicubic != 0u ? BicubicSample(source, width, height, sx, sy, border, push.tiles)
+                                : BilinearSample(source, width, height, sx, sy, border, push.tiles);
 }
 
 // Camera RGB to AP1, the DNG profile tables, the ACES reference gamut compression, ACEScc.

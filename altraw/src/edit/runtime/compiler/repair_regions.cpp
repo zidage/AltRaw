@@ -14,6 +14,7 @@
 #include "edit/geometry/types.hpp"
 #include "edit/graph/repair_operation.hpp"
 #include "edit/runtime/execution_plan.hpp"
+#include "edit/runtime/result_content_key.hpp"
 #include "region_requirements.hpp"
 
 namespace altraw::compiler {
@@ -151,6 +152,25 @@ auto PlanRepairReads(std::span<const RepairOperation> repairs,
     }
   }
   std::ranges::reverse(reads);
+  std::size_t begin = 0;
+  for (std::size_t i = 0; i < reads.size(); ++i) {
+    auto&       read = reads[i];
+    ContentHash hash;
+    hash.MixKey(HashRepairs(repairs.subspan(read.operation_index, 1)));
+    if (i - begin == 65535) begin = i;
+    for (std::size_t j = 0; j < i; ++j) {
+      const auto& earlier = reads[j];
+      const auto  writes  = [&](RectI region) {
+        return WritesRegion(repairs[earlier.operation_index], earlier.target, region,
+                              geometry.decoded_to_reference);
+      };
+      if (!writes(read.source) && !writes(read.target)) continue;
+      hash.MixKey(earlier.content);
+      if (j >= begin) begin = i;
+    }
+    read.content     = hash.Key();
+    read.batch_begin = begin;
+  }
   return reads;
 }
 

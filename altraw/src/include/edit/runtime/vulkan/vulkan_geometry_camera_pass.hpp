@@ -25,7 +25,13 @@ namespace altraw {
  * @throws std::runtime_error "ExecuteVulkanGeometryResample: ..." outside `BeginRender` or
  *         without `develop.sensor_linear`, before a command is recorded.
  */
-void ExecuteVulkanGeometryResample(VulkanRenderDevice& device, const ExecutionPlan& plan);
+void ExecuteVulkanGeometryResample(VulkanRenderDevice& device, const ExecutionPlan& plan,
+                                   VkDeviceAddress tiles = 0);
+
+/// Render the original camera observation with the same transform, bypassing the patch index.
+/// Returns the sensor directly for an identity mapping. The caller releases the temporary image.
+[[nodiscard]] auto OriginalCameraImage(VulkanRenderDevice& device, const ExecutionPlan& plan)
+    -> GraphValueId;
 
 /**
  * @brief `GpuPassKind::CameraToAp1` on the Vulkan backend (phase VK7): the form of
@@ -57,7 +63,7 @@ void ExecuteVulkanCameraColor(VulkanRenderDevice& device, const ExecutionPlan& p
  *         passes, before a dispatch is recorded.
  */
 void ExecuteVulkanGeometryCameraColor(VulkanRenderDevice& device, const ExecutionPlan& plan,
-                                      const PipelineDocument& document);
+                                      const PipelineDocument& document, VkDeviceAddress tiles = 0);
 
 }  // namespace altraw
 

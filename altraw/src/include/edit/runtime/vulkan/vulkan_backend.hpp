@@ -248,6 +248,10 @@ class VulkanBackend {
    *         @ref MaxSlabBytes or above the memory limit, or a `VulkanError` from VMA.
    */
   [[nodiscard]] auto CreateBuffer(std::size_t bytes) -> Buffer;
+  /// Low-priority storage for recomputable results, charged to the render allocator.
+  [[nodiscard]] auto CreateCacheBuffer(std::size_t bytes) -> Buffer {
+    return CreateBufferWithPriority(bytes, kCachePriority);
+  }
   [[nodiscard]] auto CreateSlab(std::size_t bytes) -> Buffer { return CreateBuffer(bytes); }
   /// Vulkan 1.3 `maxBufferSize` aligned down to 256 bytes, or the value of @ref SetMaxSlabBytes.
   [[nodiscard]] auto MaxSlabBytes() const -> std::size_t;

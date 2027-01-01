@@ -29,6 +29,7 @@
 #include "edit/runtime/vulkan/vulkan_drt_pass.hpp"
 #include "gpu/transient_buffer_arena.hpp"
 #include "vulkan/vulkan_local_tone_kernels.hpp"
+#include "vulkan/vulkan_repair_kernels.hpp"
 #include "vulkan/vulkan_sharpen_kernels.hpp"
 #include "vulkan/vulkan_skin_retouch_kernels.hpp"
 
@@ -564,6 +565,65 @@ class SceneTrace {
 };
 }  // namespace
 
+void TraceRepairs(InputTrace& t, const ExecutionPlan& plan, const PipelineDocument& document,
+                  const SceneMemoryBindings& bindings) {
+  if (plan.repair_reads.empty()) return;
+  namespace kernels = vulkan::repair_kernels;
+  t.stage           = "Spot Healing";
+  const auto bytes  = plan.RepairIndexWords() * sizeof(std::uint32_t);
+  const auto index  = t.Allocate("Repair tile index", bytes);
+  t.Stage(bytes);
+  const auto extent = [](RectI r) {
+    return Extent2D{std::uint32_t(r.width), std::uint32_t(r.height)};
+  };
+  const auto&       reads = plan.repair_reads;
+  std::vector<bool> missing;
+  for (const auto& read : reads) {
+    const bool hit = bindings.resident_repair && bindings.resident_repair(read);
+    missing.push_back(!hit);
+    const auto result = t.Allocate("Repair RGB and coverage", Size(extent(read.target), 16), Buffer,
+                                   {}, hit, 1, true);
+    t.Event(Retain, result);
+  }
+  bool download = false;
+  for (Id first = 0; first < reads.size();) {
+    Id count = 0, heal = 0;
+    do {
+      const auto i = first++;
+      if (!missing[i]) continue;
+      ++count;
+      const auto& read = reads[i];
+      const auto& op   = document.Repairs()[read.operation_index];
+      const auto  size = extent(read.target);
+      // The texture pool can retain these images until after color conversion.
+      t.Image("Repair target", size);
+      t.Image("Repair source", extent(read.source));
+      t.Image("Repair composite", size);
+      t.Retire(t.Allocate("Repair path", op.Target().size_bytes()));
+      t.Stage(op.Target().size_bytes());
+      t.Retire(t.Allocate("Repair coverage", Size(size, 4)));
+      if (op.Mode() == RepairMode::Heal) {
+        ++heal;
+        t.Retire(t.Allocate("Poisson correction", Size(size, 16)));
+      }
+    } while (first < reads.size() && reads[first].batch_begin != first);
+    if (!count) continue;
+    t.Retire(t.Allocate("Repair status", count * sizeof(kernels::Status)));
+    if (heal) {
+      t.Retire(t.Allocate("Poisson grids", heal * sizeof(kernels::Grid)));
+      t.Stage(heal * sizeof(kernels::Grid));
+    }
+    // One synchronized read at a time. The largest legal batch fits in a single chunk.
+    static_assert(65535 * sizeof(kernels::Status) <= VulkanStagingBuffers::kMinChunkBytes);
+    if (!download) t.Allocate("Repair reductions", VulkanStagingBuffers::kMinChunkBytes, Download);
+    download = true;
+    t.Finish();
+  }
+  t.stage = "Geometry";
+  t.Event(Read, index);
+  t.Retire(index);
+}
+
 void TraceScene(InputTrace& trace, const ExecutionPlan& plan, const BoundScene& bound,
                 const PipelineDocument& document, const PipelineApplyRequest& request,
                 const LutResourceResolver& resources, const SceneMemoryBindings& bindings,
@@ -613,6 +673,16 @@ auto DescribeSceneMemory(const ExecutionPlan& plan, const PipelineDocument& docu
           leases.emplace(output.value, *handle);
           return true;
         });
+    if (!plan.repair_reads.empty()) {
+      if (bound.Runs(plan, GpuPassKind::GeometryResample) &&
+          (!fused || bound.Writes(plan.develop_output))) {
+        memory::TraceRepairs(trace, plan, document, bindings);
+        if (!fused) trace.Image("Geometry", trace.plan.render);
+      }
+      if (point && point->stage == PipelineSampleStage::DevelopCameraRgb &&
+          !IsIdentityResample(plan.geometry))
+        trace.Image("Original camera sample", trace.plan.render);
+    }
     if (bound.Writes(plan.develop_output)) trace.plan.ap1 = trace.Image("AP1", trace.plan.render);
     memory::ParameterStorage::CommandContext context;
     arena.UploadDirty(context);

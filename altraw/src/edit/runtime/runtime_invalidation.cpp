@@ -139,6 +139,8 @@ void RuntimeInvalidationState::CollectDevelopChanges(const ExecutionPlan& plan,
   if (develop == nullptr) {
     return;
   }
+  const auto repairs = HashRepairs(document.Repairs()).hash;
+  if (std::exchange(last_repairs_, repairs) != repairs) origins.push_back(plan.geometry_output);
   const auto sensor_revision = develop->Params().FieldsRevision(SensorFieldMask());
   const auto white_balance_revision =
       develop->Params().FieldsRevision(DirtyFieldMask{DevelopDirty::WhiteBalance});
@@ -385,6 +387,7 @@ void RuntimeInvalidationState::AdvanceDocumentEpoch() {
 }
 
 void RuntimeInvalidationState::ClearLastSeenRevisions() {
+  last_repairs_ = 0;
   last_expression_revision_.clear();
   last_mask_revision_.clear();
   last_adjustment_revision_.clear();

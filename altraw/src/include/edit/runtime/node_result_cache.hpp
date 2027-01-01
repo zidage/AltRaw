@@ -92,6 +92,17 @@ class NodeResultCache {
     values_.erase(id);
     metadata_.erase(id);
   }
+  /// Remove obsolete outputs after the previous submission has completed.
+  template <class Predicate>
+  void EraseIf(Predicate remove) {
+    for (auto it = values_.begin(); it != values_.end();) {
+      if (remove(it->first)) {
+        metadata_.erase(it->first);
+        it = values_.erase(it);
+      } else
+        ++it;
+    }
+  }
   void Clear() {
     values_.clear();
     metadata_.clear();
