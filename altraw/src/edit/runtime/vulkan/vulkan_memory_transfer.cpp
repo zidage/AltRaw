@@ -65,6 +65,9 @@ auto InspectScene(VulkanMemoryTransfer::Workspace& workspace, const BoundScene& 
     return {};
   };
 #endif
+  bindings.slab_capacity = [&](std::size_t index) {
+    return workspace.TransientBuffers().SlabCapacity(index);
+  };
   bindings.capacity = [&](SceneWorkMember member) {
     return workspace.SceneWork().Capacity(member);
   };
@@ -235,11 +238,59 @@ VulkanMemoryTransfer::VulkanMemoryTransfer(Workspace& workspace, VulkanCommandCo
     placement_    = std::move(selected.placement);
     Reserve(allocations);
   } else {
-    trace_     = RequireTrace(InspectScene(workspace, bound, plan, document, request, input));
-    placement_ = PlanWithKeptMemory(
-        device, [&] { return PlanVulkanScene(trace_, device.GrowthLimit(), &device); });
+    const auto inspect = [&] {
+      trace_ = RequireTrace(InspectScene(workspace, bound, plan, document, request, input));
+      return PlanWithKeptMemory(
+          device, [&] { return PlanVulkanScene(trace_, device.GrowthLimit(), &device); });
+    };
+    const bool detail = request.role == ExecutorRole::Interactive &&
+                        request.submission.metadata.frame_role == FrameRole::DetailPatch &&
+                        !device.KeepsFreedMemory();
+    // The driver can lower the budget during a large allocation. Prefer a placement
+    // with room for one scene image when this frame needs a new one. This is a target
+    // for comparing valid placements, never a reason to refuse the frame.
+    const auto detail_target = [&]() -> std::optional<std::uint64_t> {
+      if (!detail || placement_.status != RenderPlacement::Fits ||
+          placement_.peak.additional.bytes < plan.scene_bytes)
+        return {};
+      const auto room =
+          vulkan::VulkanContext::Instance().RenderMemory().InspectDeviceLocal().headroom;
+      if (!room || *room <= plan.scene_bytes) return {};
+      const auto target = *room - plan.scene_bytes;
+      if (target >= placement_.peak.additional.bytes) return {};
+      return target;
+    };
+    placement_              = inspect();
+    auto       target       = detail_target();
+    // A pan can leave idle textures of the same size. A retained scene buffer also pins
+    // its allocation across steps where a new buffer could move to RAM. Before admission,
+    // return only completed frame storage and measure the resulting limits again.
+    auto&      textures     = workspace.Textures();
+    auto&      pool         = workspace.SceneWork();
+    const bool idle_scratch = std::ranges::count(trace_.retained_slab_used, false) != 0;
+    // Even a plan that fits can require a synchronized release. Reclaim unused
+    // slabs before scheduling that wait or a transfer to host memory.
+    if (request.role == ExecutorRole::Interactive &&
+        (placement_.status == RenderPlacement::DeviceLimit || target ||
+         (idle_scratch && !placement_.actions.empty())) &&
+        (pool.MemberCount() || textures.UsedBytes() > textures.LeasedBytes() || idle_scratch)) {
+      if (idle_scratch) workspace.TransientBuffers().ReleaseExcept(trace_.retained_slab_used);
+      textures.ReleaseUnused();
+      pool.Trim(0);
+      placement_ = inspect();
+      target     = detail_target();
+    }
+    if (target) {
+      auto compact = PlanVulkanScene(trace_, target, &device);
+      if (compact.status == RenderPlacement::Fits || compact.status == RenderPlacement::UsesSwap)
+        placement_ = std::move(compact);
+    }
     ValidateBindings(trace_, placement_, bound_);
-    Reserve(local_allocations_);
+    Reserve(allocations);
+    // A viewport can change size on every frame. A shared VMA block can grow by more than
+    // the planned image and keep that growth after the next resize. Keep the same policy
+    // through the final crop. The workspace still reuses compatible images and slabs.
+    if (detail) allocations.UseIndependent(device);
   }
 }
 

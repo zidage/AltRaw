@@ -270,6 +270,14 @@ class TransientBufferArena {
    */
   void ReleaseDeviceMemory() noexcept { ResetSlab(); }
 
+  /// After GPU completion and Reset, keep the slabs this frame will use in first-fit order.
+  void ReleaseExcept(const std::vector<bool>& used) {
+    if (used.size() != slabs_.size() || HasLiveAllocations())
+      throw std::runtime_error("TransientBufferArena: invalid slab selection");
+    for (std::size_t i = used.size(); i > 0; --i)
+      if (!used[i - 1]) slabs_.erase(slabs_.begin() + static_cast<std::ptrdiff_t>(i - 1));
+  }
+
   [[nodiscard]] auto CaptureMark() const -> Mark {
     Mark mark;
     mark.reserve(slabs_.size());
@@ -307,6 +315,10 @@ class TransientBufferArena {
     return total;
   }
   [[nodiscard]] auto slab_count() const noexcept -> std::size_t { return slabs_.size(); }
+  /// Capacity in first-fit order. Zero marks the end of the arena.
+  [[nodiscard]] auto SlabCapacity(std::size_t index) const noexcept -> std::size_t {
+    return index < slabs_.size() ? slabs_[index].size : 0;
+  }
   /// The largest capacity of this arena so far.
   [[nodiscard]] auto peak_capacity_bytes() const noexcept -> std::size_t {
     return peak_capacity_bytes_;

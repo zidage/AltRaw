@@ -21,6 +21,8 @@ struct SceneMemoryBindings {
   std::function<bool(const RepairRead&)>                                 resident_repair;
   std::function<std::optional<std::uint64_t>(const CompiledPassOutput&)> lease;
   std::function<std::size_t(SceneWorkMember)>                            capacity;
+  /// Completed packed slabs in allocation order, terminated by zero. Offsets start at zero.
+  std::function<std::size_t(std::size_t)>                                slab_capacity;
   bool                                                                   keep_spare = true;
   const MaskAssetReader*                                                 masks      = nullptr;
 #ifdef ALCEDO_ENABLE_BRUSH_MASK

@@ -19,6 +19,7 @@
 #include "edit/runtime/vulkan/vulkan_film_print_layout.h"
 #include "edit/runtime/vulkan/vulkan_pass_encoder.hpp"
 #include "edit/runtime/vulkan/vulkan_renderer.hpp"
+#include "ui/edit_viewer/frame_sink.hpp"
 #include "vulkan_film_print_test_support.hpp"
 
 namespace altraw {
@@ -287,6 +288,37 @@ TEST(DisplayReadback, ARegionCopiesOnlyTheRequestedPixelsAfterTheLastPostWrite) 
   EXPECT_EQ(p.ranges.at(RangeId(p, "Output pixels")).capacity,
             16ULL * p.output.width * p.output.height);
   EXPECT_EQ(Count(p, "Download staging"), 1);
+
+  struct Viewport final : IFrameSink {
+    void EnsureSize(int, int) override {}
+    auto MapResourceForWrite(FrameMemoryDomain) -> FrameWriteMapping override { return {}; }
+    void UnmapResource() override {}
+    void NotifyFrameReady(const FrameCompletionSubmission&) override {}
+    int  GetWidth() const override { return width; }
+    int  width = 320;
+    int  GetHeight() const override { return 480; }
+  } viewport;
+  request.sink = &viewport;
+  for (bool download : {false, true}) {
+    SCOPED_TRACE(download);
+    request.require_host_output = download;
+    const auto presented        = DescribeSceneMemory(plan, doc, request, Requirements);
+    ASSERT_TRUE(presented.plan) << presented.reason;
+    const auto& frame = *presented.plan;
+    EXPECT_EQ(Count(frame, "Display frame"), 0);
+    EXPECT_EQ(Count(frame, "Output region"), 1);
+    EXPECT_EQ(frame.ranges.at(RangeId(frame, "Output region")).capacity, 320ULL * 480 * 16);
+    EXPECT_LT(Event(frame, Write, "Output region"), Event(frame, LastUse, "Output region"));
+    EXPECT_EQ(Count(frame, "Output pixels"), download ? 1 : 0);
+    EXPECT_EQ(Count(frame, "Download staging"), download ? 1 : 0);
+  }
+  viewport.width              = 160;
+  request.require_host_output = false;
+  const auto resized          = DescribeSceneMemory(plan, doc, request, Requirements);
+  ASSERT_TRUE(resized.plan) << resized.reason;
+  EXPECT_EQ(Count(*resized.plan, "Display frame"), 1);
+  EXPECT_EQ(resized.plan->ranges.at(RangeId(*resized.plan, "Display frame")).capacity,
+            320ULL * 480 * 8);
 }
 
 TEST(DisplayReadback, LargeExportBoundsRetainedBandsAndRejectsMissingStaging) {

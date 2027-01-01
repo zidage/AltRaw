@@ -3,8 +3,10 @@
 
 #include "vulkan/vulkan_shared_frame_image.hpp"
 
+#include <span>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -17,6 +19,8 @@
 #include <unistd.h>
 #endif
 
+#include "vulkan/render_memory_manager.hpp"
+#include "vulkan/vulkan_context.hpp"
 #include "vulkan/vulkan_result.hpp"
 
 #if defined(__APPLE__)
@@ -53,6 +57,20 @@ auto FrameImageCreateInfo(std::uint32_t width, std::uint32_t height, const void*
   return info;
 }
 
+/// A dedicated viewport image bypasses VMA. Charge its physical allocation to the
+/// enclosing render on this thread, just like a block allocated through VMA.
+auto ReserveDisplayFrame(VulkanContext& context, VkDeviceSize bytes)
+    -> RenderMemoryManager::Reservation {
+  auto&                    manager = context.RenderMemory();
+  VulkanBlockRequest       request("Display frame");
+  const auto*              parent = request.Parent();
+  const RenderMemoryDemand demand{manager.LocalHeap(), bytes};
+  auto                     claim = manager.TryReserve(request.operation, std::span(&demand, 1),
+                                  parent ? parent->frame.Pending() : nullptr);
+  if (!claim.reservation) throw std::runtime_error(claim.Diagnostic());
+  return std::move(claim.reservation);
+}
+
 /// Creates @ref VulkanSharedFrameImage::pipeline_image with @p create_next in its create info, and
 /// binds it to a dedicated device-local allocation (memory priority 0.8 when the device has it).
 /// On failure the caller destroys @p image.
@@ -82,7 +100,7 @@ void CreateBoundPipelineImage(VulkanContext& context, VulkanSharedFrameImage& im
   allocate.allocationSize = requirements.size;
   allocate.memoryTypeIndex =
       context.FindMemoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-  auto claim = context.RenderMemory().ReserveLocal("Display frame", requirements.size);
+  auto claim = ReserveDisplayFrame(context, requirements.size);
   ThrowIfVulkanError(
       pipeline.vkAllocateMemory(pipeline_device, &allocate, nullptr, &image.pipeline_memory),
       "vkAllocateMemory (frame image, " + std::to_string(requirements.size) + " bytes)");
@@ -239,7 +257,7 @@ auto CreateVulkanSharedFrameImage(VulkanContext& context, std::uint32_t width, s
     allocate.allocationSize = requirements.size;
     allocate.memoryTypeIndex =
         context.FindMemoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    auto claim = context.RenderMemory().ReserveLocal("Display frame", requirements.size);
+    auto claim = ReserveDisplayFrame(context, requirements.size);
     ThrowIfVulkanError(
         pipeline.vkAllocateMemory(pipeline_device, &allocate, nullptr, &image.pipeline_memory),
         "vkAllocateMemory (frame image, " + std::to_string(requirements.size) + " bytes)");

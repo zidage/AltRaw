@@ -24,6 +24,7 @@
 #include "edit/history/pipeline_document_checkpoint.hpp"
 #include "edit/history/pipeline_edit_batch.hpp"
 #include "edit/input/raw_input_loader.hpp"
+#include "edit/operators/models/grade_skin_retouch_model.hpp"
 #include "edit/operators/models/sharpen_model.hpp"
 #include "edit/runtime/ai_mask_coverage_work.hpp"
 #include "edit/runtime/compiled_mask_stack.hpp"
@@ -342,6 +343,64 @@ struct SceneAllocator {
     return {bytes, gpu.Grow(bytes)};
   }
 };
+
+TEST(SceneMemory, RepeatedPortraitGradesUseOnlyIndividualSlabsThatFit) {
+  auto doc = multi_grade_test::MakeIdentityGradeDocument();
+  multi_grade_test::AddCleanGradesBeforeDrt(doc, {"finish"});
+  for (const auto& id : {doc.PrimaryGrade()->Id(), NodeId{"finish"}})
+    multi_grade_test::GradeAdjustment<GradeSkinRetouchModel>(doc, id, type_ids::GradeSkinRetouch())
+        .ApplyUpdate({.smoothing = 75});
+  constexpr Extent2D             size{4498, 6739};
+  constexpr DevelopCompileSource source{DevelopInputKind::DirectRgb, size, size, size};
+  PipelineApplyRequest           request;
+  request.submission.metadata.frame_role = FrameRole::DetailPatch;
+  const auto            plan             = GraphCompiler::Compile(doc, source, request.geometry);
+  constexpr std::size_t slab             = 384u << 20;
+  // Four half-size slabs have the same total as two full ones, but cannot span a plane.
+  const std::array      capacities{slab / 2, slab, slab / 2, slab / 2, slab, slab / 2, slab, slab};
+  SceneMemoryBindings   bindings;
+  bindings.lease = [&](const auto& output) -> std::optional<std::uint64_t> {
+    if (output.value == plan.sensor_linear_output) return 1;
+    return {};
+  };
+  const auto inspect = [&](std::size_t count, std::size_t expected) {
+    bindings.slab_capacity = [&](std::size_t i) { return i < count ? capacities.at(i) : 0; };
+    const auto result      = DescribeSceneMemory(plan, doc, request, Requirements, bindings);
+    if (!result.plan) throw std::runtime_error(result.reason);
+    const auto& trace = *result.plan;
+    EXPECT_EQ(Count(trace, "Retained scratch"), count);
+    EXPECT_EQ(trace.retained_slab_used.size(), count);
+    for (std::size_t i = 0; i < count; ++i)
+      EXPECT_EQ(trace.retained_slab_used.at(i), capacities.at(i) == slab);
+    std::vector<std::size_t> planes;
+    std::size_t              growth = 0;
+    for (const auto& e : trace.events) {
+      if (e.action == Acquire && trace.ranges.at(*e.range).owner.starts_with("Skin "))
+        growth += trace.ranges.at(*e.range).capacity;
+      if (!e.plane || !e.plane->owner.starts_with("Skin ")) continue;
+      EXPECT_EQ(e.plane->offset, 0u);
+      EXPECT_EQ(trace.ranges.at(*e.range).allocation.bytes, slab);
+      planes.push_back(*e.range);
+    }
+    EXPECT_EQ(growth, expected);
+    EXPECT_EQ(planes.size(), 8u);
+    if (planes.size() == 8) {
+      EXPECT_TRUE(std::equal(planes.begin(), planes.begin() + 4, planes.begin() + 4));
+      EXPECT_EQ(std::set<std::size_t>(planes.begin(), planes.end()).size(), 4u);
+    }
+    vulkan::test::SimulatedAdapter adapter;
+    adapter.limits.heaps[0] = {8 * gib, 8 * gib, 0, 0};
+    adapter.limits.host     = {8 * gib, 8 * gib, 0};
+    const std::array heaps{adapter.manager.Inspect(0)};
+    const auto       placement = PlanRenderMemory(
+        {trace, heaps, [](const InputRange& r) { return RenderBacking{0u, r.capacity}; }});
+    EXPECT_EQ(placement.status, RenderPlacement::Fits) << placement.reason;
+    return placement.peak.additional.bytes;
+  };
+  const auto cold = inspect(0, 4 * slab);
+  EXPECT_EQ(inspect(6, 2 * slab) + 2 * slab, cold);
+  EXPECT_EQ(inspect(8, 0) + 4 * slab, cold);
+}
 
 TEST(SceneMemory, WarmExportCountsOnlyCompletedCompatibleCapacityOnce) {
   const auto           doc  = Mixer(2, true);

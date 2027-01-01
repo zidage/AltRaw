@@ -185,6 +185,20 @@ class PlanExecutor {
           defer_parameters ? &parameter_bytes : nullptr);
       if (!join && bound.Runs(plan, GpuPassKind::SceneJoin))
         throw std::runtime_error("Missing scene join encoder");
+      // BeginRender waited for the previous submission. Return incompatible storage before
+      // placement reads heap usage and the application limit. Scene writes still allocate lazily.
+      if (bound.Writes(plan.sensor_linear_output)) {
+        workspace.ReleaseStalePublishedImagesAndIdleTextures(plan.sensor_linear_output);
+        workspace.TransientBuffers().ReleaseDeviceMemory();
+      }
+      workspace.EnsureSceneWorkImages(geometry_extent);
+      auto& pool       = workspace.SceneWork();
+      bool  keep_spare = !exact_release;
+      if constexpr (requires { workspace.Device().CanKeepSceneSpare(plan.scene_bytes); }) {
+        if (keep_spare && pool.Capacity(SceneWorkMember{bound.SlotCount()}))
+          keep_spare = workspace.Device().CanKeepSceneSpare(plan.scene_bytes);
+      }
+      pool.Trim(bound.SlotCount() + keep_spare);
 #ifdef HAVE_VULKAN
       std::optional<VulkanMemoryTransfer> moves;
       if constexpr (std::is_same_v<Backend, VulkanBackend>) {
@@ -219,7 +233,6 @@ class PlanExecutor {
           const bool highlights_reconstruct =
               develop_node != nullptr && develop_node->Params().Params().highlights_reconstruct;
           const auto h2d_before = workspace.Device().HostToDeviceBytes();
-          workspace.ReleaseStalePublishedImagesAndIdleTextures(plan.sensor_linear_output);
           {
             GpuWorkSample<Device> gpu(device);
             try {
@@ -340,14 +353,6 @@ class PlanExecutor {
 #ifdef HAVE_VULKAN
       recheck(ExportBoundary::Scene);
 #endif
-      workspace.EnsureSceneWorkImages(geometry_extent);
-      auto& pool       = workspace.SceneWork();
-      bool  keep_spare = !exact_release;
-      if constexpr (requires { workspace.Device().CanKeepSceneSpare(plan.scene_bytes); }) {
-        if (keep_spare && pool.Capacity(SceneWorkMember{bound.SlotCount()}))
-          keep_spare = workspace.Device().CanKeepSceneSpare(plan.scene_bytes);
-      }
-      pool.Trim(bound.SlotCount() + keep_spare);
       const auto& work         = bound.Work();
       const auto& steps        = work.steps;
       int         grade_index  = 0;
@@ -579,6 +584,18 @@ class PlanExecutor {
         }
       }
       const bool mixers_completed = mixers.Complete(device, plan);
+      // The driver may lower the budget after a large scene allocation. No scene member
+      // has a reader after the observations. Return these buffers before the presenter
+      // allocates the visible crop if another image no longer fits.
+      if constexpr (requires { workspace.Device().CanKeepSceneSpare(plan.scene_bytes); }) {
+        if (!exact_release && !display_valid && request && request->sink &&
+            plan.geometry.render_extent != plan.output_geometry.render_extent &&
+            pool.MemberCount() && !workspace.Device().CanKeepSceneSpare(plan.scene_bytes)) {
+          if (!mixers_completed)
+            workspace.Device().SynchronizeRecordedWork(device.CommandContext());
+          pool.Trim(0);
+        }
+      }
       if (exact_release) {
         if (!mixers_completed) workspace.Device().SynchronizeRecordedWork(device.CommandContext());
         workspace.TransientBuffers().Reset();

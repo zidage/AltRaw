@@ -314,13 +314,8 @@ void TraceDevelop(InputTrace& t, const PipelineDocument& doc, const PreparedRawI
     } else
       t.Event(Alias, sensor);
     if (sample) {
-      t.Allocate("Sample order", sizeof(std::uint32_t));
-      t.Allocate("Sample sums", kPipelinePointSampleSumCount * sizeof(float));
-      if (!plan.repair_reads.empty()) {
-        t.Event(Read, sensor);
-        if (!IsIdentityResample(plan.geometry)) t.Image("Original camera sample", t.plan.render);
-      } else
-        t.Event(Read, geometry);
+      t.Event(Read, plan.repair_reads.empty() ? geometry : sensor);
+      TraceCameraSample(t, plan);
     }
     if (exact && plan.encode_geometry_resample) {
       t.Event(LastUse, sensor);

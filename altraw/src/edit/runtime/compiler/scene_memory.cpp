@@ -62,6 +62,8 @@ class SceneTrace {
   void Run(const SceneMemoryBindings& bindings, const std::map<GraphValueId, Bytes>& leases = {}) {
     bindings_        = &bindings;
     t_.stage         = "Scene input";
+    if (!bound_.Writes(plan_.sensor_linear_output))
+      storage_.scratch.BindRetained(bindings.slab_capacity);
     const auto bytes = Size(extent_, 16);
     if (bindings.capacity) {
       for (Id member = 0; member < members_.size(); ++member) {
@@ -171,13 +173,21 @@ class SceneTrace {
       RetireMembers({});
       storage_.textures.ReleaseIdle();
     }
-    if (request_.require_host_output) {
+    const auto output = t_.plan.output;
+    if (request_.sink && (request_.sink->GetWidth() != static_cast<int>(output.width) ||
+                          request_.sink->GetHeight() != static_cast<int>(output.height))) {
+      t_.step.reset();
+      t_.stage = "Presentation";
+      t_.Allocate("Display frame", Size(output, 8), Rgba16f, output);
+    }
+    // RegionTexture also crops a padded detail frame for the viewport, without a host copy.
+    if (request_.require_host_output || (request_.sink && extent_ != t_.plan.output)) {
       t_.step.reset();
       t_.plan.boundaries.readback = t_.plan.events.size();
-      t_.stage = "Download";
+      t_.stage                    = request_.require_host_output ? "Download" : "Presentation";
       t_.owner = "Display";
-      if (!display_) throw std::runtime_error("No display image for download");
-      storage_.Output(*display_, plan_);
+      if (!display_) throw std::runtime_error("No display image for output");
+      storage_.Output(*display_, plan_, request_.require_host_output);
     }
   }
 
@@ -624,6 +634,13 @@ void TraceRepairs(InputTrace& t, const ExecutionPlan& plan, const PipelineDocume
   t.Retire(index);
 }
 
+void TraceCameraSample(InputTrace& t, const ExecutionPlan& plan) {
+  if (!plan.repair_reads.empty() && !IsIdentityResample(plan.geometry))
+    t.Image("Original camera sample", t.plan.render);
+  t.Allocate("Sample order", sizeof(std::uint32_t));
+  t.Allocate("Sample sums", kPipelinePointSampleSumCount * sizeof(float));
+}
+
 void TraceScene(InputTrace& trace, const ExecutionPlan& plan, const BoundScene& bound,
                 const PipelineDocument& document, const PipelineApplyRequest& request,
                 const LutResourceResolver& resources, const SceneMemoryBindings& bindings,
@@ -673,16 +690,15 @@ auto DescribeSceneMemory(const ExecutionPlan& plan, const PipelineDocument& docu
           leases.emplace(output.value, *handle);
           return true;
         });
-    if (!plan.repair_reads.empty()) {
-      if (bound.Runs(plan, GpuPassKind::GeometryResample) &&
-          (!fused || bound.Writes(plan.develop_output))) {
-        memory::TraceRepairs(trace, plan, document, bindings);
-        if (!fused) trace.Image("Geometry", trace.plan.render);
-      }
-      if (point && point->stage == PipelineSampleStage::DevelopCameraRgb &&
-          !IsIdentityResample(plan.geometry))
-        trace.Image("Original camera sample", trace.plan.render);
+    trace.stage = "Geometry";
+    if (fused ? bound.Writes(plan.develop_output)
+              : bound.Runs(plan, GpuPassKind::GeometryResample)) {
+      memory::TraceRepairs(trace, plan, document, bindings);
+      if (!fused && plan.encode_geometry_resample) trace.Image("Geometry", trace.plan.render);
     }
+    if (point && point->stage == PipelineSampleStage::DevelopCameraRgb)
+      memory::TraceCameraSample(trace, plan);
+    trace.stage = "Scene input";
     if (bound.Writes(plan.develop_output)) trace.plan.ap1 = trace.Image("AP1", trace.plan.render);
     memory::ParameterStorage::CommandContext context;
     arena.UploadDirty(context);

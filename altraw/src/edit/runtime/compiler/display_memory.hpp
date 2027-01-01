@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <functional>
 #include <map>
 #include <span>
 #include <vector>
@@ -65,10 +66,22 @@ class Textures {
 class TransientStorage {
  public:
   TransientStorage(InputTrace& trace, bool exact) : t_(trace), exact_(exact) {}
+  void BindRetained(const std::function<std::size_t(std::size_t)>& capacity) {
+    if (exact_ || !capacity) return;
+    first_retained_ = t_.plan.ranges.size();
+    while (const auto bytes = capacity(slabs_.size())) {
+      const auto id = t_.Allocate("Retained scratch", bytes, Buffer, {}, true);
+      slabs_.emplace_back(id, 0);
+      t_.plan.retained_slab_used.push_back(false);
+    }
+  }
+
   auto Plane(std::string_view name, Extent2D extent, Bytes stride) -> Id {
     using Arena      = TransientBufferArena<VulkanBackend>;
     const auto bytes = Size(extent, stride);
     const auto bind  = [&](Id id, Bytes offset) {
+      if (id >= first_retained_ && id - first_retained_ < t_.plan.retained_slab_used.size())
+        t_.plan.retained_slab_used[id - first_retained_] = true;
       t_.Event(Bind, id);
       t_.plan.events.back().plane = TransientPlane{name, extent, offset, bytes};
       return id;
@@ -146,6 +159,7 @@ class TransientStorage {
  private:
   InputTrace&                       t_;
   bool                              exact_;
+  Id                                first_retained_ = 0;
   std::vector<std::pair<Id, Bytes>> slabs_;
   std::vector<Bytes>                mark_;
 };
@@ -229,7 +243,7 @@ class SceneStorage {
   /// Allocate or reuse staging for a blocking read. The previous band can still be on the host.
   auto Readback(std::string_view name, Bytes bytes, std::optional<Id> busy = {}) -> Id;
   void DownloadImage(Id source, Extent2D extent);
-  void Output(Id display, const ExecutionPlan& plan);
+  void Output(Id display, const ExecutionPlan& plan, bool download);
 
  private:
   std::optional<Id> dummy_lut_, dummy_color_, dummy_mask_;
