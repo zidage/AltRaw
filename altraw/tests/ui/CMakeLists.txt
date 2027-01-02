@@ -1540,6 +1540,25 @@ alcedo_ui_gtest_discover_tests(SettingsAboutQmlTest
 )
 alcedo_register_test_target(SettingsAboutQmlTest ui)
 
+add_executable(PythonActionsViewsTest
+    ${ALCEDO_TEST_ROOT}/ui/python_actions_views_test.cpp
+    ${ALCEDO_SRC_DIR}/config/resource.qrc
+)
+target_include_directories(PythonActionsViewsTest PRIVATE ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR})
+target_link_libraries(PythonActionsViewsTest PRIVATE
+    AutomationHostLib AppDiagnostics GTest::gtest Qt6::Core Qt6::Test Qt6::Qml Qt6::Quick
+    Qt6::QuickControls2 Qt6::QuickEffects Qt6::Svg Qt6::Widgets)
+target_compile_definitions(PythonActionsViewsTest PRIVATE ALCEDO_TEST_SRC_DIR="${ALCEDO_SRC_DIR}")
+alcedo_ui_gtest_discover_tests(PythonActionsViewsTest
+    TEST_PREFIX "PythonActionsViewsTest."
+    PROPERTIES LABELS "workspace_qml;settings"
+)
+alcedo_register_test_target(PythonActionsViewsTest ui)
+add_dependencies(PythonActionsViewsTest PythonActionsFiles)
+add_custom_command(TARGET PythonActionsViewsTest POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${actions_root}
+            "$<TARGET_FILE_DIR:PythonActionsViewsTest>/python" VERBATIM)
+
 # AI Models plan AM4: Settings > AI Models on the production SettingDialog and module host with
 # the signed AI model test feed and a held downloader (feed check per page opening, download
 # statement), and the page alone with CLIP stand-ins (active border, Activate, Remove).
@@ -3880,3 +3899,24 @@ alcedo_ui_gtest_discover_tests(EditorCheckpointNavigationTest
     PROPERTIES LABELS "workspace_qml;interaction_policy;integration")
 alcedo_register_test_target(EditorCheckpointNavigationTest ui)
 alcedo_link_quickqanava_qml(EditorCheckpointNavigationTest)
+
+add_executable(PythonActionsEditorTest
+    ${ALCEDO_TEST_ROOT}/ui/python_actions_editor_test.cpp
+    ${ALCEDO_SRC_DIR}/ui/alcedo_main/application_module_qml_types.cpp
+    ${ALCEDO_SRC_DIR}/config/resource.qrc
+)
+target_include_directories(PythonActionsEditorTest PRIVATE ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR})
+target_link_libraries(PythonActionsEditorTest PRIVATE
+    AutomationHostLib AppDiagnostics GTest::gtest Qt6::Core Qt6::Test Qt6::Qml Qt6::Quick
+    Qt6::QuickControls2 Qt6::QuickEffects Qt6::Svg Qt6::Widgets)
+alcedo_link_quickqanava_qml(PythonActionsEditorTest)
+target_compile_definitions(PythonActionsEditorTest PRIVATE ALTRAW_EDITOR_CLI="$<TARGET_FILE:alcedo_cli>" ALCEDO_TEST_SRC_DIR="${ALCEDO_SRC_DIR}")
+alcedo_ui_gtest_discover_tests(PythonActionsEditorTest
+    TEST_PREFIX "PythonActionsEditorTest."
+    PROPERTIES LABELS "workspace_qml;editor"
+)
+alcedo_register_test_target(PythonActionsEditorTest ui)
+add_dependencies(PythonActionsEditorTest PythonActionsFiles alcedo_cli)
+add_custom_command(TARGET PythonActionsEditorTest POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${actions_root}
+            "$<TARGET_FILE_DIR:PythonActionsEditorTest>/python" VERBATIM)

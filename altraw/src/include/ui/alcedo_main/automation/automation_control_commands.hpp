@@ -12,17 +12,16 @@
 namespace altraw::automation {
 
 /// The control state that `control.*`, `state.get`, and `control.changed` report: `held`,
-/// `revoked_by_user`, and `holder_name`. A null @p owner is the headless host, where the agent
-/// always holds control.
+/// `revoked_by_user`, and `holder_name`.
 auto AutomationControlState(const ui::AgentControlOwner* owner) -> QJsonObject;
 
 /// The agent control rules of a GUI session over @p owner: a state-changing command needs
 /// control (-32003 without it, -32004 after the user took control), and its summary shows in the
 /// agent task while it runs. @p owner must outlive every dispatch.
-auto MakeAgentStateChangeControl(ui::AgentControlOwner* owner) -> AutomationStateChangeControl;
+auto MakeAgentStateChangeControl(ui::AgentControlOwner* owner, bool headless)
+    -> AutomationStateChangeControl;
 
-/// Registers `control.acquire`, `control.release`, and `control.get`. With a null @p owner
-/// (headless host) the agent always holds control and the commands report `held: true`. Returns
+/// Registers `control.acquire`, `control.release`, and `control.get`. Returns
 /// false and writes @p error when a registration fails.
 [[nodiscard]] auto RegisterAutomationControlCommands(AutomationCommandRegistry& registry,
                                                      ui::AgentControlOwner*     owner,

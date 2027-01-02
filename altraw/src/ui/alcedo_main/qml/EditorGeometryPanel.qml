@@ -579,6 +579,11 @@ Item {
             }
 
             Item { Layout.fillHeight: true }
+
+            ExtensionSections {
+                group: "editor.adjustments.sections/builtin.geometry"
+                enabled: root.controlsEnabled
+            }
         }
 
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }

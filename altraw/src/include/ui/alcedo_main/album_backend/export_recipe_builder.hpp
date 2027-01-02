@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <QJsonArray>
 #include <QList>
 #include <QObject>
 #include <QPointer>
@@ -10,6 +11,7 @@
 #include <QStringList>
 #include <QVariantList>
 #include <QVariantMap>
+#include <functional>
 #include <optional>
 #include <variant>
 
@@ -23,6 +25,8 @@ namespace altraw::ui {
 /// `export.run` command. The map form (ExportRecipeBuilder::FromVariantMap and ToVariantMap)
 /// uses the member names as keys.
 struct ExportRecipeOptions {
+  /// Submitted values are independent of future edits. Not part of saved presets.
+  QJsonArray processors;
   /// JPEG, PNG, TIFF, or EXR. An HDR image always exports as an UltraHDR JPEG.
   QString format            = QStringLiteral("JPEG");
   int     bit_depth         = 8;
@@ -63,6 +67,8 @@ struct ExportRecipeOptions {
   /// ExportRecipeBuilder::OutputColors(), which replaces that encoding for the pixels and
   /// the embedded ICC profile (ExportRecipe::output_color_).
   QString output_color      = QStringLiteral("drt");
+  /// Per-run automation request. Does not change the saved panel options.
+  bool    require_rgb8_png  = false;
 };
 
 /// The options of an Edit in Photoshop handoff that the user chooses
@@ -251,6 +257,9 @@ class ExportRecipeBuilder final : public QObject {
 
  signals:
   void PresetsChanged();
+
+ public:
+  std::function<QString(const QJsonArray&)> resolve_processors;
 
  private:
   QPointer<ImportExportHandler> import_export_;

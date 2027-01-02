@@ -125,7 +125,7 @@ auto RegisterAutomationTaskCommands(AutomationCommandRegistry& registry,
       "Cancels the task 'task_id' as its cancel button in the task list does, and returns the "
       "task after the cancel: the state 'canceling' while its work stops, or 'canceled' for a "
       "task whose work had not started (a queued scan). tasks.wait returns the final state. A "
-      "finished task is returned unchanged. An export, or another task that has no cancel, "
+      "finished task is returned unchanged. A task that has no cancel "
       "answers -32002 (rejected) with data.error 'not_cancelable'.");
   cancel.changes_state = true;
   cancel.params_schema = AutomationClosedParamsSchema(
@@ -146,10 +146,12 @@ auto RegisterAutomationTaskCommands(AutomationCommandRegistry& registry,
       return;
     }
     const bool import = task_id == tracker->RunningImportId();
+    const bool exporting = task_id == tracker->RunningExportId();
     if (import) {
       host->import_export()->CancelImport();
-    } else if (task_id == tracker->RunningExportId() ||
-               !host->background_tasks()->CancelTask(task_id)) {
+    } else if (exporting) {
+      host->import_export()->CancelExport();
+    } else if (!host->background_tasks()->CancelTask(task_id)) {
       const QString message = QStringLiteral("The task %1 cannot be canceled.").arg(task_id);
       reply.SendError(AutomationErrorCode::Rejected, message,
                             QJsonObject{{"reason", message}, {"error", "not_cancelable"}});
@@ -159,10 +161,11 @@ auto RegisterAutomationTaskCommands(AutomationCommandRegistry& registry,
     auto* pending = new AutomationCommandWait(std::move(reply), host);
     QMetaObject::invokeMethod(
         pending,
-        [pending, tracker, task_id, import, before = *task] {
+        [pending, tracker, task_id, import, exporting, before = *task] {
           QJsonObject after = tracker->Task(task_id).value_or(before);
           // The import task reads "running" until the import stops; its cancel is requested.
-          if (import && !AutomationTaskTracker::IsTerminalState(after.value("state").toString())) {
+          if ((import || exporting) &&
+              !AutomationTaskTracker::IsTerminalState(after.value("state").toString())) {
             after.insert("state", QStringLiteral("canceling"));
           }
           pending->SendResult(after);

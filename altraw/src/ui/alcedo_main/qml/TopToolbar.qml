@@ -126,6 +126,18 @@ Rectangle {
                     enabled: root.host && root.host.backendInteractive
                     onTriggered: root.host.requestSaveProject()
                 }
+                Instantiator {
+                    model: appModules.extensionViews?.catalog["menus.items/builtin.file"] || []
+                    delegate: AppMenuItem {
+                        required property var modelData
+                        text: qsTranslate("Extensions", modelData.label)
+                        enabled: !modelData.reason
+                        Accessible.description: modelData.reason || ""
+                        onTriggered: appModules.extensionViews.activate(modelData.id)
+                    }
+                    onObjectAdded: (i, item) => fileMenu.addItem(item)
+                    onObjectRemoved: (i, item) => fileMenu.removeItem(item)
+                }
             }
         }
 

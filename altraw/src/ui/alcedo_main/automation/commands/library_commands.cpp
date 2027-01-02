@@ -223,7 +223,7 @@ auto FileFailureItems(const QVariantMap& result) -> QJsonArray {
 /// failed ids, or an error when nothing was deleted. The error of a delete that kept the file of
 /// each mounted photo has `data.file_failures`.
 void AnswerDelete(AutomationCommandWait* wait, const QVariantMap& result) {
-  if (wait == nullptr || wait->IsAnswered()) {
+  if (wait == nullptr) {
     return;
   }
   const QString    message = result.value(QStringLiteral("message")).toString();

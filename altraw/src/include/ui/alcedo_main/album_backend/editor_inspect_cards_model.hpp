@@ -60,7 +60,7 @@ class EditorInspectCardsModel final : public QAbstractListModel {
   Q_PROPERTY(int count READ count NOTIFY LayoutChanged)
   Q_PROPERTY(bool canAddCard READ can_add_card NOTIFY LayoutChanged)
   Q_PROPERTY(QStringList openTypes READ open_types NOTIFY LayoutChanged)
-  Q_PROPERTY(QStringList availableTypes READ available_types CONSTANT)
+  Q_PROPERTY(QStringList availableTypes READ available_types NOTIFY LayoutChanged)
   Q_PROPERTY(uint scopeMask READ scope_mask NOTIFY ScopeMaskChanged)
   /// Whether a comparison shows two photo slots; scope cards then show their source.
   Q_PROPERTY(bool comparisonActive READ comparison_active NOTIFY ComparisonActiveChanged)
@@ -124,6 +124,8 @@ class EditorInspectCardsModel final : public QAbstractListModel {
   [[nodiscard]] auto        count() const -> int { return static_cast<int>(cards_.size()); }
   [[nodiscard]] auto        can_add_card() const -> bool;
   [[nodiscard]] auto        open_types() const -> QStringList;
+  /// Reload saved placements when the verified set of package cards changes.
+  void                      SetExtensionCards(const QStringList& ids);
   [[nodiscard]] auto        available_types() const -> QStringList { return available_types_; }
   [[nodiscard]] auto        scope_mask() const -> uint { return scope_mask_; }
   /// The union of the `altraw::ScopeType` bits of the expanded cards that show photo slot

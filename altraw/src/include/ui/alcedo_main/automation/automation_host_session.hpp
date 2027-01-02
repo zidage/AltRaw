@@ -58,6 +58,8 @@ class AutomationHostSession final : public QObject {
   AutomationHostSession(const AutomationHostSession&)                    = delete;
   auto operator=(const AutomationHostSession&) -> AutomationHostSession& = delete;
 
+  /// Register commands for the desktop without opening a socket or publishing a session file.
+  bool               StartLocal(QString* error);
   /// Registers the commands, listens, and writes the session file. Fails when the session name
   /// is invalid, a live process of another host uses the session file, a registration fails, or
   /// the server or the session file cannot start. A failed start leaves no session file.
@@ -86,6 +88,7 @@ class AutomationHostSession final : public QObject {
   QString                      socket_name_;
   QDateTime                    started_at_;
   bool                         session_file_written_ = false;
+  bool                         local_ready_          = false;
   bool                         stopped_              = false;
 };
 

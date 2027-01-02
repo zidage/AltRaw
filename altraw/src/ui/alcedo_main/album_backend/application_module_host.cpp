@@ -34,13 +34,14 @@
 #include "app/model_asset_catalog.hpp"
 #include "app/project_package_backend.hpp"
 #include "app/project_service.hpp"
+#include "app/python_actions_runtime.hpp"
 #include "edit/graph/develop_node_model.hpp"
 #include "edit/input/ai_denoise_model_session.hpp"
 #include "edit/input/raw_sensor_layout.hpp"
 #include "edit/pipeline/pipeline_executor.hpp"
 #include "edit/runtime/lens/lens_calibration_resolver.hpp"
-#include "io/image/embedded_preview_reader.hpp"
 #include "image/image.hpp"
+#include "io/image/embedded_preview_reader.hpp"
 #include "ui/alcedo_main/album_backend/display_profile_readout.hpp"
 #include "ui/alcedo_main/album_backend/editor_adjustment_models.hpp"
 #include "ui/alcedo_main/album_backend/editor_history_models.hpp"
@@ -50,9 +51,10 @@
 #include "ui/alcedo_main/album_backend/editor_session_mask_asset_port.hpp"
 #include "ui/alcedo_main/album_backend/editor_session_task_port.hpp"
 #include "ui/alcedo_main/album_backend/editor_session_thumbnail_port.hpp"
+#include "ui/alcedo_main/album_backend/extension_views.hpp"
 #include "ui/alcedo_main/album_backend/library_grid_layout_model.hpp"
-#include "ui/alcedo_main/album_backend/library_tile_layer.hpp"
 #include "ui/alcedo_main/album_backend/library_preset_preview_source.hpp"
+#include "ui/alcedo_main/album_backend/library_tile_layer.hpp"
 #include "ui/alcedo_main/album_backend/mask_thumbnail_image_provider.hpp"
 #include "ui/alcedo_main/album_backend/path_utils.hpp"
 #include "ui/alcedo_main/album_backend/system_icon_image_provider.hpp"
@@ -126,7 +128,8 @@ void ReportSurvivingProjectServices(const ProjectServiceWatch& watch) {
 ApplicationModuleHost::ApplicationModuleHost(QObject* parent, LifecycleObserver observer,
                                              PackageServiceFactories package_services,
                                              MountWatcherMode        mount_watcher)
-    : QObject(parent), lifecycle_observer_(std::move(observer)) {
+    : QObject(parent), lifecycle_observer_(std::move(observer)),
+      extensions_(package_services.extensions ? package_services.extensions() : ExtensionRegistry{}) {
   // Removes the runtime workspaces and DB snapshots that an abnormal exit or a failed removal
   // left in the project temp root. Workspaces that a live process holds stay.
   project_pack::RemoveAbandonedProjectTempFiles(project_pack::ProjectTempRoot());
@@ -149,6 +152,8 @@ ApplicationModuleHost::ApplicationModuleHost(QObject* parent, LifecycleObserver 
   model_download_service_ =
       std::make_unique<altraw::ModelDownloadService>(*download_service_);
   RecordConstruction("ModelDownloadService", model_download_service_.get());
+  python_runtime_ = std::make_unique<altraw::PythonActionsRuntime>(this);
+  RecordConstruction("PythonActionsRuntime", python_runtime_.get());
   updates_ = std::make_unique<altraw::UpdateService>(*download_service_, this);
   RecordConstruction("UpdateService", updates_.get());
   // Loads the persisted LUT inventory without network access (plan 4.3).
@@ -603,9 +608,41 @@ ApplicationModuleHost::ApplicationModuleHost(QObject* parent, LifecycleObserver 
   editor_session_->SetInteractionPolicy(interaction_policy_.get());
   editor_session_->SetAlbumCatalog(library_.get());
   editor_session_->SetErrorRecordService(error_records_.get());
-  // control.acquire waits while the user drags a slider: the pending input of the editor has a
-  // sequence that no Release or Cancel boundary sealed. Every session result and state change
-  // can end that state, so the waiting acquires are tried again on both.
+  library_->selection()->SetWriteAllowed(
+      [this] { return interaction_policy_ && interaction_policy_->CanChangeStateAsUser(); });
+  agent_control_->SetBackgroundWork(
+      [this] {
+        return (import_export_ &&
+                (import_export_->ExportInFlight() || import_export_->ImportRunning())) ||
+               (background_tasks_ &&
+                (background_tasks_->HasActiveTask(kLibraryWriteTasks) ||
+                 background_tasks_->HasActiveTask(std::array{
+                     BackgroundTaskKind::MountScan, BackgroundTaskKind::ModelDownload,
+                     BackgroundTaskKind::PhotoStackUpdate, BackgroundTaskKind::MaintenanceApply,
+                     BackgroundTaskKind::EditorSave}))) ||
+               (project_ && project_->project_save_pending()) ||
+               (project_launch_ && project_launch_->launch_busy());
+      },
+      [this] {
+        if (import_export_) {
+          import_export_->CancelExport();
+          import_export_->CancelImport();
+        }
+      });
+  extension_views_ = new ExtensionViews(*this);
+  interaction_policy_->SetWriteBusyReader(
+      [this] { return import_export_ && import_export_->ExportInFlight(); });
+  connect(import_export_.get(), &ImportExportHandler::ExportStateChanged, interaction_policy_.get(),
+          &InteractionPolicyController::PolicyChanged);
+  connect(import_export_.get(), &ImportExportHandler::ExportStateChanged, agent_control_.get(),
+          &AgentControlOwner::WorkChanged);
+  connect(import_export_.get(), &ImportExportHandler::ImportStateChanged, agent_control_.get(),
+          &AgentControlOwner::WorkChanged);
+  connect(background_tasks_.get(), &BackgroundTaskController::TasksChanged, agent_control_.get(),
+          &AgentControlOwner::WorkChanged, Qt::QueuedConnection);
+  connect(project_.get(), &ProjectModule::projectSaveFinished, agent_control_.get(),
+          &AgentControlOwner::WorkChanged);
+  // The slider sequence stays open until the editor accepts Release or Cancel.
   agent_control_->SetUnsealedInputReader([session = editor_session_.get()] {
     const auto pending = session->PeekPendingInput();
     return std::any_of(pending.sequences.begin(), pending.sequences.end(),
@@ -693,7 +730,12 @@ ApplicationModuleHost::ApplicationModuleHost(QObject* parent, LifecycleObserver 
             [this, holder](EditorGpuResourceReleaseHooks::ReleaseCompletion on_released) {
               const auto scheduler = editor_session_scheduler_;
               const bool editor_export =
-                  holder == EditorGpuReleaseHolder::Export && import_export_->EditorExportActive();
+                  holder == EditorGpuReleaseHolder::Export &&
+                  (import_export_->EditorExportActive() ||
+                   (editor_session_ && editor_session_->has_image() && workspace_router_ &&
+                    workspace_router_->workspace() == "editor"));
+              if (holder == EditorGpuReleaseHolder::Export && !editor_export)
+                import_export_->FinishEditorRestore({});
               if (editor_export &&
                   (!scheduler || !editor_session_runtime_ || !editor_session_runtime_->service)) {
                 import_export_->FinishEditorRestore({});
@@ -801,6 +843,8 @@ ApplicationModuleHost::ApplicationModuleHost(QObject* parent, LifecycleObserver 
   RecordConstruction("LogFolderController", log_folder_.get());
   project_launch_ = std::make_unique<ProjectLaunchCoordinator>(project_.get(), this);
   RecordConstruction("ProjectLaunchCoordinator", project_launch_.get());
+  connect(project_launch_.get(), &ProjectLaunchCoordinator::LaunchStateChanged,
+          agent_control_.get(), &AgentControlOwner::WorkChanged);
   project_launch_->SetInteractionPolicy(interaction_policy_.get());
   application_close_ = std::make_unique<ApplicationCloseCoordinator>(
       editor_session_.get(), workspace_router_.get(), project_.get(), this);
@@ -1258,6 +1302,7 @@ ApplicationModuleHost::~ApplicationModuleHost() {
   destroy(adjustment_transfer_, "AdjustmentTransferController");
   destroy(nikon_he_recovery_, "NikonHeRecoveryController");
   destroy(photoshop_, "PhotoshopHandoff");
+  delete std::exchange(extension_views_, nullptr);
   destroy(export_recipe_, "ExportRecipeBuilder");
   destroy(export_queue_, "ExportQueue");
   destroy(import_export_, "ImportExportHandler");
@@ -1282,6 +1327,7 @@ ApplicationModuleHost::~ApplicationModuleHost() {
   destroy(lut_packages_, "LutPackageService");
   destroy(lut_library_, "LutLibraryService");
   destroy(updates_, "UpdateService");
+  destroy(python_runtime_, "PythonActionsRuntime");
   destroy(model_download_service_, "ModelDownloadService");
   destroy(download_service_, "DownloadService");
   destroy(agent_control_, "AgentControlOwner");

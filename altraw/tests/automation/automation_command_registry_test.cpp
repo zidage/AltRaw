@@ -211,6 +211,23 @@ TEST(AutomationCommandRegistryTest, SecondSendAfterResultIsIgnored) {
 TEST(AutomationCommandRegistryTest, HandlerThatMissesTimeoutGetsTimeoutError) {
   AutomationCommandRegistry      registry;
   std::optional<AutomationReply> held_reply;
+  bool                           revoked     = false;
+  int                            completions = 0;
+  AutomationStateChangeControl   rules;
+  rules.begin_command = [](const QString& caller, const QString&, const QString&) -> quint64 {
+    EXPECT_EQ(caller, "client");
+    return 17;
+  };
+  rules.write_timed_out = [&](const QString& caller) {
+    EXPECT_EQ(caller, "client");
+    revoked = true;
+  };
+  rules.end_command = [&](quint64 token, bool success) {
+    EXPECT_EQ(token, 17u);
+    EXPECT_FALSE(success);
+    ++completions;
+  };
+  registry.SetStateChangeControl(std::move(rules));
   AutomationCommandSpec          spec = RatingCommand();
   spec.handler                        = [&held_reply](const QJsonObject&, AutomationReply reply) {
     held_reply.emplace(std::move(reply));
@@ -221,7 +238,7 @@ TEST(AutomationCommandRegistryTest, HandlerThatMissesTimeoutGetsTimeoutError) {
   registry.Dispatch(
       MakeRequest(QStringLiteral("library.rate"),
                   QJsonObject{{"rating", 1}, {"element_ids", QJsonArray{1}}, {"timeout_ms", 20}}),
-      log.MakeReply(QJsonValue(1)));
+      log.MakeReply(QJsonValue(1)), "client");
 
   QElapsedTimer timer;
   timer.start();
@@ -231,9 +248,12 @@ TEST(AutomationCommandRegistryTest, HandlerThatMissesTimeoutGetsTimeoutError) {
   ASSERT_EQ(log.responses.size(), 1U);
   EXPECT_EQ(log.responses[0].error->code, AutomationErrorCode::Timeout);
 
+  EXPECT_TRUE(revoked);
+  EXPECT_EQ(completions, 0);
   // The operation finishes later. The client already has its one response.
   held_reply->SendResult(QJsonObject{});
   held_reply.reset();
+  EXPECT_EQ(completions, 1);
   EXPECT_EQ(log.responses.size(), 1U);
 }
 

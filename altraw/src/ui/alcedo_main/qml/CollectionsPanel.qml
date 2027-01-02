@@ -22,23 +22,7 @@ ColumnLayout {
     property bool sortDescending: false
     property string activeUtilityTab: "search"
     property var maintenanceController: null
-    readonly property var utilityTabs: [
-        {
-            tabId: "search",
-            label: qsTr("Search"),
-            iconSource: "qrc:/panel_icons/search.svg"
-        },
-        {
-            tabId: "background-tasks",
-            label: qsTr("Background Tasks"),
-            iconSource: "qrc:/panel_icons/clock-play.svg"
-        },
-        {
-            tabId: "maintenance",
-            label: qsTr("Project Maintenance"),
-            iconSource: "qrc:/panel_icons/database-cog.svg"
-        }
-    ]
+    LibraryUtilities { id: utilities; panel: panel }
     signal importRequested()
     // Import Folder (#1078). @p action: "" for Import Folder... of the Import menu, "mount" for
     // the + of the Disk section, "import" or "mount" for the buttons of a volume card.
@@ -1011,17 +995,19 @@ ColumnLayout {
             }
 
             Repeater {
-                model: panel.utilityTabs
+                model: utilities.entries
 
                 delegate: NavRow {
                     required property var modelData
                     objectName: modelData.tabId === "maintenance"
                                 ? "projectMaintenanceLauncher"
                                 : "collectionsUtility_" + modelData.tabId
-                    enabled: modelData.tabId !== "maintenance"
-                             || (!!panel.maintenanceController
-                                 && panel.maintenanceController.available)
-                    activeFocusOnTab: enabled && modelData.tabId === "maintenance"
+                    enabled: modelData.available
+                    activeFocusOnTab: enabled
+                    Accessible.description: modelData.reason
+                    ToolTip.text: modelData.reason || modelData.label
+                    ToolTip.visible: utilityHover.hovered
+                    HoverHandler { id: utilityHover }
                     Keys.onReturnPressed: activated()
                     Keys.onSpacePressed: activated()
                     Accessible.onPressAction: if (enabled) activated()
@@ -1030,13 +1016,7 @@ ColumnLayout {
                     label: modelData.label
                     onActivated: {
                         panel.activeUtilityTab = modelData.tabId
-                        if (modelData.tabId === "search") {
-                            panel.searchRequested()
-                        } else if (modelData.tabId === "background-tasks") {
-                            panel.backgroundTasksRequested()
-                        } else if (modelData.tabId === "maintenance") {
-                            panel.projectMaintenanceRequested()
-                        }
+                        utilities.run(modelData.tabId)
                     }
                 }
             }

@@ -36,6 +36,38 @@ void DrainEvents() {
   }
 }
 
+TEST(AgentControlOwnerTest, OnlyTheImplicitWriterCanCancelItsRunningExportAfterTheReply) {
+  BackgroundTaskController tasks;
+  AgentControlOwner        control(&tasks);
+  bool                     exporting = false;
+  control.SetBackgroundWork([&] { return exporting; }, {});
+  ASSERT_TRUE(control.MayWrite("socket:a", true));
+  const auto command = control.BeginImplicit("socket:a");
+  exporting          = true;
+  control.EndCommand(command, true);
+  EXPECT_TRUE(control.MayCancel("socket:a", true));
+  EXPECT_FALSE(control.MayCancel("socket:b", true));
+  EXPECT_FALSE(control.MayWrite("socket:a", true));
+  EXPECT_FALSE(control.MayWrite("socket:b", true));
+  exporting = false;
+  control.WorkChanged();
+  EXPECT_TRUE(control.MayWrite("socket:b", true));
+}
+
+TEST(AgentControlOwnerTest, StopStillExcludesTheOldConnectionAfterAPeerGivesUpControl) {
+  BackgroundTaskController tasks;
+  AgentControlOwner        control(&tasks);
+  ASSERT_EQ(control.TryAcquire("agent", "socket:a"), AgentControlRefusal::None);
+  control.Stop();
+  DrainEvents();
+  ASSERT_EQ(control.TryAcquire("agent", "socket:b"), AgentControlRefusal::None);
+  ASSERT_TRUE(control.Release("socket:b"));
+  EXPECT_FALSE(control.MayWrite("socket:a", true));
+  EXPECT_FALSE(control.MayCancel("socket:a", true));
+  ASSERT_EQ(control.TryAcquire("agent", "socket:a"), AgentControlRefusal::None);
+  EXPECT_TRUE(control.MayWrite("socket:a", true));
+}
+
 TEST(AgentControlOwnerTest, AcquireWaitsForPendingInputRelease) {
   BackgroundTaskController tasks;
   AgentControlOwner        control(&tasks);
@@ -192,15 +224,16 @@ TEST(AgentControlOwnerTest, CancelingAgentTaskStopsAgent) {
   EXPECT_TRUE(control.holder_name().isEmpty());
 
   DrainEvents();
-  const QVariantMap task = FindTask(tasks, task_id);
-  EXPECT_EQ(task.value(QStringLiteral("state")).toString(), QStringLiteral("canceled"));
-  EXPECT_TRUE(policy.CanChangeStateAsUser());
+  EXPECT_FALSE(policy.CanChangeStateAsUser());
+  EXPECT_EQ(control.TryAcquire("peer"), AgentControlRefusal::HeldByOtherAgent);
   EXPECT_EQ(control.task_id(), task_id);
   // A command that the agent sends after the stop does not start.
   EXPECT_EQ(control.BeginCommand(QStringLiteral("editor.undo"), QString()), 0u);
 
   // The command that ran during the stop still reports its outcome in the activity.
   control.EndCommand(running, true);
+  EXPECT_TRUE(policy.CanChangeStateAsUser());
+  EXPECT_EQ(FindTask(tasks, task_id).value("state").toString(), "canceled");
   const QVariantList activity = FindTask(tasks, task_id).value(QStringLiteral("activity")).toList();
   bool               found    = false;
   for (const QVariant& entry : activity) {

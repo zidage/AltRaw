@@ -21,7 +21,33 @@ Item {
     property var interactionPolicy: null
     property var selectionState: null
     property int selectedCount: 0
-    property int currentPage: 0  // 0 = Album, 1 = Image, 2 = Export, 3 = Photoshop
+    property string pageId: "builtin.album"
+    readonly property int currentPage: ["builtin.album", "builtin.image", "builtin.export",
+                                        "builtin.photoshop"].indexOf(pageId)
+    readonly property var tabs: appModules.extensionViews.catalog["library.inspector.tabs/"]
+        .filter(t => !(t.id === "builtin.photoshop" || t.temporary) || opened.includes(t.id))
+    property var opened: []
+    property var history: []
+    onPageIdChanged: history = history.filter(id => id !== pageId).concat([pageId])
+    onTabsChanged: {
+        if (!tabs.some(t => t.id === pageId)) {
+            pageId = history.slice().reverse().find(id => tabs.some(t => t.id === id)) || "builtin.album"
+            strip.forceActiveFocus()
+        }
+    }
+    Connections {
+        target: appModules.extensionViews
+        function onSaved() {
+            root.opened = root.opened.filter(id => root.tabs.some(tab => tab.id === id))
+        }
+        function onOpenView(entry) {
+            if (entry.point.startsWith("library.inspector.")) {
+                const id = entry.target || entry.id
+                if (!root.opened.includes(id)) root.opened = root.opened.concat([id])
+                root.pageId = id
+            }
+        }
+    }
     signal ratingRequested(int rating)
     signal descriptionSaveRequested(string caption)
     signal ratingReasonSaveRequested(string reasons)
@@ -39,35 +65,28 @@ Item {
     }
 
     readonly property bool handoffActive: currentPage === 3
-    property bool handoffOpen: false
-    property int returnPage: 0
-    onCurrentPageChanged: {
-        if (currentPage !== 3)
-            returnPage = currentPage
+    readonly property bool handoffOpen: opened.includes("builtin.photoshop")
+    function closeTab(id) {
+        opened = opened.filter(key => key !== id)
+        if (id === "builtin.photoshop") handoff.targets = []
     }
 
     function openPhotoshop(targets) {
         handoff.loadTargets(targets)
-        handoffOpen = true
-        currentPage = 3
-    }
-
-    function closePhotoshop() {
-        if (handoffActive)
-            currentPage = returnPage
-        handoffOpen = false
-        handoff.targets = []
+        if (!handoffOpen) opened = opened.concat(["builtin.photoshop"])
+        pageId = "builtin.photoshop"
     }
 
     Connections {
         target: appModules.project
         function onProjectChanged() {
-            root.closePhotoshop()
+            root.closeTab("builtin.photoshop")
+            root.opened = []
         }
     }
 
     function openExportPage() {
-        currentPage = 2
+        pageId = "builtin.export"
     }
 
     function startExport() {
@@ -98,6 +117,13 @@ Item {
 
         implicitWidth: titleRow.implicitWidth + (compact ? 6 : 28)
         implicitHeight: 36
+        activeFocusOnTab: true
+        Keys.onReturnPressed: clicked()
+        Keys.onSpacePressed: clicked()
+        Keys.onDeletePressed: if (closable) closeRequested()
+        onActiveFocusChanged: if (activeFocus) strip.reveal(tab)
+        onActiveChanged: if (active) Qt.callLater(strip.reveal, tab)
+        onXChanged: if (active) Qt.callLater(strip.reveal, tab)
         Accessible.role: Accessible.PageTab
         Accessible.name: label
         Accessible.selected: active
@@ -154,7 +180,7 @@ Item {
                 fillIdle: "transparent"
                 iconColorDefault: appTheme.textMutedColor
                 iconSrc: "qrc:/panel_icons/close.svg"
-                actionName: qsTr("Close Photoshop tab")
+                actionName: qsTr("Close %1").arg(tab.label)
                 onClicked: tab.closeRequested()
             }
         }
@@ -174,48 +200,54 @@ Item {
         anchors.fill: parent
         spacing: 0
 
-        // ── Horizontal tab strip: permanent tabs share the remaining space ──
-        RowLayout {
+        Flickable {
+            id: strip
             Layout.fillWidth: true
-            Layout.leftMargin: root.handoffOpen ? appTheme.spaceXs : 16
-            Layout.rightMargin: root.handoffOpen ? appTheme.spaceXs : 16
+            Layout.preferredHeight: 36
             Layout.topMargin: 4
             Layout.bottomMargin: 4
-            spacing: 0
-
-            InspectorTab {
-                compact: root.handoffOpen
-                Layout.fillWidth: true
-                label: qsTr("Album")
-                active: root.currentPage === 0
-                onClicked: root.currentPage = 0
+            clip: true
+            contentWidth: row.width
+            contentHeight: height
+            boundsBehavior: Flickable.StopAtBounds
+            function reveal(tab) {
+                if (tab) contentX = Math.max(0, Math.min(tab.x, Math.max(contentX, tab.x + tab.width - width)))
             }
-
-            InspectorTab {
-                compact: root.handoffOpen
-                Layout.fillWidth: true
-                label: qsTr("Image")
-                active: root.currentPage === 1
-                onClicked: root.currentPage = 1
+            ScrollBar.horizontal: AlcedoScrollBar {}
+            Row {
+                id: row
+                Repeater {
+                    model: root.tabs.length
+                    InspectorTab {
+                        required property int index
+                        readonly property var entry: root.tabs[index]
+                        readonly property string key: entry.id
+                        compact: root.tabs.length > 3
+                        width: Math.max(implicitWidth, strip.width / root.tabs.length)
+                        label: ({ "builtin.album": qsTr("Album"), "builtin.image": qsTr("Image"),
+                                  "builtin.export": qsTr("Export"), "builtin.photoshop": "Photoshop" })[key]
+                               || qsTranslate("Extensions", entry.label || key)
+                        iconSource: key === "builtin.photoshop" ? "qrc:/panel_icons/brand-adobe-photoshop.svg" : ""
+                        closable: key === "builtin.photoshop" || !!entry.temporary
+                        active: root.pageId === key
+                        onClicked: root.pageId = key
+                        onCloseRequested: root.closeTab(key)
+                    }
+                }
             }
+        }
 
-            InspectorTab {
-                compact: root.handoffOpen
-                Layout.fillWidth: true
-                label: qsTr("Export")
-                active: root.currentPage === 2
-                onClicked: root.currentPage = 2
-            }
-
-            InspectorTab {
-                visible: root.handoffOpen
-                compact: true
-                closable: true
-                label: "Photoshop"
-                iconSource: "qrc:/panel_icons/brand-adobe-photoshop.svg"
-                active: root.handoffActive
-                onClicked: root.currentPage = 3
-                onCloseRequested: root.closePhotoshop()
+        ScrollView {
+            id: sectionScroll
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(extra.implicitHeight, root.height / 3)
+            visible: extra.visible
+            clip: true
+            contentWidth: availableWidth
+            ExtensionSections {
+                id: extra
+                width: sectionScroll.availableWidth
+                group: "library.inspector.sections/" + root.pageId
             }
         }
 
@@ -223,7 +255,7 @@ Item {
         StackLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            currentIndex: root.currentPage
+            currentIndex: root.currentPage < 0 ? 4 : root.currentPage
 
             AlbumInspectorPanel {
                 Layout.fillWidth: true
@@ -268,6 +300,18 @@ Item {
                 Layout.rightMargin: appTheme.spaceMd
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+            }
+            ScrollView {
+                id: extensionScroll
+                contentWidth: availableWidth
+                clip: true
+                Loader {
+                    active: root.currentPage < 0
+                    width: extensionScroll.availableWidth
+                    sourceComponent: ExtensionView {
+                        entry: root.tabs.find(t => t.id === root.pageId) || {}
+                    }
+                }
             }
         }
     }

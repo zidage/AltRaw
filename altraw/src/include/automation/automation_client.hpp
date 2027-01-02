@@ -24,8 +24,8 @@ class AutomationClient {
   /// Sends one request and reads lines until the response with the same id arrives.
   /// Notifications that arrive first are ignored. Returns nothing and sets `error_string()`
   /// when the connection closes, a line is invalid, or @p wait_ms passes.
-  [[nodiscard]] auto Call(const QString& method, const QJsonObject& params, int wait_ms)
-      -> std::optional<AutomationResponse>;
+  [[nodiscard]] auto Call(const QString& method, const QJsonObject& params, int wait_ms,
+                          const QString& cli_control = {}) -> std::optional<AutomationResponse>;
 
   /// Reads the next notification. A negative @p wait_ms waits without a limit. Returns nothing
   /// and sets `error_string()` when the connection closes or the wait passes.

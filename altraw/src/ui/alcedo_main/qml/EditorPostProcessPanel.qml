@@ -282,6 +282,11 @@ Item {
                     }
                 }
             }
+
+            ExtensionSections {
+                group: "editor.adjustments.sections/builtin.post"
+                enabled: root.controlsEnabled
+            }
         }
     }
 }

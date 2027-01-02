@@ -6,6 +6,19 @@ complements the global token, spacing, typography, icon, and motion rules in
 remains the runtime source of truth for values. This file records how each QML
 surface must use those values.
 
+## Settings > Extensions
+
+- Use the plug in the sidebar. Installed has up to four PackageCards per page in two
+  columns at 600 px and one below. Keep the pager beside the title. Show verified
+  artwork, name, author, version and description. Place declared preferences at the
+  lower left and the switch at the right. Confirm changes the draft. Done applies it.
+- Python follows Installed. Keep the pip index URL, compact reset and heart-check
+  actions on one row. Reset restores PyPI. A changed URL makes Check save first.
+  Replace the glyph in place during the download and on success or failure. Editing
+  and resetting clear it. Use AlertBadge with distinct details for errors.
+- Both Library layouts use the same utility order. Scroll Inspector tabs horizontally
+  when they exceed the width. Show processor controls between HDR and the queue.
+
 ## Spot Healing
 
 - Put the bandage beside the mask buttons in `EditorAdjustmentHeader.qml`.

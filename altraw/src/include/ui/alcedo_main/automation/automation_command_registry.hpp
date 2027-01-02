@@ -42,6 +42,9 @@ class AutomationReply {
   void               SendError(AutomationErrorCode code, QString message,
                                QJsonValue data = QJsonValue(QJsonValue::Undefined));
 
+  /// Server-assigned connection or private CLI identity. Only the host assigns child identities.
+  QString            Caller() const { return state_->caller; }
+  auto               Connected() const -> std::function<bool()> { return state_->connected; }
   /// True after a response was sent, including a timeout response from the registry.
   [[nodiscard]] auto IsSent() const -> bool;
   [[nodiscard]] auto request_id() const -> QJsonValue;
@@ -52,7 +55,11 @@ class AutomationReply {
   struct State {
     QJsonValue   id;
     ResponseSink sink;
-    bool         sent = false;
+    bool                      sent = false;
+    QString                   caller{};
+    std::function<bool()>     connected{};
+    std::function<void(bool)> finish{};
+    std::function<void()>     timeout{};
   };
 
   static void            Send(State& state, AutomationResponse response);
@@ -72,6 +79,8 @@ struct AutomationCommandSpec {
   /// agent control.
   bool                                                                  changes_state = false;
   std::function<void(const QJsonObject& params, AutomationReply reply)> handler;
+  /// Resolve a manifest command before admission. Describe reports the maximum access.
+  std::function<bool(const QJsonObject&)> requires_write{};
 };
 
 /// The error that refuses a state-changing command before its handler runs.
@@ -81,14 +90,17 @@ struct AutomationCommandRefusal {
   QJsonObject         data;
 };
 
-/// Agent control rules for the state-changing commands of a GUI session. A headless session has
-/// no user and sets none, so every command is admitted.
+/// Writer admission runs on the owner thread in GUI and headless sessions.
 struct AutomationStateChangeControl {
   /// Returns a refusal when a state-changing command cannot start now.
-  std::function<std::optional<AutomationCommandRefusal>()> admit;
+  std::function<std::optional<AutomationCommandRefusal>(const QString&, const QString&)> admit;
+  std::function<void(const QString&)>                                                    disconnect;
+  /// Revoke a live writer on timeout without treating its socket as closed.
+  std::function<void(const QString&)> write_timed_out;
   /// Called with the command summary and the `note` parameter of the request (empty without
   /// one) before the handler of an admitted command. Returns a token for `end_command`.
-  std::function<quint64(const QString& summary, const QString& note)> begin_command;
+  std::function<quint64(const QString& caller, const QString& summary, const QString& note)>
+                                                                      begin_command;
   /// Called after the response of the command of @p token was sent. @p succeeded is false when
   /// the response is an error, also a timeout error.
   std::function<void(quint64 token, bool succeeded)>                  end_command;
@@ -112,12 +124,23 @@ class AutomationCommandRegistry {
   /// and -32602 with `data.pointer` for invalid parameters. Sends -32006 when the handler has
   /// not answered within `timeout_ms`. A state-changing command first goes through the state
   /// change control: a refusal is sent instead of a handler call.
-  void               Dispatch(const AutomationRequest& request, AutomationReply reply) const;
+  void Dispatch(const AutomationRequest& request, AutomationReply reply, const QString& caller = {},
+                std::function<bool()> connected = {}) const;
+  /// Revoke a bound client before the socket is destroyed.
+  void Disconnect(const QString& caller) const {
+    if (state_change_control_.disconnect) state_change_control_.disconnect(caller);
+  }
 
   /// The command list for `session.describe`, sorted by method name.
   [[nodiscard]] auto Describe() const -> QJsonArray;
 
   [[nodiscard]] auto Contains(const QString& method) const -> bool;
+
+  /// Classify private SDK requests by server registration, never by child input.
+  bool ChangesState(const QString& method) const {
+    const auto it = commands_.find(method);
+    return it == commands_.end() || it->second.changes_state;
+  }
 
   /// Sets the agent control rules of the state-changing commands. Call before the first
   /// dispatch.
@@ -129,7 +152,8 @@ class AutomationCommandRegistry {
   }
   /// The refusal of a state-changing command now, or nothing. Batch handlers call it again
   /// between their steps.
-  [[nodiscard]] auto AdmitStateChange() const -> std::optional<AutomationCommandRefusal>;
+  [[nodiscard]] auto AdmitStateChange(const QString& caller = {}, const QString& method = {}) const
+      -> std::optional<AutomationCommandRefusal>;
 
  private:
   std::map<QString, AutomationCommandSpec> commands_;

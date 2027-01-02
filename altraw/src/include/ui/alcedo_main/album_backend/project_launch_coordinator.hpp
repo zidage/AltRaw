@@ -55,8 +55,8 @@ class ProjectLaunchCoordinator final : public QObject {
   /// control. BeginOpen and BeginCreate are the shared operations of the automation commands.
   Q_INVOKABLE bool   BeginPromptOpen();
   Q_INVOKABLE bool   BeginPromptCreate();
-  Q_INVOKABLE bool   BeginOpen(const QString& projectUrlOrPath);
-  Q_INVOKABLE bool   BeginCreate(const QString& folderUrlOrPath, const QString& projectName);
+  bool               BeginOpen(const QString& projectUrlOrPath);
+  bool               BeginCreate(const QString& folderUrlOrPath, const QString& projectName);
   /// The user create of the welcome surface: BeginCreate, refused while an agent holds control.
   Q_INVOKABLE bool   BeginCreateAsUser(const QString& folderUrlOrPath, const QString& projectName);
   /// The user preview of a recent project on the welcome surface (ProjectModule::PreviewProject),

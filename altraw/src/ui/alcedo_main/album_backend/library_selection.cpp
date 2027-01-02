@@ -58,6 +58,7 @@ auto LibrarySelection::SelectedElementIds() const -> std::vector<sl_element_id_t
 
 void LibrarySelection::SetImageSelected(uint elementId, uint imageId, const QString& fileName,
                                         bool isHdr, bool selected) {
+  if (!WriteAllowed()) return;
   const auto element_id = static_cast<sl_element_id_t>(elementId);
   if (element_id == 0 || selected_.contains(element_id) == selected) {
     return;
@@ -73,9 +74,12 @@ void LibrarySelection::SetImageSelected(uint elementId, uint imageId, const QStr
   NotifyChanged();
 }
 
-void LibrarySelection::Clear() { Assign({}); }
+void LibrarySelection::Clear() {
+  if (WriteAllowed()) Assign({});
+}
 
 void LibrarySelection::Replace(const QVariantList& items) {
+  if (!WriteAllowed()) return;
   std::map<sl_element_id_t, SelectedImage> next;
   for (const QVariant& value : items) {
     SelectedImage image = ImageFromItem(value.toMap());
@@ -88,6 +92,7 @@ void LibrarySelection::Replace(const QVariantList& items) {
 }
 
 void LibrarySelection::AddItems(const QVariantList& items) {
+  if (!WriteAllowed()) return;
   range_added_.clear();
   bool changed = false;
   for (const QVariant& value : items) {
@@ -103,6 +108,7 @@ void LibrarySelection::AddItems(const QVariantList& items) {
 }
 
 void LibrarySelection::SetRangeItems(const QVariantList& items) {
+  if (!WriteAllowed()) return;
   std::map<sl_element_id_t, SelectedImage> range;
   for (const QVariant& value : items) {
     SelectedImage image = ImageFromItem(value.toMap());

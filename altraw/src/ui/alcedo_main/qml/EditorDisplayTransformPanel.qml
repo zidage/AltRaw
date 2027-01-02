@@ -1556,6 +1556,11 @@ Item {
                     }
                 }
             }
+
+            ExtensionSections {
+                group: "editor.adjustments.sections/builtin.display"
+                enabled: root.controlsEnabled
+            }
         }
     }
 }

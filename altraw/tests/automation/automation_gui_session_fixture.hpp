@@ -74,6 +74,9 @@ auto WaitUntil(Predicate&& predicate, std::chrono::milliseconds timeout) -> bool
 
 class AutomationGuiSessionFixture : public ui::test::ApplicationModuleHostTestFixture {
  protected:
+  /// Supply verified test packages before the session and its editor are constructed.
+  virtual auto Packages() -> ApplicationModuleHost::PackageServiceFactories { return {}; }
+
   void SetUp() override {
     ApplicationModuleHostTestFixture::SetUp();
     if (!editor_rhi::IsVulkanEditorAvailableInThisBuild()) {
@@ -85,7 +88,8 @@ class AutomationGuiSessionFixture : public ui::test::ApplicationModuleHostTestFi
     ASSERT_TRUE(backend_error.isEmpty()) << backend_error.toStdString();
 
     sink_ = std::make_unique<HeadlessFrameSink>();
-    host_ = std::make_unique<ApplicationModuleHost>();
+    host_ = std::make_unique<ApplicationModuleHost>(
+        nullptr, ApplicationModuleHost::LifecycleObserver{}, Packages());
     host_->project()->SetRuntimeAcceleratorPreference(AcceleratorBackendPreference::Vulkan);
     // The GUI viewport receives its frames through the scope tap; route the headless sink the
     // same way so the scope controller sees the frames of this session.

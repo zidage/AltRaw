@@ -133,6 +133,16 @@ TEST_F(AutomationExportE2ETest, InvalidOptionsAreRejectedWithAllowedValues) {
   EXPECT_EQ(pattern.value("data").toObject().value("pointer").toString(),
             QStringLiteral("/file_name_pattern"));
 
+  for (const auto& params :
+       {QJsonObject{{"format", "JPEG"}, {"output_color", "srgb"}},
+        QJsonObject{{"format", "PNG"}, {"bit_depth", 16}, {"output_color", "srgb"}},
+        QJsonObject{{"format", "PNG"}, {"output_color", "display_p3"}}}) {
+    auto request = params;
+    request.insert("require_rgb8_png", true);
+    EXPECT_EQ(rejected(request).value("data").toObject().value("pointer").toString(),
+              QStringLiteral("/require_rgb8_png"));
+  }
+
   // No export started.
   EXPECT_FALSE(QFileInfo::exists(out_dir));
   EXPECT_TRUE(Result(QStringLiteral("tasks.list")).value("tasks").toArray().isEmpty());

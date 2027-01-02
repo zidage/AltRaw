@@ -103,7 +103,23 @@ Item {
     // the track only while mask editing owns the panel (activeAdjustmentPanel is
     // "masks"); finishing the edit scrolls page 0 back. Compare sits on page 2 the
     // same way, only while a comparison is open.
-    readonly property var navItems: [
+    readonly property var views: typeof appModules !== "undefined" ? appModules?.extensionViews : null
+    readonly property var panels: views?.catalog["editor.adjustments.panels/"] || []
+    readonly property var packagePanel: panels.find(e => e.package && e.id === activePanel)
+    readonly property var navItems: {
+        if (!panels.length) return nativeItems
+        const items = []
+        for (const e of panels) {
+            const item = e.package ? {
+                key: e.id, label: qsTranslate("Extensions", e.label),
+                icon: e.icon_data || "qrc:/panel_icons/plug.svg",
+                itemObjectName: "editorAdjustmentNav_" + e.id
+            } : nativeItems.find(item => "builtin." + item.key === e.id)
+            if (item) items.push(item)
+        }
+        return items
+    }
+    readonly property var nativeItems: [
         { key: "raw", icon: "qrc:/panel_icons/aperture.svg",
           label: qsTr("RAW Decode"), itemObjectName: "editorAdjustmentNav_raw" },
         { key: "geometry", icon: "qrc:/panel_icons/crop.svg",
@@ -369,6 +385,7 @@ Item {
                     id: panelStack
                     objectName: "editorAdjustmentPanelStack"
                     anchors.fill: parent
+                    anchors.bottomMargin: extraSections.height
                     // The AI Mask edit shows its panel in the lower part of the Mask page (#564).
                     currentIndex: {
                         if (root.activePanel === "repairs") return 11
@@ -376,6 +393,7 @@ Item {
                         if (root.mixerPage) return 10
                         if (root.aiMaskTool && root.aiMaskTool.active)
                             return 7
+                        if (root.packagePanel) return 12
                         switch (root.activePanel) {
                         case "look": return 1
                         case "lut": return 2
@@ -511,6 +529,44 @@ Item {
                         sourceComponent: SpotHealingPanel {
                             tool: root.repairs
                             enabled: root.controlsEnabled
+                        }
+                    }
+                    EditorExtensionPage {
+                        entry: root.packagePanel || {}
+                        enabled: root.controlsEnabled
+                    }
+                }
+
+                // Bound the extra controls so a long form never pushes a tool's Done button away.
+                Flickable {
+                    id: extraSections
+                    anchors.bottom: parent.bottom
+                    width: parent.width
+                    height: sectionColumn.visible ? Math.min(parent.height / 3, contentHeight) : 0
+                    clip: true
+                    enabled: root.controlsEnabled
+                    contentHeight: sectionColumn.implicitHeight
+                    onContentHeightChanged: returnToBounds()
+                    contentWidth: width
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: AlcedoScrollBar {}
+                    ColumnLayout {
+                        id: sectionColumn
+                        width: parent.width
+                        spacing: appTheme.spaceSm
+                        visible: named.entries.length > 0 || contextual.entries.length > 0
+                        ExtensionSections {
+                            id: named
+                            group: "editor.adjustments.sections/builtin." + root.activePanel
+                            entries: ["masks", "repairs", "compare", "mixer", "lut"].includes(root.activePanel)
+                                ? root.views?.catalog[group] || [] : []
+                        }
+                        ExtensionSections {
+                            id: contextual
+                            group: "editor.context.panels/"
+                            entries: (root.views?.catalog[group] || []).filter(e =>
+                                (root.maskPanelAvailable && root.activePanel === "masks" && e.tool === "masks")
+                                || (root.repairs?.active && root.activePanel === "repairs" && e.tool === "repairs"))
                         }
                     }
                 }

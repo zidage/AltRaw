@@ -752,7 +752,7 @@ void ImportExportHandler::StartExportRun(const QString& outputDirUrlOrPath, bool
   const auto sdr_bit_depth             = SanitizeBitDepth(sdr_format, BitDepthFromInt(sdrBitDepth));
   const int  clamped_png               = std::clamp(sdrPngCompressionLevel, 0, 9);
   const auto tiff_compress             = TiffCompressFromName(sdrTiffCompression);
-  editor_cancel_ = IsEditorRun(kind) ? std::make_shared<std::atomic<bool>>(false) : nullptr;
+  editor_cancel_                       = std::make_shared<std::atomic<bool>>(false);
   esvc->ClearAllExportTasks();
   const auto queue_result = BuildExportQueue(
       targets, outDirOpt.value(), sdrResizeEnabled, clamped_sdr_max, clamped_ultra_hdr_max,
@@ -797,10 +797,9 @@ void ImportExportHandler::StartExportRun(const QString& outputDirUrlOrPath, bool
     }
   }
 
-  if (IsEditorRun(kind)) {
-    editor_restore_error_.clear();
-    editor_restore_pending_ = static_cast<bool>(export_gpu_resource_release_.release);
-  }
+  export_cancelled_ = false;
+  editor_restore_error_.clear();
+  editor_restore_pending_ = static_cast<bool>(export_gpu_resource_release_.release);
   export_inflight_     = true;
   export_run_kind_     = kind;
   handoff_hdr_refused_ = hdr_refused;
@@ -822,6 +821,16 @@ void ImportExportHandler::StartExportRun(const QString& outputDirUrlOrPath, bool
   emit exportStateChanged();
   status_->SetTaskState(export_status_text_, 0, false);
 
+  const auto processors = QJsonArray::fromVariantList(recipeOptions.value("processors").toList());
+  if (!processors.isEmpty()) {
+    const auto error =
+        submit_processors ? submit_processors(processors) : tr("No image processor is available.");
+    if (!error.isEmpty()) {
+      editor_restore_pending_ = false;
+      FailExportBeforeRender(export_total_, export_skipped_, error.toStdString(), true);
+      return;
+    }
+  }
   if (!export_gpu_resource_release_.release) {
     RenderQueuedExport(queue_result.skipped_count_);
     return;
@@ -849,13 +858,13 @@ void ImportExportHandler::StartExportRun(const QString& outputDirUrlOrPath, bool
 }
 
 void ImportExportHandler::FailExportBeforeRender(int queuedCount, int skippedCount,
-                                                 const std::string& error) {
+                                                 const std::string& error, bool processor) {
   if (const auto& esvc = project_->handler().export_service()) {
     esvc->ClearAllExportTasks();
   }
   ExportResult failed;
-  failed.failed_stage_ = "release_editor_gpu_resources";
-  failed.message_      = "Releasing the editor GPU resources failed: " + error;
+  failed.failed_stage_ = processor ? "image_processor" : "release_editor_gpu_resources";
+  failed.message_      = processor ? error : "Releasing the editor GPU resources failed: " + error;
   // The run already owns its rows, but no worker will publish their terminal status.
   const auto record    = ExportErrorRecord(false, failed.failed_stage_, failed.message_);
   if (UsesExportQueue(export_run_kind_)) {
@@ -989,7 +998,11 @@ void ImportExportHandler::RenderQueuedExport(int skippedCount) {
 }
 
 void ImportExportHandler::CancelEditorExport() {
-  if (EditorExportActive() && editor_cancel_) {
+  if (EditorExportActive()) CancelExport();
+}
+
+void ImportExportHandler::CancelExport() {
+  if (editor_cancel_) {
     editor_cancel_->store(true);
   }
 }
@@ -997,7 +1010,12 @@ void ImportExportHandler::CancelEditorExport() {
 void ImportExportHandler::FinishEditorRestore(const std::string& error) {
   editor_restore_error_   = QString::fromStdString(error);
   editor_restore_pending_ = false;
-  emit ExportStateChanged();
+  if (!error.empty()) export_error_details_ << editor_restore_error_;
+  if (publish_export_) {
+    std::exchange(publish_export_, {})();
+  } else {
+    emit ExportStateChanged();
+  }
 }
 
 void ImportExportHandler::ResetExportState() {
@@ -1232,7 +1250,6 @@ void ImportExportHandler::ResumeEditor() {
 
 void ImportExportHandler::FinishExport(const std::shared_ptr<std::vector<ExportResult>>& results,
                                        int skippedCount) {
-  export_inflight_ = false;
   editor_cancel_.reset();
   int cancelled = 0;
   int ok   = 0;
@@ -1241,7 +1258,7 @@ void ImportExportHandler::FinishExport(const std::shared_ptr<std::vector<ExportR
     for (const auto& r : *results) {
       if (r.success_) {
         ++ok;
-      } else if (ExportRunIsEditor() && r.failed_stage_ == "cancelled") {
+      } else if (r.failed_stage_ == "cancelled") {
         ++cancelled;
       } else {
         ++fail;
@@ -1276,31 +1293,36 @@ void ImportExportHandler::FinishExport(const std::shared_ptr<std::vector<ExportR
         PL_TEXT("Export complete. Written %1/%2 image(s), failed %3. Skipped %4 invalid item(s).",
                 ok, total, fail, skippedCount);
   }
-  // A synchronous resume can notify the panel immediately. Publish the final counts first.
-  ResumeEditor();
-  emit ExportStateChanged();
-  emit exportStateChanged();
-  emit ExportFinished(ok, fail, skippedCount);
-  emit exportFinished(ok, fail, skippedCount);
-  if (export_run_kind_ == ExportRunKind::Handoff) {
-    QStringList output_paths;
-    if (results) {
-      for (const auto& r : *results) {
-        if (r.success_) {
-          output_paths << QDir::toNativeSeparators(
-              PathToQString(std::filesystem::absolute(r.output_path_)));
+  export_cancelled_ = cancelled > 0;
+  // The GPU can resume before encoding finishes or synchronously from ResumeEditor.
+  publish_export_   = [this, results, ok, fail, skippedCount, cancelled] {
+    export_inflight_ = false;
+    emit ExportStateChanged();
+    emit exportStateChanged();
+    emit ExportFinished(ok, fail, skippedCount);
+    emit exportFinished(ok, fail, skippedCount);
+    if (export_run_kind_ == ExportRunKind::Handoff) {
+      QStringList output_paths;
+      if (results) {
+        for (const auto& r : *results) {
+          if (r.success_) {
+            output_paths << QDir::toNativeSeparators(
+                PathToQString(std::filesystem::absolute(r.output_path_)));
+          }
         }
       }
+      emit HandoffExportFinished(output_paths);
     }
-    emit HandoffExportFinished(output_paths);
-  }
 
-  if (cancelled > 0) {
-    status_->SetTaskState(export_status_text_, 0, false);
-  } else {
-    status_->SetTaskState(PL_TEXT("Export complete: %1 ok, %2 failed", ok, fail), 100, false);
-  }
-  status_->ScheduleIdleTaskStateReset(1800);
+    if (cancelled > 0) {
+      status_->SetTaskState(export_status_text_, 0, false);
+    } else {
+      status_->SetTaskState(PL_TEXT("Export complete: %1 ok, %2 failed", ok, fail), 100, false);
+    }
+    status_->ScheduleIdleTaskStateReset(1800);
+  };
+  ResumeEditor();
+  if (!editor_restore_pending_ && publish_export_) std::exchange(publish_export_, {})();
 }
 
 void ImportExportHandler::AddImportedEntries(const ImportLogSnapshot& snapshot) {
@@ -1372,8 +1394,9 @@ auto ImportExportHandler::BuildExportQueue(
   const double physical_width  = recipeOptions.value(QStringLiteral("physicalWidth")).toDouble();
   const double physical_height = recipeOptions.value(QStringLiteral("physicalHeight")).toDouble();
   const double dpi             = recipeOptions.value(QStringLiteral("dpi")).toDouble();
+  const bool   require_rgb8_png = recipeOptions.value(QStringLiteral("requireRgb8Png")).toBool();
   const bool   refuse_hdr_output =
-      recipeOptions.value(QStringLiteral("refuseHdrOutput"), false).toBool();
+      require_rgb8_png || recipeOptions.value(QStringLiteral("refuseHdrOutput"), false).toBool();
   const QString output_color_id =
       recipeOptions.value(QStringLiteral("outputColor"), QStringLiteral("drt")).toString();
   const auto output_color = ExportRecipeBuilder::OutputColorProfile(output_color_id);
@@ -1410,6 +1433,16 @@ auto ImportExportHandler::BuildExportQueue(
     return summary;
   }
 
+  const auto refuse_hdr = [&](const QString& name) {
+    ++summary.skipped_count_;
+    if (require_rgb8_png) {
+      if (summary.first_error_.isEmpty()) {
+        summary.first_error_ = QStringLiteral("RGB8 PNG requires SDR output: %1").arg(name);
+      }
+    } else {
+      summary.hdr_refused_names_ << name;
+    }
+  };
   std::unordered_set<std::wstring> planned_export_paths;
   planned_export_paths.reserve(targets.size() * 2 + 1);
 
@@ -1475,8 +1508,7 @@ auto ImportExportHandler::BuildExportQueue(
       const bool            is_hdr_export = std::get<2>(source_info);
       if (refuse_hdr_output && is_hdr_export) {
         // An HDR source renders an UltraHDR file; a handoff writes SDR files only (HP3).
-        ++summary.skipped_count_;
-        summary.hdr_refused_names_ << photo_name;
+        refuse_hdr(photo_name);
         continue;
       }
 
@@ -1539,6 +1571,9 @@ auto ImportExportHandler::BuildExportQueue(
       task.options_.ultra_hdr_dither_enabled_ = ultraHdrDitherEnabled;
       task.options_.export_path_              = std::move(export_path);
       task.recipe_                            = ExportRecipe::FromLegacyOptions(task.options_);
+      if (require_rgb8_png) {
+        task.recipe_->alpha_ = ExportAlphaPolicy::DISCARD;
+      }
       task.recipe_->metadata_.mode_ =
           include_metadata ? ExportMetadataMode::STANDARD : ExportMetadataMode::NONE;
       task.recipe_->metadata_.include_location_ = include_gps;
@@ -1579,8 +1614,7 @@ auto ImportExportHandler::BuildExportQueue(
       summary.queued_targets_.emplace_back(elementId, imageId);
     } catch (const ExportHdrRefusedError&) {
       // The committed DRT of the photo has HDR output (HP3).
-      ++summary.skipped_count_;
-      summary.hdr_refused_names_ << photo_name;
+      refuse_hdr(photo_name);
     } catch (const std::exception& e) {
       ++summary.skipped_count_;
       if (summary.first_error_.isEmpty()) {

@@ -19,6 +19,8 @@ Rectangle {
     property string namePrefix: "packageCard"
     property string cardKey: ""
 
+    property url artwork
+    property Component footer
     property string title: ""
     // One sentence below the title: what the package or model does.
     property string subtitle: ""
@@ -96,6 +98,14 @@ Rectangle {
             Layout.fillWidth: true
             spacing: appTheme.spaceMd
 
+            Image {
+                Layout.alignment: Qt.AlignTop
+                Layout.preferredWidth: appTheme.iconButtonHitSizeCompact
+                Layout.preferredHeight: appTheme.iconButtonHitSizeCompact
+                visible: source.toString().length > 0
+                source: card.artwork
+                fillMode: Image.PreserveAspectFit
+            }
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.alignment: Qt.AlignTop
@@ -270,9 +280,14 @@ Rectangle {
             etaText: card.progressEtaText
         }
 
+        Loader {
+            Layout.fillWidth: true
+            visible: !!card.footer
+            sourceComponent: card.footer
+        }
         RowLayout {
             Layout.fillWidth: true
-            visible: !card.confirmingRemoval
+            visible: !card.footer && !card.confirmingRemoval
             spacing: appTheme.spaceSm
 
             Rectangle {

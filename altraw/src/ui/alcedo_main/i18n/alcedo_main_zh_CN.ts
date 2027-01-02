@@ -7232,7 +7232,12 @@ Refresh the library afterwards; they are listed under the User category. Import 
     </message>
 </context>
 <context>
+    <name>EditorFloatingTools</name>
+    <message><source>Close</source><translation>关闭</translation></message>
+</context>
+<context>
     <name>EditorWorkspaceRail</name>
+    <message><source>Close an Inspect card first.</source><translation>请先关闭一张检视卡片。</translation></message>
     <message>
         <location filename="../qml/EditorWorkspaceRail.qml" line="+38"/>
         <source>Resolve the editor save first</source>
@@ -8255,8 +8260,8 @@ Refresh the library afterwards; they are listed under the User category. Import 
 <context>
     <name>InspectorPanel</name>
     <message>
-        <source>Close Photoshop tab</source>
-        <translation>关闭 Photoshop 标签页</translation>
+        <source>Close %1</source>
+        <translation>关闭 %1</translation>
     </message>
     <message>
         <location filename="../qml/InspectorPanel.qml" line="+127"/>
@@ -9662,6 +9667,8 @@ Create a new layer above it and draw the Mask there?</source>
 </context>
 <context>
     <name>SettingDialog</name>
+    <message><source>Extensions</source><translation>扩展</translation></message>
+    <message><source>Check downloads and verifies NumPy and Pillow without installing them. Only AltRaw uses this index.</source><translation>检查时会下载并校验 NumPy 和 Pillow，不会安装。此镜像设置仅对 AltRaw 生效。</translation></message>
     <message><source>GPU memory swap</source><translation>GPU 内存交换</translation></message>
     <message><source>System RAM limit</source><translation>系统内存上限</translation></message>
     <message><source>Automatic</source><translation>自动</translation></message>
@@ -12863,5 +12870,44 @@ The verified backup was restored and reopened.</source>
     <message><source>Modified %1</source><translation>修改 %1 处</translation></message>
     <message><source>Removed %1</source><translation>删除 %1 处</translation></message>
     <message><source>, </source><translation>，</translation></message>
+</context>
+<context>
+    <name>PythonSettingsPanel</name>
+    <message><source>pip index URL</source><translation>pip 镜像地址</translation></message>
+    <message><source>Reset</source><translation>重置</translation></message>
+    <message><source>Checking…</source><translation>正在检查…</translation></message>
+    <message><source>Save and check connectivity</source><translation>保存并检查连接</translation></message>
+    <message><source>Check connectivity</source><translation>检查连接</translation></message>
+</context>
+<context>
+    <name>altraw::PythonActionsRuntime</name>
+    <message><source>Enter one HTTPS index URL without credentials, query or fragment.</source><translation>请输入一个 HTTPS 镜像地址，不能包含凭据、查询参数或片段。</translation></message>
+    <message><source>Cannot save the pip index.</source><translation>无法保存 pip 镜像地址。</translation></message>
+    <message><source>Cannot start packaged Python: %1</source><translation>无法启动内置 Python。%1</translation></message>
+    <message><source>Download timed out for %1.</source><translation>下载 %1 超时。</translation></message>
+    <message><source>Cannot download %1. %2</source><translation>无法下载 %1。%2</translation></message>
+    <message><source>Missing file or incorrect SHA-256 for %1.</source><translation>%1 文件缺失或 SHA-256 校验失败。</translation></message>
+</context>
+<context>
+    <name>ExtensionSettings</name>
+    <message><source>%1 is in use.</source><translation>%1 正在使用中。</translation></message>
+    <message><source>Installed</source><translation>已安装</translation></message>
+    <message><source>Python</source><translation>Python</translation></message>
+    <message><source>Previous page</source><translation>上一页</translation></message>
+    <message><source>Next page</source><translation>下一页</translation></message>
+    <message><source>Confirm</source><translation>确认</translation></message>
+    <message><source>Preferences for %1</source><translation>%1 的偏好设置</translation></message>
+</context>
+<context>
+    <name>altraw::ui::ExtensionViews</name>
+    <message><source>Command unavailable: %1</source><translation>命令不可用：%1</translation></message>
+    <message><source>View unavailable: %1</source><translation>视图不可用：%1</translation></message>
+    <message><source>Another operation is in progress.</source><translation>另一项操作正在进行。</translation></message>
+    <message><source>Cannot save extensions.</source><translation>无法保存扩展设置。</translation></message>
+    <message><source>Unavailable image processor: %1</source><translation>图像处理器不可用：%1</translation></message>
+</context>
+<context>
+    <name>altraw::automation::AutomationHostSession</name>
+    <message><source>Another operation is in progress.</source><translation>另一项操作正在进行。</translation></message>
 </context>
 </TS>

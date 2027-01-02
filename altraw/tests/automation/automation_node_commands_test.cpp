@@ -146,7 +146,7 @@ TEST_F(AutomationNodeCommandsTest, FrameFailureReportsTheCommittedHead) {
   EXPECT_EQ(Result("editor.history").value("commits").toArray().size(), count + 2);
 }
 
-TEST_F(AutomationNodeCommandsTest, CheckoutDuringDeliveryKeepsTheReplyOnTheEditedVersion) {
+TEST_F(AutomationNodeCommandsTest, CheckoutWaitsForTheEditReplyAndPreservesTheEditedVersion) {
   Acquire();
   const auto grade = From(Incoming(Graph(), "drt"));
   Write("nodes.rename", {{"node_id", grade}, {"name", "Original"}});
@@ -178,7 +178,11 @@ TEST_F(AutomationNodeCommandsTest, CheckoutDuringDeliveryKeepsTheReplyOnTheEdite
   const auto head = edit->result.toObject().value("head_commit");
   ASSERT_FALSE(head.toString().isEmpty());
   ASSERT_TRUE(WaitUntil([&] { return checkout->has_value(); }, std::chrono::minutes(2)));
-  ASSERT_FALSE((*checkout)->error) << (*checkout)->error->message.toStdString();
+  ASSERT_TRUE((*checkout)->error);
+  EXPECT_EQ((*checkout)->error->code, AutomationErrorCode::Busy);
+  EXPECT_EQ(Graph().value("version_id"), branch);
+  // The checkout is a new command after the edit reply. Its target still has the original graph.
+  Result("versions.checkout", {{"version_id", initial.value("version_id")}});
   ASSERT_EQ(Graph(), initial);
   ASSERT_EQ(Result("versions.checkout", {{"version_id", branch}}).value("head_commit"), head);
   ASSERT_EQ(FindNode(Graph(), grade).value("mix"), 0.375);

@@ -334,6 +334,7 @@ add_library(AlbumBackendLib STATIC
     "${ALCEDO_UI_SHELL_ROOT}/album_backend/library_mutation_operations.cpp"
     "${ALCEDO_UI_SHELL_ROOT}/album_backend/export_queue.cpp"
     "${ALCEDO_UI_SHELL_ROOT}/album_backend/export_recipe_builder.cpp"
+    "${ALCEDO_UI_SHELL_ROOT}/album_backend/extension_views.cpp"
     "${ALCEDO_UI_SHELL_ROOT}/album_backend/editor_behavior_preferences.cpp"
     "${ALCEDO_UI_SHELL_ROOT}/album_backend/library_behavior_preferences.cpp"
     "${ALCEDO_UI_SHELL_ROOT}/album_backend/library_view_preferences.cpp"
@@ -357,6 +358,7 @@ add_library(AlbumBackendLib STATIC
     "${ALCEDO_INCLUDE_ROOT}/ui/alcedo_main/album_backend/library_mutation_operations.hpp"
     "${ALCEDO_INCLUDE_ROOT}/ui/alcedo_main/album_backend/export_queue.hpp"
     "${ALCEDO_INCLUDE_ROOT}/ui/alcedo_main/album_backend/export_recipe_builder.hpp"
+    "${ALCEDO_INCLUDE_ROOT}/ui/alcedo_main/album_backend/extension_views.hpp"
     "${ALCEDO_INCLUDE_ROOT}/ui/alcedo_main/album_backend/library_module.hpp"
     "${ALCEDO_INCLUDE_ROOT}/ui/alcedo_main/album_backend/editor_photo_list.hpp"
     "${ALCEDO_INCLUDE_ROOT}/ui/alcedo_main/album_backend/album_catalog.hpp"
@@ -502,6 +504,7 @@ target_link_libraries(AlbumBackendLib
         ImportService
         # Import defaults settings: the look of RAW history roots (#918).
         RawImportLookSettings
+        PythonActionsRuntime
         ExportService
         PipelineMgmtService
         AdjustmentTransferService
@@ -676,6 +679,7 @@ def_library(AutomationHostLib
         "${ALCEDO_INCLUDE_ROOT}/ui/alcedo_main/automation/headless_frame_sink.hpp"
         "${ALCEDO_UI_SHELL_ROOT}/automation/commands/control_commands.cpp"
         "${ALCEDO_INCLUDE_ROOT}/ui/alcedo_main/automation/automation_control_commands.hpp"
+        "${ALCEDO_UI_SHELL_ROOT}/automation/commands/plugin_commands.cpp"
         "${ALCEDO_UI_SHELL_ROOT}/automation/automation_host_session.cpp"
         "${ALCEDO_INCLUDE_ROOT}/ui/alcedo_main/automation/automation_host_session.hpp"
         "${ALCEDO_UI_SHELL_ROOT}/automation/headless_host.cpp"
@@ -1047,6 +1051,14 @@ set(ALCEDO_MAIN_QML_FILES
     "${ALCEDO_UI_SHELL_ROOT}/qml/WelcomeProjectPreviewAdapter.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/WelcomeRecentProjectList.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/UpdateNotice.qml"
+    "${ALCEDO_UI_SHELL_ROOT}/qml/PythonSettingsPanel.qml"
+    "${ALCEDO_UI_SHELL_ROOT}/qml/EditorExtensionPage.qml"
+    "${ALCEDO_UI_SHELL_ROOT}/qml/EditorFloatingTools.qml"
+    "${ALCEDO_UI_SHELL_ROOT}/qml/ExtensionView.qml"
+    "${ALCEDO_UI_SHELL_ROOT}/qml/ExtensionControls.qml"
+    "${ALCEDO_UI_SHELL_ROOT}/qml/ExtensionSettings.qml"
+    "${ALCEDO_UI_SHELL_ROOT}/qml/ExtensionSections.qml"
+    "${ALCEDO_UI_SHELL_ROOT}/qml/LibraryUtilities.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/UpdatesSettingsPanel.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/UpdatePrivacyRows.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/UpdatePrivacyDialog.qml"
@@ -1374,6 +1386,7 @@ qt_add_translations(TARGETS alcedo_main
         AlbumBackendLib
         UiLocalization
         UpdateService
+        PythonActionsRuntime
     # QML_FILES are embedded by qt_add_qml_module(), but are not guaranteed to
     # be visible to lupdate through SOURCE_TARGETS when the module is changed
     # without a full configure. Keep this list derived from the QML module list

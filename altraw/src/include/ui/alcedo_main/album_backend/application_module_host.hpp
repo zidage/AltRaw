@@ -22,6 +22,8 @@ class QQmlEngine;
 #include "app/lut_package_service.hpp"
 #include "app/model_download_service.hpp"
 #include "app/preset_library_service.hpp"
+#include "app/extension_registry.hpp"
+#include "app/python_actions_runtime.hpp"
 #include "app/update_service.hpp"
 #include "ui/alcedo_main/album_backend/adjustment_transfer_controller.hpp"
 #include "ui/alcedo_main/album_backend/agent_control_owner.hpp"
@@ -92,8 +94,10 @@ class ApplicationModuleHost final : public QObject {
   /// The error records of the backend and the backend error dialog (#1299).
   Q_PROPERTY(ErrorRecordService* errorRecords READ error_records CONSTANT)
   /// Turn-taking control between the user and an automation agent in the GUI session.
+  Q_PROPERTY(QObject* extensionViews READ extension_views CONSTANT)
   Q_PROPERTY(AgentControlOwner* agentControl READ agent_control CONSTANT)
   Q_PROPERTY(ModelDownloadController* modelDownload READ model_download CONSTANT)
+  Q_PROPERTY(altraw::PythonActionsRuntime* pythonRuntime READ python_runtime CONSTANT)
   Q_PROPERTY(altraw::UpdateService* updates READ updates CONSTANT)
   Q_PROPERTY(altraw::LutLibraryService* lutLibrary READ lut_library CONSTANT)
   Q_PROPERTY(altraw::LutPackageService* lutPackages READ lut_packages CONSTANT)
@@ -174,6 +178,7 @@ class ApplicationModuleHost final : public QObject {
     std::function<altraw::AiModelPackageServiceOptions()> ai_model_package_options;
     /// Preset library options; the host sets the LUT reference lookup when it has none.
     std::function<altraw::PresetLibraryServiceOptions()>  preset_library_options;
+    std::function<ExtensionRegistry()> extensions;
   };
 
   /// @param mount_watcher The mode of the mount directory watcher (MountWatcherMode). Only the
@@ -182,6 +187,10 @@ class ApplicationModuleHost final : public QObject {
                                  PackageServiceFactories package_services = {},
                                  MountWatcherMode        mount_watcher    = MountWatcherMode::kOn);
   ~ApplicationModuleHost() override;
+
+  /// Shared by native surfaces and automation on the host thread.
+  QObject*           extension_views() { return extension_views_; }
+  ExtensionRegistry& extensions() { return extensions_; }
 
   // Typed accessors (C++ / tests).
   [[nodiscard]] auto project() -> ProjectModule* { return project_.get(); }
@@ -211,6 +220,9 @@ class ApplicationModuleHost final : public QObject {
   [[nodiscard]] auto agent_control() -> AgentControlOwner* { return agent_control_.get(); }
   [[nodiscard]] auto mount_scans() -> MountScanCoordinator* { return mount_scans_.get(); }
   [[nodiscard]] auto model_download() -> ModelDownloadController* { return model_download_.get(); }
+  [[nodiscard]] auto python_runtime() -> altraw::PythonActionsRuntime* {
+    return python_runtime_.get();
+  }
   [[nodiscard]] auto updates() -> altraw::UpdateService* { return updates_.get(); }
   [[nodiscard]] auto lut_library() -> altraw::LutLibraryService* { return lut_library_.get(); }
   [[nodiscard]] auto lut_packages() -> altraw::LutPackageService* { return lut_packages_.get(); }
@@ -325,6 +337,9 @@ class ApplicationModuleHost final : public QObject {
   std::unique_ptr<AgentControlOwner>                   agent_control_;
   std::unique_ptr<altraw::DownloadService>             download_service_;
   std::unique_ptr<altraw::ModelDownloadService>        model_download_service_;
+  ExtensionRegistry                                    extensions_;
+  QObject*                                             extension_views_ = nullptr;
+  std::unique_ptr<altraw::PythonActionsRuntime>        python_runtime_;
   std::unique_ptr<altraw::UpdateService>               updates_;
   std::unique_ptr<altraw::LutLibraryService>           lut_library_;
   std::unique_ptr<altraw::LutPackageService>           lut_packages_;

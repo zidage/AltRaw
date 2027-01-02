@@ -53,7 +53,7 @@ void LibrarySelectionOperations::Select(std::shared_ptr<const LibraryQueryInput>
                            error_(error);
                            return;
                          }
-                         selection_.Replace(std::move(images));
+                         if (selection_.WriteAllowed()) selection_.Replace(std::move(images));
                        },
                        Qt::QueuedConnection);
                  });

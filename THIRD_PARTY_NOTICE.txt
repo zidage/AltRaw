@@ -1,6 +1,6 @@
 alcedo THIRD-PARTY NOTICE
 Generated: 2026-02-27
-Updated: 2026-12-08
+Updated: 2027-01-02
 
 Project license: Apache-2.0
 Historical note: the v0.1.1 tag and earlier releases were Apache-2.0; the releases from v0.1.2 to v0.3.8-preview were GPL-3.0-only (see NOTICE).
@@ -146,13 +146,16 @@ and width are normalized to Alcedo's icon style; its path geometry is unchanged.
 Icon source: https://github.com/tabler/tabler-icons/blob/main/icons/outline/database-cog.svg
 Usage note: The temporary Photoshop tab uses the unmodified brand-adobe-photoshop outline.
 Icon source: https://github.com/tabler/tabler-icons/blob/main/icons/outline/brand-adobe-photoshop.svg
+The Python index connectivity action uses the unmodified heart-check outline.
+Icon source: https://github.com/tabler/tabler-icons/blob/main/icons/outline/heart-check.svg
 
 Icon source: https://github.com/tabler/tabler-icons/blob/main/icons/outline/exclamation-mark.svg
 
 AI Mask clothing selection uses the shirt outline with a white stroke.
 Icon source: https://github.com/tabler/tabler-icons/blob/main/icons/outline/shirt.svg
 
-20d) Lucide gpu
+20d) Lucide gpu, plug and check
+Sources: https://github.com/lucide-icons/lucide/tree/main/icons (plug.svg, check.svg, white stroke)
 Upstream: https://github.com/lucide-icons/lucide/blob/main/icons/gpu.svg
 Copyright (c) 2026 Lucide Icons and Contributors
 License: ISC
@@ -313,6 +316,15 @@ The conversion tool does not include the upstream mask processing code.
 Upstream: https://huggingface.co/litert-community/MediaPipe-ImageSegmenter-Selfie-Multiclass
 License: Apache-2.0 (see LICENSE)
 AltRaw converts the weights to ONNX and Core ML. The installer does not include the weights.
+
+38) Private Python runtime for official actions
+CPython 3.13.18, python-build-standalone 20261215 (https://github.com/astral-sh/python-build-standalone)
+Python Software Foundation license and bundled notices in python/LICENSE.txt (Windows)
+or python/lib/python3.13/LICENSE.txt (macOS and Linux).
+pip 26.3.1 (https://pip.pypa.io/) MIT, NumPy 2.6.0 (https://numpy.org/) BSD-3-Clause,
+Pillow 13.0.0 (https://python-pillow.org/) HPND.
+The distribution licenses and native library notices are in each package's .dist-info/licenses
+under python/Lib/site-packages (Windows) or python/lib/python3.13/site-packages (macOS and Linux).
 
 E) Redistribution reminder
 

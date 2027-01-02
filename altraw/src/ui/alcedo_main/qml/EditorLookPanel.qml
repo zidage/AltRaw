@@ -730,6 +730,11 @@ Item {
                 height: 0
                 visible: false
             }
+
+            ExtensionSections {
+                group: "editor.adjustments.sections/builtin.look"
+                enabled: root.controlsEnabled
+            }
         }
     }
 }

@@ -36,6 +36,7 @@
 #include <memory>
 #include <vector>
 
+#include "app/python_actions_runtime.hpp"
 #include "app/render_memory_service.hpp"
 #include "ui/alcedo_main/album_backend/application_module_host.hpp"
 #include "ui/alcedo_main/app_theme.hpp"
@@ -264,6 +265,43 @@ auto PageUrls(QObject* about_page) -> QStringList {
   return urls;
 }
 
+TEST(SettingsAboutQmlTest, PythonIndexDiscardsDraftRejectsCredentialsAndResetsToPypi) {
+  SettingsDialogHarness harness;
+  auto*                 dialog = harness.dialog();
+  ASSERT_NE(dialog, nullptr) << harness.warnings_.join('\n').toStdString();
+  const int category = dialog->property("extensionsCategory").toInt();
+  harness.OpenCategory(category);
+  auto* field = harness.item("pythonIndexUrl");
+  auto* reset = harness.item("pythonResetIndex");
+  auto* check = harness.item("pythonCheckIndex");
+  auto* error = harness.item("pythonIndexError");
+  ASSERT_TRUE(field && check && reset && error);
+  ASSERT_TRUE(field->isVisible());
+  EXPECT_GT(field->width(), 0);
+  EXPECT_EQ(field->property("text").toString(), "https://pypi.org/simple");
+  EXPECT_FALSE(reset->isEnabled());
+  field->setProperty("text", "https://discard.invalid/simple");
+  ASSERT_TRUE(QMetaObject::invokeMethod(dialog, "close"));
+  ProcessEvents(200);
+  harness.OpenCategory(category);
+  EXPECT_EQ(field->property("text").toString(), "https://pypi.org/simple");
+  field->setProperty("text", "https://user@mirror.invalid");
+  ASSERT_TRUE(QMetaObject::invokeMethod(check, "clicked"));
+  EXPECT_TRUE(error->isVisible());
+  EXPECT_FALSE(harness.host_->python_runtime()->checking());
+  EXPECT_FALSE(QSettings{}.contains("python/pipIndex"));
+  field->setProperty("text", "https://mirror.invalid/simple");
+  ASSERT_TRUE(QMetaObject::invokeMethod(dialog, "applySettings"));
+  ProcessEvents(200);
+  EXPECT_EQ(QSettings{}.value("python/pipIndex").toString(), "https://mirror.invalid/simple");
+  harness.OpenCategory(category);
+  ASSERT_TRUE(reset->isEnabled());
+  ASSERT_TRUE(QMetaObject::invokeMethod(reset, "clicked"));
+  EXPECT_EQ(field->property("text").toString(), "https://pypi.org/simple");
+  ASSERT_TRUE(QMetaObject::invokeMethod(dialog, "applySettings"));
+  EXPECT_FALSE(QSettings{}.contains("python/pipIndex"));
+}
+
 TEST(SettingsAboutQmlTest, AccelerationDiscardsDraftOnCloseAndAppliesOnlyValidSwapLimits) {
   SettingsDialogHarness harness;
   auto*                 dialog = harness.dialog();
@@ -351,8 +389,9 @@ TEST(SettingsAboutQmlTest, SettingsPagesUseTheThemeTypeScale) {
   ASSERT_NE(content, nullptr);
 
   QStringList violations;
-  const int about_category = harness.AboutCategory();  // About is the last settings page.
-  for (int category = 0; category <= about_category; ++category) {
+  const int   about_category = harness.AboutCategory();
+  const int   last_category  = harness.dialog()->property("extensionsCategory").toInt();
+  for (int category = 0; category <= last_category; ++category) {
     harness.dialog()->setProperty("currentCategory", category);
     ProcessEvents(80);
     if (category == about_category) {

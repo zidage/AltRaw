@@ -6,23 +6,27 @@
 #include <QCoreApplication>
 #include <QDebug>
 #include <QJsonObject>
+#include <QPointer>
 #include <QSettings>
+#include <QUuid>
 #include <utility>
 
 #include "automation/automation_protocol.hpp"
 #include "automation/automation_session_file.hpp"
+#include "ui/alcedo_main/album_backend/extension_views.hpp"
 #include "ui/alcedo_main/automation/automation_adjustment_commands.hpp"
-#include "ui/alcedo_main/automation/automation_preset_commands.hpp"
 #include "ui/alcedo_main/automation/automation_control_commands.hpp"
 #include "ui/alcedo_main/automation/automation_curve_commands.hpp"
-#include "ui/alcedo_main/automation/automation_editor_commands.hpp"
 #include "ui/alcedo_main/automation/automation_denoise_commands.hpp"
+#include "ui/alcedo_main/automation/automation_editor_commands.hpp"
 #include "ui/alcedo_main/automation/automation_export_commands.hpp"
 #include "ui/alcedo_main/automation/automation_film_commands.hpp"
 #include "ui/alcedo_main/automation/automation_host_commands.hpp"
 #include "ui/alcedo_main/automation/automation_label_commands.hpp"
 #include "ui/alcedo_main/automation/automation_library_commands.hpp"
 #include "ui/alcedo_main/automation/automation_lut_commands.hpp"
+#include "ui/alcedo_main/automation/automation_plugin_commands.hpp"
+#include "ui/alcedo_main/automation/automation_preset_commands.hpp"
 #include "ui/alcedo_main/automation/automation_project_commands.hpp"
 #include "ui/alcedo_main/automation/automation_search_commands.hpp"
 #include "ui/alcedo_main/automation/automation_session_commands.hpp"
@@ -77,6 +81,42 @@ auto AutomationHostSession::session_file_path() const -> QString {
   return AutomationSessionFilePath(options_.session_dir, options_.session_name);
 }
 
+bool AutomationHostSession::StartLocal(QString* error) {
+  if (local_ready_) return true;
+  if (!RegisterCommands(error)) return false;
+  local_ready_ = true;
+  if (!IsGuiHost()) return true;
+  auto* views = static_cast<ui::ExtensionViews*>(host_->extension_views());
+  connect(views, &ui::ExtensionViews::execute, this, [this, views](QString id, QJsonObject values) {
+    const bool write  = host_->extensions().Command(id).value("access") == "write";
+    const auto caller = "desktop:" + QUuid::createUuid().toString();
+    const QPointer<ui::AgentControlOwner> owner = host_->agent_control();
+    auto run = [this, views, owner, write, caller, id, values](ui::AgentControlRefusal refusal) {
+      if (refusal != ui::AgentControlRefusal::None)
+        return emit views->failed(tr("Another operation is in progress."));
+      auto result = [owner, caller, write, id,
+                     views = QPointer<ui::ExtensionViews>(views)](AutomationResponse response) {
+        if (write && owner && owner->Owns(caller) && !owner->Release(caller))
+          owner->Disconnect(caller);
+        if (views)
+          emit views->completed(id, response.result.toObject(),
+                                response.error ? static_cast<int>(response.error->code) : 0,
+                                response.error ? response.error->message : QString{});
+        if (views && response.error) emit views->failed(response.error->message);
+      };
+      registry_.Dispatch({1, "plugins.execute", {{"command", id}, {"params", values}}},
+                         AutomationReply(1, result), caller);
+    };
+    if (write)
+      owner->RequestAcquire(
+          id, [self = QPointer<AutomationHostSession>(this)] { return self && !self->stopped_; },
+          run, caller);
+    else
+      run(ui::AgentControlRefusal::None);
+  });
+  return true;
+}
+
 auto AutomationHostSession::Start(QString* error) -> bool {
   if (!IsValidAutomationSessionName(options_.session_name)) {
     SetError(error, QStringLiteral("invalid session name '%1'").arg(options_.session_name));
@@ -90,7 +130,7 @@ auto AutomationHostSession::Start(QString* error) -> bool {
                         .arg(existing->pid));
     return false;
   }
-  if (!RegisterCommands(error)) {
+  if (!StartLocal(error)) {
     return false;
   }
 
@@ -141,9 +181,9 @@ auto AutomationHostSession::Start(QString* error) -> bool {
 }
 
 auto AutomationHostSession::RegisterCommands(QString* error) -> bool {
-  ui::AgentControlOwner* control = IsGuiHost() ? host_->agent_control() : nullptr;
+  ui::AgentControlOwner* control = host_->agent_control();
   if (control != nullptr) {
-    registry_.SetStateChangeControl(MakeAgentStateChangeControl(control));
+    registry_.SetStateChangeControl(MakeAgentStateChangeControl(control, !IsGuiHost()));
   }
 
   AutomationHostCommandContext context;
@@ -162,6 +202,7 @@ auto AutomationHostSession::RegisterCommands(QString* error) -> bool {
              error) &&
          RegisterAutomationHostCommands(registry_, std::move(context), error) &&
          RegisterAutomationControlCommands(registry_, control, error) &&
+         RegisterPluginCommands(registry_, *host_, error) &&
          RegisterAutomationProjectCommands(registry_, host_, error) &&
          RegisterAutomationLibraryCommands(registry_, host_, &tracker_, options_.host_mode,
                                            error) &&

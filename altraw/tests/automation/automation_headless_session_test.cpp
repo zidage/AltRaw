@@ -58,10 +58,12 @@ struct CliRun {
 
 /// Runs alcedo-cli to completion. The session runs in another process, so a blocking wait is
 /// correct here.
-auto RunCli(const QStringList& arguments) -> CliRun {
+auto RunCli(const QStringList& arguments, const QString& credential = {}) -> CliRun {
   QProcess            process;
   QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
   environment.remove(QStringLiteral("ALCEDO_SESSION"));
+  environment.remove("ALTRAW_CONTROL");
+  if (!credential.isEmpty()) environment.insert("ALTRAW_CONTROL", credential);
   process.setProcessEnvironment(environment);
   process.start(QStringLiteral(ALCEDO_CLI_PATH), arguments);
   CliRun run;
@@ -114,8 +116,31 @@ TEST_F(AutomationHeadlessSessionTest, StartPingStopRemovesSessionFile) {
   EXPECT_EQ(project.value("entered"), QJsonValue(true));
   EXPECT_EQ(project.value("path").toString(), project_path);
   EXPECT_EQ(state.json.value("host_mode"), QJsonValue("headless"));
-  EXPECT_EQ(state.json.value("control").toObject().value("held"), QJsonValue(true));
+  EXPECT_EQ(state.json.value("control").toObject().value("held"), QJsonValue(false));
 
+  const auto acquire = session_options + QStringList{"call", "control.acquire"};
+  const auto release = session_options + QStringList{"call", "control.release"};
+  const auto save    = session_options + QStringList{"call", "project.save"};
+  const auto first   = RunCli(acquire);
+  const auto secret  = first.json.value("credential").toString();
+  ASSERT_FALSE(secret.isEmpty());
+  EXPECT_FALSE(first.stderr_text.contains(secret));
+  EXPECT_NE(RunCli(acquire).exit_code, 0);
+  EXPECT_NE(RunCli(release).exit_code, 0);
+  EXPECT_NE(RunCli(save).exit_code, 0);
+  EXPECT_EQ(RunCli(save, secret).exit_code, 0);
+  EXPECT_FALSE(QJsonDocument(RunCli(session_options + QStringList{"call", "state.get"}).json)
+                   .toJson()
+                   .contains(secret.toUtf8()));
+  EXPECT_EQ(RunCli(release, secret).exit_code, 0);
+  EXPECT_NE(RunCli(save, secret).exit_code, 0);
+  const auto second = RunCli(acquire).json.value("credential").toString();
+  ASSERT_FALSE(second.isEmpty());
+  EXPECT_TRUE(secret != second);
+  EXPECT_NE(RunCli(save, secret).exit_code, 0);
+  EXPECT_NE(RunCli(release, secret).exit_code, 0);
+  EXPECT_EQ(RunCli(release, second).exit_code, 0);
+  EXPECT_FALSE(ReadText(log_path).contains(secret));
   const CliRun stop = RunCli(session_options + QStringList{"session", "stop"});
   ASSERT_EQ(stop.exit_code, 0) << stop.stderr_text.toStdString();
   EXPECT_FALSE(QFile::exists(session_file));

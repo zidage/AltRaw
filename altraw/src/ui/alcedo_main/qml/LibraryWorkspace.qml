@@ -383,6 +383,13 @@ Item {
 
     // Keep local mirrors in sync when the top-toolbar toggle flips host state.
     Connections {
+        target: appModules.extensionViews
+        function onOpenView(view) {
+            if (view.point.startsWith("library.inspector.")) host.libraryInspectorVisible = true
+        }
+    }
+
+    Connections {
         target: host
         ignoreUnknownSignals: true
         function onPhotoshopRequested(targets) {
@@ -694,7 +701,7 @@ RowLayout {
                     }
                     DialogActionButton {
                         visible: appModules.project.hasUnsavedStackChanges
-                        enabled: !appModules.photoStacks.busy
+                        enabled: !appModules.photoStacks.busy && appModules.interactionPolicy.canChangeStateAsUser
                         text: qsTr("Retry Save")
                         onClicked: appModules.project.RetryStackSave()
                     }

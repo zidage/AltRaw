@@ -845,6 +845,8 @@ ApplicationWindow {
                     theme: root
                     allPhotosSelected: Number(appModules.folders.currentFolderId) === 0
                                        && appModules.folders.libraryRootSelected !== true
+                    maintenanceController: appModules.maintenance
+                    onProjectMaintenanceRequested: root.openProjectMaintenanceDialog()
                     onSearchRequested: root.globalSearchDialog.openFromCollection()
                     onBackgroundTasksRequested: root.openBackgroundTasksDialog()
                     onAllPhotosRequested: {
@@ -1056,7 +1058,8 @@ ApplicationWindow {
 
     // Workspace-scoped commands: the registry scope string tracks the router's
     // active workspace, so Ctrl+A / Ctrl+S resolve to exactly one owner.
-    readonly property string activeShortcutScope: root.activeWorkspace === "editor"
+    readonly property string activeShortcutScope: !appModules.interactionPolicy.canChangeStateAsUser
+                                                 || root.activeWorkspace === "editor"
                                                    && workspaceHost.editorItem
                                                    && workspaceHost.editorItem.exportOpen
                                                  ? "" : "workspace." + root.activeWorkspace

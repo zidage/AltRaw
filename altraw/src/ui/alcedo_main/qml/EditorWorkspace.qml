@@ -64,7 +64,8 @@ Item {
     readonly property bool editorControlsEnabled: !!(root.hasImage
                                                      && editorSession
                                                      && editorSession.actions
-                                                     && editorSession.actions.canEdit)
+                                                     && editorSession.actions.canEdit
+                                                     && !appModules.importExport.editorRestoreError)
     // False while an automation agent holds control: the adjustment controls and the mask
     // commands are disabled, and the viewport keeps pan and zoom.
     readonly property bool userCanChangeState: !interactionPolicy
@@ -192,6 +193,15 @@ Item {
     // under a narrow window; the center column holds this floor instead.
     readonly property int minimumViewportWidth: 360
 
+    EditorFloatingTools {
+        id: floatingTools
+        anchors.fill: parent
+        z: 10
+        session: root.editorSession
+        canvas: viewportInteractionLayer
+        visible: root.visible && root.hasImage && !root.exportOpen
+    }
+
     ColumnLayout {
         anchors.fill: parent
         spacing: appTheme.spaceMd
@@ -210,6 +220,7 @@ Item {
             // objectName is set inside the component (editorWorkspaceRail).
             EditorWorkspaceRail {
                 id: historyVersionsRail
+                floatingIds: floatingTools.openIds
                 enabled: !root.exportOpen
                 Layout.fillHeight: true
                 theme: root.theme
@@ -1243,11 +1254,13 @@ Item {
 
                     function syncViewportMetrics() {
                         const dpr = currentDevicePixelRatio()
-                        if (syncedMetrics && syncedMetrics.width === stageWidth
-                                && syncedMetrics.height === stageHeight
+                        // The stage can notify before its derived interaction extent. Only the
+                        // stage and pixel ratio determine the presentation target.
+                        const targetChanged = !syncedMetrics || syncedMetrics.width !== stageWidth
+                            || syncedMetrics.height !== stageHeight || syncedMetrics.dpr !== dpr
+                        if (!targetChanged
                                 && syncedMetrics.interactionWidth === interactionWidth
-                                && syncedMetrics.interactionHeight === interactionHeight
-                                && syncedMetrics.dpr === dpr) {
+                                && syncedMetrics.interactionHeight === interactionHeight) {
                             return
                         }
                         syncedMetrics = { width: stageWidth, height: stageHeight,
@@ -1255,7 +1268,7 @@ Item {
                                           interactionHeight: interactionHeight, dpr: dpr }
                         // The render size first: setViewportMetrics reports a Resize that
                         // starts a render, and that render reads the render size.
-                        if (root.editorSession) {
+                        if (targetChanged && root.editorSession) {
                             presentationSizeUpdateCount += 1
                             root.editorSession.updatePresentationTargetSize(
                                         Math.max(1, Math.round(stageWidth * dpr)),

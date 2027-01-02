@@ -2552,7 +2552,7 @@ void EditorSessionController::ApplySelectedAdjustmentNode(const altraw::NodeId& 
   }
   if (active_adjustment_panel_ == "mixer" || active_adjustment_panel_ == "compare")
     SetActiveAdjustmentPanel(panel_before_mixer_, false);
-  if (node_id.Empty()) return;
+  if (node_id.Empty() || extension_panels_.contains(active_adjustment_panel_)) return;
   const auto current = active_adjustment_panel_.toStdString();
   if (!altraw::AdjustmentPanelIsSupported(kind, current)) {
     const auto fallback = altraw::DefaultAdjustmentPanel(kind);
@@ -2615,7 +2615,29 @@ void EditorSessionController::SaveFilmstripUiPrefs() const {
   settings.sync();
 }
 
-auto EditorSessionController::NormalizeAdjustmentPanel(const QString& panel) -> QString {
+void EditorSessionController::SetExtensionPages(const QStringList& panels,
+                                                const QStringList& pages) {
+  extension_panels_ = panels;
+  extension_pages_  = pages;
+  if (panels.contains(pending_panel_) && active_adjustment_panel_ == "tone") {
+    SetActiveAdjustmentPanel(pending_panel_, false);
+    pending_panel_.clear();
+  }
+  if (pages.contains(pending_page_) && editor_tool_panel_page_.isEmpty()) {
+    set_editor_tool_panel_page(pending_page_);
+  }
+  if (active_adjustment_panel_.contains('.') && !panels.contains(active_adjustment_panel_)) {
+    emit ExtensionPageUnavailable(active_adjustment_panel_);
+    SetActiveAdjustmentPanel("tone", false);
+  }
+  if (editor_tool_panel_page_.contains('.') && !pages.contains(editor_tool_panel_page_)) {
+    emit ExtensionPageUnavailable(editor_tool_panel_page_);
+    set_editor_tool_panel_page({});
+  }
+}
+
+auto EditorSessionController::NormalizeAdjustmentPanel(const QString& panel) const -> QString {
+  if (extension_panels_.contains(panel)) return panel;
   const QString key = panel.trimmed().toLower();
   if (key == "repairs") return key;
   if (key == QLatin1String("mixer")) return key;
@@ -2653,7 +2675,8 @@ auto EditorSessionController::NormalizeAdjustmentPanel(const QString& panel) -> 
   return QStringLiteral("tone");
 }
 
-auto EditorSessionController::NormalizeToolPanelPage(const QString& page) -> QString {
+auto EditorSessionController::NormalizeToolPanelPage(const QString& page) const -> QString {
+  if (extension_pages_.contains(page)) return page;
   const QString key = page.trimmed().toLower();
   if (key == QLatin1String("history")) {
     return QStringLiteral("history");
@@ -2693,6 +2716,7 @@ auto EditorSessionController::pipeline_document() const
 
 void EditorSessionController::set_active_adjustment_panel(const QString& panel) {
   const QString normalized = NormalizeAdjustmentPanel(panel);
+  if (panel.contains('.') && normalized != panel) return emit ExtensionPageUnavailable(panel);
   if (normalized == "repairs" || active_adjustment_panel_ == "repairs") return;
   if (normalized == "mixer" || (node_controller_ && node_controller_->has_selected_mixer())) return;
   if (normalized == QLatin1String("masks") &&
@@ -2709,8 +2733,9 @@ void EditorSessionController::set_active_adjustment_panel(const QString& panel) 
     mask_panel_transition_ = false;
   }
   // Publish Geometry exit while Develop still owns any pending crop submission.
+  pending_panel_.clear();
   SetActiveAdjustmentPanel(normalized, true);
-  if (node_controller_) {
+  if (node_controller_ && !extension_panels_.contains(active_adjustment_panel_)) {
     node_controller_->SelectNodeForAdjustmentPanel(active_adjustment_panel_);
   }
 }
@@ -2735,7 +2760,7 @@ void EditorSessionController::SyncMaskAdjustmentPanel() {
       return;
     }
     SetActiveAdjustmentPanel(panel_before_mask_edit_, true);
-    if (node_controller_) {
+    if (node_controller_ && !extension_panels_.contains(active_adjustment_panel_)) {
       node_controller_->SelectNodeForAdjustmentPanel(active_adjustment_panel_);
     }
   }
@@ -2771,7 +2796,7 @@ void EditorSessionController::SyncComparisonAdjustmentPanel() {
     restored = QStringLiteral("tone");
   }
   SetActiveAdjustmentPanel(restored, true);
-  if (node_controller_) {
+  if (node_controller_ && !extension_panels_.contains(active_adjustment_panel_)) {
     node_controller_->SelectNodeForAdjustmentPanel(active_adjustment_panel_);
   }
 }
@@ -2811,10 +2836,17 @@ void EditorSessionController::SetActiveAdjustmentPanel(const QString& panel, boo
 
 void EditorSessionController::set_editor_tool_panel_page(const QString& page) {
   const QString normalized = NormalizeToolPanelPage(page);
+  if (page.contains('.') && normalized != page) return emit ExtensionPageUnavailable(page);
+  pending_page_.clear();
   if (editor_tool_panel_page_ == normalized) {
     return;
   }
   editor_tool_panel_page_ = normalized;
+  QSettings settings;
+  if (extension_pages_.contains(normalized))
+    settings.setValue("editor/extensionRailPage", normalized);
+  else
+    settings.remove("editor/extensionRailPage");
   emit DesktopUiChanged();
 }
 
@@ -2827,8 +2859,10 @@ void EditorSessionController::LoadDesktopUiPrefs() {
       active_adjustment_panel_ == QLatin1String("compare")) {
     active_adjustment_panel_ = QStringLiteral("tone");
   }
-  // editorToolPanelPage is intentionally not restored from disk: collapsed on
-  // cold start, but kept in memory across library/editor workspace switches.
+  // Native left pages start folded. Qualified IDs wait for the registry and photo context.
+  pending_page_    = settings.value("editor/extensionRailPage").toString();
+  const auto saved = settings.value(QLatin1String(kActiveAdjustmentPanelKey)).toString();
+  if (saved.contains('.')) pending_panel_ = saved;
 }
 
 void EditorSessionController::SaveDesktopUiPrefs() const {

@@ -15,6 +15,7 @@
 #include <QJsonParseError>
 #include <QJsonValue>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QString>
 #include <QThread>
 #include <QtGlobal>
@@ -319,7 +320,10 @@ auto CallSession(const CliOptions& options, const QString& method, QJsonObject p
     WriteErr(QStringLiteral("alcedo-cli: %1\n").arg(client.error_string()));
     return Exit(CliExitCode::ConnectionError);
   }
-  const auto response = client.Call(method, params, timeout_ms + kResponseWaitMarginMs);
+  const auto response =
+      client.Call(method, params, timeout_ms + kResponseWaitMarginMs,
+                  method == "control.acquire" ? QStringLiteral("acquire")
+                                              : qEnvironmentVariable("ALTRAW_CONTROL"));
   if (!response.has_value()) {
     WriteErr(QStringLiteral("alcedo-cli: socket '%1': %2\n")
                  .arg(session->socket_name, client.error_string()));
@@ -600,6 +604,9 @@ auto RunSessionStart(const CliOptions& options) -> int {
       QDir(session_dir).filePath(session_name + QStringLiteral(".start.log"));
   QFile::remove(stderr_path);
   QProcess process;
+  auto     environment = QProcessEnvironment::systemEnvironment();
+  environment.remove(QStringLiteral("ALTRAW_CONTROL"));
+  process.setProcessEnvironment(environment);
   process.setProgram(program);
   process.setArguments(host_arguments);
   process.setWorkingDirectory(QFileInfo(program).absolutePath());
@@ -696,7 +703,8 @@ auto RunSessionStop(const CliOptions& options) -> int {
     return Exit(CliExitCode::ConnectionError);
   }
   const auto response =
-      client.Call(QStringLiteral("session.shutdown"), params, timeout_ms + kResponseWaitMarginMs);
+      client.Call(QStringLiteral("session.shutdown"), params, timeout_ms + kResponseWaitMarginMs,
+                  qEnvironmentVariable("ALTRAW_CONTROL"));
   if (!response.has_value()) {
     WriteErr(QStringLiteral("alcedo-cli: socket '%1': %2\n")
                  .arg(session->socket_name, client.error_string()));

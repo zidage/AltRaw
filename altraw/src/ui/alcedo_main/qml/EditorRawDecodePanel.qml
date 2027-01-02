@@ -719,6 +719,11 @@ Item {
                     }
                 }
             }
+
+            ExtensionSections {
+                group: "editor.adjustments.sections/builtin.raw"
+                enabled: root.controlsEnabled
+            }
         }
     }
 

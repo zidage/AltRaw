@@ -189,6 +189,7 @@ Item {
             Layout.fillHeight: true
             contentWidth: width
             contentHeight: gradeDetailControls.implicitHeight
+                + (sections.visible ? sections.implicitHeight + appTheme.spaceMd : 0)
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             flickableDirection: Flickable.VerticalFlick
@@ -238,6 +239,14 @@ Item {
                     const top = Math.min(y, detailScroll.contentY)
                     detailScroll.contentY = Math.max(0, top, y + item.height - detailScroll.height)
                 }
+            }
+
+            ExtensionSections {
+                id: sections
+                y: gradeDetailControls.implicitHeight + appTheme.spaceMd
+                width: detailScroll.width
+                group: "editor.adjustments.sections/builtin.detail"
+                enabled: root.controlsEnabled
             }
 
             // Grade adjustments use the selected node's mask and mix.

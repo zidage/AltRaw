@@ -120,7 +120,7 @@ Item {
     }
 
     readonly property int queueListMaxHeight: 240
-    readonly property bool settingsValid: exportRecipe.ValidateOptions(root.recipeOptions()).valid
+    readonly property bool settingsValid: !processorErrors.length && exportRecipe.ValidateOptions(root.recipeOptions()).valid
     readonly property string namingSampleSource: {
         if (inEditor)
             return singlePhoto ? editorSession.imageFileName : editorSelection[0].fileName
@@ -246,8 +246,32 @@ Item {
 
     // The panel values in the option form of ExportRecipeBuilder. The size fields stay text;
     // ExportRecipeBuilder reads them and rejects text that is not a valid number.
+    property var processorErrors: []
+    property var processorEnabled: ({})
+    property var processorValues: ({})
+    readonly property var processorSections: (appModules.extensionViews.catalog["export.settings.sections/"]
+                                            || []).filter(e => e.package)
+    Connections {
+        target: appModules.extensionViews
+        function onSaved() {
+            for (const pkg of appModules.extensionViews.packages) {
+                if (pkg.enabled) continue
+                for (const id of Object.keys(root.processorEnabled)) {
+                    if (id.slice(0, id.lastIndexOf(".")) === pkg.id) {
+                        delete root.processorEnabled[id]
+                        root.processorErrors = root.processorErrors.filter(key => key !== id)
+                    }
+                }
+            }
+            root.processorEnabled = Object.assign({}, root.processorEnabled)
+        }
+    }
     function recipeOptions() {
+        const ids = root.processorSections.map(e => e.id)
+        const missing = Object.keys(root.processorEnabled).filter(id => !ids.includes(id))
         return {
+            processors: ids.concat(missing).filter(id => root.processorEnabled[id]).map(id =>
+                ({processor: root.processorEnabled[id], section: id, values: root.processorValues[id] || {}})),
             format: root.sdrFormat,
             bit_depth: root.sdrBitDepth,
             quality: Math.round(sdrQualityModel.value),
@@ -402,7 +426,8 @@ Item {
             return
         persistLastUsedOptions()
         appModules.importExport.SaveExportFolder(outDirText)
-        exportRecipe.StartExport(root.recipeOptions(), exportQueue.Targets())
+        const result = exportRecipe.StartExport(root.recipeOptions(), exportQueue.Targets())
+        if (!result.started) messageRequested(result.message)
     }
 
     onSdrFormatChanged: {
@@ -1162,6 +1187,7 @@ Item {
                 // ── HDR Export ───────────────────────────────────────
                 CollapsibleSection {
                     id: hdrSection
+                    objectName: "exportHdrSection"
                     visible: !root.singlePhoto || root.namingSampleIsHdr
                     Layout.fillWidth: true
                     Layout.leftMargin: appTheme.spaceSm
@@ -1231,9 +1257,51 @@ Item {
                     }
                 }
 
+                Repeater {
+                    model: root.processorSections.length
+                    delegate: ColumnLayout {
+                        id: processor
+                        required property int index
+                        readonly property var entry: root.processorSections[index]
+                        Layout.fillWidth: true
+                        Layout.leftMargin: appTheme.spaceSm
+                        Layout.rightMargin: appTheme.spaceSm
+                        ThemeSwitch {
+                            objectName: "exportProcessor_" + processor.entry.id
+                            enabled: root.controlsEnabled
+                            text: qsTranslate("Extensions", processor.entry.label)
+                            checked: !!root.processorEnabled[processor.entry.id]
+                            onToggled: value => {
+                                root.processorErrors = root.processorErrors.filter(id => id !== processor.entry.id)
+                                root.processorEnabled[processor.entry.id] = value ? processor.entry.processor : ""
+                                root.processorEnabled = Object.assign({}, root.processorEnabled)
+                            }
+                        }
+                        Loader {
+                            Layout.fillWidth: true
+                            active: !!root.processorEnabled[processor.entry.id]
+                            visible: active
+                            enabled: root.controlsEnabled
+                            sourceComponent: ExtensionView {
+                                entry: processor.entry
+                                initial: root.processorValues[viewId] || {}
+                                onErrorChanged: {
+                                    const others = root.processorErrors.filter(id => id !== viewId)
+                                    root.processorErrors = error ? others.concat([viewId]) : others
+                                }
+                                onEdited: values => {
+                                    root.processorValues[viewId] = values
+                                    root.processorValues = Object.assign({}, root.processorValues)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // ── Export Queue (scrollable) ────────────────────────
                 CollapsibleSection {
                     id: queueSection
+                    objectName: "exportQueueSection"
                     visible: !root.inEditor || root.visibleExportRows.length > 0
                     Layout.fillWidth: true
                     Layout.leftMargin: appTheme.spaceSm

@@ -7,6 +7,7 @@
 #include <QString>
 #include <QVariantList>
 #include <QVariantMap>
+#include <functional>
 #include <map>
 #include <set>
 #include <span>
@@ -59,6 +60,9 @@ class LibrarySelection final : public QObject {
   [[nodiscard]] auto Revision() const -> int { return revision_; }
   [[nodiscard]] auto SelectedElementIds() const -> std::vector<sl_element_id_t>;
 
+  /// User selection and delayed selection results must respect the current writer.
+  void SetWriteAllowed(std::function<bool()> allowed) { allowed_ = std::move(allowed); }
+  bool WriteAllowed() const { return !allowed_ || allowed_(); }
   /// True when @p elementId is selected.
   Q_INVOKABLE bool   IsSelected(uint elementId) const;
   /// Adds or removes one image.
@@ -99,6 +103,7 @@ class LibrarySelection final : public QObject {
   void               Assign(std::map<sl_element_id_t, SelectedImage> next);
   void               NotifyChanged();
 
+  std::function<bool()>                    allowed_;
   const IAlbumCatalog*                     catalog_ = nullptr;
   std::map<sl_element_id_t, SelectedImage> selected_;
   /// Photos that the open additive range added (see SetRangeItems).

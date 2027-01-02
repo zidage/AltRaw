@@ -5,6 +5,7 @@
 
 #include <QMetaObject>
 #include <QPointer>
+#include <QUuid>
 #include <algorithm>
 #include <utility>
 
@@ -34,15 +35,102 @@ auto AgentControlOwner::CancelCallback() -> std::function<void()> {
   };
 }
 
-auto AgentControlOwner::TryAcquire(const QString& holder_name) -> AgentControlRefusal {
+void AgentControlOwner::SetBackgroundWork(std::function<bool()> busy,
+                                          std::function<void()> cancel) {
+  busy_   = std::move(busy);
+  cancel_ = std::move(cancel);
+}
+
+bool AgentControlOwner::Busy() const {
+  return !running_commands_.empty() || !child_.isEmpty() || (busy_ && busy_());
+}
+
+bool AgentControlOwner::AllowsImplicitWrite(const QString& caller) const {
+  // The initiating connection can still cancel its task after the start command replied.
+  return !caller.startsWith("cli:") && !caller.startsWith("child:") &&
+         !require_acquire_.contains(caller) && (caller_.isEmpty() || caller == caller_ || !Busy());
+}
+
+bool AgentControlOwner::MayWrite(const QString& caller, bool headless) const {
+  if (draining_ || stopped_by_user_ || interrupted_ || (busy_ && busy_())) return false;
+  if (!child_.isEmpty()) return caller == child_ && running_commands_.size() == 1;
+  if (!running_commands_.empty()) return false;
+  return held_ ? Owns(caller) : headless && AllowsImplicitWrite(caller);
+}
+
+QString AgentControlOwner::StartChild(const QString& parent) {
+  if (!MayContinue() || caller_ != parent || !child_.isEmpty() || running_commands_.size() != 1 ||
+      (busy_ && busy_()))
+    return {};
+  child_ = "child:" + QUuid::createUuid().toString();
+  return child_;
+}
+
+void AgentControlOwner::EndChild(const QString& child) {
+  if (child != child_ || child.isEmpty()) return;
+  child_.clear();
+  WorkChanged();
+}
+
+quint64 AgentControlOwner::BeginImplicit(const QString& caller) {
+  if (running_commands_.empty()) caller_ = caller;
+  running_commands_.push_back({++next_command_token_, {}, 0, {}});
+  return next_command_token_;
+}
+
+void AgentControlOwner::Disconnect(const QString& caller) {
+  require_acquire_.remove(caller);
+  InterruptWriter(caller);
+}
+
+void AgentControlOwner::WriteTimedOut(const QString& caller) {
+  if (caller.startsWith("socket:")) require_acquire_.insert(caller);
+  InterruptWriter(caller);
+}
+
+void AgentControlOwner::InterruptWriter(const QString& caller) {
+  if (caller == child_ && !child_.isEmpty()) {
+    // The action still owns the channel until its admitted command drains.
+    interrupted_ = true;
+    return;
+  }
+  if (caller != caller_ || (!held_ && running_commands_.empty())) return;
+  interrupted_ = true;
   if (held_) {
-    return holder_name == holder_name_ ? AgentControlRefusal::None
-                                       : AgentControlRefusal::HeldByOtherAgent;
+    held_ = false;
+    holder_name_.clear();
+    draining_ = true;
+    emit ControlChanged();
+  }
+  if (cancel_) cancel_();
+  WorkChanged();
+}
+
+void AgentControlOwner::WorkChanged() {
+  if (Busy()) return;
+  if (!held_) caller_.clear();
+  interrupted_ = false;
+  if (!draining_) return;
+  draining_ = false;
+  tasks_->FinishTask(task_id_, BackgroundTaskState::Canceled,
+                     stopped_by_user_ ? Tr("Stopped. Tell the agent to continue.")
+                                      : Tr("Control returned to you."));
+}
+
+auto AgentControlOwner::TryAcquire(const QString& holder_name, const QString& caller)
+    -> AgentControlRefusal {
+  if (Busy() || draining_ || caller.startsWith("child:"))
+    return AgentControlRefusal::HeldByOtherAgent;
+  if (held_) {
+    return Owns(caller) && holder_name == holder_name_ ? AgentControlRefusal::None
+                                                       : AgentControlRefusal::HeldByOtherAgent;
   }
   if (HasUnsealedInput()) {
     return AgentControlRefusal::UnsealedEditorInput;
   }
 
+  require_acquire_.remove(caller);
+  caller_            = caller;
   held_        = true;
   holder_name_ = holder_name;
   // The user told the agent to continue: the stopped session continues in its own task. The
@@ -75,14 +163,20 @@ auto AgentControlOwner::TryAcquire(const QString& holder_name) -> AgentControlRe
 }
 
 void AgentControlOwner::RequestAcquire(const QString& holder_name, AcquireWaitCheck still_waiting,
-                                       AcquireDone done) {
-  const AgentControlRefusal refusal = TryAcquire(holder_name);
+                                       AcquireDone done, const QString& caller) {
+  std::erase_if(pending_acquires_,
+                [](const PendingAcquire& p) { return p.still_waiting_ && !p.still_waiting_(); });
+  if (!pending_acquires_.empty()) {
+    done(AgentControlRefusal::HeldByOtherAgent);
+    return;
+  }
+  const AgentControlRefusal refusal = TryAcquire(holder_name, caller);
   if (refusal != AgentControlRefusal::UnsealedEditorInput) {
     done(refusal);
     return;
   }
   pending_acquires_.push_back(
-      PendingAcquire{holder_name, std::move(still_waiting), std::move(done)});
+      PendingAcquire{holder_name, caller, std::move(still_waiting), std::move(done)});
 }
 
 void AgentControlOwner::RecheckPendingAcquires() {
@@ -93,7 +187,7 @@ void AgentControlOwner::RecheckPendingAcquires() {
     if (request.still_waiting_ && !request.still_waiting_()) {
       continue;
     }
-    const AgentControlRefusal refusal = TryAcquire(request.holder_name_);
+    const AgentControlRefusal refusal = TryAcquire(request.holder_name_, request.caller_);
     if (refusal == AgentControlRefusal::UnsealedEditorInput) {
       pending_acquires_.push_back(std::move(request));
       continue;
@@ -102,11 +196,12 @@ void AgentControlOwner::RecheckPendingAcquires() {
   }
 }
 
-auto AgentControlOwner::Release() -> bool {
-  if (!held_) {
+auto AgentControlOwner::Release(const QString& caller) -> bool {
+  if (!Owns(caller) || Busy()) {
     return false;
   }
   held_ = false;
+  caller_.clear();
   holder_name_.clear();
   (void)tasks_->AppendTaskActivity(task_id_, Tr("The agent gave control back to you."), QString(),
                                    BackgroundTaskActivityState::Succeeded);
@@ -125,21 +220,17 @@ void AgentControlOwner::StopByUser() {
   if (!held_) {
     return;
   }
+  if (caller_.startsWith("socket:")) require_acquire_.insert(caller_);
   held_                = false;
   stopped_by_user_     = true;
+  draining_            = true;
   stopped_holder_name_ = holder_name_;
   holder_name_.clear();
   (void)tasks_->AppendTaskActivity(task_id_, Tr("You stopped the agent."), QString(),
                                    BackgroundTaskActivityState::Succeeded);
   // FinishTask drops the cancel callback that is running now, so it runs after CancelTask.
-  const QString task_id = task_id_;
-  QMetaObject::invokeMethod(
-      this,
-      [this, task_id]() {
-        tasks_->FinishTask(task_id, BackgroundTaskState::Canceled,
-                           Tr("Stopped. Tell the agent to continue."));
-      },
-      Qt::QueuedConnection);
+  if (cancel_) cancel_();
+  QMetaObject::invokeMethod(this, &AgentControlOwner::WorkChanged, Qt::QueuedConnection);
   emit ControlChanged();
 }
 
@@ -162,10 +253,13 @@ void AgentControlOwner::EndCommand(quint64 token, bool succeeded) {
   if (found == running_commands_.end()) {
     return;
   }
-  tasks_->FinishTaskActivity(
-      found->task_id_, found->activity_id_,
-      succeeded ? BackgroundTaskActivityState::Succeeded : BackgroundTaskActivityState::Failed);
+  if (!found->task_id_.isEmpty())
+    tasks_->FinishTaskActivity(
+        found->task_id_, found->activity_id_,
+        succeeded ? BackgroundTaskActivityState::Succeeded : BackgroundTaskActivityState::Failed);
+  if (found == running_commands_.begin()) child_.clear();
   running_commands_.erase(found);
+  WorkChanged();
   PublishTaskDetail();
 }
 

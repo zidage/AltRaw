@@ -208,8 +208,7 @@ only the purpose.
 | `raw-processor-module` | change the RAW processor or its Vulkan RAW kernels and their CMake wiring |
 | `alcedo-release-notes` | write the release notes of a build from its commits and pull requests |
 
-The catalog also has skills that are not specific to this repository (`ponytail`, and the web
-design skills `gpt-taste`, `high-end-visual-design`, `minimalist-ui`, and
-`redesign-existing-projects`). The web design skills are for web pages such as the project
-website. They do not apply to the QML UI of the application, which follows `alcedo-qml-ui` and
-`DESIGN.md`.
+For all AltRaw UI work, including mockups, implementation, and review, use only the project's
+[alcedo-qml-ui](.agents/skills/alcedo-qml-ui/SKILL.md) skill and project design rules.
+Follow [DESIGN.md](altraw/src/ui/alcedo_main/DESIGN.md), the [per-component rules](docs/VI/README.md),
+and the existing AppTheme tokens and shared controls. Do not apply global or external UI design skills.

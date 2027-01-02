@@ -30,10 +30,10 @@ auto AutomationClient::IsConnected() const -> bool {
   return socket_.state() == QLocalSocket::ConnectedState;
 }
 
-auto AutomationClient::Call(const QString& method, const QJsonObject& params, int wait_ms)
-    -> std::optional<AutomationResponse> {
+auto AutomationClient::Call(const QString& method, const QJsonObject& params, int wait_ms,
+                            const QString& cli_control) -> std::optional<AutomationResponse> {
   const QJsonValue id(static_cast<double>(next_request_id_++));
-  socket_.write(SerializeAutomationMessage(AutomationRequest{id, method, params}));
+  socket_.write(SerializeAutomationMessage(AutomationRequest{id, method, params, cli_control}));
 
   const QDeadlineTimer deadline = MakeDeadline(wait_ms);
   while (true) {

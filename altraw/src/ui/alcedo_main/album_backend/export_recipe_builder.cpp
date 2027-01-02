@@ -111,6 +111,8 @@ auto StoredUserPreset(const QString& name, const ExportRecipeOptions& options) -
 /// form of the former export panel.
 auto HandlerRecipeOptions(const ExportRecipeOptions& options) -> QVariantMap {
   return QVariantMap{
+      {"processors", options.processors.toVariantList()},
+      {"requireRgb8Png", options.require_rgb8_png},
       {"includeMetadata", options.include_metadata},
       {"embedIccProfile", options.embed_icc_profile},
       {"includeGps", options.include_gps},
@@ -292,6 +294,10 @@ auto ExportRecipeBuilder::OutputFolder(const ExportRecipeOptions& options) -> QS
 
 auto ExportRecipeBuilder::FromVariantMap(const QVariantMap& values) -> ExportRecipeOptions {
   ExportRecipeOptions options;
+  if (values.contains("processors")) {
+    const auto submitted = QJsonValue::fromVariant(values.value("processors"));
+    options.processors   = submitted.isArray() ? submitted.toArray() : QJsonArray{QJsonValue::Null};
+  }
   const auto          text = [&values](const char* key, QString* target) {
     if (values.contains(key)) *target = values.value(key).toString();
   };
@@ -605,6 +611,11 @@ auto ExportRecipeBuilder::Start(const ExportRecipeOptions& options, const QVaria
   if (import_export_ == nullptr) {
     return ExportRecipeError{QStringLiteral("export"),
                              QStringLiteral("The export handler is not available.")};
+  }
+  if (!options.processors.isEmpty()) {
+    const auto error = resolve_processors ? resolve_processors(options.processors)
+                                          : tr("No image processor is available.");
+    if (!error.isEmpty()) return ExportRecipeError{"processors", error};
   }
   // The argument form of the former export panel: the SDR long edge is set only in the long
   // edge mode, and every mode except the original size enables the SDR resize.
