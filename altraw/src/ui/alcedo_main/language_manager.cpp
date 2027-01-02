@@ -96,6 +96,12 @@ auto LanguageManager::TranslationResourcePathForCode(const QString& code) const 
   return QStringLiteral(":/i18n/alcedo_main_en.qm");
 }
 
+auto LanguageManager::ConfiguredLanguageCode() -> QString {
+  const auto code = NormalizeLanguageCode(
+      QSettings{}.value(QLatin1String(kLanguageSettingKey), "system").toString());
+  return code == "system" ? ResolveSystemLanguageCode(QLocale::system()) : code;
+}
+
 void LanguageManager::LoadPersistedLanguage() {
   const QString stored = QSettings{}.value(QLatin1String(kLanguageSettingKey),
                                            QStringLiteral("system"))

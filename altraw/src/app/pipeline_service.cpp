@@ -490,6 +490,10 @@ auto PipelineMgmtService::CollectUnreachableEditCommits() -> std::size_t {
 }
 
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
+auto PipelineMgmtService::PutEmptyBrush(Extent2D reference) -> std::string {
+  return storage_->OpenSession().Brushes().PutEmpty(reference);
+}
+
 auto PipelineMgmtService::PutBrushStroke(std::string_view parent, Extent2D reference,
                                          const BrushStroke&         stroke,
                                          std::span<const BrushTile> tiles, std::uint32_t side)

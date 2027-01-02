@@ -58,6 +58,15 @@ auto BrushStore::PutObject(BrushBytes bytes) -> std::string {
   return key;
 }
 
+auto BrushStore::PutEmpty(Extent2D reference) -> std::string {
+  duckorm::Transaction transaction(conn_);
+  BrushState           state{reference, CanonicalBrushRasterExtent(reference)};
+  state.root     = PutObject(EncodeBrushIndex(BrushIndexKind::Rows, {}));
+  const auto key = PutObject(EncodeBrushState(state));
+  transaction.commit();
+  return key;
+}
+
 auto BrushStore::PutStroke(std::string_view parent, Extent2D reference, const BrushStroke& stroke,
                            std::span<const BrushTile> changes, std::uint32_t side)
     -> std::optional<std::string> {
@@ -70,7 +79,7 @@ auto BrushStore::PutStroke(std::string_view parent, Extent2D reference, const Br
     if (state.reference != reference || state.side != side)
       throw std::runtime_error("Brush basis changed");
     // Validate the direct link without traversing the history of the selected branch.
-    (void)PreviousBrushTip(ReadObject(state.tip));
+    if (!state.tip.empty()) (void)PreviousBrushTip(ReadObject(state.tip));
     rows = DecodeBrushIndex(BrushIndexKind::Rows, ReadObject(state.root));
   }
   std::map<std::int32_t, std::map<std::int32_t, const MaskAsset*>> updates;
@@ -148,7 +157,11 @@ auto BrushStore::CoverageRoot(std::string_view key) -> std::string {
 }
 
 void BrushStore::CheckTip(std::string_view key) {
-  (void)PreviousBrushTip(ReadObject(DecodeBrushState(ReadObject(key)).tip));
+  const auto state = DecodeBrushState(ReadObject(key));
+  if (!state.tip.empty())
+    (void)PreviousBrushTip(ReadObject(state.tip));
+  else
+    (void)DecodeBrushIndex(BrushIndexKind::Rows, ReadObject(state.root));
 }
 
 auto BrushStore::Checkout(std::string_view key, BrushRaster& resident) -> std::size_t {

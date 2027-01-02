@@ -3917,6 +3917,10 @@ alcedo_ui_gtest_discover_tests(PythonActionsEditorTest
 )
 alcedo_register_test_target(PythonActionsEditorTest ui)
 add_dependencies(PythonActionsEditorTest PythonActionsFiles alcedo_cli)
+set_property(TARGET PythonActionsEditorTest APPEND PROPERTY LINK_DEPENDS
+    "${CMAKE_BINARY_DIR}/python-runtime.stamp")
 add_custom_command(TARGET PythonActionsEditorTest POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${actions_root}
-            "$<TARGET_FILE_DIR:PythonActionsEditorTest>/python" VERBATIM)
+            "$<TARGET_FILE_DIR:PythonActionsEditorTest>/python"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${extensions_root}/${portrait_id}"
+            "$<TARGET_FILE_DIR:PythonActionsEditorTest>/extensions/${portrait_id}" VERBATIM)

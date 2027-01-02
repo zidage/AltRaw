@@ -1,3 +1,4 @@
+import "ExtensionText.js" as ExtensionText
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
@@ -130,7 +131,7 @@ Rectangle {
                     model: appModules.extensionViews?.catalog["menus.items/builtin.file"] || []
                     delegate: AppMenuItem {
                         required property var modelData
-                        text: qsTranslate("Extensions", modelData.label)
+                        text: ExtensionText.text(modelData, modelData.label)
                         enabled: !modelData.reason
                         Accessible.description: modelData.reason || ""
                         onTriggered: appModules.extensionViews.activate(modelData.id)

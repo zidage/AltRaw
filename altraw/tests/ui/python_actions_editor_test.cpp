@@ -26,6 +26,7 @@
 #include "ui/alcedo_main/app_theme.hpp"
 #include "ui/alcedo_main/application_module_qml_types.hpp"
 #include "ui/alcedo_main/automation/automation_host_session.hpp"
+#include "ui/alcedo_main/language_manager.hpp"
 #include "ui/qt_test_plugin_paths.hpp"
 
 Q_IMPORT_QML_PLUGIN(QuickQanavaPlugin)
@@ -216,6 +217,54 @@ ApplicationWindow {
     ProcessEvents(80);
   }
 };
+
+TEST_F(EditorViews, PortraitPanelChangesLanguageWithoutSubmittingOrResettingTheArea) {
+  host_->extensions() = ExtensionRegistry{};
+  ui::LanguageManager language(QCoreApplication::instance());
+  language.setLanguage("en");
+  ASSERT_NO_FATAL_FAILURE(Load());
+  language.AttachEngine(engine_.get());
+  const auto    revision = host_->editor_session()->history_revision();
+  const QString prefix   = "org.altraw.portrait.";
+  ASSERT_NO_FATAL_FAILURE(Click("editorRail_" + prefix + "tools"));
+  ProcessEvents();
+  auto* panel = Find("editorFloating_" + prefix + "panel");
+  ASSERT_TRUE(panel) << QJsonDocument(views_->Packages()).toJson().toStdString();
+  for (const auto id :
+       {"natural", "soft", "even_tone", "brighten", "rosy", "local_smooth", "dodge_burn"}) {
+    auto* button = Find("extensionCommand_" + prefix + id, panel);
+    ASSERT_TRUE(button && button->isVisible() && button->isEnabled()) << id;
+    EXPECT_GT(button->width(), 0);
+    EXPECT_LE(button->mapToItem(panel, QPointF(0, button->height())).y(), panel->height());
+  }
+  auto* natural = Find("extensionCommand_" + prefix + "natural", panel);
+  EXPECT_EQ(natural->property("text").toString(), "Natural");
+  auto* area = Find("adjustmentCombo", panel);
+  ASSERT_TRUE(area);
+  auto* combo = Find("adjustmentCombo", area->childItems().first());
+  ASSERT_TRUE(combo);
+  ASSERT_TRUE(QMetaObject::invokeMethod(combo, "activated", Q_ARG(int, 1)));
+  ProcessEvents();
+  EXPECT_EQ(combo->property("displayText").toString(), "Face Skin");
+  language.setLanguage("zh-CN");
+  ProcessEvents();
+  EXPECT_EQ(Find("editorFloating_" + prefix + "panel"), panel);
+  EXPECT_EQ(natural->property("text").toString(), "自然磨皮");
+  EXPECT_EQ(combo->property("currentIndex").toInt(), 1);
+  EXPECT_EQ(combo->property("displayText").toString(), "面部皮肤");
+  EXPECT_EQ(host_->editor_session()->history_revision(), revision);
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  QSignalSpy replies(views_, &ExtensionViews::completed);
+  ASSERT_NO_FATAL_FAILURE(Click("extensionCommand_" + prefix + "local_smooth"));
+  ASSERT_TRUE(WaitUntil([&] { return !replies.empty() && !host_->agent_control()->held(); }, 30s));
+  const auto reply = replies.first();
+  ASSERT_EQ(reply[2].toInt(), 0) << reply[3].toString().toStdString();
+  const auto ids = reply[1].toJsonObject()["mask_ids"].toArray();
+  ASSERT_EQ(ids.size(), 1);
+  EXPECT_EQ(host_->editor_session()->mask_creation()->selected_mask_id(), ids.first().toString());
+  EXPECT_EQ(host_->editor_session()->active_adjustment_panel(), "masks");
+#endif
+}
 
 TEST_F(EditorViews, RegisteredPagesAndDockingKeepSelectionAndHistory) {
   ASSERT_NO_FATAL_FAILURE(Load());

@@ -219,6 +219,7 @@ auto AiMaskModelSetReadinessFor(const AiModelInstallation& installation,
   if (installation.Usable()) {
     readiness.availability = AiMaskModelSetAvailability::kReady;
     readiness.directory    = installation.supported->directory;
+    readiness.version      = installation.supported->model_set_version;
   } else if (installation.supported) {
     readiness.availability = AiMaskModelSetAvailability::kRepairRequired;
   } else if (installation.below_minimum_version) {

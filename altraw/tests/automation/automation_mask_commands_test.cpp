@@ -419,6 +419,23 @@ TEST_F(AutomationMaskCommandsTest, UndoRestoresTheGroupedExpression) {
 }
 
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
+TEST_F(AutomationMaskCommandsTest, EmptyBrushNeedsExplicitIntentAndUndoRestoresNoMask) {
+  Acquire();
+  Reject("masks.add", {{"kind", "brush"}});
+  Reject("masks.add", {{"kind", "brush"}, {"empty", false}});
+  Reject("masks.add", {{"kind", "brush"}, {"empty", true}, {"geometry", Radial()}});
+  Reject("masks.add", {{"kind", "radial"}, {"empty", true}, {"geometry", Radial()}});
+  const auto id    = Write("masks.add", {{"kind", "brush"}, {"empty", true}});
+  const auto blank = Preview(320, "mask", id);
+  ASSERT_FALSE(blank.isNull());
+  for (int y = 0; y < blank.height(); ++y)
+    for (int x = 0; x < blank.width(); ++x) ASSERT_EQ(qGray(blank.pixel(x, y)), 0);
+  Result("editor.undo");
+  EXPECT_TRUE(Rows().isEmpty());
+  Result("editor.redo");
+  EXPECT_EQ(Preview(320, "mask", id), blank);
+}
+
 TEST_F(AutomationMaskCommandsTest, ManualRetouchNeedsNoModel) {
   Acquire();
   const QJsonObject paint{{"mode", "paint"},

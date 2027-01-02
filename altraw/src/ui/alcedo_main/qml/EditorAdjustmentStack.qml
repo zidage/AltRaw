@@ -1,3 +1,4 @@
+import "ExtensionText.js" as ExtensionText
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -111,7 +112,7 @@ Item {
         const items = []
         for (const e of panels) {
             const item = e.package ? {
-                key: e.id, label: qsTranslate("Extensions", e.label),
+                key: e.id, label: ExtensionText.text(e, e.label),
                 icon: e.icon_data || "qrc:/panel_icons/plug.svg",
                 itemObjectName: "editorAdjustmentNav_" + e.id
             } : nativeItems.find(item => "builtin." + item.key === e.id)

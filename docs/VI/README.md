@@ -6,6 +6,16 @@ complements the global token, spacing, typography, icon, and motion rules in
 remains the runtime source of truth for values. This file records how each QML
 surface must use those values.
 
+## Portrait Retouch
+
+- Use the editor rail and the existing floating tool. Keep its grip, close action and focus behavior.
+- Put Local Smooth and Dodge & Burn in the first grid. These brushes ignore the skin area.
+- Use AdjustmentCombo for All Skin, Face Skin and Body Skin. Start on All Skin.
+- Put Natural and Soft on one row. Put Brighten and Rosy on the next row.
+  Give Even Skin Tone the full width. Use the existing one-column layout at narrow widths.
+- Keep the area and the open panel when the application language changes.
+  Use the package catalog for labels. Keep command and choice IDs independent of the language.
+
 ## Settings > Extensions
 
 - Use the plug in the sidebar. Installed has up to four PackageCards per page in two

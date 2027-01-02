@@ -278,6 +278,14 @@ QString                      Group(const QJsonObject& obj) {
   return obj.value("point").toString() + "/" + obj.value("target").toString();
 }
 
+void CheckLabels(const QJsonObject& catalog, const QJsonObject& item) {
+  if (item.contains("label")) Require(catalog.contains(Name(item, "label")), "label");
+  for (const auto choice : item.value("choices").toArray())
+    Require(catalog.contains(choice.toString()), "choices");
+  for (const auto control : item.value("controls").toArray())
+    CheckLabels(catalog, control.toObject());
+}
+
 /// Parse into private tables so a late error cannot publish earlier commands.
 struct Package {
   QJsonObject manifest;
@@ -292,6 +300,20 @@ struct Package {
       Require(!manifest.contains(key) || manifest.value(key) == QJsonArray{}, key);
     for (auto field : {"name", "author", "description"})
       if (manifest.contains(field)) Name(manifest, field);
+    manifest.remove("messages");
+    if (manifest.contains("translations")) {
+      const auto messages = Document(files, Name(manifest, "translations"));
+      const auto english  = messages.value("en").toObject();
+      Require(!english.isEmpty() && messages.contains("zh-CN"), "translations");
+      for (const auto language : messages) {
+        const auto catalog = language.toObject();
+        Require(catalog.keys() == english.keys(), "translations");
+        for (auto it = catalog.begin(); it != catalog.end(); ++it)
+          Require(!it.key().isEmpty() && !it.value().toString().trimmed().isEmpty(),
+                  "translations");
+      }
+      manifest["messages"] = messages;
+    }
     manifest.remove("icon_data");
     manifest.remove("error");
     if (manifest.contains("icon")) {
@@ -382,11 +404,21 @@ struct Package {
         Require(entries.value(Name(obj, "processor")).value("point") == "export.image_processors",
                 Name(obj, "processor"));
     }
+    if (manifest.contains("messages")) {
+      const auto catalog = manifest.value("messages").toObject().value("en").toObject();
+      for (auto key : {"name", "description"})
+        if (manifest.contains(key)) Require(catalog.contains(Name(manifest, key)), key);
+      for (const auto& entry : entries) CheckLabels(catalog, entry);
+    }
     manifest["enabled"] = true;
   }
 };
 /// Compiled allowlist. Add each official package with its resource digests when it ships.
-QList<ExtensionBuild> InstalledExtensions() { return {}; }
+QList<ExtensionBuild> InstalledExtensions() {
+  return {
+#include "installed_extensions.inc"
+  };
+}
 }  // namespace
 
 ExtensionRegistry::ExtensionRegistry()

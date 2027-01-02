@@ -2,24 +2,25 @@
 
 # AltRaw 0.4.0 Python SDK, extension host and two official extensions
 
-2027-01-02 | PA1 through PA4c complete, PA5 and PA6 planned | [Feature #1781](https://github.com/zidage/AltRaw/issues/1781)
+2027-01-02 | PA1 through PA5 complete, PA6 planned | [Feature #1781](https://github.com/zidage/AltRaw/issues/1781)
 | [Roadmap](../../README.md)
 
-Track both PRs in #1781. Commit each phase separately in its assigned PR.
+Track all work in #1781. The maintainer requested the merge of #1783 after PA5.
 
 | PR | Scope | Issue handling |
 | --- | --- | --- |
 | [#1782](https://github.com/zidage/AltRaw/pull/1782) on `feature/python-actions`, above [#1780](https://github.com/zidage/AltRaw/pull/1780) for #1779 | PA1 through PA4c. Deliver the SDK, extension host and extensible UI. | Reference #1781. Keep it open after merge. |
-| One new PR for both official extensions | PA5 Portrait Retouch and PA6 EdgePrint, packaging and release checks. Start from the completed PA4c code. | Only this PR includes `Closes #1781`. |
+| [#1783](https://github.com/zidage/AltRaw/pull/1783) on `feature/portrait-actions`, above #1782 | PA5 Portrait Retouch | Keep #1781 open. |
+| PA6 after #1783 | EdgePrint, packaging and release checks | Include `Closes #1781` when PA6 is complete. |
 
-Use a new branch for PA5 and PA6. Base it on main if #1782 has merged. Otherwise stack it on #1782.
+Start PA6 from main after #1783 merges.
 Keep test packages out of the product. Add each real package to the build list with its implementation.
 The original audit used `fd0c27067`. The PA4 revision uses `4f47421cf`.
 Read AGENTS.md, the applicable skills and the current development guides again before implementation.
 
 ## Release decision
 
-A photographer can start Dodge and Burn with one click, or apply masked Skin Retouch.
+A photographer can start Dodge and Burn with one click, use a local smoothing brush, or apply five skin adjustments.
 The normal export panel can add an EdgePrint border to the developed photo.
 An external Python user can control the same application and obtain rendered pixels.
 The host must also accept a new package that uses existing controls and commands without changes to the UI shell.
@@ -98,29 +99,10 @@ Preserve files already committed. Return control to the initiating owner if stil
 ### Package and views
 
 Use a versioned JSON manifest as data. Separate the command, its view and the entry that opens the view.
-This example shows the proposed Portrait Retouch package for PA5.
-
-```json
-{
-  "manifest_version": 1,
-  "id": "org.altraw.portrait",
-  "name": "Portrait Retouch",
-  "author": "AltRaw",
-  "description": "Create Dodge and Burn grades or apply Skin Retouch.",
-  "icon": "icons/portrait.svg",
-  "version": "1.0.0",
-  "api": 1,
-  "entry": "main.py",
-  "commands": [
-    {"id": "dodge_burn", "access": "write"},
-    {"id": "skin", "access": "write"}
-  ],
-  "contributes": [
-    {"point": "editor.rail.items", "id": "tools", "open": "portrait", "when": "editor.active"},
-    {"point": "editor.floating.panels", "id": "portrait", "source": "tools.json"}
-  ]
-}
-```
+See the [Portrait Retouch manifest](../../../../plugins/org.altraw.portrait/manifest.json)
+and its [controls](../../../../plugins/org.altraw.portrait/tools.json). A package can declare
+a `translations` file. Use the same message keys in `en` and `zh-CN`. The launcher gives the
+action `ctx.language` and `ctx.tr(key)`. Display translated labels and send stable choice values.
 
 Qualify local IDs with the package ID. Never use labels as keys. Keep format, package and SDK
 versions independent. Reject unknown major versions, required features, duplicate IDs, unsafe paths
@@ -150,7 +132,7 @@ the project. A saved recipe with a missing enabled processor must report its ID 
 
 | Native location | Content and state owner | Trigger |
 | --- | --- | --- |
-| Editor rail entry, movable nonmodal panel | Portrait Retouch, two buttons in a grid. The shell owns focus and placement. | Run a command against the active editor. |
+| Editor rail entry, movable nonmodal panel | Portrait Retouch, two brush actions, a skin area and five skin actions. The shell owns focus and placement. | Run a command against the active editor. |
 | Export after HDR, before Queue | EdgePrint, off by default. ExportRecipe owns the submitted options. | Apply the registered processor before final encoding. |
 | Settings, Extensions | Installed shows four cards per page. Python contains the PA1 pip index controls. | Change availability, open declared preferences or check the saved mirror. |
 
@@ -182,8 +164,8 @@ Recheck the actual totals after each phase. Count additions and deletions for th
 | [PA4a](#pa4a) | Validate packages and execute commands independently of any UI | PA1–3 | 1,350–1,800 |
 | [PA4b](#pa4b) | Share native views across Library, Inspector, export and Settings | PA4a | 1,500–1,900 |
 | [PA4c](#pa4c) | Integrate editor navigation, tool state and floating panels. Verify the complete host. | PA4b | 1,500–1,900 |
-| [PA5](#pa5) | First package in the new PR exercises editor actions | PA4c | 750–1,200 |
-| [PA6](#pa6) | Second package in the same new PR exercises export and completes distribution | PA4c, PA5 | 1,250–1,800 |
+| [PA5](#pa5) | Portrait Retouch exercises editor actions | PA4c | 1,450–1,950 |
+| [PA6](#pa6) | EdgePrint exercises export and completes distribution | PA4c, PA5 | 1,250–1,800 |
 
 Use the build recipe below with each phase's target list. A phase ends only after its named checks pass.
 Record any change to the approach and its reason in the phase. Split work before it exceeds 2,000 lines.
@@ -1032,35 +1014,150 @@ selection. The two CMake lists, translation catalog and plan remain shared files
 
 ## PA5
 
-**Portrait Retouch.** Start the shared PA5–6 PR from PA4c. Add the first production package under
-`plugins/` and register its rail entry, floating panel and commands through the manifest.
-Use the current node, brush and mask owners and the existing Skin Retouch
-commands. Add only the missing empty-brush and GUI tool-selection operations to the shared API.
+**Portrait Retouch.** Build on PA4c in #1783. Use the approved basic panel
+(2027-01-02). The seven actions edit the active version. Exclude observation modes,
+automatic blemish detection, feature-specific brushes and combined routines. A combined
+routine must first branch from the active commit and check out that new version.
+Stop if this fails. A version from the image root would lose the current adjustments.
 
-1. Register Dodge and Burn and Skin Retouch in the floating panel. Resolve the active photo
-   and one valid insertion edge after acquisition. Reject an ambiguous edge before adding a grade.
-2. Insert Dodge and Burn on parallel branches with a common input. Return both grade IDs.
-   Create real zero-coverage brush masks before setting +0.5 and −0.5 EV.
-   Do not synthesize a stroke. In the GUI select Dodge and activate a soft brush at 5% flow.
-   Leave Burn selectable in the existing controls. Headless returns IDs without tool changes.
-3. For Skin Retouch use a new grade, AI Skin and Soft. Check model availability before editing.
-   Await the mask result before applying Soft. Preserve other grades and existing history.
+1. Add the verified package under `plugins/org.altraw.portrait/`. Use the existing rail and
+   floating panel. Use two columns where they fit. Keep the existing close and focus behavior.
+   Show Local Smooth and Dodge & Burn above Skin area. Default to All Skin. Offer Face Skin
+   and Body Skin. Show Natural and Soft, then Brighten and Rosy. Give Even Skin Tone a full row.
+   The area affects only these five actions. Keep the same parameters for GUI and SDK calls.
+2. The registry checks both language catalogs before publication. Use the application language
+   for panel text, choices and the Python action context. Keep identifiers and parameters stable.
+   A language change updates the controls without submitting an edit or resetting the area.
+   The launcher passes only the current package's messages to the child. Preserve native errors.
+3. After acquisition, use nodes.graph to find the active image and one edge into the display
+   transform. Reject an ambiguous edge before changing the graph. Check Brush support or the
+   installed AI Mask version first. Reject missing or incompatible models before adding a Grade.
+4. For Dodge & Burn, insert a serial Grade and a parallel sibling that share the original input.
+   Commit both empty brush masks before setting +0.5 and −0.5 EV. Do not create a stroke.
+   For Local Smooth apply Soft to one new Grade with an empty brush. In the GUI select Dodge
+   or Local Smooth. Start a soft Paint brush at 5% flow for Dodge. Keep Burn selectable.
+   Return Grade and mask IDs in both hosts. Do not change tools in headless mode.
+   Use 20% flow for Local Smooth. Both brushes start at zero hardness for this session.
+   Keep the user's saved brush defaults.
 
-Success: action → insert and mask → set fields → select tool → release → user paints.
-Failure: unsupported brush, no skin or failed command → stop and name the step.
-Keep prior changes visible and undoable. Never apply unmasked skin smoothing on failure.
+   The maintainer approved an empty row index in both key fields of the existing Brush state.
+   Keep the byte layout. Decode that tip as absent only when the row index is empty.
+   Reject nonempty coverage with an absent tip. Store no stroke until the first effective release.
+   Erasing all coverage after painting keeps the real stroke history. Older builds can reject a
+   project with an unpainted Brush.
+5. For automatic actions, add one Grade. Wait for masks.add_ai with skin, face_skin or body_skin.
+   Apply Natural, Soft or Even Skin Tone through editor.skin_retouch_preset. Brighten and Rosy
+   change only their own field. Start Brightness at +15 and Rosiness at 12. Keep all existing Grades,
+   masks and history.
 
-- [ ] Run AutomationNodeCommandsTest, AutomationMaskCommandsTest, AutomationGuiSessionTest
-  and PythonActionsPortraitTest. Check zero coverage and unchanged pixels before painting.
-  Verify that the first stroke changes only its support. Check opposite exposure directions.
-- [ ] In a real portrait project verify separate Undo and Redo, save, reopen, mask IDs and output.
-  Test missing models, interruption between grades and an Agent invoking the same action.
+Success: rail or SDK → plugins.execute → check resources → insert → mask → adjust → select
+the GUI brush when needed → release. On failure report the failed step and stop.
+Keep completed edits visible and undoable. Never smooth an unmasked image.
 
-Completion record: pending.
+- [x] Use the commands in [Build and evidence](#build-and-evidence). Run PythonActionsHostTest,
+  PythonActionsViewsTest, PythonActionsEditorTest and LanguageManagerTest. Check both languages,
+  invalid catalogs, stable choices, action messages and unchanged history on language changes.
+- [x] Run BrushStoreTest, AutomationNodeCommandsTest, AutomationMaskCommandsTest,
+  AutomationGuiSessionTest and PythonActionsPortraitTest. Check zero coverage, no strokes and
+  unchanged pixels before painting. Verify that the first stroke changes only its support.
+  Check opposite exposure directions, shared inputs, model refusal and the selected GUI tool.
+- [x] Use a real portrait to check the five automatic results, Undo and Redo, save, reopen,
+  mask IDs and rendered output. Interrupt between Grades and invoke the same action as an Agent.
+
+### PA5 completion record (2027-01-02)
+
+**Delivered.** The verified Portrait Retouch package supplies the seven approved actions.
+See [Portrait Retouch](../../../dev/portrait_actions.md) for parameters, translation keys
+and the project compatibility limit. The GUI and the headless client use the same script.
+
+**Success path.** Editor rail → floating tool → plugins.execute → Python action → nodes.graph
+and masks.capabilities → insert and name Grades → commit the masks → adjust each Grade.
+For a GUI brush, the action queues SelectMask through the editor session service. It waits
+for the owner to select the requested mask before setting Paint, hardness and flow. The
+action then returns the IDs and releases control. The saved brush preferences stay intact.
+
+**Failure path.** A missing display input, ambiguous edge, unavailable brush or incompatible
+model stops the action before insertion. A mask failure stops the script before any
+adjustment. Stop after insertion leaves the neutral Grade undoable. The first GUI run
+showed that the user adapter refused a selection while the action owned control. The
+service now accepts the authorized command. User input keeps its existing checks.
+A desktop test also exposed a selection reset when Qt replaced the translated choices.
+The combo now restores the index from its model after replacing the entries.
+
+**Real photo.** Used Windows Debug, an RTX 3080 Laptop GPU, Vulkan, a portrait CR3 and
+the private Python SDK. The host reported AI Mask v2 with v1 and v2 installed together.
+The local v2 r1 archive, inventory and all 13 payload files matched their SHA-256 values.
+No model files are in the extension. Each row compares the new 900 px long-edge preview
+with the previous one. Counts describe this photo only.
+
+| Action | Area | Changed RGB pixels |
+| --- | --- | ---: |
+| Natural | Face Skin | 116,812 |
+| Soft | All Skin | 287,245 |
+| Even Skin Tone | Body Skin | 132,848 |
+| Brighten | Face Skin | 162,647 |
+| Rosy | All Skin | 244,000 |
+
+A second project on the same photo had zero changed pixels after Dodge & Burn and after
+Local Smooth. Both projects kept the active version. Undo moved the head and Redo restored
+it. After shutdown and reopen, all five AI masks and three empty brushes kept their Grade
+and mask IDs. Each reopened render matched the last preview pixel for pixel.
+
+**Checks.** Used the commands below with `$env:LINK='/CGTHREADS:2'` and
+`$env:ALTRAW_TEST_DESKTOP='1'`. Built the application, CLI, all test targets in the example,
+and the following direct callers, one at a time. Used CTest -N to confirm discovery and
+CTest -j 1 for execution.
+
+```powershell
+$targets += @('BrushCanonicalSamplerTest','AiModelPackageServiceTest','BrushSessionTest',
+              'BrushHistoryTest','BrushTransferTest','BrushControlsTest','PythonActionsRuntimeTest')
+$pattern = '^(' + (($targets + 'PythonActionsSdkTest') -join '|') +
+           ')\.|^EditorAdjustmentControlQmlTest\..*AdjustmentCombo|^ProductionBinaryLoadsQuickQanavaModule$'
+```
+
+Also built EditorAdjustmentControlQmlTest for its combo activation test. The first run
+passed 193 of 197 enabled tests in 606.96 s. Three desktop tests exposed a form lookup
+during destruction. The translation binding now checks for a live form. The combo test
+could not load the reset button because its test engine lacked ShortcutRegistry.
+Registered the production type in that harness. Rebuilt both targets. Reran the affected
+suites with `^(PythonActionsEditorTest|PythonActionsViewsTest|PythonActionsPortraitTest|LanguageManagerTest)\.|^EditorAdjustmentControlQmlTest\..*AdjustmentCombo|^ProductionBinaryLoadsQuickQanavaModule$`.
+All 27 passed in 162.48 s. Across both runs, all 197 enabled checks passed. The public
+index test was disabled.
+
+| Check | Evidence |
+| --- | --- |
+| Desktop | Opened the real rail and panel, selected Face Skin and switched English to Chinese. Selection and history stayed unchanged. Clicked Local Smooth and checked control release and mask selection. |
+| Python | Verified translated responses, rejected malformed catalogs and checked interruption, missing models, ambiguous input and absent skin. |
+| Brush | Reopened a blank mask, verified no tip, rejected a missing tip with coverage and retained a real tip after erasure. Verified opposite exposure changes within the first stroke and zero pixel change outside it. |
+| Installation | Ran `cmd /c scripts\msvc_env.cmd --install build/debug --component Unspecified --prefix "$stage"` under build/tmp/python-actions/portrait. The executable and all five plugin files matched by SHA-256. The installed interpreter passed scripts/python_actions/verify.py with CPython 3.13.18. |
+
+**Review and limits.** The script owns the seven recipes. The shared host owns localization,
+control and selection. Brush storage owns the empty representation. The existing settings
+and export QML files above 1,000 lines only change label lookup. The other large files are
+shared build lists and this plan. No full suite, other OS, release package, external Photoshop
+session or live package index. Desktop tests used the production panels with a test window
+and Vulkan session. The photo checks used rendered previews. PA6 remains open.
+
+### CI after PA5
+
+The macOS runs for [#1782](https://github.com/zidage/AltRaw/actions/runs/53268468952/job/164963427896)
+and [#1783](https://github.com/zidage/AltRaw/actions/runs/53275668229/job/164986389739) reported
+18 and 20 failures in PythonActionsHostTest. The temporary root used the macOS alias `/var`.
+The registry requires a canonical path. The tests now supply that path and retain all package checks.
+
+Both runs also reported `Busy` in `LostReplyIsReconciledBeforeTheNextWrite`. The history can show
+the new mask before the frame completes. The test now waits for the commit and `state.get` to
+report an idle session. It sends each edit once and checks the mask ID and history.
+
+Windows Debug combined #1767 with the full stack through PA5. Serial CTest passed all 22 host
+and lost-reply checks. The 21 host tests also passed with TEMP and TMP set to a directory
+junction. All 285 selected integration checks passed, including the editor and Library views,
+portrait actions, brush and repair operations, rendering, memory planning and automation.
+These runs used the Windows desktop and Vulkan. They did not include the full suite.
 
 ## PA6
 
-**EdgePrint and release.** Continue in the PA5 PR. Add the second production package under `plugins/`.
+**EdgePrint and release.** Add the second production package under `plugins/`.
 Register its export section and processor through the manifest. Use PA4c and the PA5 host checks.
 Extend ExportRecipe, ExportRecipeBuilder,
 ExportService and ImageWriter. Keep the Python implementation outside the writer.
@@ -1111,7 +1208,8 @@ Use the matching platform preset on other release systems. Use [the build guide]
 for install and package checks in PA1 and PA6. Do not start the full suite.
 
 ```powershell
-$targets = @('AutomationNodeCommandsTest','AutomationMaskCommandsTest',
+$targets = @('PythonActionsHostTest','PythonActionsViewsTest','PythonActionsEditorTest',
+             'LanguageManagerTest','BrushStoreTest','AutomationNodeCommandsTest','AutomationMaskCommandsTest',
              'AutomationGuiSessionTest','PythonActionsPortraitTest')
 cmd /c scripts\msvc_env.cmd --preset win_debug
 if ($LASTEXITCODE) { throw 'Configure failed' }

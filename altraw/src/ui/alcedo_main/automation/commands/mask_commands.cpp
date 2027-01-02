@@ -18,6 +18,8 @@
 #include <utility>
 #include <variant>
 
+#include "app/ai_model_package_service.hpp"
+#include "app/editor_mask_creation_controller.hpp"
 #include "app/editor_mask_edit.hpp"
 #include "app/editor_session_service.hpp"
 #include "edit/graph/color_grade_node_model.hpp"
@@ -30,6 +32,11 @@
 #include "edit/mask/radial_mask_geometry.hpp"
 #include "json.hpp"
 #include "ui/alcedo_main/album_backend/editor_ai_mask_tool.hpp"
+#include "ui/alcedo_main/album_backend/editor_mask_creation_adapter.hpp"
+#include "ui/alcedo_main/album_backend/editor_node_controller.hpp"
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+#include "ui/alcedo_main/album_backend/editor_brush_controls.hpp"
+#endif
 #include "ui/alcedo_main/automation/automation_command_support.hpp"
 #include "ui/alcedo_main/automation/automation_editor_commands.hpp"
 #include "ui/alcedo_main/automation/automation_editor_operation.hpp"
@@ -330,6 +337,19 @@ void ReadEdit(EditorMaskEdit& edit, const MaskModel* mask, const QJsonObject& pa
     path = "/luminance_range";
     (void)LuminanceRangeFromJson(edit.fields.at("luminance_range"));
   }
+  if (params.contains("empty")) {
+    path = "/empty";
+    if (!params.value("empty").toBool() || kind != "brush" || mask || params.contains("strokes") ||
+        params.contains("geometry") || !fields.isEmpty())
+      throw std::invalid_argument("Use empty=true only for a new Brush without strokes");
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+    edit.empty_brush = true;
+    edit.reference   = extent;
+#else
+    throw std::invalid_argument("Brush support is unavailable in this build");
+#endif
+    return;
+  }
   if (params.contains("strokes") || (kind == "brush" && !mask)) {
     path = "/strokes";
     if (kind != "brush" || !params.contains("strokes") || params.contains("geometry") ||
@@ -544,7 +564,100 @@ auto ListSchema() -> QJsonObject {
 }  // namespace
 
 auto RegisterAutomationMaskCommands(AutomationCommandRegistry& registry,
-                                    ui::ApplicationModuleHost* host, QString* error) -> bool {
+                                    ui::ApplicationModuleHost* host, bool gui, QString* error)
+    -> bool {
+  AutomationCommandSpec capabilities;
+  capabilities.method        = "masks.capabilities";
+  capabilities.description   = "Check Brush support or the usable AI Mask version before editing.";
+  capabilities.params_schema = AutomationClosedParamsSchema(
+      {{"kind", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"ai", "brush"}}}}}, {"kind"});
+  capabilities.result_schema = AutomationClosedParamsSchema(
+      {{"available", kFlag}, {"model_set_version", QJsonObject{{"type", "integer"}}}},
+      {"available"});
+  capabilities.handler = [host](const QJsonObject& params, AutomationReply reply) {
+    if (params.value("kind") == "brush") {
+      reply.SendResult(
+          QJsonObject{{"available", host->editor_session()->mask_creation()->brush() != nullptr}});
+      return;
+    }
+    try {
+      const auto model = host->ai_model_packages()->ReadAiMaskModelSet();
+      reply.SendResult(
+          QJsonObject{{"available", model.availability == AiMaskModelSetAvailability::kReady},
+                      {"model_set_version", static_cast<qint64>(model.version)}});
+    } catch (const std::exception& ex) {
+      SendAutomationOwnerError(reply, AutomationErrorCode::Failed, QString::fromUtf8(ex.what()));
+    }
+  };
+  if (!registry.Register(std::move(capabilities), error)) return false;
+#ifdef ALCEDO_ENABLE_BRUSH_MASK
+  if (gui) {
+    AutomationCommandSpec paint;
+    paint.method        = "masks.select_brush";
+    paint.changes_state = true;
+    paint.description =
+        "Select a saved Brush in the GUI and start Paint. Flow and hardness are percentages.";
+    paint.params_schema = AutomationClosedParamsSchema({{"node_id", kText},
+                                                        {"mask_id", kText},
+                                                        {"flow", Bounded("Percent", 1, 100)},
+                                                        {"hardness", Bounded("Percent", 0, 100)}},
+                                                       {"node_id", "mask_id", "flow", "hardness"});
+    paint.result_schema = AutomationClosedParamsSchema({{"node_id", kText}, {"mask_id", kText}},
+                                                       {"node_id", "mask_id"});
+    paint.handler       = [host](const QJsonObject& params, AutomationReply reply) {
+      auto*      editor  = host->editor_session();
+      const auto refusal = editor->NodeWriteRefusal();
+      if (!refusal.isEmpty()) {
+        SendAutomationOwnerError(reply, AutomationErrorCode::Rejected, refusal);
+        return;
+      }
+      const auto  node     = params.value("node_id").toString();
+      const auto  id       = params.value("mask_id").toString();
+      const auto  document = editor->pipeline_document();
+      const auto* grade    = document ? dynamic_cast<const ColorGradeNodeModel*>(
+                                         document->Graph().FindNode(NodeId{node.toStdString()}))
+                                            : nullptr;
+      const auto* mask     = grade ? grade->FindMask(MaskId{id.toStdString()}) : nullptr;
+      if (!mask || !std::holds_alternative<BrushMaskSource>(mask->source)) {
+        SendAutomationParamError(reply, "/mask_id", "Select a Brush on the requested Grade.");
+        return;
+      }
+      auto* adapter = editor->mask_creation();
+      auto* brush   = qobject_cast<ui::EditorBrushControls*>(adapter->brush());
+      if (!brush || brush->busy()) {
+        SendAutomationOwnerError(reply, AutomationErrorCode::Busy, "Brush unavailable or busy.");
+        return;
+      }
+      if (auto* nodes = editor->node_selection_source()) nodes->selectNode(node);
+      // The caller owns automation control. Queue the selection with the same owner as the UI.
+      EditorMaskCreationCommand command;
+      command.kind      = EditorMaskCreationCommandKind::SelectMask;
+      command.node_id   = NodeId{node.toStdString()};
+      command.mask_id   = MaskId{id.toStdString()};
+      const auto result = host->editor_session_service()->EnqueueMaskCreation(std::move(command));
+      if (EditorSessionResultIsFailure(result.kind)) {
+        SendAutomationOwnerError(reply, AutomationErrorCode::Rejected,
+                                       QString::fromStdString(result.message));
+        return;
+      }
+      auto* wait = new AutomationCommandWait(std::move(reply), host);
+      QObject::connect(editor, &ui::EditorSessionController::StateChanged, wait,
+                             [wait, editor, adapter, brush, params, node, id] {
+                         if (wait->IsAnswered() || editor->mask_creation_commands_pending()) return;
+                         if (!adapter->active() || adapter->selected_mask_id() != id ||
+                             adapter->selected_mask_node_id() != node || !brush->selected()) {
+                           wait->SendOwnerError(AutomationErrorCode::Rejected,
+                                                      "Cannot select Brush.");
+                           return;
+                         }
+                         brush->UsePaintTip(params.value("hardness").toDouble(),
+                                                  params.value("flow").toDouble());
+                         wait->SendResult(QJsonObject{{"node_id", node}, {"mask_id", id}});
+                       });
+    };
+    if (!registry.Register(std::move(paint), error)) return false;
+  }
+#endif
   const auto add = [&](QString method, QString description, std::optional<Action> action,
                        QJsonObject fields = {}, QJsonArray required = {}) {
     AutomationCommandSpec spec;
@@ -601,12 +714,13 @@ auto RegisterAutomationMaskCommands(AutomationCommandRegistry& registry,
              "radius_x, radius_y, rotation in radians, inner_feather and outer_feather. Linear "
              "Gradient requires distinct points. Coverage defaults to 1 at start and 0 at end. "
              "Reversing the points swaps the covered side. Invert complements coverage. "
-             "Brush uses ordered strokes. Radii, feather and "
+             "Brush uses ordered strokes or empty=true for zero coverage. Radii, feather and "
              "Brush diameter use the short side.",
              Action::Add,
              {{"kind", QJsonObject{{"type", "string"},
                                    {"enum", QJsonArray{"radial", "linear_gradient", "brush"}}}},
               {"geometry", GeometrySchema()},
+              {"empty", kFlag},
               {"strokes", StrokesSchema()}},
              {"kind"}) &&
          add("masks.update",

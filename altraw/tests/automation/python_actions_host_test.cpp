@@ -8,6 +8,7 @@
 #include <QImage>
 #include <QJsonDocument>
 #include <QLocalSocket>
+#include <QSettings>
 #include <QTemporaryDir>
 
 #include "automation/automation_gui_session_fixture.hpp"
@@ -31,6 +32,8 @@ QJsonObject    Json(QByteArray text) { return QJsonDocument::fromJson(text).obje
 constexpr auto script = R"py(import os, sys, time
 def run(ctx, command, params):
     print("action-pid", os.getpid(), file=sys.stderr, flush=True)
+    if command == "language":
+        return {"language": ctx.language, "label": ctx.tr("run")}
     if command == "read":
         return {"pong": ctx.call("session.ping")["pong"], "params": params}
     if command == "nested":
@@ -61,11 +64,12 @@ def run(ctx, command, params):
 
 struct Installation {
   QByteArray     icon;
+  QByteArray     translations;
   // macOS exposes the temporary folder through /var. The registry requires a canonical root.
   QTemporaryDir  dir{QDir::temp().canonicalPath() + "/PythonActionsHostTest-XXXXXX"};
   QJsonObject    manifest = Json(R"({
  "manifest_version":1,"api":1,"version":"3.2.1","entry":"main.py","description":"Optional",
- "commands":[{"id":"read","access":"read","parameters":[
+ "commands":[{"id":"language","access":"read"},{"id":"read","access":"read","parameters":[
  {"id":"enabled","type":"switch","label":"Enabled","default":true},
  {"id":"mode","type":"choice","label":"Mode","choices":["a","b"],"default":"a"},
  {"id":"amount","type":"slider","label":"Amount","min":0,"max":1,"default":0.4}]},
@@ -91,6 +95,10 @@ struct Installation {
       EXPECT_EQ(file.write(data), data.size());
       build.files[name] = QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex();
     };
+    if (!translations.isEmpty()) {
+      manifest["translations"] = "text.json";
+      put("text.json", translations);
+    }
     put("manifest.json", QJsonDocument(manifest).toJson());
     put("view.json", view);
     if (!icon.isEmpty())
@@ -329,6 +337,10 @@ class Actions : public ui::test::ApplicationModuleHostTestFixture {
   void                                       SetUp() override {
     ApplicationModuleHostTestFixture::SetUp();
     ui::ApplicationModuleHost::PackageServiceFactories factories;
+    files_.translations  = R"({
+      "en":{"run":"Run","Optional":"Optional","Tools":"Tools","Actions":"Actions","Go":"Go"},
+      "zh-CN":{"run":"执行","Optional":"可选","Tools":"工具","Actions":"操作","Go":"开始"}
+    })";
     factories.extensions = [this] {
       return ExtensionRegistry(files_.dir.path(), {files_.Install()});
     };
@@ -393,6 +405,33 @@ class Actions : public ui::test::ApplicationModuleHostTestFixture {
     return 0;
   }
 };
+
+TEST(Discovery, RejectsIncompleteTranslationBeforePublishingCommands) {
+  Installation files;
+  files.translations = R"({"en":{"run":"Run"},"zh-CN":{"run":""}})";
+  ExtensionRegistry registry(files.dir.path(), {files.Install()});
+  EXPECT_TRUE(registry.Command("org.demo.language").isEmpty());
+  EXPECT_TRUE(
+      registry.Packages().value("org.demo").value("error").toString().endsWith("translations"));
+}
+
+TEST_F(Actions, ScriptUsesTheHostLanguageWithoutAddingCommandParameters) {
+  QSettings::setDefaultFormat(QSettings::IniFormat);
+  QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, files_.dir.path());
+  QCoreApplication::setOrganizationName("AltRawTests");
+  QCoreApplication::setApplicationName("ActionLanguage");
+  QSettings settings;
+  settings.setValue("ui/language", "zh-CN");
+  const auto chinese = Await(Start("language"));
+  settings.setValue("ui/language", "en");
+  const auto english = Await(Start("language"));
+  settings.remove("ui/language");
+  ASSERT_FALSE(chinese.error);
+  ASSERT_FALSE(english.error);
+  EXPECT_EQ(chinese.result.toObject(), Json(R"({"language":"zh-CN","label":"执行"})"))
+      << QJsonDocument(chinese.result.toObject()).toJson().toStdString();
+  EXPECT_EQ(english.result.toObject(), Json(R"({"language":"en","label":"Run"})"));
+}
 
 TEST_F(Actions, PrivateSdkReadsWithoutControlAndRejectsWritesAndAcquisition) {
   auto response = Await(Start("read", {{"mode", "b"}}));

@@ -2,6 +2,7 @@
 //  SPDX-License-Identifier: Apache-2.0
 
 pragma ComponentBehavior: Bound
+import "ExtensionText.js" as ExtensionText
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -23,7 +24,7 @@ ColumnLayout {
             readonly property var entry: sections.entries[index]
             Layout.fillWidth: true
             objectName: "extensionSection_" + (entry?.id || "")
-            title: qsTranslate("Extensions", entry?.label || "")
+            title: ExtensionText.text(entry, entry?.label || "")
             bodyContentHeight: content.implicitHeight
             ExtensionView {
                 id: content

@@ -160,6 +160,16 @@ auto ApplyEditorMaskEdit(const EditorMaskEdit& edit, PipelineDocument& document,
     controller.Bind(document, history);
     controller.SetSettlePublisher(settle);
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
+    if (edit.empty_brush) {
+      if (edit.action != Action::Add || !edit.strokes.empty() || edit.geometry ||
+          !edit.fields.empty() || edit.reference.Empty())
+        return {.error = "Invalid empty Brush request"};
+      if (!assets) return {.error = "Brush storage is unavailable"};
+      const auto project = assets->OpenBrushProject();
+      if (!project.put_empty) return {.error = "Cannot store an empty Brush"};
+      return controller.CommitBrushSource(
+          edit.grade, std::nullopt, BrushMaskSource{project.put_empty(edit.reference)}, image);
+    }
     if (!edit.strokes.empty()) {
       if (!assets) return {.error = "Brush storage is unavailable"};
       return CommitBrushStrokes(edit, mask, assets->OpenBrushProject(), document, controller,

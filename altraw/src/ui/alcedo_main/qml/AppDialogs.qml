@@ -1,3 +1,4 @@
+import "ExtensionText.js" as ExtensionText
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -306,8 +307,8 @@ Item {
             const catalog = appModules.extensionViews.catalog
             const target = root.imageActionsController.menuOrigin === "library" ? "library" : "editor"
             return (catalog["menus.items/builtin." + target] || [])
-                .map(e => ({ id: e.id, label: qsTranslate("Extensions", e.label),
-                             enabled: !e.reason, tooltip: e.reason || e.label }))
+                .map(e => ({ id: e.id, label: ExtensionText.text(e, e.label),
+                             enabled: !e.reason, tooltip: e.reason || ExtensionText.text(e, e.label) }))
         }
         actions: extensionActions.concat(photoshopActions, root.filmstripDiscardActions(), root.mountedPhotoActions(), [
             {

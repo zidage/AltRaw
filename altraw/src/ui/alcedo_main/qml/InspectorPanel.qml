@@ -1,3 +1,4 @@
+import "ExtensionText.js" as ExtensionText
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.impl
@@ -226,7 +227,7 @@ Item {
                         width: Math.max(implicitWidth, strip.width / root.tabs.length)
                         label: ({ "builtin.album": qsTr("Album"), "builtin.image": qsTr("Image"),
                                   "builtin.export": qsTr("Export"), "builtin.photoshop": "Photoshop" })[key]
-                               || qsTranslate("Extensions", entry.label || key)
+                               || ExtensionText.text(entry, entry.label || key)
                         iconSource: key === "builtin.photoshop" ? "qrc:/panel_icons/brand-adobe-photoshop.svg" : ""
                         closable: key === "builtin.photoshop" || !!entry.temporary
                         active: root.pageId === key

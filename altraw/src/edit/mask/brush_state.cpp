@@ -146,7 +146,16 @@ auto ReadStroke(std::span<const std::uint8_t> bytes, BrushStroke* out) -> std::s
   return previous;
 }
 
+// A never-painted state stores the empty row index in both key slots. The first stroke
+// has no predecessor. An erased state retains its real stroke tip even when its rows are empty.
+const std::string& EmptyRows() {
+  static const auto key = BrushObjectKey(EncodeBrushIndex(BrushIndexKind::Rows, {}));
+  return key;
+}
+
 void CheckState(const BrushState& state) {
+  if (state.tip.empty() || state.tip == EmptyRows())
+    Require(state.root == EmptyRows(), "Unpainted Brush has nonempty coverage");
   Require(!state.reference.Empty() && state.raster == CanonicalBrushRasterExtent(state.reference),
           "Invalid Brush dimensions");
   Require(state.side == 128 || state.side == 256 || state.side == 512, "Invalid Brush tile size");
@@ -230,7 +239,7 @@ auto EncodeBrushState(const BrushState& state) -> BrushBytes {
   for (auto field : {state.reference.width, state.reference.height, state.raster.width,
                      state.raster.height, state.side, kBrushRasterAlgorithmVersion})
     Number(bytes, field);
-  Key(bytes, state.tip);
+  Key(bytes, state.tip.empty() ? EmptyRows() : state.tip);
   Key(bytes, state.root);
   return bytes;
 }
@@ -242,7 +251,8 @@ auto DecodeBrushState(std::span<const std::uint8_t> bytes) -> BrushState {
   state.raster    = {reader.U32(), reader.U32()};
   state.side      = reader.U32();
   Require(reader.U32() == kBrushRasterAlgorithmVersion, "Unknown Brush algorithm");
-  state.tip  = reader.ReadKey();
+  state.tip = reader.ReadKey();
+  if (state.tip == EmptyRows()) state.tip.clear();
   state.root = reader.ReadKey();
   reader.Finish();
   CheckState(state);

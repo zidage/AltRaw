@@ -1,0 +1,71 @@
+{
+  "controls": [
+    {
+      "id": "brushes",
+      "type": "grid",
+      "label": "title",
+      "controls": [
+        {
+          "id": "local_smooth",
+          "type": "button",
+          "label": "local_smooth",
+          "command": "local_smooth"
+        },
+        {
+          "id": "dodge_burn",
+          "type": "button",
+          "label": "dodge_burn",
+          "command": "dodge_burn"
+        }
+      ]
+    },
+    {
+      "id": "area",
+      "type": "choice",
+      "label": "area",
+      "choices": [
+        "skin",
+        "face_skin",
+        "body_skin"
+      ],
+      "default": "skin"
+    },
+    {
+      "id": "automatic",
+      "type": "grid",
+      "label": "title",
+      "controls": [
+        {
+          "id": "natural",
+          "type": "button",
+          "label": "natural",
+          "command": "natural"
+        },
+        {
+          "id": "soft",
+          "type": "button",
+          "label": "soft",
+          "command": "soft"
+        },
+        {
+          "id": "brighten",
+          "type": "button",
+          "label": "brighten",
+          "command": "brighten"
+        },
+        {
+          "id": "rosy",
+          "type": "button",
+          "label": "rosy",
+          "command": "rosy"
+        }
+      ]
+    },
+    {
+      "id": "even_tone",
+      "type": "button",
+      "label": "even_tone",
+      "command": "even_tone"
+    }
+  ]
+}

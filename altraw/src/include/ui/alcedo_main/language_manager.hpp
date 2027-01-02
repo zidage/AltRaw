@@ -32,6 +32,7 @@ class LanguageManager final : public QObject {
     return effective_language_code_;
   }
 
+  static auto      ConfiguredLanguageCode() -> QString;
   static auto ResolveSystemLanguageCode(const QLocale& locale) -> QString;
 
   void AttachEngine(QQmlEngine* engine);

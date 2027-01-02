@@ -43,6 +43,7 @@
 #include "ui/alcedo_main/album_backend/editor_adjustment_models.hpp"
 #include "ui/alcedo_main/album_backend/editor_adjustment_submitter.hpp"
 #include "ui/alcedo_main/app_theme.hpp"
+#include "ui/alcedo_main/shortcut_registry.hpp"
 
 namespace altraw::ui::test {
 namespace {
@@ -265,6 +266,7 @@ struct Harness {
     combo.setCurrentIndex(0);
     combo.setSubmitter(&submitter);
 
+    RegisterShortcutRegistryQmlType();
     AppTheme::Instance().setReduceMotion(true);
     engine.addImportPath(QStringLiteral("qrc:/"));
     engine.addImportPath(SrcQmlDir());
@@ -456,7 +458,7 @@ TEST(EditorAdjustmentControlQmlTest, AdjustmentComboActivatedSubmitsOneSettled) 
   ASSERT_NE(h.window, nullptr) << "QML harness failed to load. Warnings:\n"
                                << h.warnings.join(QStringLiteral("\n")).toStdString();
   auto* comboItem = h.find(QStringLiteral("testCombo"));
-  ASSERT_NE(comboItem, nullptr);
+  ASSERT_NE(comboItem, nullptr) << h.warnings.join('\n').toStdString();
   auto* combo = comboItem->findChild<QQuickItem*>(QStringLiteral("adjustmentCombo"));
   ASSERT_NE(combo, nullptr);
   // Emit activated(1) to drive the onActivated → selectIndex wiring.

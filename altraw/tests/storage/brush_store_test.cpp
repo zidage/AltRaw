@@ -60,6 +60,42 @@ class BrushStoreTest : public ::testing::Test {
   auto Read(std::string_view key) { return StorageSession(*db_).Brushes().ReadRaster(key); }
 };
 
+TEST_F(BrushStoreTest, UnpaintedMaskReopensAndTheFirstStrokeHasNoPredecessor) {
+  const auto key = StorageSession(*db_).Brushes().PutEmpty(kReference);
+  EXPECT_EQ(Count(), 2);
+  EXPECT_EQ(Count("MaskAsset"), 0);
+  db_.reset();
+  db_              = std::make_unique<Database>(path_);
+  const auto blank = Read(key);
+  EXPECT_TRUE(blank.state.tip.empty());
+  EXPECT_TRUE(blank.rows.empty());
+  EXPECT_TRUE(blank.tiles.empty());
+  EXPECT_EQ(blank.state.reference, kReference);
+  {
+    StorageSession session(*db_);
+    auto&          store = session.Brushes();
+    store.CheckTip(key);
+    EXPECT_EQ(store.CoverageRoot(key), store.CoverageRoot({}));
+    std::set<MaskAssetKey> assets;
+    const auto             live = store.Trace({key}, assets);
+    EXPECT_EQ(live.size(), 2u);
+    EXPECT_TRUE(live.contains(key));
+    EXPECT_TRUE(live.contains(blank.state.root));
+    EXPECT_TRUE(assets.empty());
+  }
+  const auto first   = Put(key, 1, {Tile(0, 0, 90)}).value();
+  const auto painted = Read(first);
+  ASSERT_FALSE(painted.state.tip.empty());
+  EXPECT_TRUE(StorageSession(*db_).Brushes().ReadStroke(painted.state.tip).previous.empty());
+  EXPECT_TRUE(Read(key).rows.empty());
+  auto invalid = painted.state;
+  invalid.tip.clear();
+  EXPECT_THROW(EncodeBrushState(invalid), std::runtime_error);
+  const auto erased = Put(first, 2, {Tile(0, 0, 0)}, BrushStrokeMode::Erase).value();
+  EXPECT_TRUE(Read(erased).rows.empty());
+  EXPECT_FALSE(Read(erased).state.tip.empty());
+}
+
 TEST_F(BrushStoreTest, ReopenAndBranchShareUnchangedRowsAndStrokeTips) {
   const auto a = Put("", 1, {Tile(-1, 0, 12), Tile(0, 1, 13)}).value();
   EXPECT_EQ(Count(), 5);
