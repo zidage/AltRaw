@@ -20,12 +20,12 @@
 
 namespace altraw {
 namespace {
-/// Pack one four-word record per bin followed by its ordered indices.
+/// Each 64-texel bin starts at an even x. Its low bit marks the first visit in this stroke.
 auto PackBins(std::span<const BrushSpatialIndex::Bin> bins) -> std::vector<std::uint32_t> {
   std::vector<std::uint32_t> words(4 * bins.size());
   std::size_t                pos = 0;
   for (const auto& bin : bins) {
-    words[pos++] = bin.bounds.x;
+    words[pos++] = static_cast<std::uint32_t>(bin.bounds.x) | (bin.first_visit ? 1u : 0u);
     words[pos++] = bin.bounds.y;
     words[pos++] = static_cast<std::uint32_t>(words.size());
     words[pos++] = static_cast<std::uint32_t>(bin.samples.size());
@@ -35,12 +35,13 @@ auto PackBins(std::span<const BrushSpatialIndex::Bin> bins) -> std::vector<std::
 }
 
 /// The draft identity includes only the preceding key and newly submitted input.
-auto NextKey(const std::string& parent, BrushStrokeMode mode,
+auto NextKey(const std::string& parent, BrushStrokeMode mode, bool starts_stroke,
              std::span<const BrushCanonicalSample> samples) -> std::string {
   const auto bytes = std::as_bytes(samples);
   auto hash = BrushObjectKey({reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()});
   BrushBytes key(parent.begin(), parent.end());
   key.push_back(static_cast<std::uint8_t>(mode));
+  key.push_back(starts_stroke);
   key.insert(key.end(), hash.begin(), hash.end());
   return BrushObjectKey(key);
 }
@@ -71,6 +72,7 @@ BrushDraft<Backend>::BrushDraft(Backend& backend, MaskCoverageTextureCache<Backe
       reference_(reference),
       extent_(CanonicalBrushRasterExtent(reference)),
       side_(raw ? raw->brush_side : 256),
+      stroke_base_(backend.CreateTexture2D(extent_.width, extent_.height, TextureFormat::R8)),
       written_(context.SubmissionId()) {
   if (raw && (raw->brush_reference != reference || raw->descriptor.extent != extent_))
     throw std::invalid_argument("Brush reference size changed");
@@ -105,6 +107,7 @@ auto BrushDraft<Backend>::Append(Context& context, BrushStrokeMode mode,
       !available(filtered_[1]))
     return false;
   written_        = context.SubmissionId();
+  const bool starts_stroke = tiles_.empty();
   const auto bins = index_.Append(StrokeId{"draft"}, 0, counts_.samples, samples);
   counts_.samples += samples.size();
   if (bins.empty()) return true;
@@ -133,11 +136,12 @@ auto BrushDraft<Backend>::Append(Context& context, BrushStrokeMode mode,
                                               static_cast<float>(reference_.height),
                                               static_cast<std::uint32_t>(mode)};
   static const auto                      kernel = vulkan::brush_kernels::StampDescriptor();
-  const std::array                       images{VulkanImageBinding{0, &grid.image->texture}};
+  const std::array                       images{VulkanImageBinding{0, &grid.image->texture},
+                          VulkanImageBinding{1, &stroke_base_}};
   RecordKernelDispatch(backend_, context, kernel, images, PushConstantBytes(push),
                        {4, 4, static_cast<std::uint32_t>(bins.size())});
   current_ = next;
-  key_     = NextKey(key_, mode, samples);
+  key_     = NextKey(key_, mode, starts_stroke, samples);
   counts_.hashed_samples += samples.size();
   counts_.bins += bins.size();
   ++counts_.stamp_dispatches;
@@ -212,9 +216,14 @@ auto BrushDraft<Backend>::Seal(Context& context) -> BrushRelease<Backend> {
         {rect, backend_.QueueR8Download(raw_[current_].image->texture, rect, bytes, context)});
     counts_.readback_bytes += bytes->size();
   }
+  EndStroke();
+  return {side_, std::move(result)};
+}
+
+template <class Backend>
+void BrushDraft<Backend>::EndStroke() {
   tiles_.clear();
   index_.Rebuild({}, extent_, reference_);
-  return {side_, std::move(result)};
 }
 
 template <class Backend>

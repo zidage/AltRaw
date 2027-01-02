@@ -64,6 +64,9 @@ class BrushDraft {
   /// False leaves the input unconsumed. Retry after releasing reads of a prior submission.
   [[nodiscard]] auto Append(Context& context, BrushStrokeMode mode,
                             std::span<const BrushCanonicalSample> samples) -> bool;
+  /// Forget the completed stroke's bins and tiles without downloading them. The next stroke uses
+  /// the current coverage.
+  void               EndStroke();
   /// Record independent tile downloads and start a fresh set of touched tiles.
   [[nodiscard]] auto Seal(Context& context) -> BrushRelease<Backend>;
   /// Return an immutable read of the current raw or filtered grid.
@@ -91,6 +94,9 @@ class BrushDraft {
   std::uint32_t                      side_;
   std::string                        key_;
   std::array<Grid, 2>                raw_, filtered_;
+  /// Each bin needs its pre-stroke R8 values while later spans update either display grid.
+  /// The first visit writes the bin on the GPU. No data survives as input to the next stroke.
+  typename Backend::Texture2D        stroke_base_;
   std::size_t                        current_ = 0;
   BrushSpatialIndex                  index_;
   std::set<std::pair<int, int>>      tiles_;

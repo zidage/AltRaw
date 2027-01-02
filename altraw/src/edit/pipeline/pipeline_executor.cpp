@@ -170,6 +170,7 @@ void PipelineExecutor::PrepareBrushPreview(const std::shared_ptr<const BrushPrev
     try {
       if (!draft) draft = &workspace.BeginBrushDraft(preview->reference, preview->parent, context);
       for (auto it = spans.rbegin(); it != spans.rend(); ++it) {
+        if ((*it)->starts_stroke && (*it)->previous) draft->EndStroke();
         if (!draft->Append(context, (*it)->mode, (*it)->samples))
           throw std::runtime_error("Brush preview has no writable grid");
       }

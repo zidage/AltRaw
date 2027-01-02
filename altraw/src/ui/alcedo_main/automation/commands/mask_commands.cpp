@@ -133,7 +133,8 @@ auto StrokesSchema() -> QJsonObject {
               {"size", Bounded("Diameter as a fraction of the short side. At least one reference pixel.",
                                0, 1, "exclusiveMinimum")},
               {"feather", Bounded("Fraction of the short side. At most half the diameter.", 0, 0.5)},
-              {"flow", Bounded("Fraction of stroke strength.")},
+              {"flow", Bounded("Stroke strength. Below 1, separate paint strokes build up coverage. "
+                                      "Within one stroke, only the strongest dab at each pixel counts.")},
               {"points", points}},
       {"mode", "size", "feather", "flow", "points"}));
   strokes["minItems"] = 1;

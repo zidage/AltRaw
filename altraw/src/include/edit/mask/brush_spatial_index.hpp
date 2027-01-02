@@ -60,6 +60,7 @@ class BrushSpatialIndex {
   struct Bin {
     RectI                      bounds;
     std::vector<std::uint32_t> samples;
+    bool                       first_visit = false;  ///< First append to this bin since Rebuild.
   };
   [[nodiscard]] auto Append(const StrokeId& id, std::size_t stroke_index, std::size_t first,
                             std::span<const BrushCanonicalSample> samples) -> std::vector<Bin>;

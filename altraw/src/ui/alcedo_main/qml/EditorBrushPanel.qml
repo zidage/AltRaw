@@ -204,7 +204,7 @@ ColumnLayout {
         updateEdit: function(v) { root.tool.strength = v }
         HoverHandler { id: strengthHover }
         ToolTip.visible: strengthHover.hovered && !dragging
-        ToolTip.text: qsTr("Limits the coverage of new dabs. Repeating a dab does not build up coverage.")
+        ToolTip.text: qsTr("Below 100%, lift the brush and paint again to build up coverage. Retracing within one stroke counts only once.")
     }
 
     Rectangle {
