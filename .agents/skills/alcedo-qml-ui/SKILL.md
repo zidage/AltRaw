@@ -3,162 +3,41 @@ name: alcedo-qml-ui
 description: >
   AltRaw QML UI implementation skill for the unified workspace and editor
   adjustment panels. Use when adding or editing QML under alcedo_main, AppTheme
-  tokens, DESIGN.md VI, IconActionButton, adjustment panels (Tone/Look/LUT/…),
+  tokens, the visual identity guide, DESIGN.md, IconActionButton, adjustment panels (Tone/Look/LUT/…),
   snapshot load/restore, toolbar SVGs, or when the agent might reach for Material
   style, ad-hoc colors, or fragile selection bindings. Triggers: "QML panel",
   "LUT panel", "appTheme", "DESIGN.md", "VI", "adjustment stack", "Material",
   "selectedPath", "loadFromSnapshot", "/alcedo-qml-ui".
 ---
 
-# Alcedo QML UI
+# AltRaw QML UI
 
-Project-specific rules for AltRaw’s Qt Quick UI. Distilled from LUT-panel
-and adjustment-stack work. Prefer this skill over generic “Material” or
-marketing UI skills when touching `altraw/src/ui/alcedo_main/`.
+Use this project skill for all AltRaw UI work, including mockups and reviews.
 
-## Before any visual or panel change
+## Before a mockup, implementation or review
 
-1. Read **`altraw/src/ui/alcedo_main/DESIGN.md`** (VI specification).
-2. Map every color, radius, space, type size, and icon size to an **`appTheme`**
-   token or a listed shared component.
-3. If a new value is required, add it to **`AppTheme`** (`app_theme.hpp` /
-   `app_theme.cpp`) **and** `DESIGN.md` in the same change. Never invent a
-   parallel palette in QML.
-4. Prefer shared components: `IconActionButton.qml`, `CollapsibleSection.qml`,
-   `DialogActionButton.qml`, `IconButton.qml`.
-5. Register new `.qml` files in `alcedo_main/CMakeLists.txt`
-   (`ALCEDO_MAIN_QML_FILES`) or the type will not resolve at runtime.
+1. Read the [visual identity guide](../../../docs/VI/README.md) and the
+   [QML design guide](../../../altraw/src/ui/alcedo_main/DESIGN.md).
+2. Identify the shared control or AppTheme role for each part of the design.
+   Keep Qt Quick Controls on Basic. Do not import Material or add local theme values.
+3. Apply the [state rules](../../../altraw/src/ui/alcedo_main/DESIGN.md#showing-state)
+   and the [icon approval rules](../../../altraw/src/ui/alcedo_main/DESIGN.md#actions-and-input)
+   before changing a control or assigning artwork.
+4. Add missing shared values to AppTheme. Edit a guide only if a reusable rule
+   or the visual identity changes. Keep feature decisions and test results in the
+   relevant plan or pull request. Do not add entries for individual QML files.
 
----
+## Dense catalogs and segmented controls
 
-## Hard ban: Material Design style
-
-Production app style is **Basic**, not Material:
-
-```cpp
-// main.cpp — required
-QQuickStyle::setStyle("Basic");
-```
-
-**Do not:**
-
-- `import QtQuick.Controls.Material` in editor/workspace panels
-- `Material.foreground` / `Material.accent` / Material padding on dense chrome
-- Rely on Material `Button` / `ToolButton` for structural icon actions (Material
-  pads and stretches icon-only chrome into rectangles)
-
-**Do:**
-
-- Root structural SVG actions as **`IconActionButton`** (`Item` root, square hit
-  / optical / source tokens, `ColorImage` tint)
-- Custom surfaces as explicit `Rectangle` fills from `appTheme` (opaque named
-  colors; Phase 4D)
-- Leave Qt Quick Controls Basic to host only what you paint; do not fight
-  Material ripples and minimum paddings
-
-Tests may load Material for isolation harnesses; production QML must not.
-
----
-
-## Hard ban: compound labels with centered-dot separators
-
-Alcedo-owned UI copy must not join independent names, values, counts, modes, or
-states into an `xx · xx` string. This rule applies to panel titles, node chrome,
-metadata, badges, toolbars, list rows, and status text.
-
-**Forbidden examples:** `On · 2 masks`, `RAW · Active`, `Tone Curve · Enabled`.
-
-Give each item a separate visual role instead. Use a dedicated label, value,
-icon with an accessible name, column, or row. Use spacing, alignment, or a
-structural divider when the relationship needs visual grouping. Do not evade
-this rule by replacing the centered dot with a bullet, slash, vertical bar, or
-dash inside the same compound label.
-
-## Hard ban: unrequested pills and badges
-
-Do not add a new pill, badge, chip, tag, lozenge, or similar rounded text
-container unless the user explicitly requests that element for the current UI.
-Do not infer permission from a reference image, an existing component, or the
-type of data. Use plain text, an icon, a standard action, or layout structure by
-default. Do not copy an existing approved pill or badge into a new surface
-without an explicit user request.
-
-## Hard ban: unrequested status dots
-
-Do not add a new status dot, presence dot, activity dot, notification dot, or
-other colored circular indicator unless the user explicitly requests it for the
-current UI. Do not infer permission from a reference image, an existing
-component, or a semantic color token. Do not use a dot for decorative balance.
-Existing approved indicators can remain in an unchanged surface. Do not copy
-them into a new or changed surface without an explicit user request.
-
----
-
-## Color and VI language
-
-### Surfaces (editor family)
-
-| Role | Token | Notes |
-| --- | --- | --- |
-| Card / panel shell | `cardSurfaceColor` | History, adjustment shell, filmstrip — same family |
-| Sunken track / list well | `bgBaseColor` | Scope, adjustment nav track, LUT list track |
-| Borders | `cardBorderColor` / `dividerColor` | 1 px hairlines |
-| Text | `textColor` / `textMutedColor` | Primary / secondary |
-| Icon default | `iconColor` | Toolbar SVG tint when not inverted |
-| Accent | `accentColor` | Workspace thumb, favorite active on dark rows |
-| Danger | `dangerColor` / `dangerTintColor` | Invalid / error only |
-
-**Surface equality:** left rail, right adjustment stack, filmstrip, and viewport
-placeholder share card surface. Disabled tools mute text/icons and disable
-controls — **do not** recolor the shell to a second panel tone.
-
-### Monochrome inverted list rows (dense catalogs: LUT)
-
-Use list tokens, not ad-hoc `#D8D4CD` / `Qt.rgba`:
-
-| Token | Role |
-| --- | --- |
-| `editorListSelectedFillColor` | Light bone selected well |
-| `editorListSelectedInkColor` | Text/icon ink on that well (`bgBase`) |
-| `editorListFavoriteIdleColor` / `…ActiveColor` | Star on dark rows |
-| `editorListFavoriteIdleOnSelectedColor` / `…ActiveOnSelectedColor` | Star **inverted** on selected well |
-
-**Rules:**
-
-- Selected row = light bar + dark ink (B&W), not cool slider-blue accent.
-- Favorite stars and type badges **invert with the row** so light-on-light never
-  disappears.
-- Non-selected type badge fill: white-family (`editorSliderHandleColor`), not
-  card idle gray that disappears into the track.
-- List selected well is **inset** from the sunken track (`spaceXs` ListView
-  margins + row spacing) — never flush to the track border.
-- LUT selection uses **one sliding chrome** on `ListView.contentItem` (not
-  per-row opacity — recycling skips `Behavior`). Long jumps snap + fade; nearby
-  moves animate `y`. Snapshot load must not `refresh` when path already exists
-  (avoids contentY hitch).
-- Segmented capsules (workspace, adjustment nav, method) share the same
-  monochrome thumb/well tokens — no `accentColor` blue slab.
-- No hover well under favorite stars unless DESIGN documents an exception.
-- No folder-path chrome lines that add noise without product value.
-
-### Spacing / type / icons
-
-- Spacing: only `spaceXs`…`spaceXl`
-- Panel titles: `fontSizeSection` + `fontWeightHeading` (not random 13/14 px)
-- Structural SVGs: compact rails use
-  `iconButtonHitSizeCompact` / `iconOpticalSizeCompact` /
-  `iconSourceSizeCompact`
-- **Normalize toolbar SVGs** in `panel_icons/`: `viewBox="0 0 24 24"`,
-  `stroke="white"`, **`stroke-width="1.5"`** (DESIGN stroke rule). Do not mix
-  Tabler 2 px defaults with 1.25 px assets in the same toolbar.
-- Tint via `ColorImage` + `appTheme.iconColor` (or list invert tokens), not
-  baked-in `#A7ABB3` strokes that fight the tint.
-
-### Layout geometry
-
-When building segmented nav thumbs, **define** `navHit` /
-`navSpacing` (or equivalent) explicitly. Missing them → `NaN` geometry → icons
-“fall out” of the track. That is not a Material bug; it is missing tokens.
+- Invert the whole selected row, including secondary icons. For favorites use
+  `editorListFavoriteIdleColor` and `editorListFavoriteActiveColor` on dark rows
+  and their `OnSelectedColor` variants on the light selection. Keep the star
+  free of a separate hover background.
+- In the LUT list, inset the selection with `spaceXs`. Use a single highlight on
+  `ListView.contentItem` so recycled rows do not interrupt motion. Move it for
+  nearby changes and fade it at the destination for long jumps.
+- Use one neutral thumb for segmented navigation. Define hit size and spacing
+  from AppTheme before computing the track and thumb positions.
 
 ---
 
@@ -170,8 +49,7 @@ When building segmented nav thumbs, **define** `navHit` /
 3. First-class navbar panels need a panel key in
    `EditorSessionController::NormalizeAdjustmentPanel` (e.g. `"lut"`). Unknown
    keys collapse to `"tone"`.
-4. StackLayout index maps must stay consistent with nav order (tone / look /
-   lut / display / geometry / raw).
+4. Keep StackLayout indices in sync with the navigation model in `EditorAdjustmentStack`.
 5. Prefer panels as explicit StackLayout children (stable objectNames for tests),
    not anonymous Repeaters, when tests assert `editorAdjustmentPanel_*`.
 
@@ -233,25 +111,16 @@ snapshot and catalog entries.
   highlight-only updates; QML derives selected from `selectedPath`.
 - Structural rebuilds (catalog refresh, filter, sort, favorites-only) may
   preserve `contentY` and only scroll if the selected row is fully off-screen.
-
----
-
-## Toolbar and dense chrome checklist
-
-- [ ] All toolbar SVGs share optical/source tokens and `iconColor` (or documented
-      selected gold for favorites filter only)
-- [ ] SVG sources: white stroke, 1.5 width, 24×24 viewBox
-- [ ] Icon actions use `IconActionButton` compact mode
-- [ ] No Material ToolTip-only hacks required; Basic ToolTip on Item is fine
-- [ ] Idle button fill on sunken tracks = `bgBaseColor`, not card surface nested
-      cards
-- [ ] Row heights uniform when product requires it (e.g. None vs file rows)
+- When restoring an existing LUT path, skip the catalog refresh so the scroll
+  position stays unchanged.
 
 ---
 
 ## Testing expectations
 
-When changing adjustment / catalog panels:
+Use the [visual review checks](../../../altraw/src/ui/alcedo_main/DESIGN.md#review-and-maintenance).
+For adjustment and catalog panels, check the model and its callers. Follow the repository
+[test rules](../../../docs/dev/build_and_test.md#tests) for offscreen QML input.
 
 1. **Model unit tests** — load-only vs submit, no spurious `entriesChanged` on
    select, favorites, filter.
@@ -263,7 +132,7 @@ When changing adjustment / catalog panels:
    - Assert VI tokens equal `AppTheme` getters (no literal drift)
 3. **Workspace shell** — navbar keys and stack indices when adding a panel.
 4. Register new test targets in `altraw/tests/ui/CMakeLists.txt`.
-5. Name tests by behavior (no “smoke” in names — project rule).
+5. Name each test for the behavior it checks.
 
 ---
 
@@ -278,13 +147,13 @@ When changing adjustment / catalog panels:
 | Selected row not restored | Binding / load ownership wrong | Panel `loadFromSnapshot` + `selectedPath` alias |
 | Click jumps list to bottom | rebuild + `ListView.Contain` on select | No entries rebuild on select; preserve contentY |
 | Star/badge invisible on selected | No invert tokens | `editorListFavorite*OnSelected` / badge invert |
-| Toolbar icons look mismatched | Different stroke-width/color in SVG | Normalize assets to 1.5 / white |
+| Toolbar icons look mismatched | Different stroke-width/color in SVG | Check the approved artwork and the shared icon style |
 
 ---
 
 ## Workflow for a new adjustment panel
 
-1. DESIGN.md + AppTheme tokens (if any new surface).
+1. Map the design to shared controls and AppTheme roles.
 2. QML panel with `objectName`, theme props, `loadFromSnapshot`, selection alias.
 3. Wire StackLayout + navbar + `NormalizeAdjustmentPanel`.
 4. CMake QML list.
@@ -297,7 +166,8 @@ When changing adjustment / catalog panels:
 
 ## Canonical references
 
-- VI: `altraw/src/ui/alcedo_main/DESIGN.md`
+- Visual identity: `docs/VI/README.md`
+- QML design: `altraw/src/ui/alcedo_main/DESIGN.md`
 - Tokens: `altraw/src/include/ui/alcedo_main/app_theme.hpp`
 - Style: `altraw/src/ui/alcedo_main/main.cpp` (`QQuickStyle::Basic`)
 - Icon action: `qml/IconActionButton.qml`
@@ -306,4 +176,3 @@ When changing adjustment / catalog panels:
   `qml/EditorTonePanel.qml` (adjustment page)
 - Example tests: `tests/ui/editor_lut_browser_panel_qml_test.cpp`,
   `tests/ui/editor_look_model_test.cpp`
-)
