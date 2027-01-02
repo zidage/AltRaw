@@ -95,7 +95,9 @@ class Views : public ApplicationModuleHostTestFixture {
       builds.append(build);
     }
     ApplicationModuleHost::PackageServiceFactories factories;
-    factories.extensions = [&] { return ExtensionRegistry(PathToQString(temp_dir_), builds); };
+    factories.extensions = [&] {
+      return ExtensionRegistry(QDir(PathToQString(temp_dir_)).canonicalPath(), builds);
+    };
     host_                = std::make_unique<ApplicationModuleHost>(
         nullptr, ApplicationModuleHost::LifecycleObserver{}, factories);
     views_ = static_cast<ExtensionViews*>(host_->extension_views());
