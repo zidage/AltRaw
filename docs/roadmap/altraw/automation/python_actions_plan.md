@@ -1,13 +1,20 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# AltRaw 0.4.0 Python SDK and two official extensions
+# AltRaw 0.4.0 Python SDK, extension host and two official extensions
 
-2027-01-02 | PA1–3 complete, PA4–6 planned | [Feature #1781](https://github.com/zidage/AltRaw/issues/1781)
+2027-01-02 | PA1–3 complete, PA4a–PA4c and PA5–6 planned | [Feature #1781](https://github.com/zidage/AltRaw/issues/1781)
 | [Roadmap](../../README.md)
 
-Use one branch, `feature/python-actions`, and one draft PR above
-[#1780](https://github.com/zidage/AltRaw/pull/1780) for #1779. Audit revision `fd0c27067`.
-Keep the issue open until this PR merges. Commit each phase on this branch.
+Track both PRs in #1781. Commit each phase separately in its assigned PR.
+
+| PR | Scope | Issue handling |
+| --- | --- | --- |
+| [#1782](https://github.com/zidage/AltRaw/pull/1782) on `feature/python-actions`, above [#1780](https://github.com/zidage/AltRaw/pull/1780) for #1779 | PA1 through PA4c. Deliver the SDK, extension host and extensible UI. | Reference #1781. Keep it open after merge. |
+| One new PR for both official extensions | PA5 Portrait Retouch and PA6 EdgePrint, packaging and release checks. Start from the completed PA4c code. | Only this PR includes `Closes #1781`. |
+
+Use a new branch for PA5 and PA6. Base it on main if #1782 has merged. Otherwise stack it on #1782.
+Keep test packages out of the product. Add each real package to the build list with its implementation.
+The original audit used `fd0c27067`. The PA4 revision uses `4f47421cf`.
 Read AGENTS.md, the applicable skills and the current development guides again before implementation.
 
 ## Release decision
@@ -15,7 +22,8 @@ Read AGENTS.md, the applicable skills and the current development guides again b
 A photographer can start Dodge and Burn with one click, or apply masked Skin Retouch.
 The normal export panel can add an EdgePrint border to the developed photo.
 An external Python user can control the same application and obtain rendered pixels.
-These three outcomes define the release. Finish them and stop adding features.
+The host must also accept a new package that uses existing controls and commands without changes to the UI shell.
+Prove this in PA4 with a test package. Use the same registration path for both official packages.
 
 - Ship two trusted extensions with the application. Accept no user packages, scripts or project entry points.
   External Python clients use the public local API. They cannot install code in the host.
@@ -23,8 +31,9 @@ These three outcomes define the release. Finish them and stop adding features.
   Export owns write access for the whole job. It releases editor GPU resources and restores them before handover.
 - Keep the current history of each command. On failure stop at the first error and retain completed edits.
   Do not add transactions, rollback across commands, groups, an action recorder or a new project format.
-- Leave third-party loading and its trust model to 0.4.1. HTML, docking, arbitrary pip installs,
-  live Python render operators and finer locks do not delay 0.4.0. Add no unused framework for these features.
+- Leave third-party loading and its trust model to 0.4.1. Exclude external QML, JavaScript, HTML,
+  arbitrary pip installs, new canvas input modes, live Python render operators and finer locks.
+  Keep existing Inspect card docking. Do not add general window docking or a package store.
 
 ## Source and dependencies
 
@@ -88,7 +97,8 @@ Preserve files already committed. Return control to the initiating owner if stil
 
 ### Package and views
 
-Use a versioned JSON manifest as data. For example, the portrait package declares one view.
+Use a versioned JSON manifest as data. Separate the command, its view and the entry that opens the view.
+This example shows the proposed Portrait Retouch package for PA5.
 
 ```json
 {
@@ -101,8 +111,9 @@ Use a versioned JSON manifest as data. For example, the portrait package declare
     {"id": "dodge_burn", "access": "write"},
     {"id": "skin", "access": "write"}
   ],
-  "views": [
-    {"point": "editor.panels", "type": "native", "source": "tools.json"}
+  "contributes": [
+    {"point": "editor.rail.items", "id": "tools", "open": "portrait", "when": "editor.active"},
+    {"point": "editor.floating.panels", "id": "portrait", "source": "tools.json"}
   ]
 }
 ```
@@ -110,18 +121,20 @@ Use a versioned JSON manifest as data. For example, the portrait package declare
 Qualify local IDs with the package ID. Never use labels as keys. Keep format, package and SDK
 versions independent. Reject unknown major versions, required features, duplicate IDs, unsafe paths
 and unknown command references before launch. Allow additive optional metadata.
-Resolve only the two build-listed packages and their verified resources under the installed root.
+Resolve only packages on the build list and their verified resources under the installed root.
+The release list contains only Portrait Retouch and EdgePrint. Tests supply a separate list.
 Reject path escapes and changed executable content. Discovery reads data only.
 The host starts a private Python child per action or export job. Use an absolute executable,
 isolated imports and a private pipe. Keep diagnostics separate from JSON lines.
 Limit message sizes and waits. Never evaluate a command string. Process isolation is not a sandbox.
 
-Keep four small interfaces. Names below are proposed. Only the SDK and public commands need
+Keep the following interfaces internal except for the SDK and public commands. Only those require
 external compatibility in 0.4.0. Do not publish the internal manifest as a third-party API.
 
 | Interface | Request and result | Owner and lifetime |
 | --- | --- | --- |
-| `plugins.execute` | Qualified command ID and validated JSON arguments → result object or existing RPC error | Registry resolves a fixed handler for one call. No file paths or code in requests. |
+| `contributes` | Extension point, local ID, target, order, condition and command or view reference | The registry validates all entries before it publishes a package. |
+| `plugins.execute` | Qualified command ID and validated JSON arguments → result object or existing RPC error | Registry resolves an enabled handler for one call. No file paths or code in requests. |
 | `run(ctx, command, params)` | Bound SDK client and validated arguments → grade and mask IDs | Python action runs once. The host closes the child channel on return. |
 | `process(ctx, image, settings)` | Private input and output paths, dimensions and shooting data → output dimensions or error | Export owns both paths per photo. The child never chooses a final destination. |
 | `view` | Ordered controls with stable IDs, types, labels and typed defaults → values keyed by ID | Native host validates choices and ranges on edit and submission. No Python objects in QML. |
@@ -133,9 +146,9 @@ the project. A saved recipe with a missing enabled processor must report its ID 
 
 | Native location | Content and state owner | Trigger |
 | --- | --- | --- |
-| Editor tools button, movable nonmodal panel | Portrait Retouch, two buttons in a grid. The shell owns focus and placement. | Run a command against the active editor. |
+| Editor rail entry, movable nonmodal panel | Portrait Retouch, two buttons in a grid. The shell owns focus and placement. | Run a command against the active editor. |
 | Export after HDR, before Queue | EdgePrint, off by default. ExportRecipe owns the submitted options. | Apply the registered processor before final encoding. |
-| Settings, Python | Application preference for the pip index URL and a check button. | Save locally or explicitly check the mirror. |
+| Settings, Extensions | Package list, enable controls, details and diagnostics. The PA1 Python page owns the pip index. | Change availability, open package preferences or check the saved mirror. |
 
 Render only section, grid, button, switch, choice and slider from static data. Use AppTheme,
 CollapsibleSection, ThemeSwitch, AdjustmentSlider and existing button controls.
@@ -144,21 +157,25 @@ Use translated labels, keyboard focus, accessible names and visible errors.
 Wrap to one column in narrow panels. Clamp the panel after resize. Escape closes the panel and returns focus.
 Closing a panel does not cancel work. Disable conflicting actions while busy. Keep Stop available.
 Show errors in the existing task or export row. Return focus to the canvas for painting.
-Confirm the two native layouts with a mock before product UI edits. Follow DESIGN.md and docs/VI.
+Before product UI edits, show a mock of the affected surfaces for approval.
+Include the rail, floating tools, Inspector tabs, export section and Settings. Follow DESIGN.md and docs/VI.
 
 ## Phase budget
 
 Estimates include tests, integration, resources and documentation.
-Keep the shared PR below 10,000 added lines. Recheck actual totals after each phase.
+Keep each PR below 10,000 added lines. At `4f47421cf`, #1782 adds 3,808 lines against `fd0c27067`.
+Recheck the actual totals after each phase. Count additions and deletions for the 2,000-line phase limit.
 
 | Phase | Owner and split reason | Needs | Changed lines |
 | --- | --- | --- | ---: |
 | PA1 | Packaging and settings isolate runtime dependencies | Base | 650–950 |
 | PA2 | Session control isolates concurrent writes and GPU restoration | Base | 1,150–1,650 |
 | PA3 | SDK separates external clients from the UI | PA1–2 | 750–1,100 |
-| PA4 | Host and native views share two fixed registrations | PA1–3 | 1,150–1,650 |
-| PA5 | Portrait actions exercise the editor | PA4 | 750–1,200 |
-| PA6 | EdgePrint exercises the writer and completes distribution | PA4–5 | 1,250–1,800 |
+| [PA4a](#pa4a) | Validate packages and execute commands independently of any UI | PA1–3 | 1,350–1,800 |
+| [PA4b](#pa4b) | Share native views across Library, Inspector, export and Settings | PA4a | 1,500–1,900 |
+| [PA4c](#pa4c) | Integrate editor navigation, tool state and floating panels. Verify the complete host. | PA4b | 1,500–1,900 |
+| [PA5](#pa5) | First package in the new PR exercises editor actions | PA4c | 750–1,200 |
+| [PA6](#pa6) | Second package in the same new PR exercises export and completes distribution | PA4c, PA5 | 1,250–1,800 |
 
 Use the build recipe below with each phase's target list. A phase ends only after its named checks pass.
 Record any change to the approach and its reason in the phase. Split work before it exceeds 2,000 lines.
@@ -625,34 +642,155 @@ for live connections. The SDK owns process shutdown and render cleanup.
 
 ## PA4
 
-**Official actions and views.** Use PA1–3. Add a small registry and process runner in
-`src/app/`, with the GUI adapter in `album_backend/`. Register proposed QML components in
-`src/ui/alcedo_main/CMakeLists.txt`. Keep the Python packages in proposed `plugins/`.
+**Extension host and extensible UI.** Complete exactly three phases in #1782.
+An extension point is a named location or operation that AltRaw supplies.
+A contribution is one entry that a built-in feature or a package registers there.
+The host owns layout, focus and navigation. Feature owners keep their data and operations.
+Built-in features can supply native QML components. Packages can only select host controls through data.
+Keep package IDs out of the shell, controller branches and export writer.
 
-1. Validate the two manifests and native views at startup. Use fixtures in tests only until PA5 and PA6 supply the real handlers.
-   Register only editor.panels, export.settings.sections and export.image_processors.
-   A processor runs under export write access. There is no third access mode.
-2. Render the two native locations above. Let the host manage position, focus and busy state.
-   Keep QML object names private. The shell must not branch on either package ID.
-3. Register `plugins.execute(command, params)` in the shared registry. Resolve the qualified command,
-   check context and access, then send validated values to the interpreter. A read action cannot write.
-   Redirect diagnostics to the current task. Reap children on all terminal paths.
+### Current UI and required extension points
 
-Success: button or RPC → registry → current owner → Python → SDK calls → result → return control.
-Failure: bad package → disable that extension with a diagnostic. Child exit or timeout → stop
-accepting calls → report the failed step and completed edits → release once safe.
+Paths below refer to `qml/` unless a different directory appears. Names in the last column are proposed.
 
-- [ ] Run PythonActionsHostTest, AutomationCommandRegistryTest and AgentControlOwnerTest.
-  Reject duplicate IDs, unsupported versions, tampered files, path escapes and unlisted packages.
-  Verify no Python process on discovery. Test a nested call, competing write, crash and Stop.
-- [ ] Check both native locations manually with the approved mock. Verify resizing, focus,
-  keyboard navigation, localization, disabled states and errors. Record skipped UI checks.
+| Surface | Current implementation at `4f47421cf` | Required extension points |
+| --- | --- | --- |
+| Library Inspector | `InspectorPanel.qml` uses numeric pages for Album, Image, Export and the temporary Photoshop tab. | `library.inspector.tabs` for permanent or temporary tabs. `library.inspector.sections` for a named page. |
+| Library utilities | `CollectionsPanel.qml` dispatches fixed IDs below the logo. `CollectionsRail.qml` lists folded actions separately. | `library.utilities` for a command or a view in both layouts. |
+| Export | `ExportInspectorPanel.qml` places Queue directly after HDR. | `export.settings.sections` for controls and `export.image_processors` for a handler inside export. |
+| Preferences and menus | `SettingDialog.qml` uses numeric categories. `PythonSettingsPanel.qml` edits the PA1 index. | `settings.pages`, `settings.sections` and `menus.items` for package preferences and commands in named menus. |
+| Editor adjustments | `EditorAdjustmentStack.qml` lists pages and tool entries. Each panel owns its sections. | `editor.adjustments.panels` with a navigation entry, `editor.adjustments.sections` with a panel ID and `editor.context.panels` for active tools. |
+| Editor left rail | `EditorWorkspaceRail.qml` selects a page, toggles Inspect or opens Tasks. `EditorVersionsPanel.qml` contains presets. | `editor.rail.items`, `editor.rail.panels` and `editor.inspect.cards`. Keep commands, pages and independent cards distinct. |
+| Editor overlay | `EditorWorkspace.qml` has no general host for floating tools. | `editor.floating.panels` for movable, nonmodal views. |
+
+Use the [build and evidence commands](#build-and-evidence) with each target list below.
+Register proposed PythonActions tests in the corresponding app, automation or UI test CMake file.
+Keep existing C++ owner tests. Use a real desktop for pointer, focus and keyboard checks.
+
+### PA4a
+
+**Package registry and command execution.** Use PA1–3. Estimate 1,350–1,800 changed lines.
+Add the proposed `ExtensionRegistry` and process runner in `src/app/`.
+Connect them to `ApplicationModuleHost`, `AgentControlOwner` and `AutomationCommandRegistry` in the UI layer.
+Use the same registry in GUI and headless sessions. A headless session creates no views.
+
+1. Read the build list once at startup. Validate manifests, resources and typed controls as specified
+   in [Package and views](#package-and-views). Reject an unknown point, target, condition or reference.
+   Qualify local IDs before resolving references. Reserve built-in IDs.
+2. Order contributions within a target by stable `before` and `after` IDs.
+   Preserve the built-in order. Break ties by qualified ID. Reject missing anchors and cycles.
+   Publish all entries of a valid package together. Retain a diagnostic for an invalid package.
+3. Register commands separately from navigation entries. An entry invokes a command or opens a view.
+   Resolve conditions through named host checks for the application, project, selection, editor or export.
+   Never evaluate expressions. Check context, arguments, enabled state and access again at dispatch.
+4. Bind `plugins.execute` to the qualified command. Use PA2 admission on the session thread.
+   Use `StartChild(reply.Caller())` for an admitted parent. Route private SDK calls through `Dispatch`.
+   Deny writes by read actions. Keep processors callable only by their export job.
+5. Launch the PA1 interpreter asynchronously through the PA3 pipe. Forward diagnostics to the task.
+   On Stop, timeout, disconnect or exit, refuse further calls. Reap the process on every exit.
+   Finish or cancel admitted work before `EndChild` and handover. Preserve completed edits.
+
+Success runs from RPC through the registry and bound child to the SDK, result and control release.
+A bad package publishes no entries. A child failure names the failed step and retains the original error.
+
+- [ ] Run PythonActionsHostTest, AutomationCommandRegistryTest, AgentControlOwnerTest,
+  AutomationGuiSessionTest and AutomationHeadlessSessionTest.
+- [ ] Verify deterministic order with reversed discovery. Reject duplicates, incompatible versions,
+  unsafe paths, changed files, unlisted packages, missing references and cycles without partial registration.
+- [ ] Count zero children on discovery. Test read refusal, nested calls, a competing writer, crash,
+  timeout, disconnect and Stop. Verify no orphan process or write after release.
+
+Completion record: pending.
+
+### PA4b
+
+**Native views, Library and Settings.** Use PA4a. Estimate 1,500–1,900 changed lines.
+Add a GUI adapter in `album_backend/`. Register shared QML types in `ALCEDO_MAIN_QML_FILES`.
+Use the Library, export and Settings hosts in the table above. Obtain mock approval before UI edits.
+
+1. Expose ordered entries by point and target ID on the GUI thread. Bind availability to owner signals.
+   Read the active project and selection from their owners. Keep QML object names private.
+   Create visible views on demand with the six native control types in [Package and views](#package-and-views).
+   Keep input local until submission. Validate ranges and choices before any operation.
+2. Select Inspector tabs by ID. Register Photoshop as a built-in temporary tab.
+   Keep its target handling and project cleanup. Closing an active temporary tab restores the prior open tab.
+   Closing an inactive tab keeps the selection. Keep all tabs reachable at minimum width.
+3. Share utility entries between the expanded and folded Library. Register Search and Tasks through
+   the same mechanism. Preserve project maintenance availability. Bind a Library menu item and a
+   button to the same command. Keep keyboard access and disabled reasons consistent.
+4. Insert sections into the named Inspector page. Exercise the export point after HDR and before Queue.
+   Bind each export section to its processor ID. Pass typed values to the recipe builder on submission.
+   Test resolution and rejection of missing processors with a test handler under export control.
+   PA6 adds recipe persistence and invokes the real processor from the writer.
+5. Add Extensions to Settings. Show installed packages, author, version, description, enabled state,
+   entries, dependency status and load errors. Keep management available for disabled or invalid packages.
+   Reuse the PA1 Python page and mirror check. Let packages supply pages or sections for their own defaults.
+6. Store enabled state and validated preferences by qualified ID in application settings.
+   Apply on Done. Discard drafts on close. Report a failed save and keep the previous values.
+   Reject disabling a package in use with a visible reason. Otherwise remove its commands, views and
+   processors together. Restore navigation and focus. Re-enable through validation without duplicate entries.
+   Keep saved preferences. Never change submitted recipes when defaults change.
+
+Success opens a registered entry, creates its native view and submits a command or saves a preference.
+A failed validation keeps the draft visible and leaves the prior settings and active entries intact.
+
+- [ ] Run PythonActionsViewsTest, CollectionsPanelQmlTest, LibraryInspectorActionsQmlTest,
+  PhotoshopHandoffExportTest, ExportRecipeBuilderTest, SettingsAboutQmlTest and PythonActionsRuntimeTest.
+- [ ] Cover tab return, project change, folded utilities, menu and button parity, section order,
+  invalid input, rejected save, discard, reopen, disable while busy and disable after completion.
+- [ ] Verify no child on view creation or parameter edits. Check the approved layouts at minimum width,
+  translated labels, tab order, accessible names, empty lists and errors on a desktop.
+
+Completion record: pending.
+
+### PA4c
+
+**Editor surfaces and complete host verification.** Use PA4b. Estimate 1,500–1,900 changed lines.
+Extend `album_backend/editor_session_controller.cpp`, `EditorInspectCardsModel` and the editor hosts above.
+Complete #1782 here. Leave the two production packages to the next PR.
+
+1. Resolve registered page IDs in `NormalizeAdjustmentPanel` and `NormalizeToolPanelPage` before
+   built-in alias handling. Today unknown IDs select Tone or clear the left page.
+   Preserve built-in aliases. Keep qualified IDs intact on save and reopen.
+   Reject unavailable selections explicitly. Opening a package view must not select a different edit node.
+2. Add complete adjustment pages and named section positions in each adjustment panel.
+   Use built-in Masks and Repairs to exercise conditional entries. Their controllers still start and finish tools.
+   Show the registered settings panel only while its tool is active.
+   Restore the prior page on exit. Preserve comparison, mixer, crop submission and mask editing rules.
+3. Let left rail entries select a page, toggle a card area, open a floating view or run a command.
+   Keep History, Versions with presets, Nodes, LUTs and Tasks reachable. Preserve scroll and fold state.
+   Use the existing Inspect model for card placement, limits and visibility. Keep native scope computation
+   with its current owner. A package card cannot request an arbitrary GPU computation.
+4. Add a floating panel host inside the editor window. Support multiple panels with one instance per view.
+   Raise the active panel. Drag by the title bar. Keep the close control visible after resize or reopen.
+   Save position by ID. Close with Escape or the close button. Return focus to the invoking control
+   or the canvas for painting. Recheck context on photo change. Release editor views on editor close.
+5. Keep tasks independent of views. Disable conflicting commands while busy. Keep Stop available.
+   Exercise a test package through the build list alone. Give it a rail entry, floating view, adjustment
+   section, Settings page and a command shared by UI and RPC. Use separate fixtures for the other points.
+   Do not add test IDs to production code or ship test packages.
+
+Success opens a view by ID, executes its command once and restores the prior editor on close.
+If context disappears, reject the action before launch. Remove unavailable views without changing history.
+If a child fails after its view closes, show the error in the task and return control through PA4a.
+
+- [ ] Run PythonActionsEditorTest, PythonActionsHostTest, PythonActionsViewsTest, EditorInspectCardsModelTest,
+  EditorAdjustmentSnapshotQmlTest, EditorComparisonControllerTest, EditorMasksPanelQmlTest and AutomationGuiSessionTest.
+- [ ] Check both rails, section order, card limits, tool exit, selection and scroll restoration, reopen,
+  switching photos and removal of an active extension. Verify unchanged history on navigation.
+- [ ] On a desktop, check two floating panels, dragging, narrow layouts, focus, Escape and Stop after close.
+  Compare the editor and export layouts with the approved mock. Record unavailable checks separately.
+- [ ] Demonstrate every point in the table. Add a new test package without changing shell QML or controllers.
+  Verify the same command result and error through the UI and SDK. Inspect the product install for test files.
+  Record evidence in #1782 and keep #1781 open.
 
 Completion record: pending.
 
 ## PA5
 
-**Portrait Retouch.** Use PA4, the current node, brush and mask owners and the existing Skin Retouch
+**Portrait Retouch.** Start the shared PA5–6 PR from PA4c. Add the first production package under
+`plugins/` and register its rail entry, floating panel and commands through the manifest.
+Use the current node, brush and mask owners and the existing Skin Retouch
 commands. Add only the missing empty-brush and GUI tool-selection operations to the shared API.
 
 1. Register Dodge and Burn and Skin Retouch in the floating panel. Resolve the active photo
@@ -678,7 +816,9 @@ Completion record: pending.
 
 ## PA6
 
-**EdgePrint and release.** Use PA4 and the PA5 host checks. Extend ExportRecipe, ExportRecipeBuilder,
+**EdgePrint and release.** Continue in the PA5 PR. Add the second production package under `plugins/`.
+Register its export section and processor through the manifest. Use PA4c and the PA5 host checks.
+Extend ExportRecipe, ExportRecipeBuilder,
 ExportService and ImageWriter. Keep the Python implementation outside the writer.
 
 1. Register an optional section with material (industrial, technical, metallic), scan (off,
@@ -747,10 +887,11 @@ for input. Keep temporary work under `build/tmp/python-actions/`. Record evidenc
 | Release check | Required observation |
 | --- | --- |
 | PA1 + PA3 | Installed host runs offline. External wheel connects without changing system Python. |
-| PA2 + PA4 + PA5 | One action controls the photo. Other writers fail. Stop preserves completed edits. |
-| PA2 + PA4 + PA6 | Export excludes all other writers until restore. No failed job publishes a substitute. |
+| PA4a–PA4c | A new test package supplies views and commands without shell changes. Disabling it removes every entry. |
+| PA2 + PA4c + PA5 | One action controls the photo. Other writers fail. Stop preserves completed edits. |
+| PA2 + PA4c + PA6 | Export excludes all other writers until restore. No failed job publishes a substitute. |
 | PA3 + PA5 + PA6 | GUI and SDK use the same commands, parameters, recipe and errors. |
 
 Replace each pending record with date, revision, actual diff, behavior, success and failure paths,
 commands, exit codes, discovered and passed counts, failures, skips, manual observations and evidence.
-Record unavailable platforms and defects in #1781. Update the same issue and PR body after each phase.
+Record unavailable platforms and defects in #1781. Update #1781 and the assigned PR body after each phase.
