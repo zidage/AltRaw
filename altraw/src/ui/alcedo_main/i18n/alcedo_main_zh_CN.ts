@@ -6183,6 +6183,7 @@ Refresh the library afterwards; they are listed under the User category. Import 
         <source>Add Node</source>
         <translation>添加节点</translation>
     </message>
+    <message><source>Append Input</source><translation>追加输入</translation></message>
 </context>
 <context>
     <name>EditorCameraProfileSection</name>
@@ -10916,6 +10917,8 @@ CLIP / SigLIP 这类视觉语言模型会把图像和文字映射到同一语义
         <source>The graph is read-only</source>
         <translation>节点图只读</translation>
     </message>
+    <message><source>The selection contains a protected node</source><translation>所选节点中包含受保护的节点</translation></message>
+    <message><source>Drag two different outputs onto the Mixer. The preview keeps the last complete edit.</source><translation>请将两个不同的输出拖到混合器上。预览保留上次完成的编辑结果。</translation></message>
 </context>
 <context>
     <name>altraw::ui::ProjectModule</name>
@@ -12390,16 +12393,16 @@ The verified backup was restored and reopened.</source>
         <translation>上一个同级输入</translation>
     </message>
     <message>
-        <source>Add Layer Node</source>
-        <translation>添加图层节点</translation>
+        <source>Add Layer Mixer</source>
+        <translation>添加图层混合器</translation>
     </message>
     <message>
-        <source>Add Parallel Node (Alt+P in the graph, color probe elsewhere)</source>
-        <translation>添加并行节点（Alt+P 在节点图外切换颜色探针）</translation>
+        <source>Add Parallel Mixer (Alt+P in the graph, color probe elsewhere)</source>
+        <translation>添加并行混合器（Alt+P 在节点图外切换颜色探针）</translation>
     </message>
     <message>
-        <source>Add Serial Node</source>
-        <translation>添加串行节点</translation>
+        <source>Add Color Grade</source>
+        <translation>添加调色节点</translation>
     </message>
 </context>
 <context>
@@ -12557,7 +12560,7 @@ The verified backup was restored and reopened.</source>
 <context>
     <name>altraw::ui::AlcedoQanGraph</name>
     <message><source>The source port is no longer available</source><translation>源端口已不可用</translation></message>
-    <message><source>Select a Mixer input port</source><translation>请选择混合器的输入端口</translation></message>
+    <message><source>The input is no longer available</source><translation>该输入已不存在</translation></message>
     <message>
         <source>, layer priority %1 of %2</source>
         <translation>，图层优先级 %1，共 %2 层</translation>
@@ -12579,14 +12582,6 @@ The verified backup was restored and reopened.</source>
     </message>
     <message><source>Expand All Masks</source><translation>全部展开蒙版</translation></message>
     <message><source>Collapse All Masks</source><translation>全部收起蒙版</translation></message>
-    <message>
-        <source>Finish the active tool before changing connections</source>
-        <translation>请先结束当前工具操作，再修改连接</translation>
-    </message>
-    <message>
-        <source>%1    Input %2</source>
-        <translation>%1    输入 %2</translation>
-    </message>
     <message>
         <source>Cancel Connections</source>
         <translation>取消连接</translation>
@@ -12611,38 +12606,13 @@ The verified backup was restored and reopened.</source>
         <source>Fit</source>
         <translation>适应视图</translation>
     </message>
-    <message>
-        <source>Add Detached Grade</source>
-        <translation>添加独立调色节点</translation>
-    </message>
-    <message>
-        <source>Add Input</source>
-        <translation>添加输入</translation>
-    </message>
-    <message>
-        <source>Add a foreground layer. It can cover earlier adjustments.</source>
-        <translation>添加前景图层。它可能遮住之前的调整。</translation>
-    </message>
-    <message>
-        <source>Add an equal branch to a new or existing Parallel Mixer.</source>
-        <translation>在新建或已有的并行混合器中添加同等权重的分支。</translation>
-    </message>
-    <message>
-        <source>Insert a clean Grade on this connection.</source>
-        <translation>在这条连线上插入一个空白调色节点。</translation>
-    </message>
-    <message>
-        <source>Add Layer Node</source>
-        <translation>添加图层节点</translation>
-    </message>
-    <message>
-        <source>Add Parallel Node</source>
-        <translation>添加并行节点</translation>
-    </message>
-    <message>
-        <source>Add Serial Node</source>
-        <translation>添加串行节点</translation>
-    </message>
+    <message><source>Disconnect</source><translation>断开连线</translation></message>
+    <message><source>Add Color Grade</source><translation>添加调色节点</translation></message>
+    <message><source>Add Parallel Mixer</source><translation>添加并行混合器</translation></message>
+    <message><source>Add Layer Mixer</source><translation>添加图层混合器</translation></message>
+    <message><source>Convert to Layer Mixer</source><translation>转为图层混合器</translation></message>
+    <message><source>Convert to Parallel Mixer</source><translation>转为并行混合器</translation></message>
+    <message><source>Delete Node</source><translation>删除节点</translation></message>
 </context>
 <context>
     <name>altraw::ui::EditorSessionController</name>
@@ -12679,10 +12649,6 @@ The verified backup was restored and reopened.</source>
     <name>EditorMixerPanel</name>
     <message><source>Layer Mixer</source><translation>图层混合</translation></message>
     <message><source>Parallel Mixer</source><translation>并行混合</translation></message>
-    <message><source>Mixer actions</source><translation>混合器操作</translation></message>
-    <message><source>Remove Mixer…</source><translation>移除混合器…</translation></message>
-    <message><source>Parallel</source><translation>并行</translation></message>
-    <message><source>Layer</source><translation>图层</translation></message>
     <message><source>Composite Mode</source><translation>合成模式</translation></message>
     <message><source>Normal</source><translation>正常</translation></message>
     <message><source>Color</source><translation>颜色</translation></message>
@@ -12692,34 +12658,11 @@ The verified backup was restored and reopened.</source>
     <message><source>Screen</source><translation>滤色</translation></message>
     <message><source>Soft Light</source><translation>柔光</translation></message>
     <message><source>Difference</source><translation>差值</translation></message>
-    <message><source>Inputs</source><translation>输入</translation></message>
-    <message><source>Add Input</source><translation>添加输入</translation></message>
-    <message><source>New Grade</source><translation>新建调色节点</translation></message>
-    <message><source>Connect Existing Node…</source><translation>连接已有节点…</translation></message>
     <message><source>Move %1</source><translation>移动%1</translation></message>
     <message><source>Move Up</source><translation>上移</translation></message>
     <message><source>Move Down</source><translation>下移</translation></message>
     <message><source>Go to %1</source><translation>定位到%1</translation></message>
-    <message><source>Input actions for %1</source><translation>%1 的输入操作</translation></message>
-    <message><source>Reconnect…</source><translation>重新连接…</translation></message>
-    <message><source>Remove Input…</source><translation>移除输入…</translation></message>
-</context>
-<context>
-    <name>EditorMixerChange</name>
-    <message><source>Add Input</source><translation>添加输入</translation></message>
-    <message><source>Replace %1</source><translation>替换%1</translation></message>
-    <message><source>Remove %1?</source><translation>移除%1？</translation></message>
-    <message><source>Remove input %1?</source><translation>移除输入%1？</translation></message>
-    <message><source>Choose a source</source><translation>选择来源</translation></message>
-    <message><source>Select source</source><translation>请选择来源</translation></message>
-    <message><source>These Grades will be disconnected. Adjustments and masks are kept.
-%1</source><translation>以下调色节点将断开连接，调整和蒙版会保留。
-%1</translation></message>
-    <message><source>No other connected source</source><translation>没有其他已连接的来源</translation></message>
-    <message><source>Other connections will be kept.</source><translation>其他连接保持不变。</translation></message>
-    <message><source>Cancel</source><translation>取消</translation></message>
-    <message><source>Remove</source><translation>移除</translation></message>
-    <message><source>Connect</source><translation>连接</translation></message>
+    <message><source>Top layer</source><translation>最上层</translation></message>
 </context>
 <context>
     <name>EditorNodeGraphPresentation</name>

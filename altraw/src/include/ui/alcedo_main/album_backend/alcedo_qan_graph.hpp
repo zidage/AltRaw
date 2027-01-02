@@ -277,6 +277,7 @@ class AlcedoQanGraph : public QObject {
   /// Identify connected owners and the saved position for assistive tools.
   Q_INVOKABLE QString     portDescription(const QString& id, const QString& port, bool input) const;
   /// Return the four IDs of the nearest curve within six view pixels.
+  Q_INVOKABLE QPointF     outputCenter(const QString& node) const;
   Q_INVOKABLE QVariantMap edgeAtScene(QPointF scenePoint) const;
   /// Highlight a curve or the specified Mixer input without changing selection.
   Q_INVOKABLE void        highlightEdge(const QVariantMap& edge);

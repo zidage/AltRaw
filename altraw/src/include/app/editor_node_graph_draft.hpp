@@ -36,6 +36,7 @@ enum class NodeGraphDraftIssue {
 
 /// Incremental Qan operations produced by one admitted draft mutation.
 struct EditorNodeGraphDraftMutation {
+  bool                                  mixer_layout_changed = false;
   bool                                  succeeded        = false;
   bool                                  no_op            = false;
   bool                                  submission_valid = false;
@@ -94,7 +95,7 @@ class EditorNodeGraphDraft {
   auto AddColorGrade(NodeId node_id) -> EditorNodeGraphDraftMutation;
 
   /**
-   * @brief Remove one Color Grade and its incident edges. Does not bridge neighbors.
+   * @brief Remove one Grade or Mixer and its incident edges. Does not bridge neighbors.
    * @pre @p document is the current live document under owner access for this draft.
    * Rejects protected live nodes or owned Masks before changing the draft or reversal record.
    * Newly inserted clean draft nodes have no persisted deletion protection.
@@ -103,16 +104,24 @@ class EditorNodeGraphDraft {
       -> EditorNodeGraphDraftMutation;
 
   /**
-   * @brief Remove every listed Color Grade and incident edge under one reversal record.
+   * @brief Remove the listed Grades, Mixers and their incident edges under one reversal record.
    *
    * Validates every id before any mutation: each must exist in the draft, be a
-   * Color Grade, and — for committed nodes — pass @c document.ValidateUserDeletion.
+   * Grade or Mixer, and — for committed nodes — pass @c document.ValidateUserDeletion.
    * Draft-local inserted nodes skip document validation. A rejected id fails the
    * whole request and leaves the draft, delta maps, and reversal record untouched.
    * Duplicate ids collapse; caller order is preserved for the mutation result.
    */
   auto RemoveColorGrades(const PipelineDocument& document, const std::vector<NodeId>& node_ids)
       -> EditorNodeGraphDraftMutation;
+
+  auto AddMixer(NodeId id, EditorNodeKind kind) -> EditorNodeGraphDraftMutation;
+  /// An empty input appends a Mixer branch or targets the Grade / DRT image input.
+  auto Wire(const NodeId& source, const NodeId& destination, PortId input,
+            std::optional<EditorNodeEdgeProjection> previous = {}) -> EditorNodeGraphDraftMutation;
+  auto Disconnect(const EditorNodeEdgeProjection& edge) -> EditorNodeGraphDraftMutation;
+  auto EditMixer(const NodeId& id, EditorNodeKind kind, std::optional<LayerMode> mode,
+                 std::vector<PortId> order) -> EditorNodeGraphDraftMutation;
 
   /// Move the sole serial image connection. Never displace a shared or named reader.
   auto Connect(const NodeId& source_id, const NodeId& destination_id)
@@ -194,6 +203,7 @@ class EditorNodeGraphDraft {
     std::uint64_t   prior_next_name_number = 0;
     bool            prior_submission_valid = false;
 
+    std::map<NodeId, EditorNodeProjection>                  prior_mixers;
     std::vector<NodeId>                   added_node_ids;
     std::vector<Binding>                                    added_edge_keys;
     std::vector<std::size_t>              removed_node_indexes;
@@ -211,9 +221,12 @@ class EditorNodeGraphDraft {
   /// Color Grade with neither an incoming nor an outgoing draft edge.
   [[nodiscard]] auto IsDetachedColorGrade(const EditorNodeProjection& node) const -> bool;
   void BeginReversal();
+  void               RemoveMixerPort(const Input& input, EditorNodeGraphDraftMutation& result);
   void RebuildIndexes();
   auto ConnectInput(const NodeId& source, const NodeId& destination, const PortId& input,
-                    bool move_serial) -> EditorNodeGraphDraftMutation;
+                    bool move_serial, bool append = false,
+                    std::optional<EditorNodeEdgeProjection> previous = {})
+      -> EditorNodeGraphDraftMutation;
   auto WouldCreateCycle(const NodeId& source_id, const NodeId& destination_id) const -> bool;
   auto RemoveEdgeByKey(const Binding& key) -> EditorNodeEdgeProjection;
   void InsertEdge(EditorNodeEdgeProjection edge);

@@ -1394,7 +1394,7 @@ Versions. Only one tool page can be open.
 
 Use one Nodes rail button for both views. Use the approved Tabler
 [sitemap](https://tabler.io/icons/icon/sitemap) icon (MIT, 1.5 px white stroke)
-on the rail. Omit both panel titles. Use one 40 px icon action in the upper left.
+on the rail. Omit both panel titles. Keep the 40 px view switch at the upper left. Place the three Add icons beside it, above the canvas.
 Show the destination glyph at 18 px, box-multiple for Layers or sitemap for Nodes.
 Keep the switch available when Layers cannot show the graph. Right-click the
 switch for Add actions. Right-click the canvas for Add and bulk Mask folding.
@@ -1436,25 +1436,29 @@ confirm stays on `IconActionButton`.
 | `Up` / `Down` | Graph | Previous / next node on the active connection |
 | `Left` / `Right` | Graph | Previous / next sibling in Mixer input order |
 | `Menu` or `Shift+F10` | Graph | Open the context menu at the focused card |
-| `Alt+S` / `Alt+P` / `Alt+L` | Graph | Insert a serial, parallel or layer node |
+| `Alt+S` / `Alt+P` / `Alt+L` | Graph | Place a detached Grade, Parallel Mixer or Layer Mixer |
 | `Home` / `End` | Graph | Select Develop / DRT/Post |
 | `Enter` / `Space` | Masks header | Open or close that drawer |
 | `Enter` / `Space` | View switch | Switch between Nodes and Layers |
 | `F2` | Graph | Rename the selected Color Grade |
-| `Delete` | Graph | Delete the selected Color Grade |
+| `Delete` | Graph | Delete the selected wire or unprotected nodes |
 | `Ctrl++` | Graph | Add a disconnected Color Grade |
 | `Ctrl+0` | Graph | Fit the graph |
-| `C` | Graph | Pin Connect from the selected Develop or Color Grade |
-| `Enter` | Graph, Connect active | Request the exclusive-port connection |
+| `C` | Graph | Pin Connect from any selected scene output |
+| `Enter` | Graph, Connect active | Append a Mixer input or replace a chosen input |
 | `Escape` | Graph | Cancel rename or Connect; otherwise keep graph focus |
 
-The switch and canvas context menus show Serial, Parallel and Layer in that order.
-Use the adjustment sliders, three columns and stack icons from the node cards.
-Align the current key caps on the right. A canvas menu also offers a detached Grade
-and Fit. A Grade keeps Rename and Delete. A Mixer offers Add Input.
-A connection identifies one consumer. If a card has multiple consumers, list their
-names and input positions. With no selected target, show the instruction to pick
-a node or connection. Escape dismisses the current menu or cancels the pick.
+The toolbar and context menu place a single Grade, Parallel Mixer or Layer Mixer. Keep the
+adjustments, columns and stack icons. A canvas click gives the position. Adding or moving a
+node never changes a connection. Drag an output to a Mixer body to append a branch, or to a port
+to replace only its source. Drag a wire to a new destination, or an input to a new source.
+Drag a connected input or wire to empty space to disconnect. Remove its Mixer port with the wire.
+Retain all other readers. A Mixer with zero or one input stays editable in the draft.
+The preview uses the last complete document. The context menu can cancel the draft.
+
+Parallel has no adjustment page. Use the context menu to convert a Mixer. Layer shows only
+Composite Mode and the ordered inputs, with one small upward arrow on the first row. Keep
+the grip, keyboard moves and source links. Keep Mix and Masks on the source Grades.
 
 Only the focused graph reserves the shared Alt+P chord for Parallel. Elsewhere
 the editor keeps the color probe shortcut. On macOS use the native Option label.

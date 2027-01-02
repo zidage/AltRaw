@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <string>
+#include <variant>
 #include <vector>
 
 #include "../support/mixer_edit_support.hpp"
@@ -15,6 +16,7 @@
 #include "edit/graph/graph_validation.hpp"
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/graph/pipeline_graph_commands.hpp"
+#include "edit/history/pipeline_edit_batch.hpp"
 #include "edit/mask/mask_model.hpp"
 
 namespace {
@@ -68,6 +70,117 @@ auto DocumentWithGrades(int grade_count, int masks_per_grade) -> PipelineDocumen
 void ExpectNoWholeDraftCopy(const EditorNodeGraphDraft& draft) {
   EXPECT_EQ(draft.work_stats().complete_state_copies, 0);
   EXPECT_EQ(draft.work_stats().complete_index_rebuilds, 0);
+}
+
+TEST(EditorNodeGraphDraft, ManualMixerWiringPreservesReadersAndRemovesOnlyTheDeletedInput) {
+  for (const auto kind :
+       {altraw::EditorNodeKind::ParallelMixer, altraw::EditorNodeKind::LayerMixer}) {
+    auto         doc = CreateDefaultPipelineDocument();
+    const NodeId develop{"develop"}, primary{"grade.primary"}, a{"a"}, b{"b"}, mix{"mix"},
+        drt{"drt"};
+    auto draft = EditorNodeGraphDraft::FromDocument(doc);
+    ASSERT_TRUE(draft.AddColorGrade(a).succeeded);
+    ASSERT_TRUE(draft.AddColorGrade(b).succeeded);
+    ASSERT_TRUE(draft.AddMixer(mix, kind).succeeded);
+    EXPECT_EQ(draft.Edges().size(), 2u);
+    EXPECT_FALSE(draft.SubmissionValid());
+    ASSERT_TRUE(draft.Wire(develop, a, {}).removed_edges.empty());
+    ASSERT_TRUE(draft.Wire(develop, b, {}).removed_edges.empty());
+    for (const auto& id : {primary, a, b}) ASSERT_TRUE(draft.Wire(id, mix, {}).succeeded);
+    EXPECT_FALSE(draft.Wire(a, mix, {}).succeeded);
+    EXPECT_FALSE(draft.Wire(mix, a, {}).succeeded);
+    ASSERT_TRUE(draft.Wire(mix, drt, {}).submission_valid);
+    ASSERT_TRUE(
+        ApplyNodeGraphTopologyChange(doc, draft.MakeChange(), PipelineEditApplyDirection::Forward)
+            .empty());
+    const auto before = doc.ToJson();
+    const auto ports  = altraw::test::MixerPorts(doc);
+    ASSERT_EQ(ports.size(), 3u);
+    for (const auto& id : {a, b}) {
+      auto edit = EditorNodeGraphDraft::FromDocument(doc);
+      ASSERT_TRUE(edit.RemoveColorGrade(doc, id).submission_valid);
+      ASSERT_TRUE(edit.MatchesBase(doc));
+      const auto change = edit.MakeChange();
+      const auto encoded =
+          altraw::PipelineEditBatch::Make(altraw::PipelineEditOperationKind::EditNodeGraph,
+                                          {change}, "history.operation.edit_node_graph")
+              .CanonicalJSON();
+      const auto decoded = altraw::PipelineEditBatch::FromJSON(encoded);
+      ASSERT_EQ(std::get<altraw::NodeGraphTopologyChange>(decoded.changes.front()), change);
+      ASSERT_TRUE(
+          ApplyNodeGraphTopologyChange(doc, change, PipelineEditApplyDirection::Forward).empty());
+      EXPECT_EQ(altraw::test::MixerPorts(doc),
+                (std::vector<PortId>{ports[0], ports[id == a ? 2 : 1]}));
+      ASSERT_TRUE(
+          ApplyNodeGraphTopologyChange(doc, change, PipelineEditApplyDirection::Inverse).empty());
+      EXPECT_EQ(doc.ToJson(), before);
+      edit.RestoreLastMutation();
+      EXPECT_TRUE(edit.DeltaEmpty());
+      EXPECT_EQ(edit.FindNode(mix)->mixer_inputs, ports);
+    }
+  }
+}
+
+TEST(EditorNodeGraphDraft, ReturningAWireToItsOriginalTargetKeepsTheDraftLayerMode) {
+  auto doc = CreateDefaultPipelineDocument();
+  altraw::test::EditGroup(doc, altraw::test::CreateGroup(altraw::MixerKind::Layer));
+  auto         draft = EditorNodeGraphDraft::FromDocument(doc);
+  const NodeId mix{"mix"}, drt{"drt"};
+  const auto   ports = draft.FindNode(mix)->mixer_inputs;
+  ASSERT_TRUE(draft.Disconnect({mix, PortId{"image"}, drt, PortId{"image"}}).succeeded);
+  ASSERT_TRUE(
+      draft.EditMixer(mix, altraw::EditorNodeKind::LayerMixer, altraw::LayerMode::Color, ports)
+          .succeeded);
+  ASSERT_TRUE(draft.Wire(mix, drt, {}).submission_valid);
+  EXPECT_FALSE(draft.DeltaEmpty());
+  const auto change = draft.MakeChange();
+  EXPECT_TRUE(change.connected_edges.empty());
+  EXPECT_TRUE(change.disconnected_edges.empty());
+  ASSERT_TRUE(
+      ApplyNodeGraphTopologyChange(doc, change, PipelineEditApplyDirection::Forward).empty());
+  EXPECT_EQ(doc.Graph().FindNode(mix)->ToJson()["mode"], "color");
+}
+
+TEST(EditorNodeGraphDraft, MovingAWireToANestedMixerPreservesBothGroupsAndUndo) {
+  auto doc = CreateDefaultPipelineDocument();
+  altraw::test::EditGroup(doc, altraw::test::CreateGroup());
+  const NodeId mix{"mix"}, outer{"outer"}, develop{"develop"}, drt{"drt"}, a{"branch"};
+  auto         draft = EditorNodeGraphDraft::FromDocument(doc);
+  ASSERT_TRUE(draft.AddMixer(outer, altraw::EditorNodeKind::LayerMixer).succeeded);
+  ASSERT_TRUE(draft.AddColorGrade(a).succeeded);
+  const altraw::EditorNodeEdgeProjection old{mix, PortId{"image"}, drt, PortId{"image"}};
+  ASSERT_TRUE(draft.Wire(mix, outer, {}, old).succeeded);
+  EXPECT_FALSE(draft.Disconnect(old).succeeded);
+  ASSERT_TRUE(draft.Wire(develop, a, {}).succeeded);
+  ASSERT_TRUE(draft.Wire(a, outer, {}).succeeded);
+  ASSERT_TRUE(draft.Wire(outer, drt, {}).submission_valid);
+  const auto before = doc.ToJson();
+  const auto change = draft.MakeChange();
+  ASSERT_TRUE(
+      ApplyNodeGraphTopologyChange(doc, change, PipelineEditApplyDirection::Forward).empty());
+  EXPECT_EQ(doc.Graph().FindNode(outer)->InputPorts().size(), 2u);
+  EXPECT_EQ(doc.Graph().FindNode(mix)->InputPorts().size(), 2u);
+  ASSERT_TRUE(
+      ApplyNodeGraphTopologyChange(doc, change, PipelineEditApplyDirection::Inverse).empty());
+  EXPECT_EQ(doc.ToJson(), before);
+}
+
+TEST(EditorNodeGraphDraft, SingleInputRemainsEditableUntilAnotherBranchConnects) {
+  auto doc = CreateDefaultPipelineDocument();
+  altraw::test::EditGroup(doc, altraw::test::CreateGroup());
+  const NodeId                           mix{"mix"}, develop{"develop"};
+  auto                                   draft = EditorNodeGraphDraft::FromDocument(doc);
+  const auto                             ports = draft.FindNode(mix)->mixer_inputs;
+  const altraw::EditorNodeEdgeProjection edge{develop, PortId{"image"}, mix, ports.back()};
+  ASSERT_TRUE(draft.Disconnect(edge).succeeded);
+  EXPECT_FALSE(draft.SubmissionValid());
+  EXPECT_FALSE(draft.Disconnect(edge).succeeded);
+  ASSERT_EQ(draft.FindNode(mix)->mixer_inputs.size(), 1u);
+  ASSERT_TRUE(draft.Wire(develop, mix, {}).submission_valid);
+  EXPECT_EQ(draft.FindNode(mix)->mixer_inputs.front(), ports.front());
+  ASSERT_TRUE(
+      ApplyNodeGraphTopologyChange(doc, draft.MakeChange(), PipelineEditApplyDirection::Forward)
+          .empty());
 }
 
 TEST(EditorNodeGraphDraft, ReconnectKeepsTheOtherReaders) {

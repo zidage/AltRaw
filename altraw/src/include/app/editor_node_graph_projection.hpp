@@ -65,6 +65,10 @@ struct EditorNodeProjection {
   std::vector<PortId>                   mixer_inputs;
   std::optional<LayerMode>              layer_mode;
 
+  [[nodiscard]] auto                    IsMixer() const -> bool {
+    return node_kind == EditorNodeKind::ParallelMixer || node_kind == EditorNodeKind::LayerMixer;
+  }
+
   auto operator==(const EditorNodeProjection&) const -> bool = default;
 };
 

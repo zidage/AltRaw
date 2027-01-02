@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Shapes
 import QtQuick.Layouts
 
 import QuickQanava 2.0 as Qan
@@ -56,7 +57,7 @@ Item {
         if (!root.graphReady || !root.nodeController || !root.nodeController.canAddColorGrade) {
             return
         }
-        root.nodeController.addCleanColorGrade()
+        if (root.nodeController.addCleanColorGrade()) Qt.callLater(root.revealSelection)
     }
 
     function beginRename() {
@@ -102,6 +103,12 @@ Item {
     }
 
     function deleteSelectedNodes() {
+        if (wiring.selected.source) {
+            const edge = wiring.selected
+            wiring.clear()
+            root.nodeController.editWire(edge.source, "", "", edge)
+            return
+        }
         if (!root.nodeController
                 || !root.nodeController.canDeleteSelectedNodes) {
             return
@@ -305,6 +312,7 @@ Item {
             root.cancelRename()
             return
         }
+        wiring.clear()
         if (qanAdapter && qanAdapter.keyboardConnectActive) {
             qanAdapter.cancelKeyboardConnect()
         } else if (qanAdapter) {
@@ -320,7 +328,7 @@ Item {
     // handleGraphKey only adapts the key event and marks it accepted.
     readonly property bool editingTool: renameVisible || maskCreation?.maskControlsActive === true
         || editorSession?.activeAdjustmentPanel === "compare"
-    readonly property bool menuOpen: nodeMenu.visible || nodeMenu.destinationsMenu.visible || inputMenu.visible
+    readonly property bool menuOpen: nodeMenu.visible || inputMenu.visible
 
     function reservesProbe(key, modifiers) {
         return graphView.activeFocus && !editingTool && !menuOpen
@@ -357,14 +365,6 @@ Item {
         }
         if (id === "nodes.previousInput" || id === "nodes.nextInput") {
             root.nodeController.selectSibling(id === "nodes.previousInput" ? -1 : 1, extending)
-            return true
-        }
-        if (nodeMenu.picking && id === "nodes.completeConnect") {
-            nodeMenu.pick({node: root.nodeController.selectedNodeId})
-            return true
-        }
-        if (nodeMenu.picking && id === "nodes.cancel") {
-            nodeMenu.cancel()
             return true
         }
         if (id === "nodes.addColorGrade") {
@@ -431,17 +431,20 @@ Item {
         if (inputMenu) inputMenu.close()
         restoreGraphView()
     }
-    onGraphReadyChanged: if (!graphReady && nodeMenu) nodeMenu.cancel()
+    onGraphReadyChanged: if (!graphReady && nodeMenu) { nodeMenu.close(); wiring.clear() }
 
     Connections {
         target: root.nodeController
         function onSelectionChanged() {
+            wiring.clear()
             if (root.renameVisible
                     && root.renameNodeId !== root.nodeController.selectedNodeId) {
                 root.cancelRename()
             }
         }
+        function onDraftStateChanged() { wiring.clear() }
         function onSnapshotChanged() {
+            wiring.clear()
             if (inputMenu.visible && inputMenu.revision !== root.nodeController.topologyRevision)
                 inputMenu.close()
             root.restoreGraphView()
@@ -568,9 +571,8 @@ Item {
             objectName: "editorNodesEditingGuidance"
             Layout.fillWidth: true
             visible: (root.nodeController && root.nodeController.incompleteDraft)
-                     || root.keyboardConnectActive || nodeMenu.picking.length > 0
+                     || root.keyboardConnectActive
             text: {
-                if (nodeMenu.picking) return qsTr("Select a node or connection. Esc cancels.")
                 if (root.keyboardConnectActive) {
                     return qsTr("Select a destination node and press Enter")
                 }
@@ -634,6 +636,7 @@ Item {
 
             Qan.GraphView {
                 id: graphView
+                function revealNewNode() { root.revealSelection() }
                 function syncBoard() {
                     if (root.nodeLayoutStore && width > 0)
                         root.nodeLayoutStore.setBoardWidth(width)
@@ -641,13 +644,15 @@ Item {
                 onWidthChanged: syncBoard()
                 Component.onCompleted: syncBoard()
                 HoverHandler {
-                    enabled: !root.menuOpen
+                    enabled: !root.menuOpen && !wiring.selected.source && !wiring.pressed
                     onPointChanged: if (hovered) qanAdapter.highlightEdge(qanAdapter.edgeAtScene(point.scenePosition))
                     onHoveredChanged: if (!hovered) qanAdapter.highlightEdge({})
                 }
                 objectName: "editorNodesGraphView"
                 anchors.fill: parent
                 anchors.margins: 1
+                anchors.topMargin: viewSwitch.y + viewSwitch.height + appTheme.spaceXs
+                clip: true
                 navigable: true
                 selectionRectEnabled: false
                 // Uniform canvas, no grid: assigning null swaps in QuickQanava's
@@ -701,27 +706,98 @@ Item {
                 }
             }
 
-            // One press owner for the surface, ports and curves. Pass mask rows to their own menu.
+            // Only claim ports and wires. Card drags, masks and panning stay with the graph.
             MouseArea {
+                id: wiring
                 anchors.fill: graphView
-                enabled: root.graphReady
-                acceptedButtons: nodeMenu.picking ? Qt.RightButton | Qt.LeftButton : Qt.RightButton
-                onPressed: function(mouse) {
+                enabled: root.graphReady && !root.pendingCommand
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                preventStealing: true
+                property var selected: ({})
+                property var start: ({})
+                property point origin
+                property point anchor
+                property bool moving: false
+                readonly property bool reverse: !!start.input && !start.source
+                function clear() {
+                    start = ({})
+                    selected = ({})
+                    moving = false
+                    qanAdapter.highlightEdge({})
+                }
+                function begin(hit, p) {
+                    start = hit
+                    origin = p
+                    if (hit.source) selected = hit
+                    else if (hit.producer)
+                        selected = {source: hit.producer, destination: hit.node, input: hit.input}
+                    anchor = hit.source ? mapFromItem(null, qanAdapter.outputCenter(hit.source)) : p
+                    qanAdapter.highlightEdge(selected)
+                }
+                onCanceled: clear()
+                onPressed: mouse => {
+                    clear()
                     const point = mapToItem(null, mouse.x, mouse.y)
                     const hit = qanAdapter.contextAtScene(point)
-                    if (hit.mask) {
+                    if (hit.mask || (mouse.button === Qt.LeftButton
+                            && (root.editingTool || !(hit.input || hit.output || hit.source)))) {
                         mouse.accepted = false
                         return
                     }
                     graphView.forceActiveFocus()
-                    if (nodeMenu.picking) {
-                        if (mouse.button === Qt.RightButton) nodeMenu.cancel()
-                        else nodeMenu.pick(hit)
+                    if (mouse.button === Qt.LeftButton) {
+                        begin(hit, Qt.point(mouse.x, mouse.y))
                         return
                     }
                     if (hit.node && !root.nodeController.isNodeSelected(hit.node))
                         root.nodeController.selectNode(hit.node)
                     nodeMenu.showAt(hit.node ? "node" : hit.source ? "edge" : "canvas", hit, point)
+                }
+                onPositionChanged: mouse => {
+                    if (!start.node && !start.source) return
+                    if (Math.hypot(mouse.x - origin.x, mouse.y - origin.y) >= Qt.styleHints.startDragDistance)
+                        moving = true
+                }
+                onReleased: mouse => {
+                    if (!moving || root.editingTool) return
+                    const hit = qanAdapter.contextAtScene(mapToItem(null, mouse.x, mouse.y))
+                    const from = start
+                    const wire = selected
+                    const backward = reverse
+                    clear()
+                    if (hit.mask || !contains(Qt.point(mouse.x, mouse.y))) return
+                    if (hit.node) {
+                        if (wire.source && hit.input)
+                            root.nodeController.editWire(wire.source, hit.node, hit.input, wire)
+                        else if (wire.source && hit.output)
+                            root.nodeController.requestConnect(hit.node, wire.destination, wire.input)
+                        else if (backward && !hit.input)
+                            root.nodeController.requestConnect(hit.node, from.node, from.input)
+                        else if (!backward && !hit.output)
+                            root.nodeController.editWire(from.source || from.node, hit.node, hit.input || "", wire)
+                    } else if (!hit.source && wire.source) {
+                        root.nodeController.editWire(wire.source, "", "", wire)
+                    }
+                }
+                Shape {
+                    anchors.fill: parent
+                    visible: wiring.moving
+                    preferredRendererType: Shape.CurveRenderer
+                    ShapePath {
+                        strokeColor: appTheme.graphCandidateEdgeColor
+                        strokeWidth: appTheme.graphEdgeWidth
+                        fillColor: "transparent"
+                        startX: wiring.reverse ? wiring.mouseX : wiring.anchor.x
+                        startY: wiring.reverse ? wiring.mouseY : wiring.anchor.y
+                        PathCubic {
+                            x: wiring.reverse ? wiring.anchor.x : wiring.mouseX
+                            y: wiring.reverse ? wiring.anchor.y : wiring.mouseY
+                            control1X: wiring.reverse ? wiring.mouseX : wiring.anchor.x
+                            control1Y: (wiring.anchor.y + wiring.mouseY) / 2
+                            control2X: x
+                            control2Y: control1Y
+                        }
+                    }
                 }
             }
 
@@ -763,6 +839,11 @@ Item {
                     qanAdapter.cancelKeyboardConnect()
                     graphView.forceActiveFocus()
                 }
+                AppMenuItem {
+                    text: qsTr("Append Input")
+                    onTriggered: if (inputMenu.revision === root.nodeController.topologyRevision)
+                        root.nodeController.requestConnect(inputMenu.sourceId, inputMenu.destinationId)
+                }
                 Instantiator {
                     model: inputMenu.inputs
                     delegate: AppMenuItem {
@@ -777,7 +858,7 @@ Item {
                             root.nodeController.requestConnect(inputMenu.sourceId,
                                                                inputMenu.destinationId, modelData)
                     }
-                    onObjectAdded: function(index, item) { inputMenu.insertItem(index, item) }
+                    onObjectAdded: function(index, item) { inputMenu.insertItem(index + 1, item) }
                     onObjectRemoved: function(index, item) { inputMenu.removeItem(item) }
                 }
             }
@@ -794,6 +875,27 @@ Item {
                     nodeMenu.showAt("header", {}, mapToItem(null, 0, height))
             }
 
+            Row {
+                anchors.left: viewSwitch.right
+                anchors.verticalCenter: viewSwitch.verticalCenter
+                visible: root.graphReady
+                spacing: appTheme.spaceXs
+                Repeater {
+                    model: nodeMenu.actions
+                    IconActionButton {
+                        required property var modelData
+                        compact: true
+                        actionName: modelData.label
+                        iconSrc: "qrc:/panel_icons/" + modelData.icon + ".svg"
+                        enabled: nodeMenu.writable
+                        onClicked: {
+                            graphView.forceActiveFocus()
+                            nodeMenu.runKey(modelData.command)
+                        }
+                    }
+                }
+            }
+
             EditorNodeAddMenu {
                 layoutStore: root.nodeLayoutStore
                 id: nodeMenu
@@ -802,7 +904,6 @@ Item {
                 adapter: qanAdapter
                 view: graphView
                 identity: root.layoutIdentityKey
-                onDetachedRequested: root.addColorGrade()
                 onFitRequested: root.fitGraph()
                 onRenameRequested: root.beginRename()
                 onDeleteRequested: root.deleteSelectedNodes()

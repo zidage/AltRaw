@@ -14,7 +14,7 @@ ColumnLayout {
     readonly property var mixer: controller?.selectedMixer ?? ({})
     readonly property var inputs: mixer.inputs || []
     readonly property bool layerMixer: (mixer.mode ?? -1) >= 0
-    readonly property bool writable: editable && !!controller?.canEditMaskGroupStructure
+    readonly property bool writable: editable && !!controller?.canAddColorGrade
     readonly property string title: layerMixer ? qsTr("Layer Mixer") : qsTr("Parallel Mixer")
     spacing: appTheme.spaceSm
 
@@ -34,11 +34,6 @@ ColumnLayout {
         font.weight: appTheme.fontWeightHeading
         color: appTheme.textColor
     }
-    component Action: IconActionButton {
-        compact: true
-        enabled: root.writable
-        iconSrc: "qrc:/panel_icons/dots.svg"
-    }
     RowLayout {
         spacing: appTheme.spaceSm
         ColorImage {
@@ -48,48 +43,6 @@ ColumnLayout {
             Layout.preferredHeight: appTheme.iconOpticalSizeCompact
         }
         Heading { text: root.title; Layout.fillWidth: true }
-        Action {
-            actionName: qsTr("Mixer actions")
-            onClicked: groupMenu.popup()
-            AppContextMenu {
-                id: groupMenu
-                AppMenuItem {
-                    text: qsTr("Remove Mixer…")
-                    onTriggered: change.showChange("remove", {})
-                }
-            }
-        }
-    }
-    Rectangle {
-        Layout.fillWidth: true
-        implicitHeight: appTheme.iconButtonHitSizeCompact
-        color: appTheme.bgBaseColor
-        radius: appTheme.controlRadiusSmall
-        RowLayout {
-            anchors.fill: parent
-            anchors.margins: appTheme.spaceXs
-            spacing: appTheme.spaceXs
-            Repeater {
-                model: [qsTr("Parallel"), qsTr("Layer")]
-                DialogActionButton {
-                    required property int index
-                    required property string modelData
-                    objectName: index ? "mixerLayer" : "mixerParallel"
-                    readonly property bool current: root.layerMixer === (index === 1)
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    buttonWidth: 0
-                    font.pixelSize: appTheme.fontSizeBody
-                    buttonRadius: appTheme.controlRadiusSmall
-                    text: modelData
-                    iconSource: index ? "qrc:/panel_icons/nodes.svg" : "qrc:/panel_icons/columns-3.svg"
-                    kind: current ? "light" : "normal"
-                    enabled: root.writable
-                    Accessible.selected: current
-                    onClicked: if (!current) root.submit(index ? "layer" : "parallel", "", [])
-                }
-            }
-        }
     }
     AdjustmentCombo {
         visible: root.layerMixer
@@ -110,27 +63,9 @@ ColumnLayout {
             }
         }
     }
-    RowLayout {
-        Heading { text: qsTr("Inputs"); Layout.fillWidth: true }
-        Action {
-            iconSrc: "qrc:/panel_icons/plus.svg"
-            actionName: qsTr("Add Input")
-            onClicked: addMenu.popup()
-            AppContextMenu {
-                id: addMenu
-                AppMenuItem {
-                    text: qsTr("New Grade")
-                    onTriggered: root.controller.insertConnected("input", {source: root.mixer.id}, null)
-                }
-                AppMenuItem {
-                    text: qsTr("Connect Existing Node…")
-                    onTriggered: change.showChange("add", {})
-                }
-            }
-        }
-    }
     Rectangle {
         Layout.fillWidth: true
+        visible: rows.count > 0
         Layout.preferredHeight: rows.contentHeight + 2 * appTheme.spaceXs
         Layout.minimumHeight: appTheme.iconButtonHitSizeCompact
         color: appTheme.bgBaseColor
@@ -247,21 +182,16 @@ ColumnLayout {
                             }
                         }
                     }
-                    Action {
-                        actionName: qsTr("Input actions for %1").arg(row.modelData.label)
-                        onClicked: inputMenu.popup()
-                        AppContextMenu {
-                            id: inputMenu
-                            AppMenuItem {
-                                text: qsTr("Reconnect…")
-                                onTriggered: change.showChange("reconnect", row.modelData)
-                            }
-                            AppMenuItem {
-                                text: qsTr("Remove Input…")
-                                enabled: rows.count > 2
-                                onTriggered: change.showChange("removeInput", row.modelData)
-                            }
-                        }
+                    ColorImage {
+                        objectName: "firstLayerArrow"
+                        visible: row.index === 0
+                        source: "qrc:/panel_icons/arrow-bar-to-down.svg"
+                        rotation: 180
+                        color: appTheme.textColor
+                        Layout.preferredWidth: appTheme.layerIconGlyphSize
+                        Layout.preferredHeight: appTheme.layerIconGlyphSize
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: qsTr("Top layer")
                     }
                 }
             }
@@ -275,8 +205,4 @@ ColumnLayout {
         wrapMode: Text.Wrap
     }
     Item { Layout.fillHeight: true }
-    EditorMixerChange {
-        id: change
-        panel: root
-    }
 }

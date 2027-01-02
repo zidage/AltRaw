@@ -2509,7 +2509,7 @@ void EditorSessionController::ApplySelectedAdjustmentNode(const altraw::NodeId& 
     (void)session_backend_->SetAdjustmentProjectionNode(node_id);
   }
   if (comparison_was_active_) return;
-  const bool mixer = kind == EditorNodeKind::ParallelMixer || kind == EditorNodeKind::LayerMixer;
+  const bool mixer = kind == EditorNodeKind::LayerMixer;
   if (mixer && !node_id.Empty()) {
     if (active_adjustment_panel_ != "mixer" && active_adjustment_panel_ != "compare" &&
         active_adjustment_panel_ != "masks")
@@ -2519,7 +2519,7 @@ void EditorSessionController::ApplySelectedAdjustmentNode(const altraw::NodeId& 
   }
   if (active_adjustment_panel_ == "mixer" || active_adjustment_panel_ == "compare")
     SetActiveAdjustmentPanel(panel_before_mixer_, false);
-  if (node_id.Empty()) return;
+  if (node_id.Empty() || kind == EditorNodeKind::ParallelMixer) return;
   const auto current = active_adjustment_panel_.toStdString();
   if (!altraw::AdjustmentPanelIsSupported(kind, current)) {
     const auto fallback = altraw::DefaultAdjustmentPanel(kind);

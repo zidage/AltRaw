@@ -228,7 +228,7 @@ auto PresentMixer(const EditorNodeGraphSnapshot& graph, const EditorNodeProjecti
   }
   const auto describe = [&](const NodeId& id) {
     const auto& node  = *nodes.at(id);
-    const bool  group = !node.mixer_inputs.empty();
+    const bool  group = node.IsMixer();
     const auto  name =
         group ? (node.layer_mode ? Translate("Layer Mixer") : Translate("Parallel Mixer"))
                : QString::fromStdString(node.display_name);

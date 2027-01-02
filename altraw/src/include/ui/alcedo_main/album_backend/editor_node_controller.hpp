@@ -36,7 +36,7 @@ class EditorSessionController;
  * incremental topology draft. It does not own Qan visuals or layout coordinates.
  * Add, Delete, and Connect mutate EditorNodeGraphDraft. The first admitted
  * operation that restores a complete supported graph submits one
- * NodeGraphTopologyChange. Visual connectors report exclusive-port requests.
+ * NodeGraphTopologyChange. A new wire preserves all other output readers.
  *
  * Threading: GUI thread only. Side effects: snapshot and selection signals.
  * Failure: unavailable sessions and unknown NodeIds leave the live snapshot
@@ -206,6 +206,11 @@ class EditorNodeController : public QObject {
    * Does not write PipelineDocument or history while the draft is incomplete.
    */
   Q_INVOKABLE bool addCleanColorGrade();
+  Q_INVOKABLE bool         addManualNode(const QString& command, const QVariant& position);
+  /// An empty destination disconnects the specified wire.
+  Q_INVOKABLE bool editWire(const QString& source, const QString& destination, const QString& input,
+                            const QVariantMap& previous);
+  Q_INVOKABLE bool setMixerKind(bool layer);
   /// Duplicate the single selected Grade if the menu still names it. Select after publication.
   Q_INVOKABLE bool         duplicateColorGrade(const QString& node_id);
   /**
@@ -231,7 +236,7 @@ class EditorNodeController : public QObject {
   Q_INVOKABLE bool removeMaskGroup(const QString& node_id);
   /// Read committed Layers in display order, or the first ambiguous group without editable rows.
   Q_INVOKABLE QVariantMap  layerPresentation() const;
-  /// Only a single committed Mixer owns the adjustment card. Read on the GUI thread.
+  /// A selected Layer Mixer owns the adjustment card, including while wiring. Read on the GUI thread.
   [[nodiscard]] auto       selected_mixer() const -> QVariantMap;
   [[nodiscard]] auto       has_selected_mixer() const -> bool;
   /// Re-evaluate the current primary selection when Compare releases the adjustment stack.
@@ -300,13 +305,13 @@ class EditorNodeController : public QObject {
    * Selection falls to the surviving node at the first removed position.
    */
   Q_INVOKABLE bool deleteSelectedNodes();
-  /// Move a serial wire, or replace only the specified input when a port is supplied.
+  /// Append to a Mixer body, or replace only the targeted input.
   Q_INVOKABLE bool requestConnect(const QString& source_node_id, const QString& destination_node_id,
                                   const QString& input = QString());
   /// Leave an unsubmitted draft and restore the committed view without a history edit.
   Q_INVOKABLE bool cancelDraft();
   /**
-   * @brief Resolve a visual-connector drop as exclusive-port Connect.
+   * @brief Connect a scene output to a node or a specific input.
    *
    * Output-to-output drops are rejected. Any supported Color Grade or Develop
    * output may start a connection.
@@ -456,6 +461,7 @@ class EditorNodeController : public QObject {
   [[nodiscard]] auto InstallGroups(altraw::EditorMaskGroupSnapshot groups) -> bool;
   [[nodiscard]] auto TopologyChanged(const EditorNodeGraphSnapshot& snapshot) const -> bool;
   void               SelectByKind(EditorNodeKind kind);
+  bool               FinishWiring(const EditorNodeGraphDraftMutation& mutation);
   auto               SubmitConnected(MixerEdit edit, const QVariant& position) -> bool;
   auto               FinishConnected(const EditorSessionResult& result) -> bool;
   auto               PathNeighbor(int direction) const -> int;
