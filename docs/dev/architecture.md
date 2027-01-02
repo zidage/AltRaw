@@ -205,7 +205,7 @@ services:
 | `alcedo_main/` | The application entry point and the QML / Qt Quick shell |
 | `alcedo_main/qml/` | Library browser, editor workspace, adjustment panels, version and history views, scopes, dialogs |
 | `alcedo_main/album_backend/` | C++ models and controllers that QML uses for library and editor operations |
-| `alcedo_main/DESIGN.md` | The visual identity: colors, spacing, type, icons |
+| [`alcedo_main/DESIGN.md`](../../altraw/src/ui/alcedo_main/DESIGN.md) | How Qt Quick applies the [AltRaw visual identity](../VI/README.md) with AppTheme and shared controls |
 | `editor_rhi/` | `EditorViewportItem` and the render integration of the Qt Quick editor viewport |
 
 For QML work, read the skill `alcedo-qml-ui`.
