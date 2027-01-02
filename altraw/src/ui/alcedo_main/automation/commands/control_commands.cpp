@@ -136,6 +136,9 @@ auto MakeAgentStateChangeControl(ui::AgentControlOwner* owner, bool headless)
   rules.disconnect = [control](const QString& caller) {
     if (control) control->Disconnect(caller);
   };
+  rules.write_timed_out = [control](const QString& caller) {
+    if (control) control->WriteTimedOut(caller);
+  };
   rules.admit = [control, headless](
                     const QString& caller,
                     const QString& method) -> std::optional<AutomationCommandRefusal> {

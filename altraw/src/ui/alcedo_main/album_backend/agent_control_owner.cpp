@@ -45,12 +45,17 @@ bool AgentControlOwner::Busy() const {
   return !running_commands_.empty() || !child_.isEmpty() || (busy_ && busy_());
 }
 
+bool AgentControlOwner::AllowsImplicitWrite(const QString& caller) const {
+  // The initiating connection can still cancel its task after the start command replied.
+  return !caller.startsWith("cli:") && !caller.startsWith("child:") &&
+         !require_acquire_.contains(caller) && (caller_.isEmpty() || caller == caller_ || !Busy());
+}
+
 bool AgentControlOwner::MayWrite(const QString& caller, bool headless) const {
   if (draining_ || stopped_by_user_ || interrupted_ || (busy_ && busy_())) return false;
   if (!child_.isEmpty()) return caller == child_ && running_commands_.size() == 1;
   if (!running_commands_.empty()) return false;
-  return held_ ? Owns(caller)
-               : headless && !caller.startsWith("cli:") && !caller.startsWith("child:");
+  return held_ ? Owns(caller) : headless && AllowsImplicitWrite(caller);
 }
 
 QString AgentControlOwner::StartChild(const QString& parent) {
@@ -74,6 +79,16 @@ quint64 AgentControlOwner::BeginImplicit(const QString& caller) {
 }
 
 void AgentControlOwner::Disconnect(const QString& caller) {
+  require_acquire_.remove(caller);
+  InterruptWriter(caller);
+}
+
+void AgentControlOwner::WriteTimedOut(const QString& caller) {
+  if (caller.startsWith("socket:")) require_acquire_.insert(caller);
+  InterruptWriter(caller);
+}
+
+void AgentControlOwner::InterruptWriter(const QString& caller) {
   if (caller == child_ && !child_.isEmpty()) {
     EndChild(caller);
     return;
@@ -92,6 +107,7 @@ void AgentControlOwner::Disconnect(const QString& caller) {
 
 void AgentControlOwner::WorkChanged() {
   if (Busy()) return;
+  if (!held_) caller_.clear();
   interrupted_ = false;
   if (!draining_) return;
   draining_ = false;
@@ -112,6 +128,7 @@ auto AgentControlOwner::TryAcquire(const QString& holder_name, const QString& ca
     return AgentControlRefusal::UnsealedEditorInput;
   }
 
+  require_acquire_.remove(caller);
   caller_            = caller;
   held_        = true;
   holder_name_ = holder_name;
@@ -202,6 +219,7 @@ void AgentControlOwner::StopByUser() {
   if (!held_) {
     return;
   }
+  if (caller_.startsWith("socket:")) require_acquire_.insert(caller_);
   held_                = false;
   stopped_by_user_     = true;
   draining_            = true;

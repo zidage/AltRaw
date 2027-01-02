@@ -36,6 +36,38 @@ void DrainEvents() {
   }
 }
 
+TEST(AgentControlOwnerTest, OnlyTheImplicitWriterCanCancelItsRunningExportAfterTheReply) {
+  BackgroundTaskController tasks;
+  AgentControlOwner        control(&tasks);
+  bool                     exporting = false;
+  control.SetBackgroundWork([&] { return exporting; }, {});
+  ASSERT_TRUE(control.MayWrite("socket:a", true));
+  const auto command = control.BeginImplicit("socket:a");
+  exporting          = true;
+  control.EndCommand(command, true);
+  EXPECT_TRUE(control.MayCancel("socket:a", true));
+  EXPECT_FALSE(control.MayCancel("socket:b", true));
+  EXPECT_FALSE(control.MayWrite("socket:a", true));
+  EXPECT_FALSE(control.MayWrite("socket:b", true));
+  exporting = false;
+  control.WorkChanged();
+  EXPECT_TRUE(control.MayWrite("socket:b", true));
+}
+
+TEST(AgentControlOwnerTest, StopStillExcludesTheOldConnectionAfterAPeerGivesUpControl) {
+  BackgroundTaskController tasks;
+  AgentControlOwner        control(&tasks);
+  ASSERT_EQ(control.TryAcquire("agent", "socket:a"), AgentControlRefusal::None);
+  control.Stop();
+  DrainEvents();
+  ASSERT_EQ(control.TryAcquire("agent", "socket:b"), AgentControlRefusal::None);
+  ASSERT_TRUE(control.Release("socket:b"));
+  EXPECT_FALSE(control.MayWrite("socket:a", true));
+  EXPECT_FALSE(control.MayCancel("socket:a", true));
+  ASSERT_EQ(control.TryAcquire("agent", "socket:a"), AgentControlRefusal::None);
+  EXPECT_TRUE(control.MayWrite("socket:a", true));
+}
+
 TEST(AgentControlOwnerTest, AcquireWaitsForPendingInputRelease) {
   BackgroundTaskController tasks;
   AgentControlOwner        control(&tasks);

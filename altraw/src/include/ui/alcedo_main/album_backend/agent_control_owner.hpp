@@ -4,6 +4,7 @@
 #pragma once
 
 #include <QObject>
+#include <QSet>
 #include <QString>
 #include <QtGlobal>
 #include <cstdint>
@@ -74,9 +75,9 @@ class AgentControlOwner final : public QObject {
 
   /// Gives control to @p holder_name. After a stop by the user, an acquire by the same holder
   /// resumes the stopped agent task while it is still in the task list; otherwise it registers
-  /// a new agent task. Holding control already with the same holder name is a success without
-  /// a change. Refuses without a change when another holder holds control or the editor has
-  /// unsealed input.
+  /// a new agent task. The same caller can repeat acquisition with the same name.
+  /// A display name alone grants no access. Refuses without a change when another holder holds
+  /// control or the editor has unsealed input.
   auto TryAcquire(const QString& holder_name, const QString& caller = {}) -> AgentControlRefusal;
   /// TryAcquire, but when the editor has unsealed input, waits: RecheckPendingAcquires tries
   /// again until the acquire succeeds or is refused for another reason, or until @p still_waiting
@@ -100,6 +101,9 @@ class AgentControlOwner final : public QObject {
   bool    Busy() const;
   /// Drop a lost writer and defer handover until the admitted operation has ended.
   void    Disconnect(const QString& caller);
+  /// A live connection that missed a write deadline needs explicit acquisition before writing
+  /// again.
+  void    WriteTimedOut(const QString& caller);
   void    WorkChanged();
   /// Only a running host command may open a child channel. Empty means refusal.
   QString StartChild(const QString& parent);
@@ -107,8 +111,7 @@ class AgentControlOwner final : public QObject {
   bool    MayWrite(const QString& caller, bool headless) const;
   bool    MayCancel(const QString& caller, bool headless) const {
     return MayContinue() && child_.isEmpty() &&
-           (Owns(caller) ||
-            (headless && !held_ && !caller.startsWith("cli:") && !caller.startsWith("child:")));
+           (Owns(caller) || (headless && !held_ && AllowsImplicitWrite(caller)));
   }
   bool             MayContinue() const { return !draining_ && !stopped_by_user_ && !interrupted_; }
   /// Track a single implicit headless operation without creating a GUI task.
@@ -147,6 +150,10 @@ class AgentControlOwner final : public QObject {
     QString summary_;
   };
 
+  /// Only live sockets can need reacquisition. Disconnect removes the entry.
+  QSet<QString>               require_acquire_;
+  bool                        AllowsImplicitWrite(const QString& caller) const;
+  void                        InterruptWriter(const QString& caller);
   QString                     caller_;
   QString                     child_;
   bool                        draining_    = false;

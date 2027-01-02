@@ -75,6 +75,10 @@ class Channel:
         self._id = 0
         self._busy = threading.Lock()
 
+    @property
+    def closed(self):
+        return self._disconnect is None
+
     def close(self):
         if self._disconnect:
             disconnect, self._disconnect = self._disconnect, None

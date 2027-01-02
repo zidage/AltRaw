@@ -365,6 +365,30 @@ TEST_F(AutomationGuiSessionTest, TimeoutRevokesTheOwnerButHandoverWaitsForTheOpe
   EXPECT_EQ(ErrorCode("control.acquire"), static_cast<int>(AutomationErrorCode::Busy));
   pending->SendResult(QJsonObject{});
   EXPECT_FALSE(SetExposure(0.5)->error);
+
+  WatchingClient client, peer;
+  ASSERT_TRUE(client.Connect(session_->socket_name()));
+  ASSERT_TRUE(peer.Connect(session_->socket_name()));
+  for (bool explicit_control : {false, true}) {
+    if (explicit_control) ASSERT_FALSE(client.Request("control.acquire").error);
+    const auto timeout = client.Request("test.wait", {{"timeout_ms", 10}});
+    ASSERT_TRUE(timeout.error);
+    EXPECT_EQ(timeout.error->code, AutomationErrorCode::Timeout);
+    ASSERT_TRUE(pending);
+    EXPECT_FALSE(peer.Request("state.get").result.toObject().value("idle").toBool());
+    pending->SendResult(QJsonObject{});
+    EXPECT_FALSE(client.Request("control.get").result.toObject().value("held").toBool());
+    ASSERT_FALSE(peer.Request("control.acquire").error);
+    ASSERT_FALSE(peer.Request("control.release").error);
+    const auto before  = host_->editor_session()->history_snapshot().commits.size();
+    const auto refused = client.Request("editor.set", {{"field", "exposure"}, {"value", 1.25}});
+    ASSERT_TRUE(refused.error);
+    EXPECT_EQ(refused.error->code, AutomationErrorCode::ControlNotHeld);
+    EXPECT_EQ(host_->editor_session()->history_snapshot().commits.size(), before);
+    ASSERT_FALSE(client.Request("control.acquire").error);
+    ASSERT_FALSE(client.Request("editor.set", {{"field", "exposure"}, {"value", 0.75}}).error);
+    ASSERT_FALSE(client.Request("control.release").error);
+  }
 }
 
 TEST_F(AutomationGuiSessionTest, StopDuringEditPreservesItsCommitAndRejectsAnotherWrite) {

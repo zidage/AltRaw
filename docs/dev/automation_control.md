@@ -61,3 +61,9 @@ because subprocesses can inherit it.
 - On `-32004` the user stopped the operation. Ask the user before acquiring again.
   A timeout (`-32006`) or lost reply can leave completed edits. Inspect state before
   continuing. Never retry a write automatically.
+- A headless connection that lost control through Stop or a write timeout must
+  acquire again to write. This applies after the pending operation finishes and
+  after another writer releases control. Reads remain available.
+- Keep the connection open if you need to cancel an implicit headless export.
+  Only its initiating connection can cancel it. For separate CLI calls, acquire
+  before starting the export and pass the credential to the cancellation call.

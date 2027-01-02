@@ -51,15 +51,60 @@ class PipeTests(unittest.TestCase):
                     self.fail()
         self.assertEqual(self.closed, 2)
 
-    def test_revocation_preserves_commits_even_when_release_fails(self):
+    def test_malformed_description_metadata_and_task_raise_sdk_errors(self):
+        for desc in (None, [], {}, dict(DESCRIPTION, commands=[None]),
+                     dict(DESCRIPTION, protocol_version=True)):
+            with self.subTest(description=desc), self.assertRaises(altraw.AltRawError):
+                with _from_pipe(answers({"result": desc}), self.sent, self.close):
+                    self.fail()
+        with self.pipe({"result": {"items": []}}, {"result": {"task_id": "wrong"}}) as client:
+            with self.assertRaises(altraw.ConnectionError):
+                client.photo(7).info()
+            with self.assertRaises(altraw.ConnectionError):
+                client.wait("t")
+
+    def test_nested_control_cannot_release_the_outer_writer(self):
+        with self.pipe({"result": {"held": True}}, {"result": {"held": False}}) as client:
+            with client.control.acquire("same"):
+                with self.assertRaises(altraw.AltRawError), client.control.acquire("same"):
+                    self.fail()
+                self.assertNotIn(b"control.release", self.sent.getvalue())
+        self.assertEqual(self.sent.getvalue().count(b"control.acquire"), 1)
+        self.assertEqual(self.sent.getvalue().count(b"control.release"), 1)
+
+    def test_context_does_not_release_a_later_manual_acquisition(self):
+        with self.pipe({"result": {"held": True}}, {"result": {"held": False}},
+                       {"result": {"held": True}}) as client:
+            with client.control.acquire("first"):
+                client.call("control.release")
+                client.call("control.acquire", holder_name="second")
+            with self.assertRaises(altraw.AltRawError), client.control.acquire("second"):
+                self.fail()
+        self.assertEqual(self.sent.getvalue().count(b"control.release"), 1)
+
+    def test_stop_preserves_commits_and_requires_explicit_reacquisition(self):
         error = dict(code=-32004, message="Stopped", data=dict(reason="Stop", committed_ids=[8]))
+        with self.pipe({"result": {"held": True}}, {"error": error},
+                       {"result": {"held": True}}, {"result": {"held": False}}) as client:
+            with self.assertRaises(altraw.CommandError) as caught:
+                with client.control.acquire("A"):
+                    client.call("editor.set", field="exposure", value=0.5)
+            self.assertEqual(caught.exception.error, error)
+            self.assertEqual(caught.exception.reason, "Stop")
+            self.assertNotIn(b"control.release", self.sent.getvalue())
+            self.assertEqual(self.sent.getvalue().count(b"control.acquire"), 1)
+            with client.control.acquire("A") as state:
+                self.assertTrue(state["held"])
+
+    def test_command_failure_preserves_commits_even_when_release_fails(self):
+        error = dict(code=-32007, message="Failed", data=dict(reason="Failed", committed_ids=[8]))
         with self.pipe({"result": {"held": True}}, {"error": error},
                        {"error": dict(code=-32003, message="No control")}) as client:
             with self.assertRaises(altraw.CommandError) as caught:
                 with client.control.acquire("A"):
                     client.call("editor.set", field="exposure", value=0.5)
         self.assertEqual(caught.exception.error, error)
-        self.assertEqual(caught.exception.reason, "Stop")
+        self.assertEqual(caught.exception.reason, "Failed")
         self.assertIn("No control", caught.exception.__notes__[0])
 
     def test_task_error_keeps_partial_result(self):
@@ -114,6 +159,8 @@ class PipeTests(unittest.TestCase):
     def test_shutdown_refusal_preserves_original_error_and_reaps_owned_host(self):
         child = subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(30)"])
         client = Mock(host_mode="headless")
+        client._channel.closed = False
+        client.call.return_value = {"idle": True}
         client._channel.request.side_effect = altraw.CommandError(dict(code=-32005, message="Busy"))
         with patch("altraw._session._start", return_value=child), patch(
             "altraw._session._await_host"

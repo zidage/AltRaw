@@ -213,8 +213,9 @@ void AutomationCommandRegistry::Dispatch(const AutomationRequest& request, Autom
       reply.state_->finish = [end = state_change_control_.end_command, token](bool success) {
         if (end) end(token, success);
       };
-      reply.state_->timeout = [disconnect = state_change_control_.disconnect, caller] {
-        if (disconnect) disconnect(caller);
+      reply.state_->timeout = [revoke    = state_change_control_.write_timed_out, caller,
+                               connected = reply.state_->connected] {
+        if (revoke && (!connected || connected() || caller.startsWith("cli:"))) revoke(caller);
       };
     }
   }

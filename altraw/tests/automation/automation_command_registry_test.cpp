@@ -218,7 +218,7 @@ TEST(AutomationCommandRegistryTest, HandlerThatMissesTimeoutGetsTimeoutError) {
     EXPECT_EQ(caller, "client");
     return 17;
   };
-  rules.disconnect = [&](const QString& caller) {
+  rules.write_timed_out = [&](const QString& caller) {
     EXPECT_EQ(caller, "client");
     revoked = true;
   };

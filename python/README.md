@@ -19,6 +19,8 @@ python python/examples/describe.py gui
 Use `alcedo-cli session list` to find the exact name. The GUI must have automation
 enabled. For a custom directory pass `session_dir=`. Each client uses one connection.
 Use it from one thread and keep write access until asynchronous tasks finish.
+Acquire once per sequence. A nested acquisition on the same client raises
+`AltRawError` and leaves the outer writer in control.
 
 ```python
 import altraw
@@ -36,7 +38,9 @@ with altraw.connect("gui") as client:
 Use an open project with at least one photo. Missing capture fields stay absent.
 Rendering exports the committed version at its developed dimensions, including crops.
 The temporary SDR sRGB RGB8 PNG exists only inside the render block. Close files
-inside it. With NumPy installed, use `numpy.array(image)` there to retain the pixels.
+inside it. Save copies elsewhere. If you add another file to this directory,
+the SDK leaves that file and the directory in place. With NumPy installed,
+use `numpy.array(image)` inside the block to retain the pixels.
 HDR output is refused. Rendering uses write access.
 
 `python python/examples/render.py project.alcd copy.png` opens an existing project
@@ -48,6 +52,8 @@ returned task ID. Set `timeout_ms=` on connect or launch (default 120000 per com
 or override it on call or wait. Catch `altraw.AltRawError` or a specific subclass.
 `CommandError` retains code, reason, data and the entire error. `TaskError.task`
 retains terminal state, counts and any partial result. `RenderError` reports a
-file mismatch. A timeout or lost connection closes the channel. Inspect committed
-edits and task state before continuing. Never replay a write automatically.
+file mismatch. A timeout or lost connection closes the channel. On exit from
+`launch`, the SDK checks the private host identity again if the channel closed.
+It uses a new connection only to wait for pending work and request a clean exit.
+It never replays the edit. Inspect committed edits and task state before continuing.
 After user Stop, wait for permission before acquiring again.

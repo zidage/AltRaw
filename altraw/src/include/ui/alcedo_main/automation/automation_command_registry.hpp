@@ -93,6 +93,8 @@ struct AutomationStateChangeControl {
   /// Returns a refusal when a state-changing command cannot start now.
   std::function<std::optional<AutomationCommandRefusal>(const QString&, const QString&)> admit;
   std::function<void(const QString&)>                                                    disconnect;
+  /// Revoke a live writer on timeout without treating its socket as closed.
+  std::function<void(const QString&)> write_timed_out;
   /// Called with the command summary and the `note` parameter of the request (empty without
   /// one) before the handler of an admitted command. Returns a token for `end_command`.
   std::function<quint64(const QString& caller, const QString& summary, const QString& note)>

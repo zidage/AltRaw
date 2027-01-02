@@ -66,13 +66,14 @@ auto ReadAutomationSessionState(ui::ApplicationModuleHost& host, const QString& 
   }
   const QString workspace =
       host.workspace_router() != nullptr ? host.workspace_router()->workspace() : QString();
-  return QJsonObject{{"host_mode", host_mode},
-                     {"project", ReadProjectState(host)},
-                     {"workspace", workspace},
-                     {"editor", ReadEditorState(host)},
-                     {"control", AutomationControlState(host.agent_control())},
-                     {"tasks", tasks},
-                     {"idle", host.IsIdle()}};
+  return QJsonObject{
+      {"host_mode", host_mode},
+      {"project", ReadProjectState(host)},
+      {"workspace", workspace},
+      {"editor", ReadEditorState(host)},
+      {"control", AutomationControlState(host.agent_control())},
+      {"tasks", tasks},
+      {"idle", host.IsIdle() && (!host.agent_control() || !host.agent_control()->Busy())}};
 }
 
 auto RegisterAutomationHostCommands(AutomationCommandRegistry&   registry,

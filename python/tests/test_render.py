@@ -1,6 +1,7 @@
 #  Copyright 2027 Yurun Zi
 #  SPDX-License-Identifier: Apache-2.0
 
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -32,6 +33,18 @@ class Export:
 
 
 class RenderTests(unittest.TestCase):
+    def test_render_preserves_caller_files_and_replacements(self):
+        for replace in (False, True):
+            with self.subTest(replace=replace), Photo(Export(), 9).render() as path:
+                self.addCleanup(shutil.rmtree, path.parent, ignore_errors=True)
+                note = path.with_name("note.txt")
+                note.write_bytes(b"caller")
+                if replace:
+                    note.replace(path)
+            self.assertEqual((path if replace else note).read_bytes(), b"caller")
+            if not replace:
+                self.assertFalse(path.exists())
+
     def test_path_lifetime_and_full_size_request(self):
         export = Export()
         with tempfile.TemporaryDirectory() as root:

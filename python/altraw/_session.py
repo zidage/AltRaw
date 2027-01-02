@@ -14,19 +14,27 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-from ._rpc import AltRawError, Channel, ConnectionError, TaskError, cleanup, reap
+from ._rpc import AltRawError, Channel, CommandError, ConnectionError, TaskError, cleanup, reap
 from ._photo import Photo
 
 
 class _Control:
     def __init__(self, session):
         self._session = session
+        self._claim = None
+
+    def _release(self, state):
+        # A manual release and subsequent acquisition belong to the caller.
+        if self._claim is state and not self._session._channel.closed:
+            self._session.call("control.release")
 
     @contextmanager
     def acquire(self, name):
         """Hold this connection's write access until block exit or revocation."""
+        if self._claim is not None:
+            raise AltRawError("This connection already holds control")
         state = self._session.call("control.acquire", holder_name=name)
-        with cleanup(lambda: self._session.call("control.release")):
+        with cleanup(lambda: self._release(state)):
             yield state
 
 
@@ -37,19 +45,38 @@ class Session:
         self._channel = channel
         self.control = _Control(self)
         description = self.describe()
-        if description.get("protocol_version") != 1 or not any(
-            cmd["method"] == "export.run" and
-            "require_rgb8_png" in cmd["params_schema"]["properties"]
-            for cmd in description.get("commands", [])
-        ):
+        try:
+            version = description["protocol_version"]
+            self.host_mode = description["host_mode"]
+            supported = any(
+                cmd["method"] == "export.run" and
+                "require_rgb8_png" in cmd["params_schema"]["properties"]
+                for cmd in description["commands"]
+            )
+        except (KeyError, TypeError) as error:
+            raise ConnectionError("Invalid session description") from error
+        if (type(version) is not int or version != 1 or not supported
+                or self.host_mode not in ("gui", "headless")):
             raise AltRawError("Expected AltRaw protocol 1 with RGB8 PNG support")
-        self.host_mode = description["host_mode"]
 
     def call(self, method, **params):
         """Send one registry command once, keeping CLI parameter names and units."""
         if type(method) is not str or not method or method == "session.shutdown":
             raise ValueError("Use a command name other than session.shutdown")
-        return self._channel.request(method, params)
+        try:
+            result = self._channel.request(method, params)
+        except CommandError as error:
+            if error.code in (-32003, -32004):
+                self.control._claim = None
+            raise
+        if method in ("control.acquire", "control.release"):
+            acquiring = method == "control.acquire"
+            if not isinstance(result, dict) or result.get("held") is not acquiring:
+                with cleanup(self._channel.close):
+                    raise ConnectionError("Invalid control response")
+            if not acquiring or self.control._claim is None:
+                self.control._claim = result if acquiring else None
+        return result
 
     def describe(self):
         """Return the host version and current command schemas."""
@@ -58,7 +85,12 @@ class Session:
     def wait(self, task_id, **params):
         """Return a successful task or raise TaskError with the terminal record."""
         task = self.call("tasks.wait", task_id=task_id, **params)
-        if (task["task_id"] != task_id or task["state"] != "succeeded"
+        if (not isinstance(task, dict) or task.get("task_id") != task_id
+                or not isinstance(task.get("state"), str)
+                or not isinstance(task.get("counts", {}), dict)
+                or not isinstance(task.get("result", {}), dict)):
+            raise ConnectionError("Invalid task response")
+        if (task["state"] != "succeeded"
                 or task.get("counts", {}).get("failed") or task.get("result", {}).get("failure_count")):
             raise TaskError(task)
         return task
@@ -125,8 +157,28 @@ def _await_host(host, record, log, timeout_ms):
         data = json.loads(record.read_bytes())
     except (ValueError, OSError) as error:
         raise ConnectionError("Invalid headless session file") from error
-    if data.get("pid") != host.pid or data.get("host_mode") != "headless":
+    if (not isinstance(data, dict) or data.get("pid") != host.pid
+            or data.get("host_mode") != "headless" or data.get("session_name") != record.stem
+            or data.get("socket_name") != f"alcedo-automation-{host.pid}-{record.stem}"):
         raise ConnectionError("Session does not belong to the launched headless process")
+
+
+def _persist_and_exit(process, client, timeout_ms):
+    """Wait for admitted work, then request one shutdown of the owned headless host."""
+    if client.host_mode != "headless" or process.poll() is not None:
+        raise ConnectionError("Lost the launched headless host")
+    deadline = time.monotonic() + timeout_ms / 1000
+    while not client.call("state.get", timeout_ms=timeout_ms)["idle"]:
+        if time.monotonic() >= deadline:
+            raise ConnectionError("Headless host did not finish pending work")
+        time.sleep(0.05)
+    client._channel.request("session.shutdown", {"timeout_ms": timeout_ms})
+    try:
+        status = process.wait(timeout=10)
+    except subprocess.TimeoutExpired as error:
+        raise ConnectionError("Headless shutdown timed out") from error
+    if status:
+        raise ConnectionError(f"Headless host exited with status {status}")
 
 
 @contextmanager
@@ -151,19 +203,21 @@ def launch(project, *, cli="alcedo-cli", host=None, timeout_ms=120000):
                           "--session", session, "--session-dir", root],
                          subprocess.DEVNULL, subprocess.DEVNULL, log)
         with cleanup(lambda: reap(process)):
-            _await_host(process, Path(root, session + ".json"), log, timeout_ms)
+            record = Path(root, session + ".json")
+            _await_host(process, record, log, timeout_ms)
             with connect(session, cli=executable, session_dir=root, timeout_ms=timeout_ms) as client:
                 if client.host_mode != "headless" or process.poll() is not None:
                     raise ConnectionError("Lost the launched headless host")
 
                 def shutdown():
-                    client._channel.request("session.shutdown", {"timeout_ms": min(timeout_ms, 10000)})
-                    try:
-                        status = process.wait(timeout=10)
-                    except subprocess.TimeoutExpired as error:
-                        raise ConnectionError("Headless shutdown timed out") from error
-                    if status:
-                        raise ConnectionError(f"Headless host exited with status {status}")
+                    if not client._channel.closed:
+                        return _persist_and_exit(process, client, timeout_ms)
+                    # A lost reply closes the batch. Only reconnect to persist and shut down.
+                    # Never replay the command, acquire control or reconnect to an attached GUI.
+                    _await_host(process, record, log, timeout_ms)
+                    with connect(session, cli=executable, session_dir=root,
+                                 timeout_ms=timeout_ms) as owner:
+                        _persist_and_exit(process, owner, timeout_ms)
 
                 with cleanup(shutdown):
                     yield client

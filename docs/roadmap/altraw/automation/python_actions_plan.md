@@ -400,6 +400,24 @@ The existing QML workspaces use policy and restore state. The CLI owns credentia
 its existing fixture. No SDK dependency, full suite, desktop input automation or
 non-Windows run was part of this phase.
 
+##### PA2 independent checks (2027-01-02)
+
+At `67bb1746a` a persistent headless client acquired control and sent `editor.open`
+with `timeout_ms=1`. The reply was -32006. After the image reached Interactive,
+the old connection changed exposure from 1.5 to 0.25 without a new acquisition.
+The owner now remembers which live connections need explicit acquisition after
+Stop or a timed-out write. Disconnect removes the entry. On the same project the
+write now returns -32003 and leaves exposure at 1.5 with no history head.
+
+Two SDK clients also reproduced cancellation of another connection's implicit
+export. The owner now checks the initiating connection until the background work
+ends. The peer received -32005. The initiator canceled, the task ended as
+`canceled` and no output appeared. During an explicit export both connections
+failed to edit or close the project. A task read still returned progress.
+Stop returned -32004 on the next write. After a peer acquired and released,
+the old writer got -32003 until it acquired explicitly. Twelve consecutive
+disconnects handed control to the next client.
+
 ## PA3
 
 **Public Python SDK.** Build the proposed `python/altraw/` distribution from PA1 and PA2.
@@ -508,7 +526,7 @@ runs with the hostile variable set in the parent.
   export and cleanup after consumer failure. The CTest entry runs the 13 offline
   cases and skips the three live cases unless both host paths are set.
 
-CTest discovered 89 cases. The serial run took 214.50 s (exit 8). All 28 required
+CTest discovered 89 cases. The serial run took 214.50 s (exit 8). All 27 required
 cases passed (server 5, GUI 15, headless 7). The 84 passes include CLI 14,
 export automation 3, recipe builder 17, import/export 2, queue 9, runtime 7,
 SDK 1 and Photoshop 4. The public mirror and installed Photoshop tests were disabled.
@@ -526,6 +544,84 @@ The shared PR adds 3,430 lines against `fd0c27067`. The session module owns proc
 API routing. The channel owns ordering and deadlines. Photo owns the temporary
 directory. The existing 1,678-line ImportExportHandler maps two recipe policies
 and reports HDR refusal in its queue builder. It has no Python dependency.
+
+##### PA3 independent checks (2027-01-02)
+
+At `f904ec591`, a timeout during a task wait closed the batch connection.
+The SDK killed its headless host before persistence. Reopening the test project
+lost the acknowledged history head and changed exposure from 2.5 back to 1.5.
+The SDK now closes its owned host as follows.
+
+```text
+Lost channel → check live process, PID, mode, session name and socket again
+  → private connection for cleanup only → state.get until admitted work finishes
+  → one session.shutdown → persist → wait for process exit → report original error
+```
+
+The same 5 ms wait returned -32006. Reopening preserved 2.5 and the exact head
+`c5b3fa53694654c3e415c3663909257d`. The SDK never repeats an edit or reconnects
+to an attached GUI. Both interpreters rejected four mismatched private records.
+If the host itself no longer responds or persistence fails, cleanup can still
+fail. The SDK attaches that failure to the original exception.
+
+- A second acquisition previously released the outer writer at inner exit.
+  The SDK now refuses nesting before sending a command. A manual release and
+  reacquisition cannot make an older context release a newer writer. Stop clears
+  the local acquisition so a later explicit acquisition can succeed.
+- A consumer's adjacent file was deleted at render exit. Cleanup now checks the
+  directory and output file identities. A new sibling or replacement survives.
+  Malformed descriptions, missing photo records and mismatched task IDs raise
+  SDK errors. The command error preserves partial results if release also fails.
+- The external SDK opened a separate project containing DSC00800.ARW. ExifTool
+  and the SDK agreed on Sony ILCE-7M3 and ISO 400. The CLI original-size export
+  and SDK render both measured 5992 × 3992. The library reported 6024 × 4024.
+  At 2.25 EV, NumPy measured mean RGB 89.30 versus 64.92 at 1.5 EV. Pillow
+  confirmed an sRGB profile, RGB8 and no GPS. Reopen kept the same history head.
+
+**Final wheel and regression commands.** The rebuilt wheel supersedes the first
+PA3 artifact above. It contains 14,016 bytes. SHA-256 is
+`c14c0f18faf3c493f0b822e069b94cf042227e436d4c6d6d2362fb7850ce70bd`.
+Both installations matched the wheel payload byte for byte except the installer
+record. The installed private runtime measured 126,062,181 bytes.
+Use the build recipe below with these targets. Run one GPU test at a time.
+
+```powershell
+$targets = @('AutomationGuiSessionTest','AutomationCommandRegistryTest','AgentControlOwnerTest',
+    'AutomationServerTest','AutomationHeadlessSessionTest','AutomationExportE2ETest',
+    'ImportExportHandlerTest','AutomationNodeCommandsTest','AlcedoCliTest',
+    'ExportRecipeBuilderTest','PythonActionsRuntimeTest')
+$d = "$PWD/build/tmp/python-actions/sdk-independent"
+cmd /c scripts\msvc_env.cmd --install build/debug --component Unspecified --prefix "$d/install"
+python -I -B -m venv "$d/clean"
+$py = "$d/clean/Scripts/python.exe"
+& $py -I -B -m pip install --only-binary=:all: pillow==13.0.0 numpy==2.6.0
+& $py -I -B -m pip install --no-index --no-deps --force-reinstall build/debug/altraw-1.0.0-py3-none-any.whl
+$env:ALTRAW_TEST_CLI = "$d/install/bin/alcedo-cli.exe"
+$env:ALTRAW_TEST_HOST = "$d/install/bin/alcedo_main.exe"
+& $py -I -B -m unittest discover -s python/tests -v
+& "$d/install/bin/python/python.exe" -I -B -m unittest discover -s python/tests -v
+Remove-Item Env:ALTRAW_TEST_HOST,Env:ALTRAW_TEST_CLI
+$pattern = '^(' + (($targets + 'PythonActionsSdkTest') -join '|') + ')\.'
+ctest --test-dir build/debug -N -R $pattern
+ctest --test-dir build/debug -R $pattern -j 1 --output-on-failure
+```
+
+The builds and install returned 0. External Python 3.14.2 passed 21/21 in 87.322 s.
+Private Python 3.13.18 passed 21/21 in 85.650 s. Each ran the three real host
+tests, fifteen pipe and session tests and three render tests. The GUI answered
+after disconnect. The fixture closed only its own GUI. The console output,
+thread and storage checks passed. These checks used Windows and an RTX 3080
+Laptop GPU. No physical input, full suite, Linux or macOS run was included.
+
+CTest found 108 cases. All 107 enabled cases passed in 215.89 s (exit 0).
+The public mirror check was disabled. PA2 now has 54 passing cases, including
+two new owner tests for cancellation and Stop. The registry and GUI cases
+cover late completion, a second writer and explicit reacquisition. All 27 PA3
+server, GUI and headless cases passed. The counts overlap. The separate external
+reference comparisons described above are outside this run and remain unresolved.
+The independent corrections touch 18 files. Their code, tests and SDK guide
+add 321 lines and remove 54. The session owner retains revocation state only
+for live connections. The SDK owns process shutdown and render cleanup.
 
 ## PA4
 

@@ -137,3 +137,21 @@ class HostTests(unittest.TestCase):
             reopened.call("editor.open", element_id=element)
             self.assertEqual(reopened.call("editor.get", fields=["exposure"])["values"]["exposure"],
                              0.5)
+
+        # A timed-out read closes the batch. The SDK still owes the owned host a clean exit.
+        with self.assertRaises(altraw.CommandError) as caught:
+            with altraw.launch(project, cli=CLI, host=HOST) as writer:
+                with writer.control.acquire("Deadline"):
+                    writer.call("editor.open", element_id=element)
+                    acknowledged = writer.call("editor.set", field="exposure", value=1.25)
+                    task = next(t for t in writer.call("tasks.list")["tasks"]
+                                if t.get("title") == "Deadline")
+                    writer.wait(task["task_id"], timeout_ms=5)
+        self.assertEqual(caught.exception.code, -32006)
+        self.assertFalse(getattr(caught.exception, "__notes__", []))
+        with altraw.launch(project, cli=CLI, host=HOST) as recovered:
+            recovered.call("editor.open", element_id=element)
+            self.assertEqual(recovered.call("editor.history")["head_commit"],
+                             acknowledged["head_commit"])
+            self.assertEqual(recovered.call("editor.get", fields=["exposure"])["values"]["exposure"],
+                             1.25)
