@@ -45,8 +45,10 @@ struct GeometryResamplePushConstants {
   uint32_t render_height  = 0;
   float    border[4]      = {};
   uint32_t use_bicubic    = 0;
+  uint32_t        identity       = 0;
+  VkDeviceAddress tiles          = 0;
 };
-static_assert(sizeof(GeometryResamplePushConstants) == 60);
+static_assert(sizeof(GeometryResamplePushConstants) == 72);
 
 /// Push constants of `camera_color_acescc` (scalar layout).
 struct CameraColorPushConstants {
@@ -62,9 +64,8 @@ struct GeometryCameraPushConstants {
   VkDeviceAddress               camera_to_ap1 = 0;  ///< as CameraColorPushConstants
   VkDeviceAddress               dng_profile   = 0;
   GeometryResamplePushConstants geometry{};
-  uint32_t                      reserved = 0;
 };
-static_assert(sizeof(GeometryCameraPushConstants) == 80);
+static_assert(sizeof(GeometryCameraPushConstants) == 88);
 
 [[nodiscard]] inline auto GeometryResampleDescriptor() -> VulkanKernelDescriptor {
   return {std::string(kGeometryResample),

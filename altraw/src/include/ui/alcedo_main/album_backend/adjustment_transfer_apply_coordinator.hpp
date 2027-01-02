@@ -5,13 +5,17 @@
 
 #include <QObject>
 #include <QString>
+#include <QVariantList>
 #include <QVariantMap>
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
+#include "app/adjustment_transfer_service.hpp"
 #include "app/adjustment_transfer_types.hpp"
 #include "app/pipeline_service.hpp"
 #include "edit/history/edit_commit_attribution.hpp"
@@ -80,6 +84,10 @@ class AdjustmentTransferApplyCoordinator final : public QObject {
                            std::optional<altraw::EditCommitAttribution> attribution = std::nullopt)
       -> bool;
 
+  /// Pass the copied selection for inspection, then null to paste or retry the inspected rows.
+  auto StartSpots(std::shared_ptr<const CopiedSpots> source, const QVariantList& targets,
+                  QString* error) -> bool;
+  void ClearSpots() { spots_.reset(); }
   [[nodiscard]] bool running() const { return running_; }
   /// The background task id of the running Paste; empty when no Paste runs or
   /// the coordinator has no task controller.
@@ -95,6 +103,7 @@ class AdjustmentTransferApplyCoordinator final : public QObject {
   /// Result of a Paste started by @ref StartApplyToTargets.
   void ApplyFinished(const QVariantMap& result);
   void RunningChanged();
+  void SpotsFinished(const QVariantMap& result);
 
  private:
   /// Edit state of one applied target after its Paste: the head commit time of the active
@@ -107,10 +116,17 @@ class AdjustmentTransferApplyCoordinator final : public QObject {
   /// Result of the worker-side loop: the apply result plus the HDR display
   /// encoding and the edit state of every applied target, read from its pasted history.
   struct TargetApplyOutcome {
+    std::shared_ptr<SpotSync>                            spots;
+    QString                                              error;
     altraw::AdjustmentApplyResult                        result_;
     std::unordered_map<sl_element_id_t, bool>            hdr_by_target_;
     std::unordered_map<sl_element_id_t, TargetEditState> edit_state_by_target_;
   };
+
+  std::shared_ptr<SpotSync> spots_;
+  /// Keep project and image locks until the owner thread has refreshed successful photos.
+  auto StartWorker(const std::vector<sl_element_id_t>& targets, QString* error, bool spots,
+                   std::function<TargetApplyOutcome(PipelineMgmtService&)> run) -> bool;
 
   /// Per-target Paste, rebuild, and persistence. Uses only the pipeline
   /// service, so it runs on a worker thread.

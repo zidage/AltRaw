@@ -111,8 +111,13 @@ void GraphCompiler::BindFrameGeometry(ExecutionPlan& plan, const PipelineDocumen
   if (!pixels || pixels > std::numeric_limits<std::size_t>::max() / 16) {
     throw std::overflow_error("Invalid scene work image size");
   }
-  const bool resample = !IsIdentityResample(padded.geometry);
+  // Resolve the neighborhood first. A distant source never enlarges the scene work images.
+  plan.repair_reads             = compiler::PlanRepairReads(document.Repairs(), padded.geometry);
+  const bool resample = !plan.repair_reads.empty() || !IsIdentityResample(padded.geometry);
   if (!resample) reads.aliases.emplace(plan.geometry_output, plan.sensor_linear_output);
+  for (auto& root : reads.roots)
+    if (root.kind == FrameReadKind::CameraRgb)
+      root.source = plan.repair_reads.empty() ? plan.geometry_output : plan.sensor_linear_output;
   plan.output_geometry          = output;
   plan.geometry                 = std::move(padded.geometry);
   plan.output_region            = padded.output_region;

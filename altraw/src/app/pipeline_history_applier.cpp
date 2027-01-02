@@ -8,7 +8,9 @@
 #include <stdexcept>
 #include <string_view>
 #include <type_traits>
+#include <unordered_set>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "app/editor_adjustment_pipeline.hpp"
@@ -612,11 +614,61 @@ auto StructuralBatch(const PipelineEditBatch& batch) -> bool {
 
 }  // namespace
 
+auto ResolveRepairOrder(const PipelineDocument& document, const PipelineEditBatch& batch,
+                        PipelineEditApplyDirection         direction,
+                        const PipelineHistoryApplyContext& context)
+    -> std::vector<const RepairOperation*> {
+  // The index references immutable paths. Validate every intermediate list, including a
+  // duplicate insertion followed by a removal that would otherwise hide it.
+  std::vector<const RepairOperation*>  order;
+  std::unordered_set<std::string_view> ids;
+  std::size_t                          remaining = kMaxRepairPoints;
+  for (const auto& repair : document.Repairs()) {
+    order.push_back(&repair);
+    ids.insert(repair.Id());
+    remaining -= repair.Target().size();
+  }
+  const bool forward = direction == PipelineEditApplyDirection::Forward;
+  const auto count   = batch.changes.size();
+  for (std::size_t i = 0; i < count; ++i) {
+    const auto& change   = std::get<RepairChange>(batch.changes[forward ? i : count - 1 - i]);
+    const auto& expected = forward ? change.before : change.after;
+    const auto& next     = forward ? change.after : change.before;
+    const auto  pos      = change.position;
+    if (pos > order.size() || (expected && (pos == order.size() || *order[pos] != *expected)))
+      throw std::runtime_error("Repair position or prior value does not match");
+    if (expected) {
+      remaining += expected->Target().size();
+      if (!next) {
+        ids.erase(expected->Id());
+        order.erase(order.begin() + pos);
+      }
+    }
+    if (next) {
+      if (next->Target().size() > remaining) throw std::runtime_error("Too many repair points");
+      remaining -= next->Target().size();
+      if (expected) {
+        order[pos] = &*next;
+      } else {
+        if (order.size() >= kMaxRepairOperations || !ids.insert(next->Id()).second)
+          throw std::runtime_error("Excessive repair count or duplicate ID");
+        order.insert(order.begin() + pos, &*next);
+      }
+    }
+    if (context.after_successful_change) context.after_successful_change(i + 1);
+  }
+  return order;
+}
+
 auto ApplyPipelineEditBatch(PipelineDocument& document, const PipelineEditBatch& batch,
                             PipelineEditApplyDirection direction, std::string* error,
                             const PipelineHistoryApplyContext& context) -> bool {
   try {
     batch.Validate();
+    if (batch.operation_kind == PipelineEditOperationKind::EditRepairs) {
+      document.SetRepairs(ResolveRepairOrder(document, batch, direction, context));
+      return true;
+    }
   } catch (const std::exception& ex) {
     return SetError(error, ex.what());
   }

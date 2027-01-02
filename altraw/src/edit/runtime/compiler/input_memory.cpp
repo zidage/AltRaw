@@ -305,6 +305,7 @@ void TraceDevelop(InputTrace& t, const PipelineDocument& doc, const PreparedRawI
   const auto sensor  = Lens(t, plan, input, doc, decoded);
   t.plan.boundaries.geometry = t.plan.events.size();
   t.stage            = "Geometry";
+  if (!fused) TraceRepairs(t, plan, doc, bindings);
   Id geometry        = sensor;
   if (!fused) {
     if (plan.encode_geometry_resample) {
@@ -315,7 +316,11 @@ void TraceDevelop(InputTrace& t, const PipelineDocument& doc, const PreparedRawI
     if (sample) {
       t.Allocate("Sample order", sizeof(std::uint32_t));
       t.Allocate("Sample sums", kPipelinePointSampleSumCount * sizeof(float));
-      t.Event(Read, geometry);
+      if (!plan.repair_reads.empty()) {
+        t.Event(Read, sensor);
+        if (!IsIdentityResample(plan.geometry)) t.Image("Original camera sample", t.plan.render);
+      } else
+        t.Event(Read, geometry);
     }
     if (exact && plan.encode_geometry_resample) {
       t.Event(LastUse, sensor);
@@ -328,6 +333,7 @@ void TraceDevelop(InputTrace& t, const PipelineDocument& doc, const PreparedRawI
   storage.recording = (!fused && plan.encode_geometry_resample && !exact) ||
                       (sample && (!exact || !plan.encode_geometry_resample));
   t.plan.boundaries.color = t.plan.events.size();
+  if (fused) TraceRepairs(t, plan, doc, bindings);
   t.stage = raster ? "DisplayToAp1" : "CameraToAp1";
   if (!fused) t.plan.ap1 = t.Image("AP1", t.plan.render);
   t.owner = "Color parameters";

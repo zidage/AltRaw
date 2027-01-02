@@ -990,6 +990,17 @@ auto EditorSessionRenderSchedulerPort::ScheduleMemoryInspection(EditorMemoryComp
   return true;
 }
 
+bool EditorSessionRenderSchedulerPort::ScheduleRepair(std::function<void(PipelineExecutor&)> work) {
+  auto             scheduler = EnsurePipelineScheduler();
+  std::scoped_lock lock(mutex_);
+  if (shutting_down_ || !session_context_ || !executor_ || !work) return false;
+  scheduler->ScheduleWork([executor = executor_, work = std::move(work)] {
+    std::scoped_lock render_lock(executor->GetRenderLock());
+    work(*executor);
+  });
+  return true;
+}
+
 auto EditorSessionRenderSchedulerPort::ScheduleImages(
     altraw::EditorImageRenderRequest request, altraw::EditorImageRenderCompletion on_complete,
     std::string* error) -> std::uint64_t {

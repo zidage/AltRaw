@@ -8,12 +8,19 @@
 
 #include "edit/geometry/resolved_render_geometry.hpp"
 #include "edit/graph/pipeline_document.hpp"
+#include "edit/graph/repair_operation.hpp"
 #include "edit/input/prepared_raw_input.hpp"
 #include "edit/runtime/content_key.hpp"
 #include "edit/runtime/execution_plan.hpp"
 #include "edit/runtime/runtime_revision.hpp"
 
 namespace altraw {
+
+/// Hash the ordered active list for canonical results, including patches outside the view.
+[[nodiscard]] auto HashRepairs(std::span<const RepairOperation> operations) -> ContentKey;
+/// The decoded grid and post-Lens input. White balance and Geometry do not affect this key.
+[[nodiscard]] auto HashRepairInput(const ExecutionPlan& plan, const PreparedRawInput& input,
+                                   const PipelineDocument& document) -> ContentKey;
 
 /**
  * @brief Parameter-value keys for comparisons across documents. Runtime GPU lookups use revisions.

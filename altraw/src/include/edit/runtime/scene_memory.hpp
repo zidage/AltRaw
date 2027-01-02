@@ -17,6 +17,8 @@ namespace altraw {
 /// Read-only facts for an isolated scene inspection on the render thread. The caller owns
 /// the validated leases and completed pool. Identical texture handles denote one allocation.
 struct SceneMemoryBindings {
+  /// True only for a completed result that this frame can reuse without a solve.
+  std::function<bool(const RepairRead&)>                                 resident_repair;
   std::function<std::optional<std::uint64_t>(const CompiledPassOutput&)> lease;
   std::function<std::size_t(SceneWorkMember)>                            capacity;
   bool                                                                   keep_spare = true;

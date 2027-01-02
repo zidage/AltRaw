@@ -13,9 +13,11 @@
 
 #include "decoders/processor/nn/vulkan_demosaicnet.hpp"
 #include "edit/runtime/render_cancelled.hpp"
+#include "edit/runtime/result_content_key.hpp"
 #include "edit/runtime/scene_memory.hpp"
 #include "edit/runtime/vulkan/vulkan_allocation_layout.hpp"
 #include "edit/runtime/vulkan/vulkan_memory_events.hpp"
+#include "edit/runtime/vulkan/vulkan_repair_index.hpp"
 #include "edit/runtime/vulkan/vulkan_submission_split.hpp"
 #include "vulkan/vulkan_context.hpp"
 
@@ -49,6 +51,12 @@ auto InspectScene(VulkanMemoryTransfer::Workspace& workspace, const BoundScene& 
                   RenderAllocationMode mode = RenderAllocationMode::QueueReuse)
     -> InputMemoryResult {
   SceneMemoryBindings bindings;
+  if (!plan.repair_reads.empty()) {
+    const auto key           = HashRepairInput(plan, input, document);
+    bindings.resident_repair = [&, key](const RepairRead& read) {
+      return ResidentRepair(workspace, document.Repairs()[read.operation_index], read, key);
+    };
+  }
   bindings.masks = &workspace.MaskAssets();
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
   bindings.brush_draft = [&](std::string_view key) -> std::optional<Extent2D> {

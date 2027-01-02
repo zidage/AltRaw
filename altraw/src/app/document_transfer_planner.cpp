@@ -3,6 +3,7 @@
 
 #include "app/document_transfer_planner.hpp"
 
+#include <QUuid>
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -33,6 +34,9 @@
 #include "edit/mask/mask_model.hpp"
 #include "edit/operators/models/adjustment_catalog.hpp"
 #include "edit/operators/models/builtin_type_ids.hpp"
+#include "edit/runtime/graph_compiler.hpp"
+#include "edit/runtime/vulkan/vulkan_develop_pass.hpp"
+#include "edit/runtime/vulkan/vulkan_repair_pass.hpp"
 #include "type/hash_type.hpp"
 
 namespace altraw {
@@ -619,6 +623,59 @@ auto CountingTransferIdentitySource::NextStrokeId() -> StrokeId {
 
 void SetDocumentTransferIdentitySourceForTesting(TransferIdentitySource* source) {
   g_identity_for_testing = source;
+}
+
+auto DocumentTransferPlanner::SelectSpots(const PipelineDocument&      source,
+                                          std::span<const std::string> ids) -> std::vector<Spot> {
+  std::set<std::string_view> wanted(ids.begin(), ids.end());
+  if (wanted.empty() || wanted.size() != ids.size()) Fail("Select each spot once");
+  std::vector<Spot> spots;
+  for (const auto& op : source.Repairs()) {
+    if (!wanted.erase(op.Id())) continue;
+    if (!op.Enabled() || op.Mode() != RepairMode::Heal || op.Target().size() != 1)
+      Fail("Select enabled circular Heal repairs only");
+    spots.push_back({op.Target().front(), op.Radius()});
+  }
+  if (!wanted.empty()) Fail("A selected spot is missing");
+  return spots;
+}
+
+auto DocumentTransferPlanner::PlanSpots(PipelineDocument& replay, const PreparedRawInput& input,
+                                        std::span<const Spot> spots) -> PipelineEditBatch {
+  if (spots.empty() || spots.size() > kMaxRepairOperations - replay.Repairs().size())
+    Fail("Invalid spot count");
+  const auto                      plan = GraphCompiler::Compile(replay, input.CompileSource(), {});
+  std::vector<PipelineEditChange> changes;
+  changes.reserve(spots.size());
+  VulkanRenderDevice device;
+  device.BeginRender();
+  try {
+    ExecuteVulkanDevelop(device, plan, input, replay);
+    for (const auto& spot : spots) {
+      const auto pos = static_cast<std::uint32_t>(replay.Repairs().size());
+      const auto match =
+          FindRepairSource(device, input, replay, pos, {&spot.center, 1}, spot.radius);
+      auto           id     = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
+      auto&          change = changes.emplace_back(RepairChange{
+          pos,
+                   {},
+          RepairOperation{
+              std::move(id), {spot.center}, spot.radius, match.source, RepairMode::Heal, true}});
+      std::string    error;
+      constexpr auto kind = PipelineEditOperationKind::EditRepairs;
+      if (!ApplyPipelineEditBatch(
+              replay, PipelineEditBatch::Make(kind, {change}, PresentationKeyForOperation(kind)),
+              PipelineEditApplyDirection::Forward, &error))
+        Fail(error);
+    }
+    device.EndRender();
+    device.WaitIdle();
+  } catch (...) {
+    device.CancelRender();
+    throw;
+  }
+  constexpr auto kind = PipelineEditOperationKind::EditRepairs;
+  return PipelineEditBatch::Make(kind, std::move(changes), PresentationKeyForOperation(kind));
 }
 
 auto DocumentTransferPlanner::Plan(const AdjustmentTransferPackage&    package,

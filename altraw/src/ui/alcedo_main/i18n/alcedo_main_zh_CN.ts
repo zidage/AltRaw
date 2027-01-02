@@ -336,6 +336,16 @@
 </context>
 <context>
     <name>AdjustmentTransferDialog</name>
+    <message><source>Applied</source><translation>已应用</translation></message>
+    <message><source>Skipped</source><translation>已跳过</translation></message>
+    <message><source>Select another photo to paste.</source><translation>请选择来源以外的照片。</translation></message>
+    <message><source>%1 applied, %2 failed, %3 skipped</source><translation>已应用 %1 张，失败 %2 张，跳过 %3 张</translation></message>
+    <message><source>Retry selected</source><translation>重试所选</translation></message>
+    <message><source>Done</source><translation>完成</translation></message>
+    <message><source>Destination photos (%1)</source><translation>目标照片（%1）</translation></message>
+    <message><source>Processing photos…</source><translation>正在处理照片…</translation></message>
+    <message><source>Find new sources on each photo.</source><translation>在每张目标照片上重新取样。</translation></message>
+    <message><source>%1 spots selected</source><translation>已选择 %1 个修复点</translation></message>
     <message>
         <source>Save as Preset</source>
         <translation>存储为预设</translation>
@@ -380,6 +390,7 @@
 </context>
 <context>
     <name>AdjustmentTransferItemPane</name>
+    <message><source>Spots</source><translation>修复点</translation></message>
     <message>
         <location filename="../qml/AdjustmentTransferItemPane.qml" line="+19"/>
         <source>Items</source>
@@ -1208,6 +1219,16 @@
 </context>
 <context>
     <name>Alcedo</name>
+    <message><source>Different orientation</source><translation>照片方向不同</translation></message>
+    <message><source>Different camera</source><translation>相机不同</translation></message>
+    <message><source>Different reference grid</source><translation>参考网格不同</translation></message>
+    <message><source>Different lens mapping</source><translation>镜头映射不同</translation></message>
+    <message><source>Spot Healing</source><translation>污点修复</translation></message>
+    <message><source>Spot %1</source><translation>修复点 %1</translation></message>
+    <message><source>%1 px</source><translation>%1 像素</translation></message>
+    <message><source>Select a source photo.</source><translation>请选择来源照片。</translation></message>
+    <message><source>Sync spots</source><translation>同步修复点</translation></message>
+    <message><source>No finite, non-overlapping repair source with a supported ring in the search region</source><translation>搜索区域内没有找到边缘完整且不重叠的有效取样区域。</translation></message>
     <message>
         <source>Not enough memory</source>
         <translation>内存不足</translation>
@@ -3649,6 +3670,7 @@ Original source files on disk will be kept.</source>
         <translation>添加 AI 蒙版</translation>
     </message>
     <message><source>Add Brush Mask</source><translation>添加画笔蒙版</translation></message>
+    <message><source>Spot Healing</source><translation>污点修复</translation></message>
 </context>
 <context>
     <name>EditorAdjustmentStack</name>
@@ -3717,6 +3739,7 @@ Original source files on disk will be kept.</source>
         <source>Detail</source>
         <translation>细节</translation>
     </message>
+    <message><source>Spot Healing</source><translation>污点修复</translation></message>
 </context>
 <context>
     <name>EditorAiMaskPanel</name>
@@ -7103,6 +7126,10 @@ Refresh the library afterwards; they are listed under the User category. Import 
 </context>
 <context>
     <name>EditorWorkspace</name>
+    <message><source>Radius %1 px</source><translation>半径 %1 px</translation></message>
+    <message><source>Click to set the source</source><translation>单击设置取样位置</translation></message>
+    <message><source>Click to heal a spot or drag to paint</source><translation>单击点修，拖动绘制</translation></message>
+    <message><source>Drag the edge to resize, drag the source to resample or right-click for more</source><translation>拖动实线边缘调整大小，拖动虚线中心换取样，右键查看更多</translation></message>
     <message>
         <location filename="../qml/EditorWorkspace.qml" line="+133"/>
         <source>Editor viewport</source>
@@ -12658,6 +12685,7 @@ The verified backup was restored and reopened.</source>
         <source>The graph is read-only</source>
         <translation>节点图只读</translation>
     </message>
+    <message><source>No photo is open</source><translation>未打开照片</translation></message>
 </context>
 <context>
     <name>EditorMixerGroupRow</name>
@@ -12796,5 +12824,44 @@ The verified backup was restored and reopened.</source>
     <message><source>Reserved by %1</source><translation>%1 已预留内存</translation></message>
     <message><source>Feasible with %1 of swap</source><translation>交换额度为 %1 时可行</translation></message>
     <message><source>0 – %1</source><translation>0 – %1</translation></message>
+</context>
+<context>
+    <name>SpotHealingPanel</name>
+    <message><source>Brush radius</source><translation>画笔半径</translation></message>
+    <message><source>Spot Healing</source><translation>污点修复</translation></message>
+    <message><source>Repairs</source><translation>修复点</translation></message>
+    <message><source>No repairs</source><translation>暂无修复点</translation></message>
+    <message><source>Clone stroke</source><translation>仿制笔触</translation></message>
+    <message><source>Clone spot</source><translation>仿制点</translation></message>
+    <message><source>Heal stroke</source><translation>修复笔触</translation></message>
+    <message><source>Heal spot</source><translation>修复点</translation></message>
+    <message><source>%1 %2, %3 px</source><translation>%1 %2，%3 像素</translation></message>
+    <message><source>Disable repair %1</source><translation>禁用修复点 %1</translation></message>
+    <message><source>Enable repair %1</source><translation>启用修复点 %1</translation></message>
+    <message><source>Delete repair %1</source><translation>删除修复点 %1</translation></message>
+    <message><source>Done</source><translation>完成</translation></message>
+</context>
+<context>
+    <name>RepairViewport</name>
+    <message><source>Pick source</source><translation>选择源点</translation></message>
+    <message><source>Set source here</source><translation>在此处设置源点</translation></message>
+    <message><source>Find source</source><translation>查找源点</translation></message>
+    <message><source>Heal</source><translation>修复</translation></message>
+    <message><source>Clone</source><translation>仿制</translation></message>
+    <message><source>Enable</source><translation>启用</translation></message>
+    <message><source>Delete</source><translation>删除</translation></message>
+    <message><source>Previous repair</source><translation>上一个修复点</translation></message>
+    <message><source>Next repair</source><translation>下一个修复点</translation></message>
+    <message><source>Could not find a source</source><translation>找不到合适的源点</translation></message>
+    <message><source>Retry</source><translation>重试</translation></message>
+    <message><source>Discard</source><translation>丢弃</translation></message>
+</context>
+<context>
+    <name>RepairHistory</name>
+    <message><source>Spot Healing</source><translation>污点修复</translation></message>
+    <message><source>Added %1</source><translation>新增 %1 处</translation></message>
+    <message><source>Modified %1</source><translation>修改 %1 处</translation></message>
+    <message><source>Removed %1</source><translation>删除 %1 处</translation></message>
+    <message><source>, </source><translation>，</translation></message>
 </context>
 </TS>

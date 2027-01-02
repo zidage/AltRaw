@@ -1,0 +1,25 @@
+//  Copyright 2027 Yurun Zi
+//  SPDX-License-Identifier: Apache-2.0
+
+#pragma once
+
+// Each 64 by 64 tile points to its newest patch. Eight words per record, in reverse
+// document order. The fourth cached channel is coverage. Alpha always comes from Lens.
+static float4 ResolveRepair(float4 original, uint2 xy, uint width, uint64_t tiles, uint before) {
+  if (tiles == 0) return original;
+  uint* words = (uint*)tiles;
+  uint entry = words[(xy.y / 64) * ((width + 63) / 64) + xy.x / 64];
+  while (entry != 0) {
+    if (words[entry + 1] < before) {
+      uint2 local = xy - uint2(words[entry + 2], words[entry + 3]);
+      uint stride = words[entry + 4];
+      if (local.x < stride && local.y < words[entry + 5]) {
+        uint64_t address = uint64_t(words[entry + 6]) | (uint64_t(words[entry + 7]) << 32);
+        float4 pixel = ((float4*)address)[local.y * stride + local.x];
+        if (pixel.a > 0) return float4(pixel.rgb, original.a);
+      }
+    }
+    entry = words[entry];
+  }
+  return original;
+}

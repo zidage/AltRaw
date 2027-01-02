@@ -196,6 +196,16 @@
 </context>
 <context>
     <name>AdjustmentTransferDialog</name>
+    <message><source>Applied</source><translation>Applied</translation></message>
+    <message><source>Skipped</source><translation>Skipped</translation></message>
+    <message><source>Select another photo to paste.</source><translation>Select another photo to paste.</translation></message>
+    <message><source>%1 applied, %2 failed, %3 skipped</source><translation>%1 applied, %2 failed, %3 skipped</translation></message>
+    <message><source>Retry selected</source><translation>Retry selected</translation></message>
+    <message><source>Done</source><translation>Done</translation></message>
+    <message><source>Destination photos (%1)</source><translation>Destination photos (%1)</translation></message>
+    <message><source>Processing photos…</source><translation>Processing photos…</translation></message>
+    <message><source>Find new sources on each photo.</source><translation>Find new sources on each photo.</translation></message>
+    <message><source>%1 spots selected</source><translation>%1 spots selected</translation></message>
     <message>
         <location filename="../qml/AdjustmentTransferDialog.qml" line="+70"/>
         <source>Other</source>
@@ -236,6 +246,7 @@
 </context>
 <context>
     <name>AdjustmentTransferItemPane</name>
+    <message><source>Spots</source><translation>Spots</translation></message>
     <message>
         <location filename="../qml/AdjustmentTransferItemPane.qml" line="+19"/>
         <source>Items</source>
@@ -1031,6 +1042,16 @@
 </context>
 <context>
     <name>Alcedo</name>
+    <message><source>Different orientation</source><translation>Different orientation</translation></message>
+    <message><source>Different camera</source><translation>Different camera</translation></message>
+    <message><source>Different reference grid</source><translation>Different reference grid</translation></message>
+    <message><source>Different lens mapping</source><translation>Different lens mapping</translation></message>
+    <message><source>Spot Healing</source><translation>Spot Healing</translation></message>
+    <message><source>Spot %1</source><translation>Spot %1</translation></message>
+    <message><source>%1 px</source><translation>%1 px</translation></message>
+    <message><source>Select a source photo.</source><translation>Select a source photo.</translation></message>
+    <message><source>Sync spots</source><translation>Sync spots</translation></message>
+    <message><source>No finite, non-overlapping repair source with a supported ring in the search region</source><translation>No finite, non-overlapping repair source with a supported ring in the search region</translation></message>
     <message>
         <source>Not enough memory</source>
         <translation>Not enough memory</translation>
@@ -2335,6 +2356,7 @@ Original source files on disk will be kept.</source>
         <translation type="unfinished"></translation>
     </message>
     <message><source>Add Brush Mask</source><translation>Add Brush Mask</translation></message>
+    <message><source>Spot Healing</source><translation>Spot Healing</translation></message>
 </context>
 <context>
     <name>EditorAdjustmentStack</name>
@@ -2399,6 +2421,7 @@ Original source files on disk will be kept.</source>
         <source>Compare</source>
         <translation type="unfinished"></translation>
     </message>
+    <message><source>Spot Healing</source><translation>Spot Healing</translation></message>
 </context>
 <context>
     <name>EditorCloseConfirmDialog</name>
@@ -7919,5 +7942,36 @@ The verified backup was restored and reopened.</translation>
     <name>EditorGraphViewSwitch</name>
     <message><source>Nodes</source><translation>Nodes</translation></message>
     <message><source>Layers</source><translation>Layers</translation></message>
+</context>
+<context>
+    <name>SpotHealingPanel</name>
+    <message><source>Spot Healing</source><translation>Spot Healing</translation></message>
+    <message><source>Radius</source><translation>Radius</translation></message>
+    <message><source>Repairs</source><translation>Repairs</translation></message>
+    <message><source>No repairs</source><translation>No repairs</translation></message>
+    <message><source>Clone stroke</source><translation>Clone stroke</translation></message>
+    <message><source>Clone spot</source><translation>Clone spot</translation></message>
+    <message><source>Heal stroke</source><translation>Heal stroke</translation></message>
+    <message><source>Heal spot</source><translation>Heal spot</translation></message>
+    <message><source>%1 %2, %3 px</source><translation>%1 %2, %3 px</translation></message>
+    <message><source>Disable repair %1</source><translation>Disable repair %1</translation></message>
+    <message><source>Enable repair %1</source><translation>Enable repair %1</translation></message>
+    <message><source>Delete repair %1</source><translation>Delete repair %1</translation></message>
+    <message><source>Done</source><translation>Done</translation></message>
+</context>
+<context>
+    <name>RepairViewport</name>
+    <message><source>Pick source</source><translation>Pick source</translation></message>
+    <message><source>Set source here</source><translation>Set source here</translation></message>
+    <message><source>Find source</source><translation>Find source</translation></message>
+    <message><source>Heal</source><translation>Heal</translation></message>
+    <message><source>Clone</source><translation>Clone</translation></message>
+    <message><source>Enable</source><translation>Enable</translation></message>
+    <message><source>Delete</source><translation>Delete</translation></message>
+    <message><source>Previous repair</source><translation>Previous repair</translation></message>
+    <message><source>Next repair</source><translation>Next repair</translation></message>
+    <message><source>Could not find a source</source><translation>Could not find a source</translation></message>
+    <message><source>Retry</source><translation>Retry</translation></message>
+    <message><source>Discard</source><translation>Discard</translation></message>
 </context>
 </TS>

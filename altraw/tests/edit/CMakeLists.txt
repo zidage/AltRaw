@@ -288,6 +288,7 @@ if(ALCEDO_VULKAN_ENABLED)
   # GeometryResample, CameraToAp1, the raster input, and DisplayToAp1 of Vulkan against the host
   # evaluation and OpenColorIO (#1036, phase VK7). Only test targets link OpenColorIO.
   add_executable(VulkanGeometryColorTest
+    ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_repair_reads_test.cpp
     ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_geometry_color_test.cpp)
   target_include_directories(VulkanGeometryColorTest PUBLIC ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR})
   target_link_libraries(VulkanGeometryColorTest PRIVATE
@@ -300,6 +301,20 @@ if(ALCEDO_VULKAN_ENABLED)
     DISCOVERY_TIMEOUT 60
     PROPERTIES LABELS "gpu;edit;runtime;vulkan;color")
   alcedo_register_test_target(VulkanGeometryColorTest gpu)
+
+  add_executable(RepairVulkanTest
+    ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_repair_search_test.cpp
+    ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_repair_test.cpp
+    ${ALCEDO_TEST_ROOT}/edit/runtime/vulkan_repair_scene_test.cpp)
+  target_compile_definitions(RepairVulkanTest PRIVATE
+    ALCEDO_LENS_PROFILE_DB_DIR="${ALCEDO_SRC_DIR}/config/lens_calib"
+    ALCEDO_RASTER_FIXTURE_DIR="${ALCEDO_TEST_ROOT}/resources/raster")
+  target_include_directories(RepairVulkanTest PRIVATE ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR})
+  target_link_libraries(RepairVulkanTest PRIVATE GTest::gtest_main EditRuntimeVulkanPasses EditInput EditGraph)
+  add_dependencies(RepairVulkanTest AlcedoVulkanKernels)
+  gtest_discover_tests(RepairVulkanTest TEST_PREFIX "RepairVulkanTest."
+    DISCOVERY_TIMEOUT 60 PROPERTIES LABELS "gpu;edit;runtime;vulkan;repair")
+  alcedo_register_test_target(RepairVulkanTest gpu)
 
   # The point stages of the Color Grade on Vulkan, the host curve input histogram, and the LUT
   # cache (#1036, phase VK8).
@@ -627,6 +642,7 @@ alcedo_register_test_target(CommitGraphTest edit)
 
 # Document root/checkpoint serialized pipeline state, format table, and open-boundary rejection.
 add_executable(PipelineDocumentCheckpointTest
+  ${ALCEDO_TEST_ROOT}/edit/history/repair_checkpoint_test.cpp
   ${ALCEDO_TEST_ROOT}/edit/history/mixer_project_test.cpp
   ${ALCEDO_TEST_ROOT}/edit/history/mixer_checkpoint_test.cpp
   ${ALCEDO_TEST_ROOT}/edit/history/pipeline_document_checkpoint_test.cpp)
@@ -669,6 +685,7 @@ alcedo_register_test_target(PipelineEditBatchTest edit)
 
 # GPU DAG Phase G1: Model, DTO, PipelineGraph, format v2 JSON; DRT runtime resolution and ACES math.
 add_executable(GpuDagModelGraphTest
+  ${ALCEDO_TEST_ROOT}/edit/graph/repair_operation_test.cpp
   ${ALCEDO_TEST_ROOT}/edit/graph/mixer_node_model_test.cpp
   ${ALCEDO_TEST_ROOT}/edit/runtime/mixer_math_test.cpp
   ${ALCEDO_TEST_ROOT}/edit/graph/default_pipeline_test.cpp
@@ -763,6 +780,7 @@ alcedo_register_test_target(PipelineDocumentCopyCostTest edit)
 
 # GPU DAG Phase G3: RenderGeometryResolver (CPU).
 add_executable(GpuDagGeometryTest
+  ${ALCEDO_TEST_ROOT}/edit/runtime/repair_regions_test.cpp
   ${ALCEDO_TEST_ROOT}/edit/geometry/crop_frame_test.cpp
   ${ALCEDO_TEST_ROOT}/edit/geometry/render_geometry_resolver_test.cpp
   ${ALCEDO_TEST_ROOT}/edit/geometry/sampling_and_document_test.cpp
@@ -775,6 +793,15 @@ target_compile_definitions(GpuDagGeometryTest PRIVATE
 gtest_discover_tests(GpuDagGeometryTest TEST_PREFIX "GpuDagGeometryTest."
   PROPERTIES LABELS "ci_core_flow;edit;geometry")
 alcedo_register_test_target(GpuDagGeometryTest edit)
+
+add_executable(BrushCanonicalSamplerTest
+  ${ALCEDO_TEST_ROOT}/edit/mask/brush_canonical_sampler_test.cpp)
+target_include_directories(BrushCanonicalSamplerTest PUBLIC ${ALCEDO_INCLUDE_DIR})
+target_link_libraries(BrushCanonicalSamplerTest PRIVATE GTest::gtest_main EditBrushSampling)
+gtest_discover_tests(BrushCanonicalSamplerTest
+  TEST_PREFIX "BrushCanonicalSamplerTest."
+  PROPERTIES LABELS "ci_core_flow;edit;mask")
+alcedo_register_test_target(BrushCanonicalSamplerTest edit)
 
 if(ALCEDO_ENABLE_BRUSH_MASK)
   # Current Brush format identities, raster-only rejection, and later test names.
@@ -801,16 +828,9 @@ if(ALCEDO_ENABLE_BRUSH_MASK)
     PROPERTIES LABELS "ci_core_flow;edit;mask")
   alcedo_register_test_target(BrushParameterizedSourceTest edit)
 
-  # Canonical Brush sampling and spatial index.
-  add_executable(BrushCanonicalSamplerTest
-    ${ALCEDO_TEST_ROOT}/edit/mask/brush_canonical_sampler_test.cpp
+  target_sources(BrushCanonicalSamplerTest PRIVATE
     ${ALCEDO_TEST_ROOT}/edit/mask/brush_state_test.cpp)
-  target_include_directories(BrushCanonicalSamplerTest PUBLIC ${ALCEDO_INCLUDE_DIR})
-  target_link_libraries(BrushCanonicalSamplerTest PRIVATE GTest::gtest_main EditMaskBrush)
-  gtest_discover_tests(BrushCanonicalSamplerTest
-    TEST_PREFIX "BrushCanonicalSamplerTest."
-    PROPERTIES LABELS "ci_core_flow;edit;mask")
-  alcedo_register_test_target(BrushCanonicalSamplerTest edit)
+  target_link_libraries(BrushCanonicalSamplerTest PRIVATE EditMaskBrush)
 
   add_executable(BrushSpatialIndexTest
     ${ALCEDO_TEST_ROOT}/edit/mask/brush_spatial_index_test.cpp)

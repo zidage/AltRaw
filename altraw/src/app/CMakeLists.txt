@@ -492,7 +492,8 @@ def_library(AdjustmentTransferService
         "${ALCEDO_APP_ROOT}/document_transfer_planner.cpp"
     PUBLIC_DEPS PipelineMgmtService EditPipeline EditGraph EditMaskCore PipelineHistory
                 PipelineHistoryApplier
-    PRIVATE_DEPS EditorAdjustmentPipeline EditorPipelineCommandService
+    PRIVATE_DEPS EditorAdjustmentPipeline EditorPipelineCommandService EditRuntimeVulkanPasses
+                 ImageLoader ExifIfdTags Qt6::Core
 )
 
 # Preset files (edit_presets_plan.md, PS1A): the only reader of a preset file, with the safety
@@ -814,6 +815,8 @@ def_library(EditorMaskCoveragePreview
 
 def_library(EditorSessionService
     SOURCES
+        "${ALCEDO_APP_ROOT}/repair_edit_session.cpp"
+        "${ALCEDO_INCLUDE_ROOT}/app/repair_edit_session.hpp"
         "${ALCEDO_APP_ROOT}/editor_mask_edit.cpp"
         "${ALCEDO_APP_ROOT}/editor_session_service.cpp"
         "${ALCEDO_APP_ROOT}/editor_render_coordinator.cpp"
@@ -840,6 +843,7 @@ target_link_libraries(EditorSessionService PUBLIC EditorMaskCoveragePreview)
 
 # The pipeline port publishes previews of the editor's working document.
 target_link_libraries(EditorSessionService PUBLIC EditorWorkingDocument)
+target_link_libraries(EditorSessionService PRIVATE EditRuntimeVulkanPasses)
 if(ALCEDO_ENABLE_BRUSH_MASK)
     target_sources(EditorSessionService PRIVATE "${ALCEDO_APP_ROOT}/brush_edit_session.cpp")
     target_link_libraries(EditorSessionService PRIVATE EditRuntimeVulkan)

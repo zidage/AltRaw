@@ -211,6 +211,7 @@ class RuntimeInvalidationState {
   std::map<NodeId, ParameterRevision>               last_expression_revision_;
   std::map<NodeId, ParameterRevision>               last_mix_revision_;
   std::map<NodeId, LayerMode>                       last_layer_mode_;
+  std::uint64_t                                     last_repairs_ = 0;
   /// Resolved LUT content identity per Color Grade at the last propagate (0: no LUT).
   std::map<NodeId, std::uint64_t>                   last_lut_identity_;
   ParameterRevision                                 last_sensor_revision_ = kNoParameterRevision;

@@ -98,6 +98,12 @@ AdjustmentTransferController::AdjustmentTransferController(
           &AdjustmentTransferController::PasteFinished);
   connect(this, &AdjustmentTransferController::PasteFinished, this,
           &AdjustmentTransferController::pasteFinished);
+  connect(apply_coordinator_.get(), &AdjustmentTransferApplyCoordinator::SpotsFinished, this,
+          [this](const QVariantMap& result) {
+            if (library_ && result.value("appliedCount").toInt() > 0)
+              library_->NoteEditHistoryChanged(editor_session_ && editor_session_->active());
+            emit spotsFinished(result);
+          });
   // Paste writes the edits to storage; an edit-ordered library shows them.
   connect(apply_coordinator_.get(), &AdjustmentTransferApplyCoordinator::ApplyFinished, this,
           [this](const QVariantMap& result) {
@@ -105,6 +111,17 @@ AdjustmentTransferController::AdjustmentTransferController(
               library_->NoteEditHistoryChanged(editor_session_ && editor_session_->active());
             }
           });
+}
+
+auto AdjustmentTransferController::syncSpots(bool inspect, const QVariantList& targets) -> QString {
+  if (!copied_spots_) return Tr("No copied adjustments.");
+  if (auto refusal = UserStateChangeRefusal(interaction_policy_); !refusal.isEmpty())
+    return refusal;
+  if (interaction_policy_ && !interaction_policy_->CanPasteAdjustments())
+    return interaction_policy_->PasteAdjustmentsReason();
+  QString error;
+  apply_coordinator_->StartSpots(inspect ? copied_spots_ : nullptr, targets, &error);
+  return error;
 }
 
 void AdjustmentTransferController::SetEditorSession(EditorSessionController* editor_session) {
@@ -180,13 +197,26 @@ auto AdjustmentTransferController::PrepareCopy(uint elementId) -> QVariantMap {
 
 auto AdjustmentTransferController::CommitCopy() -> QVariantMap {
   std::string error;
-  auto        package = dialog_model_->BuildPackage(&error);
-  if (!package.has_value()) {
-    return ErrorResult(error.empty() ? Tr("No transferable adjustments.")
-                                     : QString::fromStdString(error));
+  const auto                               ids = dialog_model_->SelectedSpots();
+  std::optional<AdjustmentTransferPackage> package;
+  if (ids.empty() || !dialog_model_->BuildSelection().nodes.empty()) {
+    package = dialog_model_->BuildPackage(&error);
+    if (!package) return ErrorResult(QString::fromStdString(error));
   }
-
-  copied_package_        = std::move(*package);
+  try {
+    std::shared_ptr<const CopiedSpots> spots;
+    if (!ids.empty()) {
+      const auto& document = *dialog_model_->SelectedDocument();
+      spots                = std::make_shared<CopiedSpots>(
+          CopiedSpots{dialog_model_->SourceElement(), document.Freeze(),
+                      DocumentTransferPlanner::SelectSpots(document, ids), std::move(package)});
+    }
+    copied_spots_   = std::move(spots);
+    copied_package_ = copied_spots_ ? std::nullopt : std::move(package);
+    closeSpots();
+  } catch (const std::exception& e) {
+    return ErrorResult(QString::fromUtf8(e.what()));
+  }
   copied_summary_        = dialog_model_->SelectionSummary();
   copied_source_title_   = prepared_source_title_;
   copied_source_version_ = dialog_model_->selected_version_name();
@@ -273,6 +303,8 @@ auto AdjustmentTransferController::PasteIntoEditor(QObject* editorSession) -> QV
 }
 
 void AdjustmentTransferController::Discard() {
+  copied_spots_.reset();
+  closeSpots();
   copied_package_.reset();
   copied_summary_.clear();
   copied_source_title_.clear();

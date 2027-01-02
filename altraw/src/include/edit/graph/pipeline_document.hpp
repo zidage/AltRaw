@@ -18,6 +18,7 @@
 #include "edit/graph/i_node_model.hpp"
 #include "edit/graph/image_geometry_model.hpp"
 #include "edit/graph/pipeline_graph.hpp"
+#include "edit/graph/repair_operation.hpp"
 #include "edit/history/pipeline_history_format.hpp"
 #include "edit/operators/models/parameter_revision.hpp"
 #include "image/raster_color_description.hpp"
@@ -69,6 +70,15 @@ class PipelineDocument {
   [[nodiscard]] auto FormatVersion() const -> std::uint32_t { return format_version_; }
   [[nodiscard]] auto Geometry() -> ImageGeometryModel& { return geometry_; }
   [[nodiscard]] auto Geometry() const -> const ImageGeometryModel& { return geometry_; }
+  /// Ordered photo repairs. The view lives until the next repair edit or document replacement.
+  /// Frozen documents share the immutable list and its sample bodies.
+  [[nodiscard]] auto Repairs() const -> std::span<const RepairOperation> {
+    if (!repairs_) return {};
+    return *repairs_;
+  }
+  /// Install validated evaluation order on the owner thread. Share paths with frozen readers.
+  /// Throw before publication for a duplicate, null operation or excessive list or path size.
+  void               SetRepairs(std::span<const RepairOperation* const> order);
   [[nodiscard]] auto Graph() -> PipelineGraph& { return graph_; }
   [[nodiscard]] auto Graph() const -> const PipelineGraph& { return graph_; }
 
@@ -160,7 +170,9 @@ class PipelineDocument {
   void InsertAdjustment(const NodeId& grade_id, std::size_t index, AdjustmentInstanceId instance_id,
                         std::unique_ptr<IOperatorModel> model);
 
+  /// Omit the repair array when empty to preserve existing root identities.
   [[nodiscard]] auto ToJson() const -> nlohmann::json;
+  /// Construct a new document only after validating the full graph and any repair list.
   static auto        FromJson(const nlohmann::json& json) -> PipelineDocument;
 
  private:
@@ -173,6 +185,7 @@ class PipelineDocument {
 
   std::uint32_t       format_version_ = kPipelineDocumentFormatVersion;
   ImageGeometryModel  geometry_{};
+  std::shared_ptr<const std::vector<RepairOperation>> repairs_;
   PipelineGraph       graph_{};
   std::uint64_t       next_color_grade_name_number_ = kInitialNextColorGradeNameNumber;
   NodeId              default_grade_id_;

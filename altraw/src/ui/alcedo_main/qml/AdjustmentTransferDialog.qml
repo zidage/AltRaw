@@ -13,7 +13,7 @@ Dialog {
     parent: Overlay.overlay
     modal: true
     focus: true
-    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    closePolicy: working ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
     padding: 0
     width: Math.min(parent ? parent.width - appTheme.spaceXl * 2
                            : appTheme.editorSidePanelWidthMin
@@ -38,6 +38,68 @@ Dialog {
     // AdjustmentTransferDialogModel owned by AdjustmentTransferController.
     // C++ owns every checked state; QML sends commands with stable identities.
     property var dialogModel: null
+    property var transfer: null
+    property var destinations: []
+    readonly property bool spotPaste: !copyMode && !!transfer?.spotsCopied
+    property bool working: false
+    property bool attempted: false
+    property string report: ""
+    ListModel {
+        id: photos
+        property int selected: 0
+        property int failures: 0
+    }
+
+    function runSpots(inspect) {
+        const ids = []
+        if (inspect) {
+            for (const item of destinations)
+                ids.push(Number(item.elementId))
+        } else {
+            for (let i = 0; i < photos.count; ++i)
+                if (photos.get(i).chosen)
+                    ids.push(photos.get(i).photoId)
+        }
+        report = transfer.syncSpots(inspect, ids)
+        working = !report
+    }
+
+    Connections {
+        target: dialog.transfer
+        function onSpotsFinished(result) {
+            dialog.working = false
+            if (result.message) {
+                dialog.report = result.message
+                return
+            }
+            dialog.attempted = photos.count > 0
+            photos.clear()
+            photos.selected = photos.failures = 0
+            let applied = 0
+            const seen = {}
+            for (const item of dialog.destinations) {
+                const id = Number(item.elementId)
+                const row = result.photos[id]
+                if (!row || seen[id])
+                    continue
+                seen[id] = true
+                const chosen = row.ready || row.failed
+                photos.append({ photoId: id, name: String(item.fileName || id), chosen: chosen,
+                                available: chosen, failed: row.failed,
+                                detail: row.applied ? qsTr("Applied") : row.reason
+                                        || (chosen ? "" : qsTr("Skipped")) })
+                if (chosen) ++photos.selected
+                if (row.failed) ++photos.failures
+                if (row.applied) ++applied
+            }
+            if (!photos.count)
+                dialog.report = qsTr("Select another photo to paste.")
+            else if (dialog.attempted)
+                dialog.report = qsTr("%1 applied, %2 failed, %3 skipped").arg(applied)
+                    .arg(photos.failures).arg(photos.count - photos.failures - applied)
+        }
+    }
+
     property Item blurSource: null
     property real cornerRadius: 0
 
@@ -138,14 +200,29 @@ Dialog {
     }
 
     function acceptText() {
+        if (spotPaste && attempted)
+            return photos.failures ? qsTr("Retry selected") : qsTr("Done")
         return copyMode ? qsTr("Copy Adjustments") : qsTr("Paste Adjustments")
     }
 
     onAdjustmentRowsChanged: rebuildPasteModels()
 
     onOpened: {
-        focusedPasteNodeIndex = 0
+        photos.clear()
+        photos.selected = photos.failures = 0
+        attempted = false
+        report = ""
+        focusedPasteNodeIndex = spotPaste ? Math.max(0, pasteNodeModel.count - 1) : 0
         rebuildPasteModels()
+        if (spotPaste)
+            runSpots(true)
+    }
+
+    onClosed: {
+        if (spotPaste) {
+            transfer.closeSpots()
+            pasteCanceled()
+        }
     }
 
     Overlay.modal: Item {
@@ -242,6 +319,7 @@ Dialog {
 
                     Item {
                         id: closeButton
+                        enabled: !dialog.working
                         objectName: "adjustmentTransferCloseButton"
                         Layout.preferredWidth: appTheme.iconButtonHitSize
                         Layout.preferredHeight: appTheme.iconButtonHitSize
@@ -364,6 +442,7 @@ Dialog {
 
                 AdjustmentTransferItemPane {
                     Layout.fillWidth: true
+                    Layout.preferredWidth: appTheme.editorSidePanelWidthMax
                     Layout.fillHeight: true
                     readOnly: !dialog.copyMode
                     model: dialog.copyMode
@@ -402,6 +481,71 @@ Dialog {
                     onClearRequested: {
                         if (dialog.dialogModel) {
                             dialog.dialogModel.ClearFocusedNode()
+                        }
+                    }
+                }
+
+                Rectangle {
+                    visible: dialog.spotPaste
+                    Layout.fillHeight: true
+                    Layout.preferredWidth: 1
+                    color: appTheme.dividerColor
+                }
+
+                ColumnLayout {
+                    objectName: "adjustmentTransferDestinations"
+                    visible: dialog.spotPaste
+                    Layout.fillWidth: false
+                    Layout.preferredWidth: appTheme.editorSidePanelWidthMin
+                    Layout.fillHeight: true
+                    Layout.margins: appTheme.spaceMd
+                    spacing: appTheme.spaceSm
+
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        text: qsTr("Destination photos (%1)").arg(photos.selected)
+                        color: appTheme.textColor
+                        font.weight: appTheme.fontWeightHeading
+                    }
+
+                    ListView {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        model: photos
+                        spacing: appTheme.spaceSm
+                        ScrollBar.vertical: ScrollBar {}
+                        delegate: ColumnLayout {
+                            id: photo
+                            required property int index
+                            required property string name
+                            required property string detail
+                            required property bool failed
+                            required property bool chosen
+                            required property bool available
+                            width: ListView.view.width - appTheme.spaceSm
+                            spacing: appTheme.spaceXs
+
+                            ThemeCheckBox {
+                                text: photo.name
+                                accessibleText: text + " " + photo.detail
+                                checked: photo.chosen
+                                enabled: photo.available && !dialog.working
+                                onToggled: function(value) {
+                                    photos.setProperty(photo.index, "chosen", value)
+                                    photos.selected += value ? 1 : -1
+                                }
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                visible: !!text
+                                text: photo.detail
+                                textFormat: Text.PlainText
+                                color: photo.failed ? appTheme.dangerColor : appTheme.textMutedColor
+                                font.pixelSize: appTheme.fontSizeCaption
+                                wrapMode: Text.Wrap
+                            }
                         }
                     }
                 }
@@ -446,25 +590,39 @@ Dialog {
                         font.weight: appTheme.fontWeightRegular
                         text: qsTr("Save as Preset")
                         enabled: dialog.dialogModel && dialog.dialogModel.canCopy === true
+                                 && !dialog.dialogModel.spotsSelected
                         onClicked: {
                             dialog.saveAsPresetRequested()
                             dialog.close()
                         }
                     }
 
-                    Item {
+                    Label {
                         Layout.fillWidth: true
+                        text: dialog.working ? qsTr("Processing photos…")
+                              : dialog.spotPaste ? dialog.report || qsTr("Find new sources on each photo.")
+                              : dialog.copyMode && dialog.dialogModel?.spotsSelected
+                                ? qsTr("%1 spots selected").arg(dialog.dialogModel.spotsSelected) : ""
+                        textFormat: Text.PlainText
+                        color: appTheme.textMutedColor
+                        font.pixelSize: appTheme.fontSizeCaption
+                        elide: Text.ElideRight
+                        ToolTip.visible: statusHover.hovered && truncated
+                        ToolTip.text: text
+                        HoverHandler { id: statusHover }
                     }
 
                     DialogActionButton {
                         objectName: "adjustmentTransferCancelButton"
+                        visible: !dialog.attempted || photos.failures > 0
+                        enabled: !dialog.working
                         buttonWidth: appTheme.spaceXl * 5
                         buttonHeight: appTheme.iconButtonHitSizeCompact
                         buttonRadius: appTheme.controlRadiusSmall
                         font.weight: appTheme.fontWeightRegular
                         text: qsTr("Cancel")
                         onClicked: {
-                            if (!dialog.copyMode) {
+                            if (!dialog.copyMode && !dialog.spotPaste) {
                                 dialog.pasteCanceled()
                             }
                             dialog.close()
@@ -481,11 +639,16 @@ Dialog {
                         text: dialog.acceptText()
                         enabled: dialog.copyMode
                                  ? (dialog.dialogModel && dialog.dialogModel.canCopy === true)
-                                 : true
+                                 : !dialog.spotPaste || (!dialog.working && (photos.selected > 0
+                                     || (dialog.attempted && !photos.failures)))
                         onClicked: {
+                            if (dialog.spotPaste && photos.selected) {
+                                dialog.runSpots(false)
+                                return
+                            }
                             if (dialog.copyMode) {
                                 dialog.copyAccepted()
-                            } else {
+                            } else if (!dialog.spotPaste) {
                                 dialog.pasteAccepted(dialog.pasteStrategy)
                             }
                             dialog.close()

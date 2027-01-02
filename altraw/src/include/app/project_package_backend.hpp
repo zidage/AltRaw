@@ -58,7 +58,7 @@ auto ComputeFileChecksum(const std::filesystem::path& path, uint64_t* checksumOu
 auto FormatChecksum(uint64_t checksum) -> std::string;
 auto ProjectVersionIsSupported(std::string_view version) -> bool;
 
-/// Check the version and any Brush data in a Mixer project before opening its database.
+/// Check the version and any Brush data in a Mixer or repair project before opening its database.
 auto ProjectMetadataIsSupported(const nlohmann::json& metadata) -> bool;
 
 auto BuildUniquePackedProjectPath(const std::filesystem::path& folder,

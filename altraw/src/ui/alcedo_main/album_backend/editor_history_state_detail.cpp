@@ -124,10 +124,11 @@ auto EditorHistoryState::AcquireWorkingState(sl_element_id_t element_id, std::st
     return nullptr;
   }
   auto journal = std::make_shared<altraw::MiniGitJournal>(
-      std::move(path), [service = std::weak_ptr<altraw::PipelineMgmtService>{PipelineMapper()}] {
+      std::move(path), [service = std::weak_ptr<altraw::PipelineMgmtService>{PipelineMapper()}](
+                           altraw::ProjectFeature feature) {
         auto project = service.lock();
-        if (!project) throw std::runtime_error("Missing project for Mixer history");
-        project->RequireMixerVersion();
+        if (!project) throw std::runtime_error("Missing project for edit history");
+        project->RequireProjectFeature(feature);
       });
   if (!journal->Load(error)) return nullptr;
   state->journal             = journal;

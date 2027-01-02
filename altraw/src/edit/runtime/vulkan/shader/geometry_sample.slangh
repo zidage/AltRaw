@@ -7,29 +7,31 @@
 // image reads `border`.
 
 #pragma once
+#include "repair_sample.slangh"
 
 // The texel at (x, y) of `image`, or `border` outside the width x height image.
 static float4 ReadBorder(RWTexture2D<float4> image, int width, int height, int x, int y,
-                         float4 border) {
+                         float4 border, uint64_t tiles = 0) {
   if (x < 0 || y < 0 || x >= width || y >= height) {
     return border;
   }
-  return image[uint2(uint(x), uint(y))];
+  uint2 xy = uint2(uint(x), uint(y));
+  return ResolveRepair(image[xy], xy, uint(width), tiles, 0xffffffffu);
 }
 
 // Bilinear sample at the position (sx, sy).
 static float4 BilinearSample(RWTexture2D<float4> image, int width, int height, float sx, float sy,
-                             float4 border) {
+                             float4 border, uint64_t tiles = 0) {
   const float  px  = sx - 0.5f;
   const float  py  = sy - 0.5f;
   const int    x0  = int(floor(px));
   const int    y0  = int(floor(py));
   const float  fx  = px - float(x0);
   const float  fy  = py - float(y0);
-  const float4 p00 = ReadBorder(image, width, height, x0, y0, border);
-  const float4 p10 = ReadBorder(image, width, height, x0 + 1, y0, border);
-  const float4 p01 = ReadBorder(image, width, height, x0, y0 + 1, border);
-  const float4 p11 = ReadBorder(image, width, height, x0 + 1, y0 + 1, border);
+  const float4 p00 = ReadBorder(image, width, height, x0, y0, border, tiles);
+  const float4 p10 = ReadBorder(image, width, height, x0 + 1, y0, border, tiles);
+  const float4 p01 = ReadBorder(image, width, height, x0, y0 + 1, border, tiles);
+  const float4 p11 = ReadBorder(image, width, height, x0 + 1, y0 + 1, border, tiles);
   const float  w00 = (1.0f - fx) * (1.0f - fy);
   const float  w10 = fx * (1.0f - fy);
   const float  w01 = (1.0f - fx) * fy;
@@ -52,7 +54,7 @@ static float CubicWeight(float x) {
 // Bicubic sample of 4 x 4 taps at the position (sx, sy), divided by the sum of the weights;
 // `border` when the sum is not above 1e-8.
 static float4 BicubicSample(RWTexture2D<float4> image, int width, int height, float sx, float sy,
-                            float4 border) {
+                            float4 border, uint64_t tiles = 0) {
   const float px   = sx - 0.5f;
   const float py   = sy - 0.5f;
   const int   x0   = int(floor(px));
@@ -66,7 +68,7 @@ static float4 BicubicSample(RWTexture2D<float4> image, int width, int height, fl
     for (int i = -1; i <= 2; ++i) {
       const float wx = CubicWeight(float(i) - fx);
       const float w  = wx * wy;
-      acc += ReadBorder(image, width, height, x0 + i, y0 + j, border) * w;
+      acc += ReadBorder(image, width, height, x0 + i, y0 + j, border, tiles) * w;
       wsum += w;
     }
   }

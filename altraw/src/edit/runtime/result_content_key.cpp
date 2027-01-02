@@ -96,6 +96,7 @@ auto MixSensorDevelopParams(ContentHash& hash, const DevelopPayload& params) -> 
   hash.MixText(params.lens_profile_db_path);
   hash.MixText(params.lens_maker);
   hash.MixText(params.lens_model);
+  if (params.input) hash.MixText(params.input->profile_override_);
   // The switch only: the render uses the installed model, whose version is in the prepared source
   // (D10). Nothing is mixed while it is off, so the keys of those documents stay as before.
   if (params.ai_denoise.has_value()) {
@@ -294,6 +295,34 @@ auto HashSensorSourceIdentity(const PreparedRawInput& input) -> ContentKey {
   MixLinearization(hash, input.linearization);
   hash.MixU32(static_cast<std::uint32_t>(input.input_kind));
   hash.MixU32(kSensorDevelopImplementationVersion);
+  return hash.Key();
+}
+
+auto HashRepairs(std::span<const RepairOperation> operations) -> ContentKey {
+  ContentHash hash;
+  bool        active = false;
+  for (const auto& op : operations) {
+    if (!op.Enabled()) continue;
+    active = true;
+    hash.MixText(op.Id())
+        .MixU32(static_cast<std::uint32_t>(op.Mode()))
+        .MixF32(op.Radius())
+        .MixF32(op.Source().x)
+        .MixF32(op.Source().y)
+        .MixU64(op.Target().size());
+    for (auto p : op.Target()) hash.MixF32(p.x).MixF32(p.y);
+  }
+  return active ? hash.Key() : ContentKey{};
+}
+
+auto HashRepairInput(const ExecutionPlan& plan, const PreparedRawInput& input,
+                     const PipelineDocument& document) -> ContentKey {
+  ContentHash hash;
+  hash.MixKey(HashSensorSourceIdentity(input));
+  document.Develop()->Params().Read(
+      [&](const DevelopPayload& p) { MixSensorDevelopParams(hash, p); });
+  MixExtent(hash, plan.geometry.decoded_extent);
+  MixMatrix(hash, plan.geometry.decoded_to_reference);
   return hash.Key();
 }
 
@@ -535,6 +564,8 @@ auto CanonicalKeys(const ExecutionPlan& plan, const PreparedRawInput& input,
                                   .MixKey(HashBoundInputs(pass.inputs, keys.values))
                                   .MixKey(HashCanonicalReferenceIdentity(plan, input))
                                   .Key();
+        if (auto repairs = HashRepairs(document.Repairs()); !repairs.Empty())
+          keys.values[output] = ContentHash{}.MixKey(keys.values[output]).MixKey(repairs).Key();
         break;
       case GpuPassKind::CameraToAp1:
       case GpuPassKind::DisplayToAp1:

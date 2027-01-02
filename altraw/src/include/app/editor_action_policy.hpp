@@ -89,6 +89,7 @@ struct EditorOperationLease {
 struct EditorActionInputs {
   EditorSessionState session_state = EditorSessionState::NoImage;
   bool               has_image     = false;
+  bool               repair_history = false;
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
   /// A tool with its own history can step while the photo has uncommitted values.
   bool brush_history = false;

@@ -271,6 +271,15 @@ auto AdjustmentTransferDialogModel::focused_items_check_state() const -> int {
   return NodeCheckState(node_states_[focused_node_]);
 }
 
+auto AdjustmentTransferDialogModel::SelectedSpots() const -> std::vector<std::string> {
+  std::vector<std::string> ids;
+  for (const auto& node : node_states_)
+    if (node.descriptor.kind == AdjustmentTransferNodeKind::Spots)
+      for (const auto& item : node.items)
+        if (item.checked) ids.push_back(item.key.toStdString());
+  return ids;
+}
+
 auto AdjustmentTransferDialogModel::BuildSelection() const -> altraw::AdjustmentTransferSelection {
   altraw::AdjustmentTransferSelection selection;
   if (!read_.has_value()) {
@@ -278,6 +287,7 @@ auto AdjustmentTransferDialogModel::BuildSelection() const -> altraw::Adjustment
   }
   selection.source_version_id = read_->version.version_id;
   for (const auto& node : node_states_) {
+    if (node.descriptor.kind == AdjustmentTransferNodeKind::Spots) continue;
     altraw::AdjustmentTransferNodeSelection node_selection;
     node_selection.node_id = node.descriptor.node_id;
     for (const auto& item : node.items) {
@@ -395,6 +405,24 @@ void AdjustmentTransferDialogModel::ApplyRead(altraw::AdjustmentTransferCatalogR
     }
     node_states_.push_back(std::move(state));
   }
+  NodeState spots;
+  spots.descriptor.kind         = AdjustmentTransferNodeKind::Spots;
+  spots.descriptor.display_name = Tr("Spot Healing").toStdString();
+  std::string key               = "photo.spots";
+  while (FindNode(NodeId{key})) key += "_";
+  spots.descriptor.node_id = NodeId{key};
+  int index                = 0;
+  for (const auto& op : read_->document.Repairs()) {
+    ++index;
+    if (!op.Enabled() || op.Mode() != RepairMode::Heal || op.Target().size() != 1) continue;
+    AdjustmentTransferItemDescriptor item;
+    item.section       = AdjustmentTransferItemSection::Spots;
+    item.display_name  = Tr("Spot %1").arg(index).toStdString();
+    item.display_value = Tr("%1 px").arg(op.Radius()).toStdString();
+    spots.items.push_back(
+        {std::move(item), QString::fromUtf8(op.Id().data(), op.Id().size()), false});
+  }
+  if (!spots.items.empty()) node_states_.push_back(std::move(spots));
   // Focus the first Color Grade: the RAW and Geometry row comes first in
   // backbone order, but Grade items are the common transfer.
   focused_node_ = 0;

@@ -16,6 +16,11 @@ namespace altraw {
 struct GpuNodePassStats {
   std::uint64_t sensor_develop_execute = 0;
   std::uint64_t sensor_develop_skip    = 0;
+  std::uint64_t         repair_searches               = 0;
+  std::uint64_t         repair_solves                 = 0;
+  std::uint64_t         repair_clones                 = 0;
+  std::uint64_t         repair_hits                   = 0;
+  std::uint64_t         repair_allocations            = 0;
   std::uint64_t geometry_execute       = 0;
   std::uint64_t geometry_skip          = 0;
   std::uint64_t camera_color_execute   = 0;

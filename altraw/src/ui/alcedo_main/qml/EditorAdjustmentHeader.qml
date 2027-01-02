@@ -16,6 +16,8 @@ Item {
     property var theme: null
     property string nodeName: ""
     property var maskCreation: null
+    property var repairs: null
+    signal repairRequested()
     /// EditorAiMaskTool (SM9); opens a new AI Mask, or the selected AI Mask.
     property var aiMaskTool: null
     property string selectedNodeKind: ""
@@ -132,14 +134,18 @@ Item {
         anchors.fill: parent
         spacing: appTheme.spaceXs
 
-        RowLayout {
+        GridLayout {
             id: nameRow
+            columns: root.repairs && root.width < maskTools.implicitWidth + appTheme.spaceSm
+                     + Math.min(nodeNameLabel.implicitWidth, appTheme.editorBrowserListThumbWidth * 2)
+                     ? 1 : 2
             objectName: "editorAdjustmentHeaderNameRow"
             Layout.fillWidth: true
             Layout.preferredWidth: 0
             Layout.minimumWidth: 0
             Layout.fillHeight: true
-            spacing: appTheme.spaceSm
+            columnSpacing: appTheme.spaceSm
+            rowSpacing: appTheme.spaceXs
 
             Label {
                 id: nodeNameLabel
@@ -173,14 +179,14 @@ Item {
             RowLayout {
                 id: maskTools
                 objectName: "editorAdjustmentHeaderMaskTools"
-                Layout.alignment: Qt.AlignVCenter
+                Layout.alignment: Qt.AlignVCenter | Qt.AlignRight
                 spacing: 0
 
                 IconActionButton {
                     id: radialButton
                     objectName: "editorAdjustmentHeaderRadialButton"
                     compact: true
-                    enabled: root.controlsEnabled
+                    enabled: root.controlsEnabled && !root.repairs?.active
                              && root.selectedNodeKind === "colorGrade"
                     selected: root.isArmedMaskTool("radial")
                     iconSrc: "qrc:/mask_icons/radial-add.svg"
@@ -204,7 +210,7 @@ Item {
                     id: gradientButton
                     objectName: "editorAdjustmentHeaderGradientButton"
                     compact: true
-                    enabled: root.controlsEnabled
+                    enabled: root.controlsEnabled && !root.repairs?.active
                              && root.selectedNodeKind === "colorGrade"
                     selected: root.isArmedMaskTool("linear")
                     iconSrc: "qrc:/mask_icons/gradient-add.svg"
@@ -228,7 +234,7 @@ Item {
                     objectName: "editorAdjustmentHeaderBrushButton"
                     compact: true
                     visible: !!(root.maskCreation && root.maskCreation.brush)
-                    enabled: root.controlsEnabled && root.selectedNodeKind === "colorGrade"
+                    enabled: root.controlsEnabled && !root.repairs?.active && root.selectedNodeKind === "colorGrade"
                     selected: root.isArmedMaskTool("brush")
                     iconSrc: "qrc:/mask_icons/brush-add.svg"
                     actionName: qsTr("Add Brush Mask")
@@ -248,7 +254,7 @@ Item {
                         && String(root.maskCreation.toolKind || "") === "aiSegmentation"
                         && String(root.maskCreation.selectedMaskId || "").length > 0)
                     compact: true
-                    enabled: root.controlsEnabled
+                    enabled: root.controlsEnabled && !root.repairs?.active
                              && !!root.aiMaskTool
                              && (aiMaskSelected || root.selectedNodeKind === "colorGrade")
                     selected: !!(root.aiMaskTool && root.aiMaskTool.active)
@@ -268,6 +274,17 @@ Item {
                         else
                             root.requestMaskTool("aiSegmentation")
                     }
+                }
+                IconActionButton {
+                    objectName: "editorRepairBrush"
+                    visible: !!root.repairs
+                    compact: true
+                    iconSrc: "qrc:/panel_icons/bandage.svg"
+                    actionName: qsTr("Spot Healing")
+                    selected: !!root.repairs && root.repairs.active
+                    enabled: root.controlsEnabled && !root.aiMaskTool?.active
+                    focusOnPointerPress: false
+                    onClicked: if (!selected) root.repairRequested()
                 }
             }
         }

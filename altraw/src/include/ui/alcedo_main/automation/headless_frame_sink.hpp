@@ -8,6 +8,7 @@
 #include <mutex>
 #include <vector>
 
+#include "edit/geometry/resolved_render_geometry.hpp"
 #include "ui/edit_viewer/frame_sink.hpp"
 
 #ifdef HAVE_VULKAN
@@ -44,9 +45,8 @@ class HeadlessFrameSink final : public IFrameSink {
   [[nodiscard]] auto GetWidth() const -> int override;
   [[nodiscard]] auto GetHeight() const -> int override;
 
-  /// Source size of the last presented frame in reference pixels (the
-  /// `full_reference_extent` of its geometry). Empty before a frame with geometry arrives.
-  [[nodiscard]] auto presented_source_extent() const -> Extent2D;
+  /// Retain the last presented mapping for source validation after the render worker returns.
+  [[nodiscard]] auto presented_geometry() const -> ResolvedRenderGeometry;
 
   /// Number of frames that the renderer completed into this sink.
   [[nodiscard]] auto ready_frame_count() const -> std::uint64_t {
@@ -60,7 +60,7 @@ class HeadlessFrameSink final : public IFrameSink {
   int                width_  = 0;
   int                height_ = 0;
   std::vector<float> host_pixels_;
-  Extent2D           presented_source_extent_{};
+  ResolvedRenderGeometry presented_geometry_{};
 #ifdef HAVE_VULKAN
   /// The frame image and the target that a `VulkanDevice` mapping points to. The present copy
   /// waits for its submission, so the image is free when the size changes.

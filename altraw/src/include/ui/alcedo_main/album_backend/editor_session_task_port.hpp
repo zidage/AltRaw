@@ -3,17 +3,18 @@
 
 #pragma once
 
+#include <QPointer>
 #include <QString>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_map>
 
 #include "app/editor_session_ports.hpp"
+#include "ui/alcedo_main/album_backend/background_task_controller.hpp"
 
 namespace altraw::ui {
-
-class BackgroundTaskController;
 
 /// Publishes the editor-save task and its navigation locks to the shared task
 /// controller. It owns only task IDs and never coordinates save persistence.
@@ -33,7 +34,12 @@ class EditorSessionTaskPort final : public altraw::IEditorTaskPort {
   BackgroundTaskController*                  background_tasks_ = nullptr;
   mutable std::mutex                         mutex_;
   std::uint64_t                              next_id_ = 0;
-  std::unordered_map<std::uint64_t, QString> active_task_ids_;
+  struct Registration {
+    QPointer<BackgroundTaskController> tasks;
+    // Only the registry thread accesses the string. Its queued calls can outlive this port.
+    std::shared_ptr<QString>           ui_id;
+  };
+  std::unordered_map<std::uint64_t, Registration> active_tasks_;
 };
 
 }  // namespace altraw::ui

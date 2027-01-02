@@ -44,6 +44,7 @@
 #include "edit/graph/pipeline_document.hpp"
 #include "edit/graph/pipeline_graph_commands.hpp"
 #include "edit/graph/pipeline_graph_snapshot.hpp"
+#include "edit/graph/repair_operation.hpp"
 #include "edit/input/ai_denoise_model_session.hpp"
 #include "edit/input/raw_input_loader.hpp"
 #include "edit/operators/models/builtin_type_ids.hpp"
@@ -612,6 +613,36 @@ TEST_F(VulkanExportTest, TransferredRenderPreservesMixerAndFilmInvariants) {
   EXPECT_EQ(moved.coverage, cold.coverage);
   for (std::size_t i = 0; i < cold.display.size(); ++i)
     ASSERT_NEAR(moved.display[i], cold.display[i], 1.e-5f) << i;
+}
+
+TEST_F(VulkanExportTest, CropOutsideSourceSurvivesFullExport) {
+  auto             input = LoadExportInput("raw/street/_DSC0155.NEF");
+  PipelineExecutor executor(ExecutorRole::Batch);
+  executor.SetAcceleratorBackendPreference(AcceleratorBackendPreference::Vulkan);
+  const auto request = MakeExportRequest();
+  input.document->Geometry().SetCropRect({0.25f, 0.25f, 0.5f, 0.5f});
+  const auto original = Render(executor, input, request);
+  ASSERT_EQ(original.type(), CV_32FC4);
+  ASSERT_TRUE(cv::checkRange(original));
+  ASSERT_GT(original.cols, 2900);
+  ASSERT_GT(original.rows, 1900);
+  // Each disc straddles one side of the central half. All four sources lie outside it.
+  const auto x = static_cast<float>(original.cols), y = static_cast<float>(original.rows);
+  const RepairOperation left{"l", {{x / 2, y}}, 16, {x / 4, y}, RepairMode::Heal, true};
+  const RepairOperation right{"r", {{1.5f * x, y}}, 16, {1.75f * x, y}, RepairMode::Heal, true};
+  const RepairOperation top{"t", {{x, y / 2}}, 16, {x, y / 4}, RepairMode::Heal, true};
+  const RepairOperation bottom{"b", {{x, 1.5f * y}}, 16, {x, 1.75f * y}, RepairMode::Heal, true};
+  input.document->SetRepairs(std::array{&left, &right, &top, &bottom});
+  const auto repaired = Render(executor, input, request);
+  ASSERT_EQ(repaired.size(), original.size());
+  ASSERT_EQ(repaired.type(), CV_32FC4);
+  ASSERT_TRUE(cv::checkRange(repaired, true, nullptr, -0.1, 1.1));
+  const int w = original.cols, h = original.rows;
+  for (cv::Rect edge : {cv::Rect(0, h / 2 - 20, 20, 40), cv::Rect(w - 20, h / 2 - 20, 20, 40),
+                        cv::Rect(w / 2 - 20, 0, 40, 20), cv::Rect(w / 2 - 20, h - 20, 40, 20)})
+    EXPECT_GT(LargestDifference(original(edge), repaired(edge)), 1e-4) << edge;
+  const cv::Rect inside(24, 24, w - 48, h - 48);
+  EXPECT_LT(LargestDifference(original(inside), repaired(inside)), 2e-5);
 }
 
 TEST_F(VulkanExportTest, BayerExportWithoutASavedMethodUsesLmmse) {

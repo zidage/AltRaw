@@ -38,6 +38,7 @@ class ProjectModule;
  */
 class AdjustmentTransferController final : public QObject {
   Q_OBJECT
+  Q_PROPERTY(bool spotsCopied READ spotsCopied NOTIFY PackageChanged)
   Q_PROPERTY(bool packageAvailable READ package_available NOTIFY PackageChanged)
   Q_PROPERTY(QVariantList packageSummary READ package_summary NOTIFY PackageChanged)
   Q_PROPERTY(QString packageSourceTitle READ package_source_title NOTIFY PackageChanged)
@@ -115,8 +116,13 @@ class AdjustmentTransferController final : public QObject {
       -> QVariantMap;
   Q_INVOKABLE QVariantMap PasteIntoEditor(QObject* editorSession);
   Q_INVOKABLE void        Discard();
+  [[nodiscard]] bool      spotsCopied() const { return copied_spots_ != nullptr; }
+  /// Inspect destinations before the first paste. Further calls accept only selected failures.
+  Q_INVOKABLE QString     syncSpots(bool inspect, const QVariantList& targets);
+  Q_INVOKABLE void        closeSpots() { apply_coordinator_->ClearSpots(); }
 
  signals:
+  void spotsFinished(const QVariantMap& result);
   void PackageChanged();
   void PasteInProgressChanged();
   /// Result of the worker-thread part of @ref Paste.
@@ -135,6 +141,7 @@ class AdjustmentTransferController final : public QObject {
   AdjustmentTransferDialogModel*                      dialog_model_  = nullptr;  // owned child
   std::unique_ptr<AdjustmentTransferApplyCoordinator> apply_coordinator_;
 
+  std::shared_ptr<const CopiedSpots>                  copied_spots_;
   std::optional<altraw::AdjustmentTransferPackage>    copied_package_{};
   QVariantList                                        copied_summary_{};
   QString                                             copied_source_title_{};

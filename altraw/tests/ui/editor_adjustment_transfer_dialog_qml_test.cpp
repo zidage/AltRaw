@@ -13,6 +13,7 @@
 #include <QCoreApplication>
 #include <QEventLoop>
 #include <QFont>
+#include <QJSValue>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQmlError>
@@ -101,6 +102,19 @@ ApplicationWindow {
     visible: true
     property var dialog: null
     property string createError: ""
+    property bool spotsCopied: dialogMode === "spots"
+    property var requested: []
+    signal spotsFinished(var result)
+    function syncSpots(inspect, ids) {
+        requested = ids
+        const outcomes = {}
+        for (const id of [1, 2, 3])
+            outcomes[id] = {ready: inspect && id < 3, failed: !inspect && id === 2,
+                            applied: !inspect && id === 1, reason: id === 3 ? "Grid" : ""}
+        Qt.callLater(() => spotsFinished({photos: outcomes}))
+        return ""
+    }
+    function closeSpots() {}
 
     Component.onCompleted: {
         var comp = Qt.createComponent(dialogComponentUrl)
@@ -109,7 +123,9 @@ ApplicationWindow {
             return
         }
         root.dialog = comp.createObject(root, {
-            "mode": dialogMode,
+            "mode": spotsCopied ? "paste" : dialogMode,
+            "transfer": spotsCopied ? root : null,
+            "destinations": [{elementId: 1}, {elementId: 2}, {elementId: 3}],
             "pasteStrategy": "paste",
             "sourceTitle": "Copied source",
             "adjustmentRows": dialogRows,
@@ -274,11 +290,11 @@ void ClickRightEdge(QQuickWindow* window, QObject* object) {
 }
 
 auto ActionTextColor(QObject* button) -> QColor {
-  auto* content = button->property("contentItem").value<QObject*>();
-  if (content == nullptr) {
-    return {};
-  }
-  return content->property("color").value<QColor>();
+  auto* content = button->property("contentItem").value<QQuickItem*>();
+  if (content == nullptr) return {};
+  for (auto* child : content->childItems())
+    if (child->property("text").isValid()) return child->property("color").value<QColor>();
+  return {};
 }
 
 // ============================================================================
@@ -308,6 +324,46 @@ TEST(AdjustmentTransferDialogQmlTest, LoadsInPasteModeWithPasteAcceptLabel) {
   ASSERT_NE(accept, nullptr);
   EXPECT_TRUE(accept->property("text").toString().contains(QStringLiteral("Paste")));
   EXPECT_FALSE(accept->property("text").toString().contains(QStringLiteral("Merge")));
+}
+
+TEST(AdjustmentTransferDialogQmlTest, SpotPasteKeepsItemsBesideDestinations) {
+  const QVariantMap                  row{{"section", "Spot Healing"},
+                                         {"label", "Heal spot"},
+                                         {"value", "17 px"},
+                                         {"itemSection", 8},
+                                         {"key", "spot"}};
+  AdjustmentTransferDialogQmlHarness harness("spots", nullptr, {row});
+  auto* items  = qobject_cast<QQuickItem*>(harness.find("adjustmentTransferItemPane"));
+  auto* photos = qobject_cast<QQuickItem*>(harness.find("adjustmentTransferDestinations"));
+  ASSERT_NE(items, nullptr);
+  ASSERT_NE(photos, nullptr);
+  for (int width : {1200, 900}) {
+    harness.window->setWidth(width);
+    ProcessEvents(60);
+    ASSERT_TRUE(items->isVisible() && photos->isVisible());
+    EXPECT_GT(items->width(), 160);
+    EXPECT_GT(photos->width(), 160);
+    EXPECT_LE(items->mapToItem(photos, QPointF(items->width(), 0)).x(), 0);
+    EXPECT_LE(photos->mapToScene(QPointF(photos->width(), 0)).x(), width);
+  }
+}
+
+TEST(AdjustmentTransferDialogQmlTest, SpotPasteOffersOnlyFailedPhotosForRetry) {
+  AdjustmentTransferDialogQmlHarness harness("spots", nullptr, {});
+  auto*                              dialog = harness.dialog();
+  ASSERT_NE(dialog, nullptr) << harness.createError().toStdString();
+  auto* accept = harness.find("adjustmentTransferAcceptButton");
+  ASSERT_NE(accept, nullptr);
+  ASSERT_TRUE(accept->property("enabled").toBool());
+  for (const auto count : {2, 1}) {
+    ASSERT_TRUE(QMetaObject::invokeMethod(dialog, "runSpots", Q_ARG(QVariant, QVariant(false))));
+    ProcessEvents(60);
+    const auto ids = harness.window->property("requested").value<QJSValue>().toVariant().toList();
+    ASSERT_EQ(ids.size(), count);
+    EXPECT_EQ(ids.last().toInt(), 2);
+    EXPECT_EQ(accept->property("text").toString(), "Retry selected");
+  }
+  EXPECT_TRUE(harness.warnings.isEmpty()) << harness.warnings.join('\n').toStdString();
 }
 
 TEST(AdjustmentTransferDialogQmlTest, TransferSurfaceHasNoPipelineMergeOperation) {
@@ -427,7 +483,7 @@ TEST(AdjustmentTransferDialogQmlTest, NodeAndItemSelectAllUseThreeStateCheckboxe
   EXPECT_TRUE(node_select_all->property("checked").toBool());
 }
 
-TEST(AdjustmentTransferDialogQmlTest, ClearButtonsUseWhiteTextAndClearTheirOwnedScope) {
+TEST(AdjustmentTransferDialogQmlTest, ClearButtonsUseThemeInkAndClearTheirOwnedScope) {
   DialogQmlHistoryFixture fixture;
   auto                    model = OpenModel(fixture);
   ASSERT_NE(model, nullptr);
@@ -440,8 +496,8 @@ TEST(AdjustmentTransferDialogQmlTest, ClearButtonsUseWhiteTextAndClearTheirOwned
   auto* item_clear = harness.find(QStringLiteral("transferItemClearButton"));
   ASSERT_NE(node_clear, nullptr);
   ASSERT_NE(item_clear, nullptr);
-  EXPECT_EQ(ActionTextColor(node_clear), QColor(QStringLiteral("#FFFFFF")));
-  EXPECT_EQ(ActionTextColor(item_clear), QColor(QStringLiteral("#FFFFFF")));
+  EXPECT_EQ(ActionTextColor(node_clear), AppTheme::Instance().iconColor());
+  EXPECT_EQ(ActionTextColor(item_clear), AppTheme::Instance().iconColor());
 
   // Item Clear only clears the focused node; other nodes stay checked.
   ClickCenter(harness.window, item_clear);
@@ -461,7 +517,7 @@ TEST(AdjustmentTransferDialogQmlTest, ClearButtonsUseWhiteTextAndClearTheirOwned
   EXPECT_FALSE(accept->property("enabled").toBool());
 }
 
-TEST(AdjustmentTransferDialogQmlTest, TransferDialogActionButtonsAlwaysUseWhiteEnabledText) {
+TEST(AdjustmentTransferDialogQmlTest, TransferDialogActionsUseThemeInkForEachButtonKind) {
   DialogQmlHistoryFixture fixture;
   auto                    model = OpenModel(fixture);
   ASSERT_NE(model, nullptr);
@@ -470,13 +526,14 @@ TEST(AdjustmentTransferDialogQmlTest, TransferDialogActionButtonsAlwaysUseWhiteE
   ASSERT_NE(harness.dialog(), nullptr) << harness.warnings.join("\n").toStdString()
                                        << "| createError=" << harness.createError().toStdString();
 
-  const QColor white{QStringLiteral("#FFFFFF")};
+  const auto& theme = AppTheme::Instance();
   for (const char* name : {"adjustmentTransferCancelButton", "adjustmentTransferAcceptButton",
                            "transferNodeClearButton", "transferItemClearButton"}) {
     auto* button = harness.find(QString::fromLatin1(name));
     ASSERT_NE(button, nullptr) << name;
     ASSERT_TRUE(button->property("enabled").toBool()) << name;
-    EXPECT_EQ(ActionTextColor(button), white) << name;
+    const bool accent = button->property("kind").toString() == "accent";
+    EXPECT_EQ(ActionTextColor(button), accent ? theme.bgCanvasColor() : theme.iconColor()) << name;
   }
 }
 
@@ -725,11 +782,11 @@ TEST(AdjustmentTransferDialogQmlTest, TransferDialogUsesThemeTypographyAndSelect
   ASSERT_NE(node_list->parentItem(), nullptr);
   EXPECT_EQ(node_list->parentItem()->property("color").value<QColor>(), theme.bgBaseColor());
 
-  // The primary action keeps the documented accent CTA with white text.
+  // The accent action uses canvas ink.
   auto* accept = harness.find(QStringLiteral("adjustmentTransferAcceptButton"));
   ASSERT_NE(accept, nullptr);
   EXPECT_EQ(accept->property("kind").toString(), QStringLiteral("accent"));
-  EXPECT_EQ(ActionTextColor(accept), QColor(QStringLiteral("#FFFFFF")));
+  EXPECT_EQ(ActionTextColor(accept), theme.bgCanvasColor());
 }
 
 // ============================================================================

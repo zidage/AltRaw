@@ -478,8 +478,8 @@ auto ProjectVersionIsSupported(std::string_view version) -> bool {
 auto ProjectMetadataIsSupported(const nlohmann::json& metadata) -> bool {
   const auto& version = metadata.at("project_file_version").get_ref<const std::string&>();
 #ifndef ALCEDO_ENABLE_BRUSH_MASK
-  // A project that uses Mixers may also contain Brush objects.
-  if (version == kMixerProjectFileVersion &&
+  // Both newer project formats can also contain Brush objects.
+  if ((version == kMixerProjectFileVersion || version == kRepairProjectFileVersion) &&
       metadata.contains(nlohmann::json::json_pointer{"/data_summary/tables/BrushObject"})) {
     return false;
   }

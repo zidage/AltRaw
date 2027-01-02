@@ -1094,6 +1094,25 @@ auto PresentEditorHistoryCommit(const std::string& field_key, const std::string&
 
 auto PresentEditorHistoryCommit(const altraw::EditorHistoryCommit& commit)
     -> EditorHistoryCommitPresentation {
+  if (commit.presentation_key ==
+      altraw::PresentationKeyForOperation(altraw::PipelineEditOperationKind::EditRepairs)) {
+    EditorHistoryCommitPresentation out;
+    out.display_name  = QCoreApplication::translate("RepairHistory", "Spot Healing");
+    const auto counts = nlohmann::json::parse(commit.presentation_args_json, nullptr, false);
+    if (counts.is_object()) {
+      QStringList details;
+      const int   added = counts.value("added", 0), modified = counts.value("modified", 0),
+                removed = counts.value("removed", 0);
+      if (added) details << QCoreApplication::translate("RepairHistory", "Added %1").arg(added);
+      if (modified)
+        details << QCoreApplication::translate("RepairHistory", "Modified %1").arg(modified);
+      if (removed)
+        details << QCoreApplication::translate("RepairHistory", "Removed %1").arg(removed);
+      out.delta_text = details.join(QCoreApplication::translate("RepairHistory", ", "));
+      out.after_text = out.delta_text;
+    }
+    return out;
+  }
   if (const auto graph = PresentGraphOperation(commit)) {
     return *graph;
   }

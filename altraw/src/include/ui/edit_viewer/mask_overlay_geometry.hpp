@@ -59,26 +59,29 @@ enum class MaskOverlayMode : std::uint8_t {
 
 /** @brief Source kind whose controls are shown. None when the overlay is hidden. */
 enum class MaskOverlaySourceKind : std::uint8_t {
-  None            = 0,
-  Brush           = 1,
-  Radial          = 2,
-  LinearGradient  = 3,
+  None           = 0,
+  Brush          = 1,
+  Radial         = 2,
+  LinearGradient = 3,
+  Repair         = 4,
 };
 
 /** @brief Finite selected-source handle identity. Not a per-dab proxy. */
 enum class MaskOverlayHandleId : std::uint8_t {
-  None                 = 0,
-  BrushMove            = 1,
-  RadialCenter         = 2,
-  RadialMajor          = 3,
-  RadialMinor          = 4,
-  RadialRotate         = 5,
-  RadialInnerFeather   = 6,
-  RadialOuterFeather   = 7,
-  LinearOrigin         = 8,
-  LinearDirection      = 9,
-  LinearStartBoundary  = 10,
-  LinearEndBoundary    = 11,
+  None                = 0,
+  BrushMove           = 1,
+  RadialCenter        = 2,
+  RadialMajor         = 3,
+  RadialMinor         = 4,
+  RadialRotate        = 5,
+  RadialInnerFeather  = 6,
+  RadialOuterFeather  = 7,
+  LinearOrigin        = 8,
+  LinearDirection     = 9,
+  LinearStartBoundary = 10,
+  LinearEndBoundary   = 11,
+  RepairSource        = 12,
+  RepairTarget        = 13,
 };
 
 /**

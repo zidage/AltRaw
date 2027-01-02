@@ -35,6 +35,7 @@ class AdjustmentTransferDialogModel final : public QObject {
   Q_PROPERTY(altraw::ui::AdjustmentTransferVersionListModel* versions READ versions CONSTANT)
   Q_PROPERTY(altraw::ui::AdjustmentTransferNodeListModel* nodes READ nodes CONSTANT)
   Q_PROPERTY(altraw::ui::AdjustmentTransferItemListModel* items READ items CONSTANT)
+  Q_PROPERTY(int spotsSelected READ spotsSelected NOTIFY StateChanged)
   Q_PROPERTY(QString selectedVersionId READ selected_version_id NOTIFY StateChanged)
   Q_PROPERTY(QString selectedVersionName READ selected_version_name NOTIFY StateChanged)
   Q_PROPERTY(QString focusedNodeId READ focused_node_id NOTIFY StateChanged)
@@ -96,6 +97,15 @@ class AdjustmentTransferDialogModel final : public QObject {
   [[nodiscard]] auto error_text() const -> QString { return error_text_; }
   [[nodiscard]] auto excluded_ai_mask_notice() const -> QString;
   [[nodiscard]] auto has_source() const -> bool { return read_.has_value(); }
+
+  int                spotsSelected() const { return static_cast<int>(SelectedSpots().size()); }
+  /// Enabled circular targets selected separately from the portable adjustment package.
+  [[nodiscard]] auto SelectedSpots() const -> std::vector<std::string>;
+  /// Read only the Version selected in Copy. The view expires on a source or Version change.
+  [[nodiscard]] auto SelectedDocument() const -> const PipelineDocument* {
+    return read_ ? &read_->document : nullptr;
+  }
+  [[nodiscard]] auto SourceElement() const -> sl_element_id_t { return graph_->GetElementId(); }
 
   /// Stable typed selection of every checked, enabled item.
   [[nodiscard]] auto BuildSelection() const -> altraw::AdjustmentTransferSelection;

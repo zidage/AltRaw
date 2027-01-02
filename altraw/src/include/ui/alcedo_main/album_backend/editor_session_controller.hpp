@@ -166,6 +166,7 @@ class EditorSessionController final : public QObject, public IEditorAdjustmentSu
   // The eyedropper tools (#1323, EY2 #1458): the armed tool owns the left button of the viewport.
   Q_PROPERTY(EditorEyedropperController* eyedropper READ eyedropper CONSTANT)
   Q_PROPERTY(EditorMaskCreationAdapter* maskCreation READ mask_creation CONSTANT)
+  Q_PROPERTY(QObject* repairs MEMBER repairs_ CONSTANT)
   // Phase 5D: the render coordinator has in-flight or pending work for this
   // session. QML binds a busy indicator to it. Reflects backend render_busy()
   // (coordinator diagnostics). Busy and inflight-reason changes use dedicated
@@ -823,6 +824,8 @@ class EditorSessionController final : public QObject, public IEditorAdjustmentSu
   bool                                  detail_after_comparison_ = false;
   std::unique_ptr<EditorCurveHistogramController> curve_histogram_controller_;
   std::unique_ptr<EditorEyedropperController>     eyedropper_;
+  QObject*                                        repairs_ = nullptr;
+  QString                                         panel_before_repair_;
   std::unique_ptr<EditorMaskCreationAdapter>     mask_creation_;
   std::shared_ptr<altraw::MaskThumbnailService>  mask_thumbnail_service_;
 };

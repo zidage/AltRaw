@@ -29,6 +29,7 @@
 #include "ui/alcedo_main/album_backend/album_catalog.hpp"
 #include "ui/alcedo_main/album_backend/editor_node_controller.hpp"
 #include "ui/alcedo_main/album_backend/editor_panel_presentation.hpp"
+#include "ui/alcedo_main/album_backend/editor_repair_controls.hpp"
 #include "ui/alcedo_main/album_backend/interaction_policy_controller.hpp"
 #include "ui/edit_viewer/frame_sink.hpp"
 #include "ui/editor_rhi/direct_frame_sink.hpp"
@@ -241,6 +242,38 @@ EditorSessionController::EditorSessionController(altraw::IEditorSessionBackend* 
                                           scope_controller_->session_epoch());
           });
   mask_creation_    = std::make_unique<EditorMaskCreationAdapter>(this);
+  auto* repairs     = new EditorRepairControls(
+      [this](EditorRepairInput input) {
+        if (!session_backend_) return RejectedResult(tr("No photo is open"));
+        if (const auto refusal = UserStateChangeRefusalText(); !refusal.isEmpty())
+          return RejectedResult(refusal);
+        return session_backend_->SubmitRepair(std::move(input));
+      },
+      [this] { return pipeline_document(); },
+      [this] {
+        auto* view =
+            qobject_cast<editor_rhi::EditorInteractionController*>(interaction_controller_.data());
+        return view ? view->maskEditViewMapping() : MaskEditViewMapping{};
+      },
+      this);
+  repairs_ = repairs;
+  // A new base frame replaces the detail patch. Request its region again after a repair.
+  connect(repairs, &QAbstractItemModel::modelReset, this, [this, repairs] {
+    if (!repairs->active() || active_adjustment_panel_ != "repairs") return;
+    auto* view =
+        qobject_cast<editor_rhi::EditorInteractionController*>(interaction_controller_.data());
+    if (view && view->viewerViewState().allow_detail_patch)
+      submitViewChange(
+          static_cast<int>(editor_rhi::EditorInteractionController::ViewChangeKind::DetailRefresh));
+  });
+  connect(repairs, &EditorRepairControls::changed, this, [this, repairs] {
+    if (repairs->active() && active_adjustment_panel_ != "repairs") {
+      panel_before_repair_ = active_adjustment_panel_;
+      SetActiveAdjustmentPanel("repairs", true);
+    } else if (!repairs->active() && active_adjustment_panel_ == "repairs") {
+      SetActiveAdjustmentPanel(panel_before_repair_, true);
+    }
+  });
   connect(mask_creation_.get(), &EditorMaskCreationAdapter::maskCreationChanged, this,
           &EditorSessionController::SyncMaskAdjustmentPanel);
   connect(scope_controller_.get(), &EditorScopeController::FrameRequested, this, [this]() {
@@ -2508,7 +2541,7 @@ void EditorSessionController::ApplySelectedAdjustmentNode(const altraw::NodeId& 
   if (session_backend_ != nullptr) {
     (void)session_backend_->SetAdjustmentProjectionNode(node_id);
   }
-  if (comparison_was_active_) return;
+  if (comparison_was_active_ || active_adjustment_panel_ == "repairs") return;
   const bool mixer = kind == EditorNodeKind::ParallelMixer || kind == EditorNodeKind::LayerMixer;
   if (mixer && !node_id.Empty()) {
     if (active_adjustment_panel_ != "mixer" && active_adjustment_panel_ != "compare" &&
@@ -2584,6 +2617,7 @@ void EditorSessionController::SaveFilmstripUiPrefs() const {
 
 auto EditorSessionController::NormalizeAdjustmentPanel(const QString& panel) -> QString {
   const QString key = panel.trimmed().toLower();
+  if (key == "repairs") return key;
   if (key == QLatin1String("mixer")) return key;
   if (key == QLatin1String("look") || key == QLatin1String("color")) {
     return QStringLiteral("look");
@@ -2659,6 +2693,7 @@ auto EditorSessionController::pipeline_document() const
 
 void EditorSessionController::set_active_adjustment_panel(const QString& panel) {
   const QString normalized = NormalizeAdjustmentPanel(panel);
+  if (normalized == "repairs" || active_adjustment_panel_ == "repairs") return;
   if (normalized == "mixer" || (node_controller_ && node_controller_->has_selected_mixer())) return;
   if (normalized == QLatin1String("masks") &&
       (!mask_creation_ || !mask_creation_->mask_controls_active())) {
@@ -2787,7 +2822,8 @@ void EditorSessionController::LoadDesktopUiPrefs() {
   QSettings settings;
   active_adjustment_panel_ = NormalizeAdjustmentPanel(
       settings.value(QLatin1String(kActiveAdjustmentPanelKey), QStringLiteral("tone")).toString());
-  if (active_adjustment_panel_ == "mixer" || active_adjustment_panel_ == QLatin1String("masks") ||
+  if (active_adjustment_panel_ == "repairs" || active_adjustment_panel_ == "mixer" ||
+      active_adjustment_panel_ == QLatin1String("masks") ||
       active_adjustment_panel_ == QLatin1String("compare")) {
     active_adjustment_panel_ = QStringLiteral("tone");
   }
@@ -2797,7 +2833,8 @@ void EditorSessionController::LoadDesktopUiPrefs() {
 
 void EditorSessionController::SaveDesktopUiPrefs() const {
   // Mask and Compare pages exist only while their mode is active; never restore them at startup.
-  if (active_adjustment_panel_ == "mixer" || active_adjustment_panel_ == QLatin1String("masks") ||
+  if (active_adjustment_panel_ == "repairs" || active_adjustment_panel_ == "mixer" ||
+      active_adjustment_panel_ == QLatin1String("masks") ||
       active_adjustment_panel_ == QLatin1String("compare")) {
     return;
   }

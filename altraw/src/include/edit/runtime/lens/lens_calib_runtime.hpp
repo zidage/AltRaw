@@ -50,6 +50,8 @@ enum class LensCalibInterpolation : std::int32_t {
 };
 
 struct LensCalibGpuParams {
+  bool         operator==(const LensCalibGpuParams&) const = default;
+
   std::int32_t version = 1;
 
   std::int32_t src_width  = 0;

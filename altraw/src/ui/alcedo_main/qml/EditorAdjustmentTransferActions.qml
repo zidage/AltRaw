@@ -33,7 +33,8 @@ QtObject {
     // A blocked request leaves the dialog closed and emits its policy reason.
     function requestPasteAdjustments() {
         if (!adjustmentTransfer || !adjustmentTransferDialog
-                || !adjustmentTransfer.packageAvailable || !hasTargets) {
+                || !(adjustmentTransfer.packageAvailable || adjustmentTransfer.spotsCopied)
+                || !hasTargets) {
             return
         }
         if (!pasteEnabled) {
@@ -48,7 +49,7 @@ QtObject {
         adjustmentTransferDialog.open()
     }
 
-    // Applies Paste while its current policy gate allows it. Paste creates a
+    // Applies Paste while the interaction policy allows it. Paste creates a
     // root-relative Version per target. Merge is not a product action.
     function applyPaste(strategy) {
         if (!adjustmentTransfer || !hasTargets) {

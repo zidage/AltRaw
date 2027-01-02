@@ -28,6 +28,7 @@
 #include "edit/graph/pipeline_graph_snapshot.hpp"
 #include "edit/history/commit_graph.hpp"
 #include "edit/history/commit_types.hpp"
+#include "edit/history/pipeline_history_format.hpp"
 #include "edit/mask/mask_asset.hpp"
 #include "edit/pipeline/pipeline_accelerator.hpp"
 #include "edit/runtime/lut_resource_resolver.hpp"
@@ -161,7 +162,9 @@ class PipelineMgmtService final {
 
  public:
   /// Prevent an older editor from isolating the new journal on recovery.
-  void RequireMixerVersion() const { storage_->RequireMixerVersion(); }
+  void RequireProjectFeature(ProjectFeature feature) const {
+    storage_->RequireProjectFeature(feature);
+  }
 
   PipelineMgmtService() = delete;
   /**

@@ -79,14 +79,14 @@ auto HeadlessFrameSink::MapResourceForWrite(FrameMemoryDomain preferred_domain)
 void HeadlessFrameSink::NotifyFrameReady(const FrameCompletionSubmission& submission) {
   if (!submission.geometry.full_reference_extent.Empty()) {
     std::lock_guard lock(mutex_);
-    presented_source_extent_ = submission.geometry.full_reference_extent;
+    presented_geometry_ = submission.geometry;
   }
   ready_frame_count_.fetch_add(1, std::memory_order_acq_rel);
 }
 
-auto HeadlessFrameSink::presented_source_extent() const -> Extent2D {
+auto HeadlessFrameSink::presented_geometry() const -> ResolvedRenderGeometry {
   std::lock_guard lock(mutex_);
-  return presented_source_extent_;
+  return presented_geometry_;
 }
 
 auto HeadlessFrameSink::GetWidth() const -> int {

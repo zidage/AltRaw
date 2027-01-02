@@ -223,6 +223,7 @@ auto GraphCompiler::MakeStaticPlanKey(const PipelineDocument&     document,
                                       const DevelopCompileSource& source,
                                       std::uint32_t backend_capability_version) -> StaticPlanKey {
   StaticPlanKey key;
+  // Geometry binds sparse input per frame. Adding or removing a repair keeps this static plan.
   key.topology_hash              = HashGraphTopology(document);
   key.source_layout              = ResolveDevelopSourceLayout(document, source);
   key.backend_capability_version = backend_capability_version;

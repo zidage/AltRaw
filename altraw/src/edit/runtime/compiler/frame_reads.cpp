@@ -3,12 +3,14 @@
 
 #include <algorithm>
 #include <map>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "edit/graph/color_grade_node_model.hpp"
 #include "edit/runtime/compiled_grade_mask.hpp"
+#include "edit/runtime/execution_plan.hpp"
 #include "region_requirements.hpp"
 #include "scene_lowering.hpp"
 
@@ -25,8 +27,9 @@ void AddObservations(const ExecutionPlan& plan, FrameObservations observations,
   }
   if (const auto* sample = observations.sample) {
     if (sample->stage == PipelineSampleStage::DevelopCameraRgb) {
-      roots.push_back(
-          {FrameReadKind::CameraRgb, plan.geometry_output, plan.geometry_output.producer});
+      roots.push_back({FrameReadKind::CameraRgb,
+                       plan.repair_reads.empty() ? plan.geometry_output : plan.sensor_linear_output,
+                       plan.geometry_output.producer});
     } else if (const auto* grade = plan.FindGrade(sample->grade_id)) {
       const auto kind = sample->stage == PipelineSampleStage::GradeInput ? FrameReadKind::GradeInput
                                                                          : FrameReadKind::HlsInput;
@@ -63,6 +66,20 @@ void AddObservations(const ExecutionPlan& plan, FrameObservations observations,
 }
 
 }  // namespace
+
+auto ExecutionPlan::RequiredRepairReads(const FrameReads& reads) const
+    -> std::span<const RepairRead> {
+  if (repair_reads.empty()) return {};
+  // A camera observation can still need Geometry when the scene is already cached.
+  bool reads_sensor = false;
+  for (const auto index : reads.required_passes) {
+    const auto kind = passes.at(index).kind;
+    if (kind == GpuPassKind::GeometryResample) reads_sensor = true;
+    if (reads_sensor && (kind == GpuPassKind::CameraToAp1 || kind == GpuPassKind::DisplayToAp1))
+      return repair_reads;
+  }
+  return {};
+}
 
 auto compiler::ActiveLayerMode(const PipelineDocument& document, const NodeId& owner) -> LayerMode {
   const auto* mixer = dynamic_cast<const MixerNodeModel*>(document.Graph().FindNode(owner));

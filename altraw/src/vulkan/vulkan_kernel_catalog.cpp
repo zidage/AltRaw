@@ -30,6 +30,7 @@
 #include "vulkan/vulkan_primary_grade_neighbor_kernels.hpp"
 #include "vulkan/vulkan_raw_core_kernels.hpp"
 #include "vulkan/vulkan_raw_pack_kernels.hpp"
+#include "vulkan/vulkan_repair_kernels.hpp"
 #include "vulkan/vulkan_scope_kernels.hpp"
 #include "vulkan/vulkan_sharpen_kernels.hpp"
 #include "vulkan/vulkan_skin_retouch_kernels.hpp"
@@ -84,6 +85,9 @@ auto VulkanKernelCatalog() -> std::vector<VulkanKernelDescriptor> {
     catalog.push_back(std::move(kernel));
   }
   for (auto& kernel : mixer_kernels::AllDescriptors()) {
+    catalog.push_back(std::move(kernel));
+  }
+  for (auto& kernel : repair_kernels::AllDescriptors()) {
     catalog.push_back(std::move(kernel));
   }
 #ifdef ALCEDO_ENABLE_BRUSH_MASK

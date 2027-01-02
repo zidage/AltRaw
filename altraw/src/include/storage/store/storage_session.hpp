@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "edit/history/pipeline_history_format.hpp"
 #include "image/image.hpp"
 #include "sleeve/sleeve_element/sleeve_element.hpp"
 #include "storage/store/database.hpp"
@@ -43,7 +44,8 @@ class StorageSession {
  public:
   /// Opens a connection of @p database and takes its lock. Throws std::runtime_error when the
   /// connection cannot be opened.
-  explicit StorageSession(Database& database, std::function<void()> require_mixer_version = {});
+  explicit StorageSession(Database&                           database,
+                          std::function<void(ProjectFeature)> require_version = {});
   StorageSession(const StorageSession&)                    = delete;
   StorageSession(StorageSession&&)                         = delete;
   auto operator=(const StorageSession&) -> StorageSession& = delete;

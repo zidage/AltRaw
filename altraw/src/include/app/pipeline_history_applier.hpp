@@ -10,11 +10,12 @@
 #include <string_view>
 #include <vector>
 
+#include "edit/graph/pipeline_document.hpp"
+#include "edit/graph/pipeline_graph.hpp"
+#include "edit/graph/repair_operation.hpp"
 #include "edit/history/commit_types.hpp"
 #include "edit/history/edit_commit.hpp"
 #include "edit/history/pipeline_edit_batch.hpp"
-#include "edit/graph/pipeline_document.hpp"
-#include "edit/graph/pipeline_graph.hpp"
 #include "json.hpp"
 
 namespace altraw {
@@ -53,6 +54,14 @@ struct PipelineHistoryApplyContext {
  */
 [[nodiscard]] auto FieldOwnedParameterJson(std::string_view field_key, const nlohmann::json& json)
     -> nlohmann::json;
+
+/// Resolve a validated repair batch without changing the document. The returned pointers
+/// borrow the document and the batch until publication. Throw on a mismatch at any step.
+[[nodiscard]] auto ResolveRepairOrder(const PipelineDocument&            document,
+                                      const PipelineEditBatch&           batch,
+                                      PipelineEditApplyDirection         direction,
+                                      const PipelineHistoryApplyContext& context = {})
+    -> std::vector<const RepairOperation*>;
 
 /**
  * @brief Apply one typed batch to the live document in @p direction.

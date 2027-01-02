@@ -16,8 +16,8 @@
 #include <vector>
 
 #include "edit/history/edit_commit.hpp"
-#include "edit/history/mixer_persistence.hpp"
 #include "edit/history/pipeline_document_checkpoint.hpp"
+#include "edit/history/project_persistence.hpp"
 #include "storage/mapper/duckorm/duckdb_expr.hpp"
 #include "storage/mapper/duckorm/duckdb_orm.hpp"
 #include "storage/mapper/duckorm/duckdb_statement.hpp"
@@ -125,9 +125,9 @@ auto HashStrings(std::span<const commit_hash_t> hashes) -> std::vector<std::stri
 
 }  // namespace
 
-CommitGraphStore::CommitGraphStore(duckorm::Connection&  conn,
-                                   std::function<void()> require_mixer_version)
-    : require_mixer_version_(std::move(require_mixer_version)),
+CommitGraphStore::CommitGraphStore(duckorm::Connection&                conn,
+                                   std::function<void(ProjectFeature)> require_version)
+    : require_version_(std::move(require_version)),
       conn_(conn),
       commit_mapper_(conn),
       version_ref_mapper_(conn),
@@ -475,14 +475,14 @@ void CommitGraphStore::MaterializeAll(
   std::vector<EditCommitMapperParams> new_commit_rows;
   std::vector<std::pair<commit_hash_t, const EditCommitAttribution*>> new_attributions;
   for (const auto* materialization : materializations) {
-    ProtectMixerCheckpoint(materialization->image_state.serialized_pipeline_state,
-                           require_mixer_version_);
+    ProtectProjectCheckpoint(materialization->image_state.serialized_pipeline_state,
+                             require_version_);
     for (const auto& commit : materialization->commits) {
       const auto hash = commit.GetCommitHash();
       if (stored_hashes.contains(hash)) {
         continue;
       }
-      ProtectMixerEdit(commit.GetPayloadJSON(), require_mixer_version_);
+      ProtectProjectEdit(commit.GetPayloadJSON(), require_version_);
       new_commit_rows.push_back(ToCommitParams(commit));
       // A stored commit was written with its attribution in one transaction, so only a new
       // commit can bring an attribution row.
@@ -788,8 +788,8 @@ void CommitGraphStore::InsertRootPipelines(std::span<const EncodedRootPipeline> 
   std::vector<ImageEditStateMapperParams> image_edit_state_rows;
   image_edit_state_rows.reserve(roots.size());
   for (const auto& root : roots) {
-    ProtectMixerCheckpoint(root.materialization.image_state.serialized_pipeline_state,
-                           require_mixer_version_);
+    ProtectProjectCheckpoint(root.materialization.image_state.serialized_pipeline_state,
+                             require_version_);
     for (const auto& ref : root.materialization.version_refs) {
       version_ref_rows.push_back(ToVersionRefParams(ref));
     }

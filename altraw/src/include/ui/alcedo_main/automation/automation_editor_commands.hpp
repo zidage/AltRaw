@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QString>
 
+#include "edit/geometry/resolved_render_geometry.hpp"
 #include "edit/geometry/types.hpp"
 #include "ui/alcedo_main/album_backend/application_module_host.hpp"
 #include "ui/alcedo_main/album_backend/editor_session_controller.hpp"
@@ -51,6 +52,10 @@ auto AutomationEditorCatalogFields() -> QJsonArray;
                                                   ui::ApplicationModuleHost* host,
                                                   QString* error = nullptr) -> bool;
 
+/// Exact mapping for validation of the target and all translated source samples.
+auto               AutomationPresentedGeometry(const ui::EditorSessionController& editor)
+    -> ResolvedRenderGeometry;
+
 /// Full uncropped reference extent from the presented frame. Empty before first presentation.
 auto               AutomationReferenceExtent(const ui::EditorSessionController& editor) -> Extent2D;
 
@@ -58,6 +63,11 @@ auto               AutomationReferenceExtent(const ui::EditorSessionController& 
 [[nodiscard]] auto RegisterAutomationMaskCommands(AutomationCommandRegistry& registry,
                                                   ui::ApplicationModuleHost* host,
                                                   QString* error = nullptr) -> bool;
+
+/// Read and edit ordered photo repairs on the open Version.
+[[nodiscard]] auto RegisterAutomationRepairCommands(AutomationCommandRegistry& registry,
+                                                    ui::ApplicationModuleHost* host,
+                                                    QString* error = nullptr) -> bool;
 
 /// Registers `render.preview`: the imported root and the working values of the open image as
 /// PNG files, rendered through the editor image render port. @p host must outlive every

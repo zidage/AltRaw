@@ -222,6 +222,7 @@ class EditorSessionRenderSchedulerPort final : public altraw::IEditorPipelineSch
    * Completion runs once on the worker after the render lock is released: Completed with every
    * image, Failed with the real error and no image, or Cancelled with no image.
    */
+  bool               ScheduleRepair(std::function<void(PipelineExecutor&)> work) override;
   auto               ScheduleImages(altraw::EditorImageRenderRequest    request,
                                     altraw::EditorImageRenderCompletion on_complete, std::string* error)
       -> std::uint64_t override;
