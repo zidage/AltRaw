@@ -742,10 +742,13 @@ Use the Library, export and Settings hosts in the table above. Obtain mock appro
      Show the verified manifest icon before the name. Include author, version, description and enable control.
      Show dependency and load errors on the affected card. Keep disabled packages visible.
      Do not add a separate expandable details area for Portrait Retouch or any other package.
-   - **Python** embeds the PA1 index field directly below Installed. Use compact `IconActionButton` controls.
-     Put `reset.svg` beside the field label. Disable it at the default URL.
-     Put `retry.svg` beside the address. Change its tooltip and accessible name from Check to
-     Save and check when the address changes. Show progress during the check.
+   - **Python** embeds the PA1 index field directly below Installed. Put both actions together
+     at the right of the address field in the same row. Use two compact `IconActionButton` controls
+     with identical size, fill, padding, hover and focus behavior.
+     Reset uses the existing `reset.svg`. Disable it at the default URL.
+     Check connectivity uses the supplied Tabler `heart-check.svg`. Preserve its paths and stroke.
+     Change its tooltip and accessible name to Save and check connectivity when the address changes.
+     Show progress during the check.
      Keep validation and error reporting. Use the existing index owner.
      Remove the standalone Python category and the link to a separate runtime or mirror page.
    Let each package choose where to expose its preferences. Recommend a native overlay from the card.
@@ -767,7 +770,8 @@ A failed validation keeps the draft visible and leaves the prior settings and ac
 - [ ] Test 0, 1, 4, 5 and 8 installed packages. Verify page bounds, icon identity and retained state
   across pages. Check the overlay, explicit placement and a package without preferences.
   Verify that the Python controls work inside Extensions without a separate sidebar entry.
-  Check the actual SVG sources, icon-only actions, tooltips, accessible names and keyboard operation.
+  Check the reset and heart-check SVG sources, adjacent positions, matching geometry and style,
+  translated tooltips, accessible names and keyboard operation at normal and minimum widths.
 - [ ] Verify no child on view creation or parameter edits. Check the approved layouts at minimum width,
   translated labels, tab order, accessible names, empty lists and errors on a desktop.
 

@@ -146,6 +146,8 @@ and width are normalized to Alcedo's icon style; its path geometry is unchanged.
 Icon source: https://github.com/tabler/tabler-icons/blob/main/icons/outline/database-cog.svg
 Usage note: The temporary Photoshop tab uses the unmodified brand-adobe-photoshop outline.
 Icon source: https://github.com/tabler/tabler-icons/blob/main/icons/outline/brand-adobe-photoshop.svg
+The Python index connectivity action uses the unmodified heart-check outline.
+Icon source: https://github.com/tabler/tabler-icons/blob/main/icons/outline/heart-check.svg
 
 Icon source: https://github.com/tabler/tabler-icons/blob/main/icons/outline/exclamation-mark.svg
 
