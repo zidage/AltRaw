@@ -55,6 +55,8 @@ struct AutomationRequest {
   QJsonValue  id;
   QString     method;
   QJsonObject params;
+  /// Private transport metadata for short CLI connections only. Never part of params.
+  QString     cli_control{};
 };
 
 /// A response to one request. Exactly one of `result` and `error` is present.

@@ -157,22 +157,23 @@ class ImportExportHandler final : public QObject {
   /// a delete of that collection drops the pending import.
   Q_INVOKABLE void StartFolderImportOfFolderAsUser(const QString& folderUrlOrPath, int folderUiId);
   Q_INVOKABLE void        CancelImport();
-  Q_INVOKABLE void        StartExport(const QString& outputDirUrlOrPath);
-  Q_INVOKABLE void        StartExportWithOptions(const QString& outputDirUrlOrPath,
-                                                 const QString& formatName, const QString& hdrExportMode,
-                                                 bool resizeEnabled, int maxLengthSide, int quality,
-                                                 int bitDepth, int pngCompressionLevel,
-                                                 const QString& tiffCompression);
-  Q_INVOKABLE void        StartExportWithOptionsForTargets(
-             const QString& outputDirUrlOrPath, const QString& formatName, const QString& hdrExportMode,
-             bool resizeEnabled, int maxLengthSide, int quality, int bitDepth, int pngCompressionLevel,
-             const QString& tiffCompression, const QVariantList& targetEntries);
-  Q_INVOKABLE void StartExportWithSplitOptionsForTargets(
+  void                    StartExport(const QString& outputDirUrlOrPath);
+  void StartExportWithOptions(const QString& outputDirUrlOrPath, const QString& formatName,
+                              const QString& hdrExportMode, bool resizeEnabled, int maxLengthSide,
+                              int quality, int bitDepth, int pngCompressionLevel,
+                              const QString& tiffCompression);
+  void StartExportWithOptionsForTargets(const QString& outputDirUrlOrPath,
+                                        const QString& formatName, const QString& hdrExportMode,
+                                        bool resizeEnabled, int maxLengthSide, int quality,
+                                        int bitDepth, int pngCompressionLevel,
+                                        const QString&      tiffCompression,
+                                        const QVariantList& targetEntries);
+  void StartExportWithSplitOptionsForTargets(
       const QString& outputDirUrlOrPath, bool sdrResizeEnabled, int sdrMaxLengthSide,
       int ultraHdrMaxLengthSide, const QString& sdrFormatName, int sdrQuality, int sdrBitDepth,
       int sdrPngCompressionLevel, const QString& sdrTiffCompression, int ultraHdrQuality,
       bool ultraHdrDitherEnabled, const QVariantList& targetEntries);
-  Q_INVOKABLE void StartExportWithRecipeOptionsForTargets(
+  void StartExportWithRecipeOptionsForTargets(
       const QString& outputDirUrlOrPath, bool sdrResizeEnabled, int sdrMaxLengthSide,
       int ultraHdrMaxLengthSide, const QString& sdrFormatName, int sdrQuality, int sdrBitDepth,
       int sdrPngCompressionLevel, const QString& sdrTiffCompression, int ultraHdrQuality,
@@ -205,7 +206,10 @@ class ImportExportHandler final : public QObject {
   [[nodiscard]] bool EditorExportActive() const { return export_inflight_ && ExportRunIsEditor(); }
   [[nodiscard]] bool EditorRestorePending() const { return editor_restore_pending_; }
   [[nodiscard]] auto EditorRestoreError() const -> QString { return editor_restore_error_; }
-  void               FinishEditorRestore(const std::string& error);
+  /// Complete the job only after both the encoder and editor report their outcome.
+  bool                      ExportCancelled() const { return export_cancelled_; }
+  void                      CancelExport();
+  void                      FinishEditorRestore(const std::string& error);
   Q_INVOKABLE void   CancelEditorExport();
   Q_INVOKABLE void         ResetExportState();
   Q_INVOKABLE bool         CanUseHdrExportForTargets(const QVariantList& targetEntries) const;
@@ -421,6 +425,8 @@ class ImportExportHandler final : public QObject {
   /// The running export released the editor GPU resources; FinishExport returns them.
   bool                          export_gpu_resources_released_ = false;
   void                          ResumeEditor();
+  bool                          export_cancelled_ = false;
+  std::function<void()>         publish_export_;
   bool                          editor_restore_pending_ = false;
   QString                       editor_restore_error_;
   std::shared_ptr<std::atomic<bool>> editor_cancel_;

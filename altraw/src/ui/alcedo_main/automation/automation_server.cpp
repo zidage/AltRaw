@@ -5,6 +5,7 @@
 
 #include <QDebug>
 #include <QPointer>
+#include <QUuid>
 #include <utility>
 #include <variant>
 
@@ -35,6 +36,7 @@ void AutomationServer::Close() {
   const auto sockets = read_buffers_.keys();
   read_buffers_.clear();
   for (QLocalSocket* socket : sockets) {
+    registry_.Disconnect(socket->objectName());
     socket->disconnect(this);
     // Write the queued responses, for example the session.shutdown answer, before the close.
     socket->disconnectFromServer();
@@ -67,6 +69,7 @@ void AutomationServer::SendNotification(const QString& method, const QJsonObject
 
 void AutomationServer::HandleNewConnection() {
   while (QLocalSocket* socket = server_.nextPendingConnection()) {
+    socket->setObjectName("socket:" + QUuid::createUuid().toString());
     read_buffers_.insert(socket, QByteArray());
     connect(socket, &QLocalSocket::readyRead, this, [this, socket]() { HandleReadyRead(socket); });
     connect(socket, &QLocalSocket::disconnected, this,
@@ -113,6 +116,7 @@ void AutomationServer::HandleReadyRead(QLocalSocket* socket) {
 
 void AutomationServer::HandleDisconnected(QLocalSocket* socket) {
   if (read_buffers_.remove(socket)) {
+    registry_.Disconnect(socket->objectName());
     socket->deleteLater();
   }
 }
@@ -139,7 +143,15 @@ void AutomationServer::HandleLine(QLocalSocket* socket, const QByteArray& line) 
                             WriteMessage(socket, response);
                           }
                         });
-  registry_.Dispatch(*request, std::move(reply));
+  QString         caller = socket->objectName();
+  if (!request->cli_control.isEmpty()) {
+    caller = "cli:" + (request->method == "control.acquire"
+                           ? QUuid::createUuid().toString(QUuid::WithoutBraces)
+                           : request->cli_control);
+  }
+  registry_.Dispatch(*request, std::move(reply), caller, [peer = QPointer<QLocalSocket>(socket)] {
+    return peer && peer->state() == QLocalSocket::ConnectedState;
+  });
 }
 
 void AutomationServer::RejectOversizedLine(QLocalSocket* socket) {
@@ -147,6 +159,7 @@ void AutomationServer::RejectOversizedLine(QLocalSocket* socket) {
       << "automation connection sent a line longer than" << kMaxAutomationLineBytes
       << "bytes; closing it";
   // The connection reads no more input. It is deleted when the close completes.
+  registry_.Disconnect(socket->objectName());
   read_buffers_.remove(socket);
   socket->disconnect(this);
   connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);

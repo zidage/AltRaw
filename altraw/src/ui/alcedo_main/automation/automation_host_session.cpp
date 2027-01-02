@@ -141,9 +141,9 @@ auto AutomationHostSession::Start(QString* error) -> bool {
 }
 
 auto AutomationHostSession::RegisterCommands(QString* error) -> bool {
-  ui::AgentControlOwner* control = IsGuiHost() ? host_->agent_control() : nullptr;
+  ui::AgentControlOwner* control = host_->agent_control();
   if (control != nullptr) {
-    registry_.SetStateChangeControl(MakeAgentStateChangeControl(control));
+    registry_.SetStateChangeControl(MakeAgentStateChangeControl(control, !IsGuiHost()));
   }
 
   AutomationHostCommandContext context;

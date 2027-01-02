@@ -752,7 +752,7 @@ void ImportExportHandler::StartExportRun(const QString& outputDirUrlOrPath, bool
   const auto sdr_bit_depth             = SanitizeBitDepth(sdr_format, BitDepthFromInt(sdrBitDepth));
   const int  clamped_png               = std::clamp(sdrPngCompressionLevel, 0, 9);
   const auto tiff_compress             = TiffCompressFromName(sdrTiffCompression);
-  editor_cancel_ = IsEditorRun(kind) ? std::make_shared<std::atomic<bool>>(false) : nullptr;
+  editor_cancel_                       = std::make_shared<std::atomic<bool>>(false);
   esvc->ClearAllExportTasks();
   const auto queue_result = BuildExportQueue(
       targets, outDirOpt.value(), sdrResizeEnabled, clamped_sdr_max, clamped_ultra_hdr_max,
@@ -797,10 +797,9 @@ void ImportExportHandler::StartExportRun(const QString& outputDirUrlOrPath, bool
     }
   }
 
-  if (IsEditorRun(kind)) {
-    editor_restore_error_.clear();
-    editor_restore_pending_ = static_cast<bool>(export_gpu_resource_release_.release);
-  }
+  export_cancelled_ = false;
+  editor_restore_error_.clear();
+  editor_restore_pending_ = static_cast<bool>(export_gpu_resource_release_.release);
   export_inflight_     = true;
   export_run_kind_     = kind;
   handoff_hdr_refused_ = hdr_refused;
@@ -989,7 +988,11 @@ void ImportExportHandler::RenderQueuedExport(int skippedCount) {
 }
 
 void ImportExportHandler::CancelEditorExport() {
-  if (EditorExportActive() && editor_cancel_) {
+  if (EditorExportActive()) CancelExport();
+}
+
+void ImportExportHandler::CancelExport() {
+  if (editor_cancel_) {
     editor_cancel_->store(true);
   }
 }
@@ -997,7 +1000,12 @@ void ImportExportHandler::CancelEditorExport() {
 void ImportExportHandler::FinishEditorRestore(const std::string& error) {
   editor_restore_error_   = QString::fromStdString(error);
   editor_restore_pending_ = false;
-  emit ExportStateChanged();
+  if (!error.empty()) export_error_details_ << editor_restore_error_;
+  if (publish_export_) {
+    std::exchange(publish_export_, {})();
+  } else {
+    emit ExportStateChanged();
+  }
 }
 
 void ImportExportHandler::ResetExportState() {
@@ -1232,7 +1240,6 @@ void ImportExportHandler::ResumeEditor() {
 
 void ImportExportHandler::FinishExport(const std::shared_ptr<std::vector<ExportResult>>& results,
                                        int skippedCount) {
-  export_inflight_ = false;
   editor_cancel_.reset();
   int cancelled = 0;
   int ok   = 0;
@@ -1241,7 +1248,7 @@ void ImportExportHandler::FinishExport(const std::shared_ptr<std::vector<ExportR
     for (const auto& r : *results) {
       if (r.success_) {
         ++ok;
-      } else if (ExportRunIsEditor() && r.failed_stage_ == "cancelled") {
+      } else if (r.failed_stage_ == "cancelled") {
         ++cancelled;
       } else {
         ++fail;
@@ -1276,31 +1283,36 @@ void ImportExportHandler::FinishExport(const std::shared_ptr<std::vector<ExportR
         PL_TEXT("Export complete. Written %1/%2 image(s), failed %3. Skipped %4 invalid item(s).",
                 ok, total, fail, skippedCount);
   }
-  // A synchronous resume can notify the panel immediately. Publish the final counts first.
-  ResumeEditor();
-  emit ExportStateChanged();
-  emit exportStateChanged();
-  emit ExportFinished(ok, fail, skippedCount);
-  emit exportFinished(ok, fail, skippedCount);
-  if (export_run_kind_ == ExportRunKind::Handoff) {
-    QStringList output_paths;
-    if (results) {
-      for (const auto& r : *results) {
-        if (r.success_) {
-          output_paths << QDir::toNativeSeparators(
-              PathToQString(std::filesystem::absolute(r.output_path_)));
+  export_cancelled_ = cancelled > 0;
+  // The GPU can resume before encoding finishes or synchronously from ResumeEditor.
+  publish_export_   = [this, results, ok, fail, skippedCount, cancelled] {
+    export_inflight_ = false;
+    emit ExportStateChanged();
+    emit exportStateChanged();
+    emit ExportFinished(ok, fail, skippedCount);
+    emit exportFinished(ok, fail, skippedCount);
+    if (export_run_kind_ == ExportRunKind::Handoff) {
+      QStringList output_paths;
+      if (results) {
+        for (const auto& r : *results) {
+          if (r.success_) {
+            output_paths << QDir::toNativeSeparators(
+                PathToQString(std::filesystem::absolute(r.output_path_)));
+          }
         }
       }
+      emit HandoffExportFinished(output_paths);
     }
-    emit HandoffExportFinished(output_paths);
-  }
 
-  if (cancelled > 0) {
-    status_->SetTaskState(export_status_text_, 0, false);
-  } else {
-    status_->SetTaskState(PL_TEXT("Export complete: %1 ok, %2 failed", ok, fail), 100, false);
-  }
-  status_->ScheduleIdleTaskStateReset(1800);
+    if (cancelled > 0) {
+      status_->SetTaskState(export_status_text_, 0, false);
+    } else {
+      status_->SetTaskState(PL_TEXT("Export complete: %1 ok, %2 failed", ok, fail), 100, false);
+    }
+    status_->ScheduleIdleTaskStateReset(1800);
+  };
+  ResumeEditor();
+  if (!editor_restore_pending_ && publish_export_) std::exchange(publish_export_, {})();
 }
 
 void ImportExportHandler::AddImportedEntries(const ImportLogSnapshot& snapshot) {

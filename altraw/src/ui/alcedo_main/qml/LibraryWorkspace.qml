@@ -694,7 +694,7 @@ RowLayout {
                     }
                     DialogActionButton {
                         visible: appModules.project.hasUnsavedStackChanges
-                        enabled: !appModules.photoStacks.busy
+                        enabled: !appModules.photoStacks.busy && appModules.interactionPolicy.canChangeStateAsUser
                         text: qsTr("Retry Save")
                         onClicked: appModules.project.RetryStackSave()
                     }

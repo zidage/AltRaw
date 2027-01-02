@@ -192,15 +192,16 @@ TEST(AgentControlOwnerTest, CancelingAgentTaskStopsAgent) {
   EXPECT_TRUE(control.holder_name().isEmpty());
 
   DrainEvents();
-  const QVariantMap task = FindTask(tasks, task_id);
-  EXPECT_EQ(task.value(QStringLiteral("state")).toString(), QStringLiteral("canceled"));
-  EXPECT_TRUE(policy.CanChangeStateAsUser());
+  EXPECT_FALSE(policy.CanChangeStateAsUser());
+  EXPECT_EQ(control.TryAcquire("peer"), AgentControlRefusal::HeldByOtherAgent);
   EXPECT_EQ(control.task_id(), task_id);
   // A command that the agent sends after the stop does not start.
   EXPECT_EQ(control.BeginCommand(QStringLiteral("editor.undo"), QString()), 0u);
 
   // The command that ran during the stop still reports its outcome in the activity.
   control.EndCommand(running, true);
+  EXPECT_TRUE(policy.CanChangeStateAsUser());
+  EXPECT_EQ(FindTask(tasks, task_id).value("state").toString(), "canceled");
   const QVariantList activity = FindTask(tasks, task_id).value(QStringLiteral("activity")).toList();
   bool               found    = false;
   for (const QVariant& entry : activity) {

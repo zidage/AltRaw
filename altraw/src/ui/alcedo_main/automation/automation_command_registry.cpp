@@ -74,6 +74,11 @@ auto AutomationReply::request_id() const -> QJsonValue {
 }
 
 void AutomationReply::Send(State& state, AutomationResponse response) {
+  // A timeout answers the client. Only the actual completion or destruction ends the work.
+  if (state.finish &&
+      (!response.error || response.error->code != AutomationErrorCode::Timeout || state.sent)) {
+    std::exchange(state.finish, {})(!state.sent && !response.error);
+  }
   if (state.sent) {
     return;
   }
@@ -88,6 +93,7 @@ void AutomationReply::SendDroppedErrorIfPending() {
     Send(*state_, MakeAutomationErrorResponse(state_->id, AutomationErrorCode::InternalError,
                                               QStringLiteral("handler dropped the request")));
   }
+  if (state_ && state_->finish) std::exchange(state_->finish, {})(false);
   state_.reset();
 }
 
@@ -159,7 +165,7 @@ void AutomationCommandRegistry::SetStateChangeControl(AutomationStateChangeContr
   state_change_control_ = std::move(control);
 }
 
-auto AutomationCommandRegistry::AdmitStateChange() const
+auto AutomationCommandRegistry::AdmitStateChange(const QString& caller, const QString& method) const
     -> std::optional<AutomationCommandRefusal> {
   if (project_write_refusal_) {
     if (const auto reason = project_write_refusal_(); !reason.isEmpty()) {
@@ -170,11 +176,15 @@ auto AutomationCommandRegistry::AdmitStateChange() const
   if (!state_change_control_.admit) {
     return std::nullopt;
   }
-  return state_change_control_.admit();
+  return state_change_control_.admit(caller, method);
 }
 
-void AutomationCommandRegistry::Dispatch(const AutomationRequest& request,
-                                         AutomationReply          reply) const {
+void AutomationCommandRegistry::Dispatch(const AutomationRequest& request, AutomationReply reply,
+                                         const QString&        caller,
+                                         std::function<bool()> connected) const {
+  if (!reply.state_) return;
+  reply.state_->caller    = caller;
+  reply.state_->connected = std::move(connected);
   const auto command = commands_.find(request.method);
   if (command == commands_.end()) {
     reply.SendError(AutomationErrorCode::MethodNotFound,
@@ -193,24 +203,18 @@ void AutomationCommandRegistry::Dispatch(const AutomationRequest& request,
   }
 
   if (spec.changes_state) {
-    if (auto refusal = AdmitStateChange()) {
+    if (auto refusal = AdmitStateChange(caller, request.method)) {
       reply.SendError(refusal->code, refusal->message, refusal->data);
       return;
     }
     if (state_change_control_.begin_command && reply.state_) {
-      // The task detail shows the command until its response is sent, also a timeout response.
       const quint64 token = state_change_control_.begin_command(
-          AutomationCommandSummary(request), request.params.value("note").toString());
-      reply.state_->sink = [sink = std::move(reply.state_->sink),
-                            end  = state_change_control_.end_command,
-                            token](AutomationResponse response) {
-        const bool succeeded = !response.error.has_value();
-        if (sink) {
-          sink(std::move(response));
-        }
-        if (end) {
-          end(token, succeeded);
-        }
+          caller, AutomationCommandSummary(request), request.params.value("note").toString());
+      reply.state_->finish = [end = state_change_control_.end_command, token](bool success) {
+        if (end) end(token, success);
+      };
+      reply.state_->timeout = [disconnect = state_change_control_.disconnect, caller] {
+        if (disconnect) disconnect(caller);
       };
     }
   }
@@ -218,7 +222,8 @@ void AutomationCommandRegistry::Dispatch(const AutomationRequest& request,
   const int timeout_ms = request.params.value(kTimeoutParameter).toInt(kDefaultAutomationTimeoutMs);
   std::weak_ptr<AutomationReply::State> pending = reply.state_;
   QTimer::singleShot(std::chrono::milliseconds(timeout_ms), [pending, timeout_ms]() {
-    if (const auto state = pending.lock()) {
+    if (const auto state = pending.lock(); state && !state->sent) {
+      if (state->timeout) state->timeout();
       AutomationReply::Send(
           *state,
           MakeAutomationErrorResponse(

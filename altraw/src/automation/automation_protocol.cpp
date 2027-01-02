@@ -149,7 +149,8 @@ auto ParseAutomationLine(QByteArrayView line) -> AutomationParseResult {
 
     AutomationParseResult result;
     if (has_id) {
-      result.message = AutomationRequest{id, method.toString(), params.toObject()};
+      result.message = AutomationRequest{id, method.toString(), params.toObject(),
+                                         object.value("cli_control").toString()};
       result.id      = id;
     } else {
       result.message = AutomationNotification{method.toString(), params.toObject()};
@@ -193,6 +194,7 @@ auto SerializeAutomationMessage(const AutomationMessage& message) -> QByteArray 
     object.insert("id", request->id);
     object.insert("method", request->method);
     object.insert("params", request->params);
+    if (!request->cli_control.isEmpty()) object.insert("cli_control", request->cli_control);
   } else if (const auto* response = std::get_if<AutomationResponse>(&message)) {
     object.insert("id", response->id);
     if (response->error.has_value()) {

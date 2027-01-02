@@ -101,7 +101,7 @@ Item {
                 || appModules.project.projectLoading || root.projectLaunchBusy) {
             return
         }
-        appModules.project.PreviewProject(String(recent[0].path || ""))
+        appModules.projectLaunch.PreviewProject(String(recent[0].path || ""))
     }
 
     // Enters the previewed project. When the preview load still runs, the load
@@ -127,6 +127,7 @@ Item {
     }
 
     function requestSaveProject() {
+        if (!appModules.interactionPolicy.canChangeStateAsUser) return
         if (!appModules.project.SaveProject()) {
             root.showSnackbar(appModules.project.serviceMessage)
         }

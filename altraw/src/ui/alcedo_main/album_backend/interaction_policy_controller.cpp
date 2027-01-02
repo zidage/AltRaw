@@ -33,7 +33,7 @@ InteractionPolicyController::InteractionPolicyController(BackgroundTaskControlle
   if (registry_) {
     connect(registry_, &BackgroundTaskController::TasksChanged, this,
             [this] { RebuildIndex(); });
-    RebuildIndex();  // seed the initial lock set
+    RebuildIndex();  // Read the initial locks.
   }
 }
 
@@ -84,6 +84,8 @@ InteractionPolicyController::Answer InteractionPolicyController::Eval(
 
 InteractionPolicyController::Answer InteractionPolicyController::EvalGlobal(
     InteractionCapability capability) const {
+  if (capability == InteractionCapability::UserStateChange && write_busy_ && write_busy_())
+    return {false, tr("A write is in progress."), {}};
   Answer        out;
   QSet<QString> seen;
   for (const auto& active : locks_) {

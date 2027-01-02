@@ -2,7 +2,7 @@
 
 # AltRaw 0.4.0 Python SDK and two official extensions
 
-2027-01-02 | PA1 complete, PA2–6 planned | [Feature #1781](https://github.com/zidage/AltRaw/issues/1781)
+2027-01-02 | PA1–2 complete, PA3–6 planned | [Feature #1781](https://github.com/zidage/AltRaw/issues/1781)
 | [Roadmap](../../README.md)
 
 Use one branch, `feature/python-actions`, and one draft PR above
@@ -287,13 +287,118 @@ Success: acquire → validate caller → run owner operation → finish dependen
 Failure: foreign caller → Busy or control refusal → no change. Stop during an asynchronous edit →
 finish or cancel it → reject late writes → hand back control.
 
-- [ ] Run AgentControlOwnerTest, AutomationCommandRegistryTest, AutomationGuiSessionTest,
+- [x] Run AgentControlOwnerTest, AutomationCommandRegistryTest, AutomationGuiSessionTest,
   AutomationHeadlessSessionTest, ImportExportHandlerTest and AutomationExportE2ETest.
-- [ ] Prove that B cannot edit or release A. Cover open slider input, short CLI calls, disconnect,
+- [x] Prove that B cannot edit or release A. Cover open slider input, short CLI calls, disconnect,
   same-name clients and Stop during a write. Pause export after its task ID and before restoration.
   Assert that edits fail at both points. Inject cancellation, encode failure and restore failure.
 
-Completion record: pending.
+**Completed 2027-01-02 on Windows Debug.** The first two-socket test ran on
+`722ab9e9c` with only the regression test added. CTest
+`-R 'AutomationGuiSessionTest.*SameNamePeer' -j 1 --output-on-failure` failed 0/1 (exit 8).
+B reused A's display name, changed exposure (history grew from zero to one) and
+released A. The same test now checks the refusal, unchanged history and handover
+after disconnect.
+
+**Ownership.** AutomationServer identifies each socket. The registry classifies the
+method and checks the caller with AgentControlOwner on the session thread before
+calling a writer. An open slider delays acquisition. A second caller gets Busy.
+GUI selection (including delayed results), project actions, workspace shortcuts and
+the existing editor and export adapters use the interaction policy. Headless hosts
+admit one implicit write or an explicitly acquired sequence. Reads stay available.
+Only a short-lived CLI acquisition issues a credential. The
+[CLI migration guide](../../../dev/automation_control.md) covers the private environment
+variable and a persistent batch connection for PA3.
+
+Keep the parent reply alive during a nested action. The host calls
+`StartChild(reply.Caller())`, passes its private result to `registry.Dispatch` and
+calls `EndChild` on exit. Parent and peer writes fail until the child and parent
+finish. The test registers a parent command and routes a real child edit through
+the registry. PA4 supplies the child process. Stop, timeout or disconnect revokes
+access before pending work finishes. A timeout answers once. The real completion
+or destruction ends the write. A completed edit remains in history.
+
+**Export.** ImportExportHandler keeps the run active across the whole queue.
+ApplicationModuleHost requests a restored frame for a visible editor. A hidden
+library editor resumes its GPU resources without waiting for presentation.
+Only after both encoding and restoration finish does the handler publish the
+terminal task. A restore error disables unavailable editor controls and reaches
+the task message. Tests pause before rendering and before restore completion,
+reject edits and release at both points, block an output directory with a file,
+inject a restore error, cancel through tasks.cancel and Stop, and verify that
+unpublished files disappear and committed output remains.
+
+**Verification.** The machine used an NVIDIA GeForce RTX 3080 Laptop GPU with
+Vulkan 1.4.341. The Windows wrapper ran one target at a time.
+
+```powershell
+$env:LINK = '/CGTHREADS:2'
+cmd /c scripts\msvc_env.cmd --preset win_debug
+$tests = @(
+    'AutomationGuiSessionTest'
+    'AgentControlOwnerTest'
+    'AutomationCommandRegistryTest'
+    'ImportExportHandlerTest'
+    'AutomationHeadlessSessionTest'
+    'AutomationExportE2ETest'
+    'AutomationNodeCommandsTest'
+    'AutomationProtocolTest'
+    'AutomationServerTest'
+    'AlcedoCliTest'
+    'AlbumBackendInteractionPolicyTest'
+    'LibrarySelectionTest'
+    'ProjectLaunchCoordinatorTest'
+    'ApplicationModuleHostLifecycleTest'
+    'ExportRecipeBuilderTest'
+    'ExportQueueTest'
+    'EditorSliderToDisplayFixtureTest'
+    'PhotoshopHandoffExportTest'
+    'AutomationLibraryCommandsTest'
+    'EditorSessionControllerPhase5ATest'
+    'AutomationProjectCommandsTest'
+)
+foreach ($target in @('alcedo_main', 'alcedo_cli') + $tests) {
+    cmd /c scripts\msvc_env.cmd --build --preset win_debug --target $target --parallel 4
+}
+$pattern = '^(' + ($tests -join '|') + ')\.'
+ctest --test-dir build/debug -N -R $pattern
+ctest --test-dir build/debug -R $pattern -j 1 --output-on-failure
+```
+
+Configure, builds and discovery returned 0. All 52 required cases passed in the combined
+run. AgentControlOwnerTest (10), AutomationCommandRegistryTest (15), AutomationGuiSessionTest
+(15), AutomationHeadlessSessionTest (7), ImportExportHandlerTest (2) and AutomationExportE2ETest
+(3) cover the paths above. Separate CLI processes tested missing, valid, released and
+superseded credentials and checked status and logs. The node test now verifies Busy
+before an edit replies and checkout after it replies. JPEG and 16-bit TIFF exports passed.
+
+Across 21 suites, CTest discovered 251 cases (run exit 8). In 383.89 s, 248 passed, one failed,
+one skipped and the installed Photoshop test was disabled. One of three TIFFs of the
+handoff test hit Vulkan DeviceLimit at Export / Geometry (307,790,992 bytes short).
+The denoise test needed the local model directory. Both passed in 19.64 s on the
+same GPU and at the same quality with this separate run (exit 0).
+
+```powershell
+$env:ALCEDO_AI_DENOISE_TEST_ASSETS = "$PWD/build/tmp/dn6/assets"
+ctest --test-dir build/debug -R 'EachTiffEmbedsItsOwnCommittedDrtPrimariesAndCurve|EditorExportReusesDenoisedInputOnTheFirstSliderMove' -j 1 --output-on-failure
+```
+
+The console output, thread and storage boundary checks returned 0.
+
+The separate AutomationReferenceDocsTest build returned 0. Both comparisons failed (exit 8)
+against the configured external alcedo-skills-1745 checkout. PA2 changes the acquire
+result and the descriptions of control.acquire, control.release and tasks.cancel.
+The checkout also lacks eight commands and differs on masks.list and editor fields.
+The test wrote live files under build/debug/automation_reference. This change leaves
+the other repository untouched.
+
+**Size and ownership.** PA2 adds 947 lines and removes 193 across 39 files.
+The shared PR adds 2,404 lines and removes 194 against `fd0c27067`.
+The large existing host wires the owners. The handler owns export completion.
+The library module checks selection and the delete handler completes late replies.
+The existing QML workspaces use policy and restore state. The CLI owns credential transport. The GUI suite exercises each operation through
+its existing fixture. No SDK dependency, full suite, desktop input automation or
+non-Windows run was part of this phase.
 
 ## PA3
 

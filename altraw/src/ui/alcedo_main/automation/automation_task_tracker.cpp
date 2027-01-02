@@ -183,7 +183,9 @@ void AutomationTaskTracker::OnExportFinished(int succeeded, int failed, int skip
   const ui::ImportExportHandler& import_export = *host_->import_export();
   QJsonObject                    task{{"task_id", running_export_id_},
                                       {"kind", "export"},
-                                      {"state", failed > 0 ? "failed" : "succeeded"},
+                                      {"state", failed > 0 || !import_export.EditorRestoreError().isEmpty() ? "failed"
+                                                : import_export.ExportCancelled() ? "canceled"
+                                                                                  : "succeeded"},
                                       {"progress", 100},
                                       {"message", ExportMessage(import_export)},
                                       {"counts", ExportCounts(import_export)}};

@@ -17,7 +17,7 @@ namespace altraw::ui {
 /// The reason why `AgentControlOwner` did not give control to an agent.
 enum class AgentControlRefusal : std::uint8_t {
   None,
-  /// An agent with another holder name holds control.
+  /// Another caller holds control.
   HeldByOtherAgent,
   /// The editor has user slider input that a Release or Cancel boundary has not sealed yet.
   UnsealedEditorInput,
@@ -33,7 +33,7 @@ enum class AgentControlRefusal : std::uint8_t {
 /// activity of the agent (one entry per state-changing command and its note), until the user
 /// dismisses it.
 ///
-/// Canceling the task is **Stop**: control goes back to the user at once and the task finishes
+/// Canceling the task is **Stop**: admission stops immediately, work drains and the task finishes
 /// as Canceled. The next state-changing command of the agent is refused with "stopped by user",
 /// so the agent stops and asks the user. When the user tells the agent to continue, the agent
 /// calls `control.acquire` again. That acquire resumes the stopped task of the same holder, so
@@ -77,12 +77,13 @@ class AgentControlOwner final : public QObject {
   /// a new agent task. Holding control already with the same holder name is a success without
   /// a change. Refuses without a change when another holder holds control or the editor has
   /// unsealed input.
-  auto               TryAcquire(const QString& holder_name) -> AgentControlRefusal;
+  auto TryAcquire(const QString& holder_name, const QString& caller = {}) -> AgentControlRefusal;
   /// TryAcquire, but when the editor has unsealed input, waits: RecheckPendingAcquires tries
   /// again until the acquire succeeds or is refused for another reason, or until @p still_waiting
   /// returns false (the caller stopped waiting, for example after its timeout). Calls @p done
   /// once with the outcome, never after @p still_waiting returned false.
-  void RequestAcquire(const QString& holder_name, AcquireWaitCheck still_waiting, AcquireDone done);
+  void RequestAcquire(const QString& holder_name, AcquireWaitCheck still_waiting, AcquireDone done,
+                      const QString& caller = {});
   /// Tries the waiting acquires again. Call it when the editor pending input can have changed.
   void RecheckPendingAcquires();
   [[nodiscard]] auto pending_acquire_count() const -> std::size_t {
@@ -91,9 +92,29 @@ class AgentControlOwner final : public QObject {
 
   /// The agent gives control back: the agent task finishes as Succeeded. Returns false and
   /// changes nothing when no agent holds control.
-  auto             Release() -> bool;
-  /// Stop: cancels the agent task. The task finishes as Canceled and the user has control at
-  /// once. No change when no agent holds control.
+  auto    Release(const QString& caller = {}) -> bool;
+  /// Current writer identity is private to the transport. Never include it in a task.
+  bool    Owns(const QString& caller) const { return held_ && caller == caller_; }
+  /// The session supplies its asynchronous work and cancellation hooks on the owner thread.
+  void    SetBackgroundWork(std::function<bool()> busy, std::function<void()> cancel);
+  bool    Busy() const;
+  /// Drop a lost writer and defer handover until the admitted operation has ended.
+  void    Disconnect(const QString& caller);
+  void    WorkChanged();
+  /// Only a running host command may open a child channel. Empty means refusal.
+  QString StartChild(const QString& parent);
+  void    EndChild(const QString& child);
+  bool    MayWrite(const QString& caller, bool headless) const;
+  bool    MayCancel(const QString& caller, bool headless) const {
+    return MayContinue() && child_.isEmpty() &&
+           (Owns(caller) ||
+            (headless && !held_ && !caller.startsWith("cli:") && !caller.startsWith("child:")));
+  }
+  bool             MayContinue() const { return !draining_ && !stopped_by_user_ && !interrupted_; }
+  /// Track a single implicit headless operation without creating a GUI task.
+  quint64          BeginImplicit(const QString& caller);
+  /// Stop: cancels the agent task. The task finishes as Canceled after pending writes end. No
+  /// change when no agent holds control.
   Q_INVOKABLE void Stop();
 
   /// A state-changing agent command starts: the agent task gets an activity entry with
@@ -114,6 +135,7 @@ class AgentControlOwner final : public QObject {
  private:
   struct PendingAcquire {
     QString          holder_name_;
+    QString          caller_;
     AcquireWaitCheck still_waiting_;
     AcquireDone      done_;
   };
@@ -125,6 +147,12 @@ class AgentControlOwner final : public QObject {
     QString summary_;
   };
 
+  QString                     caller_;
+  QString                     child_;
+  bool                        draining_    = false;
+  bool                        interrupted_ = false;
+  std::function<bool()>       busy_;
+  std::function<void()>       cancel_;
   void                        StopByUser();
   void                        PublishTaskDetail();
   [[nodiscard]] auto          HasUnsealedInput() const -> bool;

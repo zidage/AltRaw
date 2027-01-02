@@ -30,10 +30,12 @@ class WorkspaceRouter final : public QObject {
   /// The policy whose agent control refuses user image switches. Null refuses nothing.
   void             SetInteractionPolicy(InteractionPolicyController* interaction_policy);
 
-  Q_INVOKABLE void OpenLibrary();
+  void                  OpenLibrary();
   /// Shared route operation of the UI and the automation commands.
-  Q_INVOKABLE void OpenEditor(uint elementId = 0, uint imageId = 0);
-  Q_INVOKABLE void openLibrary() { OpenLibrary(); }
+  void                  OpenEditor(uint elementId = 0, uint imageId = 0);
+  Q_INVOKABLE void      openLibrary() {
+    if (UserStateChangeRefusal(interaction_policy_).isEmpty()) OpenLibrary();
+  }
   /// The user route to the editor. While an automation agent holds control, it opens only the
   /// image that the editor session has open already (return from the library); another image or
   /// the empty editor is an image switch and is refused without a change. Returns false when

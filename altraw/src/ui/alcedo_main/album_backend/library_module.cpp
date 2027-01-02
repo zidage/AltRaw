@@ -250,7 +250,7 @@ void LibraryModule::ClearProjectPresentation() {
   }
   ResetThumbnailWindow(true);
   intersect_selection_on_refresh_ = false;
-  selection_.Clear();
+  selection_.Replace(std::vector<LibrarySelection::SelectedImage>{});
   selection_.ApplyQueryMembership({}, {}, false, false);
 }
 
@@ -389,6 +389,7 @@ void LibraryModule::ToggleStack(const QString& key) {
   display_model_.SetStackExpanded(item->identity.fragment, !item->expanded);
 }
 void LibraryModule::SelectStack(const QString& key, bool entire) {
+  if (!selection_.WriteAllowed()) return;
   const auto* item = display_model_.ItemAt(display_model_.rowByKey(key));
   if (!item || item->identity.fragment.stack_id.empty()) return;
   if (entire)
@@ -488,6 +489,7 @@ void LibraryModule::SelectEntireStack(const std::string& stack_id) {
 }
 
 void LibraryModule::SelectAllInCurrentView() {
+  if (!selection_.WriteAllowed()) return;
   if (refresh_in_flight_) {
     // The ids must come from the result that the next refresh accepts.
     RunAfterRefresh([this]() { SelectAllInCurrentView(); });
@@ -535,7 +537,7 @@ void LibraryModule::SelectAllInCurrentView() {
             RunAfterRefresh([this]() { SelectAllInCurrentView(); });
             return;
           }
-          selection_.Replace(std::move(images));
+          if (selection_.WriteAllowed()) selection_.Replace(std::move(images));
         },
         Qt::QueuedConnection);
   });
@@ -1097,7 +1099,7 @@ void LibraryModule::SubmitPendingRefresh() {
     query_worker_->Invalidate(SearchRequestKind::kStatistics);
     ResetThumbnailWindow();
     // No list: no photo stays selected for a batch action.
-    selection_.Clear();
+    selection_.Replace(std::vector<LibrarySelection::SelectedImage>{});
     if (stats_) {
       stats_->ClearStats();
     }

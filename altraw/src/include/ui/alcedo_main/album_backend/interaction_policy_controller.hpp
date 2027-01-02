@@ -8,7 +8,7 @@
 #include <QStringList>
 #include <QVariantList>
 #include <QVariantMap>
-
+#include <functional>
 #include <optional>
 #include <vector>
 
@@ -113,6 +113,8 @@ class InteractionPolicyController final : public QObject {
   QString CheckoutVersionReason() const;
   bool    CanPasteAdjustments() const;
   QString PasteAdjustmentsReason() const;
+  /// Read active work directly from the host when a GUI adapter requests a write.
+  void    SetWriteBusyReader(std::function<bool()> reader) { write_busy_ = std::move(reader); }
   bool    CanChangeStateAsUser() const;
   /// Current user ownership and project-write locks for stack organization, on the GUI thread.
   bool    CanEditPhotoStacks() const { return EvaluateEditPhotoStacks().value("allowed").toBool(); }
@@ -168,6 +170,7 @@ class InteractionPolicyController final : public QObject {
                          const std::vector<ActiveLock>& b) -> bool;
   void RebuildIndex();
 
+  std::function<bool()>          write_busy_;
   BackgroundTaskController*      registry_ = nullptr;
   std::vector<ActiveLock>        locks_;
   uint                           focused_element_id_      = 0;

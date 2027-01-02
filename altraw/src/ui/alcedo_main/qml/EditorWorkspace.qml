@@ -64,7 +64,8 @@ Item {
     readonly property bool editorControlsEnabled: !!(root.hasImage
                                                      && editorSession
                                                      && editorSession.actions
-                                                     && editorSession.actions.canEdit)
+                                                     && editorSession.actions.canEdit
+                                                     && !appModules.importExport.editorRestoreError)
     // False while an automation agent holds control: the adjustment controls and the mask
     // commands are disabled, and the viewport keeps pan and zoom.
     readonly property bool userCanChangeState: !interactionPolicy

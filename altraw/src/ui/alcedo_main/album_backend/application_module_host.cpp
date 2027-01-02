@@ -606,9 +606,40 @@ ApplicationModuleHost::ApplicationModuleHost(QObject* parent, LifecycleObserver 
   editor_session_->SetInteractionPolicy(interaction_policy_.get());
   editor_session_->SetAlbumCatalog(library_.get());
   editor_session_->SetErrorRecordService(error_records_.get());
-  // control.acquire waits while the user drags a slider: the pending input of the editor has a
-  // sequence that no Release or Cancel boundary sealed. Every session result and state change
-  // can end that state, so the waiting acquires are tried again on both.
+  library_->selection()->SetWriteAllowed(
+      [this] { return interaction_policy_ && interaction_policy_->CanChangeStateAsUser(); });
+  agent_control_->SetBackgroundWork(
+      [this] {
+        return (import_export_ &&
+                (import_export_->ExportInFlight() || import_export_->ImportRunning())) ||
+               (background_tasks_ &&
+                (background_tasks_->HasActiveTask(kLibraryWriteTasks) ||
+                 background_tasks_->HasActiveTask(std::array{
+                     BackgroundTaskKind::MountScan, BackgroundTaskKind::ModelDownload,
+                     BackgroundTaskKind::PhotoStackUpdate, BackgroundTaskKind::MaintenanceApply,
+                     BackgroundTaskKind::EditorSave}))) ||
+               (project_ && project_->project_save_pending()) ||
+               (project_launch_ && project_launch_->launch_busy());
+      },
+      [this] {
+        if (import_export_) {
+          import_export_->CancelExport();
+          import_export_->CancelImport();
+        }
+      });
+  interaction_policy_->SetWriteBusyReader(
+      [this] { return import_export_ && import_export_->ExportInFlight(); });
+  connect(import_export_.get(), &ImportExportHandler::ExportStateChanged, interaction_policy_.get(),
+          &InteractionPolicyController::PolicyChanged);
+  connect(import_export_.get(), &ImportExportHandler::ExportStateChanged, agent_control_.get(),
+          &AgentControlOwner::WorkChanged);
+  connect(import_export_.get(), &ImportExportHandler::ImportStateChanged, agent_control_.get(),
+          &AgentControlOwner::WorkChanged);
+  connect(background_tasks_.get(), &BackgroundTaskController::TasksChanged, agent_control_.get(),
+          &AgentControlOwner::WorkChanged, Qt::QueuedConnection);
+  connect(project_.get(), &ProjectModule::projectSaveFinished, agent_control_.get(),
+          &AgentControlOwner::WorkChanged);
+  // The slider sequence stays open until the editor accepts Release or Cancel.
   agent_control_->SetUnsealedInputReader([session = editor_session_.get()] {
     const auto pending = session->PeekPendingInput();
     return std::any_of(pending.sequences.begin(), pending.sequences.end(),
@@ -696,7 +727,12 @@ ApplicationModuleHost::ApplicationModuleHost(QObject* parent, LifecycleObserver 
             [this, holder](EditorGpuResourceReleaseHooks::ReleaseCompletion on_released) {
               const auto scheduler = editor_session_scheduler_;
               const bool editor_export =
-                  holder == EditorGpuReleaseHolder::Export && import_export_->EditorExportActive();
+                  holder == EditorGpuReleaseHolder::Export &&
+                  (import_export_->EditorExportActive() ||
+                   (editor_session_ && editor_session_->has_image() && workspace_router_ &&
+                    workspace_router_->workspace() == "editor"));
+              if (holder == EditorGpuReleaseHolder::Export && !editor_export)
+                import_export_->FinishEditorRestore({});
               if (editor_export &&
                   (!scheduler || !editor_session_runtime_ || !editor_session_runtime_->service)) {
                 import_export_->FinishEditorRestore({});
@@ -804,6 +840,8 @@ ApplicationModuleHost::ApplicationModuleHost(QObject* parent, LifecycleObserver 
   RecordConstruction("LogFolderController", log_folder_.get());
   project_launch_ = std::make_unique<ProjectLaunchCoordinator>(project_.get(), this);
   RecordConstruction("ProjectLaunchCoordinator", project_launch_.get());
+  connect(project_launch_.get(), &ProjectLaunchCoordinator::LaunchStateChanged,
+          agent_control_.get(), &AgentControlOwner::WorkChanged);
   project_launch_->SetInteractionPolicy(interaction_policy_.get());
   application_close_ = std::make_unique<ApplicationCloseCoordinator>(
       editor_session_.get(), workspace_router_.get(), project_.get(), this);

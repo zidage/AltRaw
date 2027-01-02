@@ -2,11 +2,15 @@
 //  SPDX-License-Identifier: Apache-2.0
 
 #include <QDeadlineTimer>
+#include <QDir>
+#include <QFile>
 #include <QLocalSocket>
 
 #include "automation/automation_gui_session_fixture.hpp"
 #include "edit/scope/final_display_frame_tap.hpp"
 #include "ui/alcedo_main/album_backend/editor_inspect_cards_model.hpp"
+#include "ui/alcedo_main/automation/automation_command_support.hpp"
+#include "ui/alcedo_main/automation/automation_control_commands.hpp"
 
 namespace altraw::automation {
 namespace {
@@ -17,6 +21,28 @@ class WatchingClient {
     socket_.connectToServer(socket_name);
     return WaitUntil([this]() { return socket_.state() == QLocalSocket::ConnectedState; },
                      std::chrono::seconds(5));
+  }
+
+  void Close() { socket_.disconnectFromServer(); }
+
+  auto Request(const QString& method, QJsonObject params = {}) -> AutomationResponse {
+    socket_.write(SerializeAutomationMessage(AutomationRequest{1, method, params}));
+    std::optional<AutomationResponse> result;
+    EXPECT_TRUE(WaitUntil(
+        [&] {
+          while (socket_.canReadLine()) {
+            const auto line = ParseAutomationLine(socket_.readLine().trimmed());
+            if (line.message) {
+              if (auto* response = std::get_if<AutomationResponse>(&*line.message)) {
+                result = *response;
+                break;
+              }
+            }
+          }
+          return result.has_value();
+        },
+        std::chrono::seconds(60)));
+    return result.value_or(AutomationResponse{});
   }
 
   /// Waits until a notification with @p method arrives and returns its params.
@@ -107,6 +133,257 @@ class AutomationGuiSessionTest : public AutomationGuiSessionFixture {
     ASSERT_TRUE(WaitForNode(detached_id));
   }
 };
+
+TEST_F(AutomationGuiSessionTest, SameNamePeerCannotEditOrReleaseAnotherConnection) {
+  WatchingClient first, other;
+  ASSERT_TRUE(first.Connect(session_->socket_name()));
+  ASSERT_TRUE(other.Connect(session_->socket_name()));
+  const QJsonObject name{{"holder_name", "agent"}};
+  const auto        acquired = first.Request("control.acquire", name);
+  ASSERT_FALSE(acquired.error);
+  EXPECT_FALSE(acquired.result.toObject().contains("credential"));
+  const auto before = host_->editor_session()->history_snapshot().commits.size();
+  EXPECT_TRUE(other.Request("control.acquire", name).error);
+  EXPECT_TRUE(other.Request("editor.set", {{"field", "exposure"}, {"value", 1.25}}).error);
+  EXPECT_TRUE(other.Request("control.release").error);
+  EXPECT_TRUE(control()->held());
+  EXPECT_EQ(host_->editor_session()->history_snapshot().commits.size(), before);
+  first.Close();
+  ASSERT_TRUE(WaitUntil([&] { return !control()->held(); }, std::chrono::seconds(5)));
+  EXPECT_FALSE(other.Request("control.acquire", name).error);
+  EXPECT_FALSE(other.Request("control.release").error);
+}
+
+TEST_F(AutomationGuiSessionTest, OpenSliderDelaysAcquisitionAndUserAdaptersRespectTheWriter) {
+  auto*         editor = host_->editor_session();
+  const QString patch  = R"({"exposure":0.7})";
+  ASSERT_TRUE(editor->submitPatch("exposure", patch, false));
+  std::optional<AutomationResponse> response;
+  session_->registry().Dispatch(
+      {1, "control.acquire", {}},
+      AutomationReply(1, [&](AutomationResponse r) { response = std::move(r); }));
+  EXPECT_EQ(control()->pending_acquire_count(), 1U);
+  EXPECT_FALSE(control()->held());
+  EXPECT_FALSE(response);
+  EXPECT_EQ(ErrorCode("control.acquire"), static_cast<int>(AutomationErrorCode::Busy));
+  ASSERT_TRUE(editor->submitPatch("exposure", patch, true));
+  ASSERT_TRUE(WaitUntil([&] { return response.has_value(); }, std::chrono::seconds(10)));
+  ASSERT_FALSE(response->error);
+  ASSERT_TRUE(control()->held());
+  const auto id        = editor->element_id();
+  auto*      selection = host_->library()->selection();
+  const auto revision  = selection->Revision();
+  selection->SetImageSelected(id, editor->image_id(), "raw", false, !selection->IsSelected(id));
+  EXPECT_EQ(selection->Revision(), revision);
+  EXPECT_FALSE(host_->project_launch()->BeginPromptCreate());
+  EXPECT_FALSE(host_->project_launch()->BeginPromptOpen());
+  EXPECT_FALSE(host_->workspace_router()->openEditor(0, 0));
+  EXPECT_EQ(editor->element_id(), id);
+  ASSERT_FALSE(SetExposure(1.5)->error);
+  const auto head = editor->history_snapshot().commits.size();
+  editor->Undo();
+  EXPECT_EQ(editor->history_snapshot().commits.size(), head);
+  EXPECT_NEAR(Result("editor.get", {{"fields", QJsonArray{"exposure"}}})
+                  .value("values")
+                  .toObject()
+                  .value("exposure")
+                  .toDouble(),
+              1.5, 1e-6);
+}
+
+TEST_F(AutomationGuiSessionTest, ExportExcludesWritesUntilRestoreAndReportsBothFailures) {
+  auto*                                                handler = host_->import_export();
+  ui::EditorGpuResourceReleaseHooks::ReleaseCompletion released;
+  int                                                  resumes = 0;
+  handler->SetExportGpuResourceRelease(
+      {[&](auto callback) { released = std::move(callback); }, [&] { ++resumes; }});
+  ASSERT_TRUE(Result("control.acquire").value("held").toBool());
+  const auto blocked = [&] {
+    EXPECT_FALSE(host_->interaction_policy()->CanChangeStateAsUser());
+    EXPECT_EQ(ErrorCode("editor.set", {{"field", "exposure"}, {"value", 0.5}}),
+              static_cast<int>(AutomationErrorCode::Busy));
+    EXPECT_EQ(ErrorCode("control.release"), static_cast<int>(AutomationErrorCode::Busy));
+    EXPECT_TRUE(Result("control.get").value("held").toBool());
+    EXPECT_TRUE(Result("export.status").value("in_flight").toBool());
+  };
+  for (const auto mode : {QString("success"), QString("encode"), QString("restore"),
+                          QString("cancel"), QString("stop")}) {
+    SCOPED_TRACE(mode.toStdString());
+    const auto folder  = session_dir_.filePath(mode);
+    const auto started = Result(
+        "export.run",
+        {{"element_ids", QJsonArray{static_cast<int>(host_->editor_session()->element_id())}},
+         {"out_dir", folder},
+         {"format", "JPEG"},
+         {"long_edge", 512}});
+    const auto id = started.value("task_id").toString();
+    ASSERT_FALSE(id.isEmpty());
+    ASSERT_TRUE(released);
+    blocked();
+    const int prior = resumes;
+    if (mode == "encode") {
+      ASSERT_TRUE(QDir().rmdir(folder));
+      QFile obstacle(folder);
+      ASSERT_TRUE(obstacle.open(QIODevice::WriteOnly));
+    }
+    if (mode == "cancel") {
+      EXPECT_EQ(Result("tasks.cancel", {{"task_id", id}}).value("state").toString(), "canceling");
+    }
+    if (mode == "stop") control()->Stop();
+    std::exchange(released, {})(true, {});
+    ASSERT_TRUE(WaitUntil([&] { return resumes > prior; }, std::chrono::seconds(100)));
+    EXPECT_TRUE(handler->EditorRestorePending());
+    EXPECT_TRUE(handler->ExportInFlight());
+    EXPECT_FALSE(host_->interaction_policy()->CanChangeStateAsUser());
+    if (mode == "stop") {
+      EXPECT_EQ(ErrorCode("editor.set", {{"field", "exposure"}, {"value", 0.5}}),
+                static_cast<int>(AutomationErrorCode::ControlRevokedByUser));
+      EXPECT_TRUE(QDir(folder).entryList(QDir::Files).empty());
+    } else {
+      blocked();
+    }
+    handler->FinishEditorRestore(mode == "restore" ? "restore failed" : "");
+    const auto task = Result("tasks.wait", {{"task_id", id}});
+    EXPECT_EQ(task.value("state").toString(), mode == "success"                      ? "succeeded"
+                                              : (mode == "stop" || mode == "cancel") ? "canceled"
+                                                                                     : "failed")
+        << task.value("message").toString().toStdString();
+    EXPECT_FALSE(handler->ExportInFlight());
+    if (mode == "encode") {
+      EXPECT_EQ(handler->ExportFailed(), 1);
+      EXPECT_FALSE(handler->ExportErrorSummary().isEmpty());
+    } else if (mode == "restore") {
+      EXPECT_TRUE(task.value("message").toString().contains("restore failed"));
+      EXPECT_EQ(handler->ExportSucceeded(), 1);
+    } else if (mode == "cancel") {
+      EXPECT_TRUE(QDir(folder).entryList(QDir::Files).empty());
+      EXPECT_TRUE(control()->held());
+    } else if (mode == "success") {
+      EXPECT_EQ(handler->ExportSucceeded(), 1);
+      EXPECT_FALSE(SetExposure(0.75)->error);
+    } else {
+      EXPECT_TRUE(host_->interaction_policy()->CanChangeStateAsUser());
+      EXPECT_FALSE(control()->held());
+      EXPECT_EQ(QDir(session_dir_.filePath("success")).entryList(QDir::Files).size(), 1);
+    }
+  }
+  handler->SetExportGpuResourceRelease({});
+}
+
+TEST_F(AutomationGuiSessionTest, UserExportsHoldControlUntilTheEditorIsAvailable) {
+  auto*              handler = host_->import_export();
+  const auto*        editor  = host_->editor_session();
+  const QVariantList targets{
+      QVariantMap{{"elementId", editor->element_id()}, {"imageId", editor->image_id()}}};
+  for (const bool from_editor : {false, true}) {
+    const auto        out = session_dir_.filePath(from_editor ? "editor" : "library");
+    const QVariantMap options{{"out_dir", out}, {"format", "JPEG"}, {"long_edge", 512}};
+    const auto run = from_editor ? host_->export_recipe()->StartEditorExport(options, targets)
+                                 : host_->export_recipe()->StartExport(options, targets);
+    ASSERT_TRUE(run.value("started").toBool()) << run.value("message").toString().toStdString();
+    EXPECT_FALSE(host_->interaction_policy()->CanChangeStateAsUser());
+    EXPECT_EQ(ErrorCode("control.acquire"), static_cast<int>(AutomationErrorCode::Busy));
+    ASSERT_TRUE(WaitUntil([&] { return !handler->ExportInFlight(); }, std::chrono::seconds(120)));
+    EXPECT_FALSE(handler->EditorRestorePending());
+    EXPECT_TRUE(handler->EditorRestoreError().isEmpty())
+        << handler->EditorRestoreError().toStdString();
+    EXPECT_EQ(handler->ExportSucceeded(), 1);
+    EXPECT_TRUE(host_->interaction_policy()->CanChangeStateAsUser());
+  }
+}
+
+TEST_F(AutomationGuiSessionTest, OnlyHostChildMayWriteUntilTheActionReturns) {
+  auto&                          registry = session_->registry();
+  std::optional<AutomationReply> parent;
+  AutomationCommandSpec          action;
+  action.method        = "test.action";
+  action.changes_state = true;
+  action.params_schema = AutomationClosedParamsSchema();
+  action.result_schema = AutomationObjectSchema();
+  action.handler       = [&](const QJsonObject&, AutomationReply reply) {
+    parent.emplace(std::move(reply));
+  };
+  ASSERT_TRUE(registry.Register(std::move(action)));
+  ASSERT_TRUE(Result("control.acquire").value("held").toBool());
+  registry.Dispatch({1, "test.action", {}}, AutomationReply(1, [](AutomationResponse) {}));
+  ASSERT_TRUE(parent);
+  EXPECT_TRUE(control()->StartChild("agent").isEmpty());
+  const auto child = control()->StartChild(parent->Caller());
+  ASSERT_FALSE(child.isEmpty());
+  EXPECT_TRUE(control()->StartChild(parent->Caller()).isEmpty());
+  EXPECT_EQ(ErrorCode("editor.set", {{"field", "exposure"}, {"value", 0.6}}),
+            static_cast<int>(AutomationErrorCode::Busy));
+  const auto child_call = [&](QString method, QJsonObject params = {}) {
+    auto response = std::make_shared<std::optional<AutomationResponse>>();
+    registry.Dispatch(
+        {2, method, params},
+        AutomationReply(2, [response](AutomationResponse r) { *response = std::move(r); }), child);
+    EXPECT_TRUE(WaitUntil([&] { return response->has_value(); }, std::chrono::seconds(30)));
+    return response->value_or(AutomationResponse{});
+  };
+  EXPECT_TRUE(child_call("control.acquire").error);
+  EXPECT_TRUE(child_call("control.release").error);
+  const auto before = host_->editor_session()->history_snapshot().commits.size();
+  EXPECT_FALSE(child_call("editor.set", {{"field", "exposure"}, {"value", 0.9}}).error);
+  EXPECT_EQ(host_->editor_session()->history_snapshot().commits.size(), before + 1);
+  control()->EndChild(child);
+  EXPECT_TRUE(child_call("editor.undo").error);
+  EXPECT_TRUE(SetExposure(0.8)->error);
+  parent->SendResult(QJsonObject{});
+  EXPECT_FALSE(SetExposure(0.8)->error);
+  EXPECT_FALSE(Result("control.release").value("held").toBool());
+}
+
+TEST_F(AutomationGuiSessionTest, TimeoutRevokesTheOwnerButHandoverWaitsForTheOperation) {
+  auto&                          registry = session_->registry();
+  std::optional<AutomationReply> pending;
+  AutomationCommandSpec          write;
+  write.method        = "test.wait";
+  write.changes_state = true;
+  write.params_schema = AutomationClosedParamsSchema();
+  write.result_schema = AutomationObjectSchema();
+  write.handler       = [&](const QJsonObject&, AutomationReply reply) {
+    pending.emplace(std::move(reply));
+  };
+  ASSERT_TRUE(registry.Register(std::move(write)));
+  ASSERT_TRUE(Result("control.acquire").value("held").toBool());
+  EXPECT_EQ(ErrorCode("test.wait", {{"timeout_ms", 10}}),
+            static_cast<int>(AutomationErrorCode::Timeout));
+  ASSERT_TRUE(pending);
+  EXPECT_FALSE(control()->held());
+  EXPECT_FALSE(host_->interaction_policy()->CanChangeStateAsUser());
+  EXPECT_EQ(ErrorCode("control.acquire"), static_cast<int>(AutomationErrorCode::Busy));
+  EXPECT_TRUE(SetExposure(0.5)->error);
+  pending->SendResult(QJsonObject{});
+  EXPECT_TRUE(host_->interaction_policy()->CanChangeStateAsUser());
+  EXPECT_EQ(ErrorCode("editor.undo"), static_cast<int>(AutomationErrorCode::ControlNotHeld));
+  registry.SetStateChangeControl(MakeAgentStateChangeControl(control(), true));
+  registry.Dispatch({2, "test.wait", {}}, AutomationReply(2, [](AutomationResponse) {}),
+                    "connection-a");
+  EXPECT_TRUE(Result("control.get").contains("held"));
+  EXPECT_EQ(ErrorCode("editor.undo"), static_cast<int>(AutomationErrorCode::Busy));
+  EXPECT_EQ(ErrorCode("control.acquire"), static_cast<int>(AutomationErrorCode::Busy));
+  pending->SendResult(QJsonObject{});
+  EXPECT_FALSE(SetExposure(0.5)->error);
+}
+
+TEST_F(AutomationGuiSessionTest, StopDuringEditPreservesItsCommitAndRejectsAnotherWrite) {
+  ASSERT_TRUE(Result("control.acquire").value("held").toBool());
+  const auto before = host_->editor_session()->history_snapshot().commits.size();
+  auto       reply  = std::make_shared<std::optional<AutomationResponse>>();
+  session_->registry().Dispatch(
+      {42, "editor.set", {{"field", "exposure"}, {"value", 1.0}}},
+      AutomationReply(42, [reply](AutomationResponse result) { *reply = std::move(result); }));
+  ASSERT_FALSE(*reply);
+  control()->Stop();
+  EXPECT_FALSE(host_->interaction_policy()->CanChangeStateAsUser());
+  EXPECT_EQ(ErrorCode("editor.undo"), static_cast<int>(AutomationErrorCode::ControlRevokedByUser));
+  ASSERT_TRUE(WaitUntil([&] { return reply->has_value(); }, std::chrono::seconds(60)));
+  ASSERT_FALSE((*reply)->error);
+  EXPECT_EQ(host_->editor_session()->history_snapshot().commits.size(), before + 1);
+  EXPECT_TRUE(host_->interaction_policy()->CanChangeStateAsUser());
+  EXPECT_EQ(ErrorCode("editor.undo"), static_cast<int>(AutomationErrorCode::ControlRevokedByUser));
+}
 
 TEST_F(AutomationGuiSessionTest, AgentEditAppearsInControllerProjection) {
   const QJsonObject acquired =

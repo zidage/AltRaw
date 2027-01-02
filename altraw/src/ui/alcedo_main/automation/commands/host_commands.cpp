@@ -66,13 +66,11 @@ auto ReadAutomationSessionState(ui::ApplicationModuleHost& host, const QString& 
   }
   const QString workspace =
       host.workspace_router() != nullptr ? host.workspace_router()->workspace() : QString();
-  // The headless host has no user, so the agent always holds control there.
-  const bool headless = host_mode == QStringLiteral("headless");
   return QJsonObject{{"host_mode", host_mode},
                      {"project", ReadProjectState(host)},
                      {"workspace", workspace},
                      {"editor", ReadEditorState(host)},
-                     {"control", AutomationControlState(headless ? nullptr : host.agent_control())},
+                     {"control", AutomationControlState(host.agent_control())},
                      {"tasks", tasks},
                      {"idle", host.IsIdle()}};
 }
