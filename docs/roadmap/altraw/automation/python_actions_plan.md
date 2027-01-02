@@ -158,6 +158,9 @@ Render only section, grid, button, switch, choice and slider from static data. U
 CollapsibleSection, ThemeSwitch, AdjustmentSlider and existing button controls.
 Keep parameter changes local. Starting a process requires a command or a submitted job.
 Use translated labels, keyboard focus, accessible names and visible errors.
+Use icon-only buttons when an SVG can identify the action. Reuse the existing panel icons.
+Give each button a translated tooltip and accessible name. Keep the action reachable by keyboard.
+Keep text for content, field names, navigation and errors. Use the same rule for package views.
 Wrap to one column in narrow panels. Clamp the panel after resize. Escape closes the panel and returns focus.
 Closing a panel does not cancel work. Disable conflicting actions while busy. Keep Stop available.
 Show errors in the existing task or export row. Return focus to the canvas for painting.
@@ -739,8 +742,11 @@ Use the Library, export and Settings hosts in the table above. Obtain mock appro
      Show the verified manifest icon before the name. Include author, version, description and enable control.
      Show dependency and load errors on the affected card. Keep disabled packages visible.
      Do not add a separate expandable details area for Portrait Retouch or any other package.
-   - **Python** embeds the PA1 index field, Reset and Check directly below Installed.
-     Keep Save and check, validation and error reporting. Use the existing index owner.
+   - **Python** embeds the PA1 index field directly below Installed. Use compact `IconActionButton` controls.
+     Put `reset.svg` beside the field label. Disable it at the default URL.
+     Put `retry.svg` beside the address. Change its tooltip and accessible name from Check to
+     Save and check when the address changes. Show progress during the check.
+     Keep validation and error reporting. Use the existing index owner.
      Remove the standalone Python category and the link to a separate runtime or mirror page.
    Let each package choose where to expose its preferences. Recommend a native overlay from the card.
    Show its settings action only when declared. Return focus to the card on close.
@@ -761,6 +767,7 @@ A failed validation keeps the draft visible and leaves the prior settings and ac
 - [ ] Test 0, 1, 4, 5 and 8 installed packages. Verify page bounds, icon identity and retained state
   across pages. Check the overlay, explicit placement and a package without preferences.
   Verify that the Python controls work inside Extensions without a separate sidebar entry.
+  Check the actual SVG sources, icon-only actions, tooltips, accessible names and keyboard operation.
 - [ ] Verify no child on view creation or parameter edits. Check the approved layouts at minimum width,
   translated labels, tab order, accessible names, empty lists and errors on a desktop.
 
