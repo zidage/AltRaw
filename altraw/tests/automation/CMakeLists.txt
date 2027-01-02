@@ -31,6 +31,17 @@ function(alcedo_add_automation_test target_name)
   alcedo_register_test_target(${target_name} ui ${ARG_CATEGORIES})
 endfunction()
 
+alcedo_add_automation_test(PythonActionsHostTest
+    SOURCES python_actions_host_test.cpp
+    LIBRARIES AutomationHostLib PythonActionsRuntime Qt6::Network
+    LABEL ci_automation_flow CATEGORIES ci_automation)
+add_dependencies(PythonActionsHostTest PythonActionsFiles)
+set_property(TARGET PythonActionsHostTest APPEND PROPERTY LINK_DEPENDS
+    "${CMAKE_BINARY_DIR}/python-runtime.stamp")
+add_custom_command(TARGET PythonActionsHostTest POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${actions_root}"
+            "$<TARGET_FILE_DIR:PythonActionsHostTest>/python" VERBATIM)
+
 alcedo_add_automation_test(AutomationProtocolTest
     SOURCES automation_protocol_test.cpp
     LIBRARIES AutomationProtocol)

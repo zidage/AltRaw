@@ -107,6 +107,8 @@ class AgentControlOwner final : public QObject {
   void    WorkChanged();
   /// Only a running host command may open a child channel. Empty means refusal.
   QString StartChild(const QString& parent);
+  /// The child cannot return control until its admitted requests and background work end.
+  bool ChildDrained() const { return running_commands_.size() <= 1 && !(busy_ && busy_()); }
   void    EndChild(const QString& child);
   bool    MayWrite(const QString& caller, bool headless) const;
   bool    MayCancel(const QString& caller, bool headless) const {

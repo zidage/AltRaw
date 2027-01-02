@@ -79,6 +79,8 @@ struct AutomationCommandSpec {
   /// agent control.
   bool                                                                  changes_state = false;
   std::function<void(const QJsonObject& params, AutomationReply reply)> handler;
+  /// Resolve a manifest command before admission. Describe reports the maximum access.
+  std::function<bool(const QJsonObject&)> requires_write{};
 };
 
 /// The error that refuses a state-changing command before its handler runs.
@@ -133,6 +135,12 @@ class AutomationCommandRegistry {
   [[nodiscard]] auto Describe() const -> QJsonArray;
 
   [[nodiscard]] auto Contains(const QString& method) const -> bool;
+
+  /// Classify private SDK requests by server registration, never by child input.
+  bool ChangesState(const QString& method) const {
+    const auto it = commands_.find(method);
+    return it == commands_.end() || it->second.changes_state;
+  }
 
   /// Sets the agent control rules of the state-changing commands. Call before the first
   /// dispatch.

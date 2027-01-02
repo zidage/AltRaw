@@ -127,7 +127,8 @@ void ReportSurvivingProjectServices(const ProjectServiceWatch& watch) {
 ApplicationModuleHost::ApplicationModuleHost(QObject* parent, LifecycleObserver observer,
                                              PackageServiceFactories package_services,
                                              MountWatcherMode        mount_watcher)
-    : QObject(parent), lifecycle_observer_(std::move(observer)) {
+    : QObject(parent), lifecycle_observer_(std::move(observer)),
+      extensions_(package_services.extensions ? package_services.extensions() : ExtensionRegistry{}) {
   // Removes the runtime workspaces and DB snapshots that an abnormal exit or a failed removal
   // left in the project temp root. Workspaces that a live process holds stay.
   project_pack::RemoveAbandonedProjectTempFiles(project_pack::ProjectTempRoot());

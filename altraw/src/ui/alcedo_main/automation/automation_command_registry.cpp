@@ -202,7 +202,7 @@ void AutomationCommandRegistry::Dispatch(const AutomationRequest& request, Autom
     return;
   }
 
-  if (spec.changes_state) {
+  if (spec.changes_state && (!spec.requires_write || spec.requires_write(request.params))) {
     if (auto refusal = AdmitStateChange(caller, request.method)) {
       reply.SendError(refusal->code, refusal->message, refusal->data);
       return;

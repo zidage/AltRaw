@@ -677,6 +677,7 @@ def_library(AutomationHostLib
         "${ALCEDO_INCLUDE_ROOT}/ui/alcedo_main/automation/headless_frame_sink.hpp"
         "${ALCEDO_UI_SHELL_ROOT}/automation/commands/control_commands.cpp"
         "${ALCEDO_INCLUDE_ROOT}/ui/alcedo_main/automation/automation_control_commands.hpp"
+        "${ALCEDO_UI_SHELL_ROOT}/automation/commands/plugin_commands.cpp"
         "${ALCEDO_UI_SHELL_ROOT}/automation/automation_host_session.cpp"
         "${ALCEDO_INCLUDE_ROOT}/ui/alcedo_main/automation/automation_host_session.hpp"
         "${ALCEDO_UI_SHELL_ROOT}/automation/headless_host.cpp"

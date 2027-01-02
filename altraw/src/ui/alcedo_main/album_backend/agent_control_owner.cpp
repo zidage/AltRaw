@@ -90,7 +90,8 @@ void AgentControlOwner::WriteTimedOut(const QString& caller) {
 
 void AgentControlOwner::InterruptWriter(const QString& caller) {
   if (caller == child_ && !child_.isEmpty()) {
-    EndChild(caller);
+    // The action still owns the channel until its admitted command drains.
+    interrupted_ = true;
     return;
   }
   if (caller != caller_ || (!held_ && running_commands_.empty())) return;

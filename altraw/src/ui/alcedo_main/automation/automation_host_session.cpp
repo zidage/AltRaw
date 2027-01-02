@@ -23,6 +23,7 @@
 #include "ui/alcedo_main/automation/automation_label_commands.hpp"
 #include "ui/alcedo_main/automation/automation_library_commands.hpp"
 #include "ui/alcedo_main/automation/automation_lut_commands.hpp"
+#include "ui/alcedo_main/automation/automation_plugin_commands.hpp"
 #include "ui/alcedo_main/automation/automation_project_commands.hpp"
 #include "ui/alcedo_main/automation/automation_search_commands.hpp"
 #include "ui/alcedo_main/automation/automation_session_commands.hpp"
@@ -162,6 +163,7 @@ auto AutomationHostSession::RegisterCommands(QString* error) -> bool {
              error) &&
          RegisterAutomationHostCommands(registry_, std::move(context), error) &&
          RegisterAutomationControlCommands(registry_, control, error) &&
+         RegisterPluginCommands(registry_, *host_, error) &&
          RegisterAutomationProjectCommands(registry_, host_, error) &&
          RegisterAutomationLibraryCommands(registry_, host_, &tracker_, options_.host_mode,
                                            error) &&

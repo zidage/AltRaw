@@ -2,7 +2,7 @@
 
 # AltRaw 0.4.0 Python SDK, extension host and two official extensions
 
-2027-01-02 | PA1–3 complete, PA4a–PA4c and PA5–6 planned | [Feature #1781](https://github.com/zidage/AltRaw/issues/1781)
+2027-01-02 | PA1–3 and PA4a complete, PA4b–PA4c and PA5–6 planned | [Feature #1781](https://github.com/zidage/AltRaw/issues/1781)
 | [Roadmap](../../README.md)
 
 Track both PRs in #1781. Commit each phase separately in its assigned PR.
@@ -158,7 +158,8 @@ Render only section, grid, button, switch, choice and slider from static data. U
 CollapsibleSection, ThemeSwitch, AdjustmentSlider and existing button controls.
 Keep parameter changes local. Starting a process requires a command or a submitted job.
 Use translated labels, keyboard focus, accessible names and visible errors.
-Use icon-only buttons when an SVG can identify the action. Reuse the existing panel icons.
+Use an icon alone for a recognizable tool action. Reuse the existing panel icons.
+Keep text on confirmation buttons, including Done in Settings and Confirm in an overlay.
 Give each button a translated tooltip and accessible name. Keep the action reachable by keyboard.
 Keep text for content, field names, navigation and errors. Use the same rule for package views.
 Wrap to one column in narrow panels. Clamp the panel after resize. Escape closes the panel and returns focus.
@@ -704,15 +705,95 @@ Use the same registry in GUI and headless sessions. A headless session creates n
 Success runs from RPC through the registry and bound child to the SDK, result and control release.
 A bad package publishes no entries. A child failure names the failed step and retains the original error.
 
-- [ ] Run PythonActionsHostTest, AutomationCommandRegistryTest, AgentControlOwnerTest,
+- [x] Run PythonActionsHostTest, AutomationCommandRegistryTest, AgentControlOwnerTest,
   AutomationGuiSessionTest and AutomationHeadlessSessionTest.
-- [ ] Verify deterministic order with reversed discovery. Reject duplicates, incompatible versions,
+- [x] Verify deterministic order with reversed discovery. Reject duplicates, incompatible versions,
   unsafe paths, changed files, unlisted packages, missing references and cycles without partial registration.
-- [ ] Count zero children on discovery. Test read refusal, nested calls, a competing writer, crash,
+- [x] Count zero children on discovery. Test read refusal, nested calls, a competing writer, crash,
   timeout, disconnect and Stop. Verify no orphan process or write after release.
-- [ ] Test both icon formats, exact limits, excess bytes or dimensions, corrupt data and external references.
+- [x] Test both icon formats, exact limits, excess bytes or dimensions, corrupt data and external references.
 
-Completion record: pending.
+##### PA4a completion record (2027-01-02)
+
+**Complete on Windows Debug.** ApplicationModuleHost constructs one ExtensionRegistry.
+InstalledExtensions is the compiled list of package IDs and relative file names with SHA-256
+digests. It is empty until the official packages ship. Tests supply a separate list through
+PackageServiceFactories. Discovery never scans user directories. An invalid package has an
+ID and error in Packages and contributes no entries. An action runs from a private copy of
+the verified entry bytes. The isolated interpreter uses the installed SDK and a fixed launcher.
+The private pipe accepts one outstanding request and at most 16 MiB per line. The task receives
+up to 64 KiB of diagnostics. A separate child process does not sandbox trusted Python.
+
+```text
+plugins.execute {command, params} → Dispatch → manifest access and writer admission
+  → Prepare checks current context, typed values and resource digests
+  → StartChild for a write → ExtensionProcess → _from_pipe → run(ctx, local ID, params)
+  → Dispatch for SDK calls → reaped child and drained work → EndChild → result
+First failed step → retain code and data, refuse further calls → task and RPC error
+Stop, disconnect or timeout → revoke writes → kill and reap → wait for admitted work
+  → end command → hand back control without reverting committed edits
+```
+
+PA4b reads `host.extensions().Packages()` for metadata, enabled state and diagnostics.
+Use `icon_data` for the verified data URL. SVG accepts static geometry with direct
+presentation attributes. Linked resources, stylesheets, animation and scripting are excluded.
+Use `Entries(point, target, check)` with ExtensionCondition, then `Entry(id)` for a view
+or a processor. The Extensions page has Installed then Python. Package cards can open
+`settings.overlays`. Only explicit placements add pages or sections. `ValidateValues` checks
+switches, choices and sliders and fills defaults. Command parameters use the same controls.
+`SetEnabled` refuses disabling an active package and verifies resources on re-enable.
+Processors cannot run through plugins.execute. PA6 owns execution inside export.
+
+**Verification.** Use the [Windows recipe](#build-and-evidence) with
+`$env:LINK='/CGTHREADS:2'` and the following targets. The build ran each target separately.
+
+```powershell
+$targets = @('PythonActionsHostTest','AutomationCommandRegistryTest','AgentControlOwnerTest',
+             'AutomationGuiSessionTest','AutomationHeadlessSessionTest')
+```
+
+CTest discovered and passed 66/66 in 188.62 seconds, with no skips.
+
+| Target | Passed | Evidence |
+| --- | ---: | --- |
+| PythonActionsHostTest | 17/17 | Six discovery and artwork cases, ten child and admission cases, one real editor failure |
+| AutomationCommandRegistryTest | 15/15 | Schema, dispatch and reply lifetime |
+| AgentControlOwnerTest | 12/12 | Ownership and task state |
+| AutomationGuiSessionTest | 15/15 | GUI writes, notifications and history |
+| AutomationHeadlessSessionTest | 7/7 | Headless process, control and Vulkan startup |
+
+Reversed discovery preserved anchor order. Invalid versions, references, cycles, digests,
+unlisted resources and changed code produced no runnable action. PNG at 512 by 1 and SVG
+at 1 by 512 with exactly 256 KiB passed. Excess dimensions or bytes, damaged files, external
+links, active content and unlisted paths failed. No replacement resource was loaded.
+
+The test package exercised a real socket, the private interpreter and the SDK.
+The GUI session used a CI RAW and the Vulkan headless presentation sink on an NVIDIA
+GeForce RTX 3080 Laptop GPU. A successful exposure edit added one history commit before
+an invalid field returned the original SDK code and data. Controlled test commands held
+a write open across Stop and an inner timeout. Tests checked the child PID after exit,
+refusal of the old identity and acquisition by the next writer. A discovery entry with
+a file-writing top-level statement left no marker. No product QML, desktop input, release
+install, external reference update, other platform or full-suite run was part of this check.
+
+**Independent review.** Two added tests failed before the fixes. A valid static PNG with
+`acTL` in its metadata was rejected. Read PNG chunk headers to identify animation and
+keep rejecting real animation chunks. An available section could appear under an unavailable
+parent or export processor. Check both dependencies against the current context at lookup.
+The two regressions and the invalid artwork test passed after the changes.
+
+Rebuilt the five targets above, `alcedo_main` and `alcedo_cli` on Windows Debug.
+Ran the following command with 19 host tests and the same 49 other tests.
+All 68 passed in 157.23 seconds with no skips.
+
+```powershell
+$pattern = '^(PythonActionsHostTest|AutomationCommandRegistryTest|AgentControlOwnerTest|AutomationGuiSessionTest|AutomationHeadlessSessionTest)\.'
+ctest --test-dir build/debug -R $pattern -j 1 --output-on-failure
+```
+
+The registry, process, binding and host tests have 571, 141, 221 and 580 lines respectively.
+The existing 1,422-line application host only constructs the registry. The 1,678-line UI
+CMake file adds the binding source to AutomationHostLib. Neither owns package validation.
 
 ### PA4b
 
@@ -736,7 +817,8 @@ Use the Library, export and Settings hosts in the table above. Obtain mock appro
    PA6 adds recipe persistence and invokes the real processor from the writer.
 5. Give Extensions a plug SVG in the Settings sidebar. Use two sections in this order.
    - **Installed** uses the AI Models `PackageCard.qml` grid. Show four packages per page in two rows
-     of two square cards. Use one column at narrow widths. Keep four items per page.
+     of two cards. Use the approved AI Models height rule, the larger of 72% of the width
+     and the content height plus 44 px. Use one column at narrow widths. Keep four items per page.
      Put previous, page count and next beside the section title. Hide pagination for one page.
      Keep the last row aligned. Do not fill unused slots with placeholder packages.
      Show the verified manifest icon before the name. Include author, version, description and enable control.
@@ -748,14 +830,17 @@ Use the Library, export and Settings hosts in the table above. Obtain mock appro
      Reset uses the existing `reset.svg`. Disable it at the default URL.
      Check connectivity uses the supplied Tabler `heart-check.svg`. Preserve its paths and stroke.
      Change its tooltip and accessible name to Save and check connectivity when the address changes.
-     Show progress during the check.
-     Keep validation and error reporting. Use the existing index owner.
+     Show progress in place. Replace the glyph with a green check on success or a red cross
+     on failure. Keep the same button available to check again. Show no success caption.
+     Use the existing inline `AlertBadge` on failure and `ErrorDetails` for distinct diagnostics.
+     Clear the result when the address is edited or reset. Keep validation and the existing owner.
      Remove the standalone Python category and the link to a separate runtime or mirror page.
    Let each package choose where to expose its preferences. Recommend a native overlay from the card.
    Show its settings action only when declared. Return focus to the card on close.
    Do not generate a Settings page for each package. Honor explicit page, section or menu placement.
 6. Store enabled state and validated preferences by qualified ID in application settings.
-   Apply on Done. Discard drafts on close. Report a failed save and keep the previous values.
+   Keep the text buttons Done and Confirm. Confirm updates the draft. Done applies it.
+   Discard drafts on close. Report a failed save and keep the previous values.
    Reject disabling a package in use with a visible reason. Otherwise remove its commands, views and
    processors together. Restore navigation and focus. Re-enable through validation without duplicate entries.
    Keep saved preferences. Never change submitted recipes when defaults change.
@@ -772,6 +857,7 @@ A failed validation keeps the draft visible and leaves the prior settings and ac
   Verify that the Python controls work inside Extensions without a separate sidebar entry.
   Check the reset and heart-check SVG sources, adjacent positions, matching geometry and style,
   translated tooltips, accessible names and keyboard operation at normal and minimum widths.
+  Check both result glyphs, the inline error, clearing on edits and reset, and text confirmations.
 - [ ] Verify no child on view creation or parameter edits. Check the approved layouts at minimum width,
   translated labels, tab order, accessible names, empty lists and errors on a desktop.
 
