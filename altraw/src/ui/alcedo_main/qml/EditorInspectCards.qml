@@ -1,3 +1,4 @@
+import "ExtensionText.js" as ExtensionText
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.impl
@@ -122,7 +123,7 @@ Item {
         default: {
             const card = appModules.extensionViews.catalog["editor.inspect.cards/"]
                 ?.find(e => e.id === type)
-            return card ? qsTranslate("Extensions", card.label) : type
+            return card ? ExtensionText.text(card, card.label) : type
         }
         }
     }

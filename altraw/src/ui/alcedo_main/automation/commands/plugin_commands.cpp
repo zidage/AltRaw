@@ -12,6 +12,7 @@
 #include "ui/alcedo_main/album_backend/extension_views.hpp"
 #include "ui/alcedo_main/automation/automation_command_support.hpp"
 #include "ui/alcedo_main/automation/automation_plugin_commands.hpp"
+#include "ui/alcedo_main/language_manager.hpp"
 
 namespace altraw::automation {
 bool ExtensionCondition(ui::ApplicationModuleHost& host, const QString& name) {
@@ -58,9 +59,14 @@ class Action final : public QObject {
     }
     process_->dispatch   = [this](const auto& obj) { Dispatch(obj); };
     process_->diagnostic = [this](const auto& text) { Log(text, false); };
-    process_->Start(
-        source,
-        {{"command", command_.section('.', -1)}, {"params", params}, {"timeout_ms", timeout}});
+    const auto language  = ui::LanguageManager::ConfiguredLanguageCode();
+    const auto messages =
+        host_.extensions().Packages().value(package_).value("messages").toObject();
+    process_->Start(source, {{"command", command_.section('.', -1)},
+                             {"params", params},
+                             {"language", language},
+                             {"messages", messages.value(language).toObject()},
+                             {"timeout_ms", timeout}});
     timer_.start(15);
   }
 

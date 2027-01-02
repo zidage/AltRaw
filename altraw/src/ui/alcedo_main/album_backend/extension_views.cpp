@@ -8,6 +8,9 @@
 #include <QSet>
 #include <QSettings>
 
+#include "ui/alcedo_main/i18n.hpp"
+#include "ui/alcedo_main/language_manager.hpp"
+
 namespace altraw::ui {
 namespace {
 constexpr auto key = "extensions/configuration";
@@ -17,6 +20,8 @@ QJsonObject    Settings() {
 }  // namespace
 
 ExtensionViews::ExtensionViews(ApplicationModuleHost& host) : QObject(&host), host_(host) {
+  connect(&i18n::TranslationNotifier::Instance(), &i18n::TranslationNotifier::LanguageChanged, this,
+          &ExtensionViews::languageChanged);
   const auto flags = Settings().value("enabled").toObject();
   for (auto it = flags.begin(); it != flags.end(); ++it)
     if (it.value() == false) host.extensions().SetEnabled(it.key(), false);
@@ -57,6 +62,14 @@ ExtensionViews::ExtensionViews(ApplicationModuleHost& host) : QObject(&host), ho
   connect(this, &ExtensionViews::changed, this, refresh);
   refresh();
   connect(this, &ExtensionViews::saved, this, &ExtensionViews::changed);
+}
+
+QString ExtensionViews::Language() const { return LanguageManager::ConfiguredLanguageCode(); }
+
+QString ExtensionViews::text(QString package, QString message, QString language) const {
+  const auto messages = host_.extensions().Packages().value(package).value("messages").toObject();
+  if (messages.isEmpty()) return QCoreApplication::translate("Extensions", message.toUtf8());
+  return messages.value(language).toObject().value(message).toString();
 }
 
 bool ExtensionViews::Condition(const QString& name) const {

@@ -53,6 +53,8 @@ class EditorBrushControls final : public QObject {
   bool             Press(QPointF point);
   void             Move(QPointF point, bool release);
   Q_INVOKABLE void cancelInput();
+  /// Select Paint for this tool session without changing the saved brush preference.
+  void             UsePaintTip(qreal hardness, qreal flow);
   Q_INVOKABLE void setMode(const QString& mode);
   Q_INVOKABLE void beginFeather();
   Q_INVOKABLE void updateFeather(qreal value);

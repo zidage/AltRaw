@@ -1113,6 +1113,7 @@ set(ALCEDO_MAIN_QML_FILES
     "${ALCEDO_UI_SHELL_ROOT}/qml/CollectionsPanel.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/CollectionsRail.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/AlcedoScrollBar.qml"
+    "${ALCEDO_UI_SHELL_ROOT}/qml/ExtensionText.js"
     "${ALCEDO_UI_SHELL_ROOT}/qml/CollectionTree.js"
     "${ALCEDO_UI_SHELL_ROOT}/qml/PhotoFlags.js"
     "${ALCEDO_UI_SHELL_ROOT}/qml/PhotoFlagControl.qml"

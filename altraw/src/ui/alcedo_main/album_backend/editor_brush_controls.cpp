@@ -142,6 +142,13 @@ auto EditorBrushControls::mode() const -> QString {
   return QStringLiteral("paint");
 }
 
+void EditorBrushControls::UsePaintTip(qreal hardness, qreal flow) {
+  if (busy() || !selected() || !std::isfinite(hardness) || !std::isfinite(flow)) return;
+  hardness_ = std::clamp(std::round(hardness), 0., 100.);
+  strength_ = std::clamp(flow, 1., 100.);
+  setMode("paint");
+}
+
 void EditorBrushControls::setMode(const QString& mode) {
   if (busy() || (mode != "paint" && !selected())) return;
   if (mode == "paint")

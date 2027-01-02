@@ -1,3 +1,4 @@
+import "ExtensionText.js" as ExtensionText
 import QtQuick
 import QtQml.Models
 import QtQuick.Controls.Basic
@@ -250,7 +251,7 @@ Dialog {
         if (currentCategory === extensionsCategory)
             return qsTr("Extensions")
         if (currentCategory > extensionsCategory && extensionPage.current)
-            return qsTranslate("Extensions", extensionPage.current.label)
+            return ExtensionText.text(extensionPage.current, extensionPage.current.label)
         return qsTr("About")
     }
 
@@ -515,7 +516,7 @@ Dialog {
                                         { label: qsTr("AI Models"), icon: "qrc:/panel_icons/sparkles.svg" },
                                         { label: qsTr("About"), icon: "qrc:/panel_icons/aperture.svg" }
                                     ].concat(appModules.extensionViews.catalog["settings.pages/"].map(p => ({
-                                        label: p.package ? qsTranslate("Extensions", p.label) : qsTr("Extensions"),
+                                        label: p.package ? ExtensionText.text(p, p.label) : qsTr("Extensions"),
                                         icon: p.icon_data || "qrc:/panel_icons/plug.svg",
                                         page: dialog.extensionsCategory + 1 + extensionPage.pages.findIndex(e => e.id === p.id)
                                     })))

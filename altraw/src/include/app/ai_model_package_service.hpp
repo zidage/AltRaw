@@ -139,6 +139,7 @@ struct AiMaskModelSetReadiness {
   AiMaskModelSetAvailability availability = AiMaskModelSetAvailability::kNotInstalled;
   /// The installation directory of the complete supported set; empty unless kReady.
   std::filesystem::path      directory;
+  std::uint64_t              version = 0;
 };
 
 /// Readiness of the AI Mask tool from @p installation (the AI Mask range of this build) and the

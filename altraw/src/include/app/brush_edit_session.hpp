@@ -36,6 +36,7 @@ struct BrushProject {
   std::function<std::string(std::string_view)> coverage_root;
   /// A transferred mask keeps the reference size of the original photo.
   std::function<Extent2D(std::string_view)>    reference;
+  std::function<std::string(Extent2D)>         put_empty;
 };
 
 /// Open targets one image and grade until Close. Positions are full reference pixels.

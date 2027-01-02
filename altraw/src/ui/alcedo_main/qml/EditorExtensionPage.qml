@@ -2,6 +2,7 @@
 //  SPDX-License-Identifier: Apache-2.0
 
 pragma ComponentBehavior: Bound
+import "ExtensionText.js" as ExtensionText
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -36,7 +37,7 @@ Flickable {
         Label {
             visible: page.showTitle
             Layout.fillWidth: true
-            text: qsTranslate("Extensions", page.entry?.label || "")
+            text: ExtensionText.text(page.entry, page.entry?.label || "")
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
             color: appTheme.textColor

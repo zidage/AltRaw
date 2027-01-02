@@ -34,6 +34,7 @@ struct EditorMaskEdit {
   MaskOp                    operation   = MaskOp::Leaf;
   int                       destination = -1;
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
+  bool                    empty_brush = false;
   Extent2D                reference{};
   std::vector<BrushInput> strokes;
 #endif

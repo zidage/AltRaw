@@ -24,6 +24,8 @@ sys.stdout = sys.stderr
 request = json.loads(sys.stdin.buffer.readline())
 try:
     with _from_pipe(sys.stdin.buffer, pipe, lambda: None, request["timeout_ms"]) as ctx:
+        ctx.language = request["language"]
+        ctx.tr = request["messages"].__getitem__
         action = runpy.run_path(os.path.join(os.path.dirname(__file__), "action.py"))
         result = action["run"](ctx, request["command"], request["params"])
         if not isinstance(result, dict):

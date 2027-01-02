@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 
+import "ExtensionText.js" as ExtensionText
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Controls.impl
@@ -1269,7 +1270,7 @@ Item {
                         ThemeSwitch {
                             objectName: "exportProcessor_" + processor.entry.id
                             enabled: root.controlsEnabled
-                            text: qsTranslate("Extensions", processor.entry.label)
+                            text: ExtensionText.text(processor.entry, processor.entry.label)
                             checked: !!root.processorEnabled[processor.entry.id]
                             onToggled: value => {
                                 root.processorErrors = root.processorErrors.filter(id => id !== processor.entry.id)

@@ -61,7 +61,7 @@ auto               AutomationReferenceExtent(const ui::EditorSessionController& 
 
 /// Register Grade-scoped mask reads and settled edits in the shared GUI and headless registry.
 [[nodiscard]] auto RegisterAutomationMaskCommands(AutomationCommandRegistry& registry,
-                                                  ui::ApplicationModuleHost* host,
+                                                  ui::ApplicationModuleHost* host, bool gui,
                                                   QString* error = nullptr) -> bool;
 
 /// Read and edit ordered photo repairs on the open Version.

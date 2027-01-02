@@ -2,6 +2,7 @@
 //  SPDX-License-Identifier: Apache-2.0
 
 pragma ComponentBehavior: Bound
+import "ExtensionText.js" as ExtensionText
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -130,7 +131,7 @@ Item {
                         anchors.left: grip.right
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
-                        text: qsTranslate("Extensions", panel.entry.label || "")
+                        text: ExtensionText.text(panel.entry, panel.entry.label || "")
                         textFormat: Text.PlainText
                         elide: Text.ElideRight
                         color: appTheme.textColor

@@ -2,6 +2,7 @@
 //  SPDX-License-Identifier: Apache-2.0
 
 pragma ComponentBehavior: Bound
+import "ExtensionText.js" as ExtensionText
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -139,9 +140,9 @@ ColumnLayout {
                     cardKey: modelData.id
                     namePrefix: "extension"
                     artwork: modelData.icon_data || ""
-                    title: qsTranslate("Extensions", modelData.name || cardKey)
+                    title: ExtensionText.text(modelData, modelData.name || cardKey)
                     subtitle: [modelData.author, modelData.version].filter(Boolean).join("  ")
-                    messageText: qsTranslate("Extensions", modelData.description || "")
+                    messageText: ExtensionText.text(modelData, modelData.description || "")
                     errorText: modelData.error || ""
                     footer: RowLayout {
                         Repeater {
@@ -151,7 +152,7 @@ ColumnLayout {
                                 objectName: "extensionPreferences:" + card.cardKey
                                 compact: true
                                 iconSrc: "qrc:/panel_icons/adjustments.svg"
-                                actionName: qsTr("Preferences for %1").arg(card.options[index].label)
+                                actionName: qsTr("Preferences for %1").arg(ExtensionText.text(card.options[index], card.options[index].label))
                                 onClicked: root.openPreferences(card.options[index], this)
                             }
                         }
@@ -210,7 +211,7 @@ ColumnLayout {
             if (root.origin) root.origin.forceActiveFocus()
         }
         contentItem: ColumnLayout {
-            Heading { text: root.overlay ? qsTranslate("Extensions", root.overlay.label) : "" }
+            Heading { text: root.overlay ? ExtensionText.text(root.overlay, root.overlay.label) : "" }
             ScrollView {
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.min(form.implicitHeight, popup.parent.height / 2)

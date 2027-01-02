@@ -2,6 +2,7 @@
 //  SPDX-License-Identifier: Apache-2.0
 
 pragma ComponentBehavior: Bound
+import "ExtensionText.js" as ExtensionText
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -22,7 +23,7 @@ GridLayout {
             id: field
             required property var modelData
             readonly property var spec: modelData
-            readonly property string label: qsTranslate("Extensions", spec.label)
+            readonly property string label: ExtensionText.text(group.form?.entry, spec.label)
             readonly property var value: group.form?.values[spec.id] ?? spec.default
             Layout.fillWidth: true
             Layout.preferredWidth: 1
@@ -83,7 +84,7 @@ GridLayout {
                         readonly property bool enabled: true
                         readonly property string label: field.label
                         readonly property var entries: field.spec.choices.map(v =>
-                            ({ value: v, label: qsTranslate("Extensions", v) }))
+                            ({ value: v, label: ExtensionText.text(group.form?.entry, v) }))
                         readonly property int currentIndex: field.spec.choices.indexOf(field.value)
                         function selectIndex(i) { field.set(field.spec.choices[i]) }
                     }

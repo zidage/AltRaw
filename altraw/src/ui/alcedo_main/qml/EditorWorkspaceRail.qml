@@ -1,3 +1,4 @@
+import "ExtensionText.js" as ExtensionText
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.impl
@@ -380,7 +381,7 @@ Item {
                         required property int index
                         readonly property var entry: slot.items[index] || {}
                         objectName: "editorRail_" + (entry.id || "")
-                        label: qsTranslate("Extensions", entry.label || "")
+                        label: ExtensionText.text(entry, entry.label || "")
                         iconSrc: entry.icon_data || "qrc:/panel_icons/plug.svg"
                         selected: !!entry.open && (root.activePage === entry.open
                             || root.editorSession?.activeAdjustmentPanel === entry.open

@@ -15,11 +15,14 @@ namespace altraw::ui {
 /// GUI-thread projection of the build registry. The dialog edits independent changes until Done.
 class ExtensionViews final : public QObject {
   Q_OBJECT
+  Q_PROPERTY(QString language READ Language NOTIFY languageChanged)
   Q_PROPERTY(QJsonObject catalog READ Catalog NOTIFY changed)
   Q_PROPERTY(QJsonArray packages READ Packages NOTIFY saved)
   Q_PROPERTY(QJsonObject preferences READ Preferences NOTIFY saved)
  public:
   explicit ExtensionViews(ApplicationModuleHost& host);
+  QString             Language() const;
+  Q_INVOKABLE QString text(QString package, QString key, QString language) const;
   bool                Condition(const QString& name) const;
   QJsonObject         Catalog() const;
   QJsonArray          Packages() const;
@@ -33,6 +36,7 @@ class ExtensionViews final : public QObject {
   QMap<QString, Processor> processors;
   QString                  Resolve(const QJsonArray& submitted, bool submit);
  signals:
+  void languageChanged();
   void saved();
   void changed();
   void failed(QString message);

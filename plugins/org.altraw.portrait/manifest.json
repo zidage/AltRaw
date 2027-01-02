@@ -1,0 +1,38 @@
+{
+  "manifest_version": 1,
+  "id": "org.altraw.portrait",
+  "name": "title",
+  "author": "AltRaw",
+  "description": "description",
+  "icon": "portrait.svg",
+  "version": "1.0.0",
+  "api": 1,
+  "entry": "main.py",
+  "translations": "messages.json",
+  "commands": [
+    {"id": "local_smooth", "access": "write", "when": "editor.active", "parameters": [{"id": "area", "type": "choice", "label": "area", "choices": ["skin", "face_skin", "body_skin"], "default": "skin"}]},
+    {"id": "dodge_burn", "access": "write", "when": "editor.active", "parameters": [{"id": "area", "type": "choice", "label": "area", "choices": ["skin", "face_skin", "body_skin"], "default": "skin"}]},
+    {"id": "natural", "access": "write", "when": "editor.active", "parameters": [{"id": "area", "type": "choice", "label": "area", "choices": ["skin", "face_skin", "body_skin"], "default": "skin"}]},
+    {"id": "soft", "access": "write", "when": "editor.active", "parameters": [{"id": "area", "type": "choice", "label": "area", "choices": ["skin", "face_skin", "body_skin"], "default": "skin"}]},
+    {"id": "brighten", "access": "write", "when": "editor.active", "parameters": [{"id": "area", "type": "choice", "label": "area", "choices": ["skin", "face_skin", "body_skin"], "default": "skin"}]},
+    {"id": "rosy", "access": "write", "when": "editor.active", "parameters": [{"id": "area", "type": "choice", "label": "area", "choices": ["skin", "face_skin", "body_skin"], "default": "skin"}]},
+    {"id": "even_tone", "access": "write", "when": "editor.active", "parameters": [{"id": "area", "type": "choice", "label": "area", "choices": ["skin", "face_skin", "body_skin"], "default": "skin"}]}
+  ],
+  "contributes": [
+    {
+      "point": "editor.rail.items",
+      "id": "tools",
+      "label": "portrait",
+      "open": "panel",
+      "when": "editor.active",
+      "before": "builtin.tasks"
+    },
+    {
+      "point": "editor.floating.panels",
+      "id": "panel",
+      "label": "title",
+      "source": "tools.json",
+      "when": "editor.active"
+    }
+  ]
+}

@@ -42,6 +42,22 @@ add_custom_command(TARGET PythonActionsHostTest POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${actions_root}"
             "$<TARGET_FILE_DIR:PythonActionsHostTest>/python" VERBATIM)
 
+add_test(NAME PythonActionsPortraitTest.Script
+    COMMAND "${actions_root}/${actions_exe}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/portrait_actions_test.py")
+set_tests_properties(PythonActionsPortraitTest.Script PROPERTIES LABELS "ci_automation_flow")
+alcedo_add_automation_test(PythonActionsPortraitTest
+    SOURCES python_actions_portrait_test.cpp
+    LIBRARIES AutomationHostLib PythonActionsRuntime Qt6::Network
+    LABEL ci_automation_flow CATEGORIES ci_automation)
+add_dependencies(PythonActionsPortraitTest PythonActionsFiles)
+set_property(TARGET PythonActionsPortraitTest APPEND PROPERTY LINK_DEPENDS
+    "${CMAKE_BINARY_DIR}/python-runtime.stamp")
+add_custom_command(TARGET PythonActionsPortraitTest POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${actions_root}"
+            "$<TARGET_FILE_DIR:PythonActionsPortraitTest>/python"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${extensions_root}/${portrait_id}"
+            "$<TARGET_FILE_DIR:PythonActionsPortraitTest>/extensions/${portrait_id}" VERBATIM)
+
 alcedo_add_automation_test(AutomationProtocolTest
     SOURCES automation_protocol_test.cpp
     LIBRARIES AutomationProtocol)

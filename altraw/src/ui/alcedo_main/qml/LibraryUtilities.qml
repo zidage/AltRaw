@@ -2,6 +2,7 @@
 //  SPDX-License-Identifier: Apache-2.0
 
 pragma ComponentBehavior: Bound
+import "ExtensionText.js" as ExtensionText
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -17,7 +18,7 @@ QtObject {
             "background-tasks": [qsTranslate("CollectionsPanel", "Background Tasks"), "clock-play"],
             "maintenance": [qsTranslate("CollectionsPanel", "Project Maintenance"), "database-cog"]
         }[id]
-        return { tabId: id, label: builtin ? builtin[0] : qsTranslate("Extensions", item.label),
+        return { tabId: id, label: builtin ? builtin[0] : ExtensionText.text(item, item.label),
                  iconSource: builtin ? "qrc:/panel_icons/" + builtin[1] + ".svg"
                                     : item.icon_data || "qrc:/panel_icons/plug.svg",
                  reason: item.reason || "", available: !item.reason && (id !== "maintenance"

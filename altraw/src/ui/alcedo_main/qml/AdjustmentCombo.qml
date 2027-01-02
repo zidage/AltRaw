@@ -85,6 +85,8 @@ Item {
                 function onEntriesChanged() {
                     if (root.model) {
                         combo.model = root.model.entries
+                        // Replacing the translated entries resets the ComboBox selection.
+                        combo.currentIndex = root.model.currentIndex
                     }
                 }
             }

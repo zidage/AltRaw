@@ -24,6 +24,9 @@ class BrushStore {
  public:
   BrushStore(duckdb_connection conn, MaskAssetStore& assets) : conn_(conn), assets_(assets) {}
 
+  /// Store only the basis and the empty row index. No stroke or tile exists yet.
+  auto PutEmpty(Extent2D reference) -> std::string;
+
   /// Commit one effective release. Empty parent starts a mask. No change returns nullopt.
   /// Throws on malformed input, failed reuse or SQL failure and rolls back the release.
   auto PutStroke(std::string_view parent, Extent2D reference, const BrushStroke& stroke,

@@ -52,11 +52,28 @@ add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/python-runtime.stamp" "${sdk_whee
     VERBATIM)
 add_custom_target(PythonActionsFiles DEPENDS "${CMAKE_BINARY_DIR}/python-runtime.stamp" "${sdk_wheel}")
 add_dependencies(alcedo_main PythonActionsFiles)
+add_dependencies(alcedo_cli PythonActionsFiles)
+
+# Compile the digests of the exact resources that the build copies beside the host.
+get_filename_component(actions_resources "${actions_root}" DIRECTORY)
+set(extensions_root "${actions_resources}/extensions")
+set(portrait_id org.altraw.portrait)
+set(portrait_hashes "")
+foreach(file IN ITEMS main.py manifest.json tools.json messages.json portrait.svg)
+    set(source "${CMAKE_SOURCE_DIR}/plugins/${portrait_id}/${file}")
+    configure_file("${source}" "${extensions_root}/${portrait_id}/${file}" COPYONLY)
+    file(SHA256 "${source}" digest)
+    string(APPEND portrait_hashes "{\"${file}\", \"${digest}\"},")
+endforeach()
+file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/installed_extensions.inc"
+     CONTENT "{\"${portrait_id}\", {${portrait_hashes}}},\n")
+target_include_directories(PythonActionsRuntime PRIVATE "${CMAKE_BINARY_DIR}")
 
 function(install_python_actions destination)
     set(path "\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${destination}/python")
     # The macOS bundle install already includes its signed Resources directory.
     if(NOT (APPLE AND ALCEDO_MACOS_BUNDLE))
+        install(DIRECTORY "${extensions_root}/${portrait_id}" DESTINATION "${destination}/extensions")
         install(DIRECTORY "${actions_root}/" DESTINATION "${destination}/python"
                 USE_SOURCE_PERMISSIONS)
     endif()

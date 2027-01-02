@@ -412,6 +412,7 @@ class PipelineMgmtService final {
    */
   void               PutMaskAsset(const MaskAsset& asset);
 #ifdef ALCEDO_ENABLE_BRUSH_MASK
+  auto PutEmptyBrush(Extent2D reference) -> std::string;
   /// Store the changed raw tiles before the editor publishes the corresponding journal entry.
   auto PutBrushStroke(std::string_view parent, Extent2D reference, const BrushStroke& stroke,
                       std::span<const BrushTile> tiles, std::uint32_t side)
