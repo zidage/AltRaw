@@ -33,17 +33,24 @@ foreach(package IN ITEMS numpy pillow)
         "ALTRAW_${key}_WHEEL=\"${wheel}\"" "ALTRAW_${key}_SHA256=\"${hash}\"")
 endforeach()
 
-add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/python-runtime.stamp"
+set(sdk_dir "${CMAKE_SOURCE_DIR}/python")
+set(sdk_wheel "${CMAKE_BINARY_DIR}/altraw-1.0.0-py3-none-any.whl")
+add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/python-runtime.stamp" "${sdk_wheel}"
     COMMAND "${CMAKE_COMMAND}" "-Dsystem=${actions_system}" "-Droot=${actions_root}"
             "-Dbundle=${ALCEDO_MACOS_BUNDLE}" "-Didentity=${ALCEDO_MACOS_CODESIGN_IDENTITY}"
             "-Dsign_options=${ALCEDO_MACOS_CODESIGN_OPTIONS}" "-Dtimestamp=${ALCEDO_MACOS_CODESIGN_TIMESTAMP}"
             "-Ddownloads=${actions_downloads}" -P "${actions_dir}/stage.cmake"
+    COMMAND "${actions_root}/${actions_exe}" -I -B "${actions_dir}/sdk.py" "${sdk_wheel}"
+            --stage "${actions_root}"
     COMMAND "${actions_root}/${actions_exe}" -I -B "${actions_dir}/verify.py" "${actions_root}"
     COMMAND "${CMAKE_COMMAND}" -E touch "${CMAKE_BINARY_DIR}/python-runtime.stamp"
     DEPENDS "${actions_dir}/lock.json" "${actions_dir}/stage.cmake" "${actions_dir}/verify.py"
+            "${actions_dir}/sdk.py" "${CMAKE_SOURCE_DIR}/LICENSE" "${sdk_dir}/README.md"
+            "${sdk_dir}/altraw/__init__.py" "${sdk_dir}/altraw/_rpc.py"
+            "${sdk_dir}/altraw/_session.py" "${sdk_dir}/altraw/_photo.py"
     COMMENT "Verify and unpack the private CPython runtime and binary wheels"
     VERBATIM)
-add_custom_target(PythonActionsFiles DEPENDS "${CMAKE_BINARY_DIR}/python-runtime.stamp")
+add_custom_target(PythonActionsFiles DEPENDS "${CMAKE_BINARY_DIR}/python-runtime.stamp" "${sdk_wheel}")
 add_dependencies(alcedo_main PythonActionsFiles)
 
 function(install_python_actions destination)

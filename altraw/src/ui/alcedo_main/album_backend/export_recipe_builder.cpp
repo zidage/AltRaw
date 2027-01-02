@@ -111,6 +111,7 @@ auto StoredUserPreset(const QString& name, const ExportRecipeOptions& options) -
 /// form of the former export panel.
 auto HandlerRecipeOptions(const ExportRecipeOptions& options) -> QVariantMap {
   return QVariantMap{
+      {"requireRgb8Png", options.require_rgb8_png},
       {"includeMetadata", options.include_metadata},
       {"embedIccProfile", options.embed_icc_profile},
       {"includeGps", options.include_gps},

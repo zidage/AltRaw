@@ -1384,8 +1384,9 @@ auto ImportExportHandler::BuildExportQueue(
   const double physical_width  = recipeOptions.value(QStringLiteral("physicalWidth")).toDouble();
   const double physical_height = recipeOptions.value(QStringLiteral("physicalHeight")).toDouble();
   const double dpi             = recipeOptions.value(QStringLiteral("dpi")).toDouble();
+  const bool   require_rgb8_png = recipeOptions.value(QStringLiteral("requireRgb8Png")).toBool();
   const bool   refuse_hdr_output =
-      recipeOptions.value(QStringLiteral("refuseHdrOutput"), false).toBool();
+      require_rgb8_png || recipeOptions.value(QStringLiteral("refuseHdrOutput"), false).toBool();
   const QString output_color_id =
       recipeOptions.value(QStringLiteral("outputColor"), QStringLiteral("drt")).toString();
   const auto output_color = ExportRecipeBuilder::OutputColorProfile(output_color_id);
@@ -1422,6 +1423,16 @@ auto ImportExportHandler::BuildExportQueue(
     return summary;
   }
 
+  const auto refuse_hdr = [&](const QString& name) {
+    ++summary.skipped_count_;
+    if (require_rgb8_png) {
+      if (summary.first_error_.isEmpty()) {
+        summary.first_error_ = QStringLiteral("RGB8 PNG requires SDR output: %1").arg(name);
+      }
+    } else {
+      summary.hdr_refused_names_ << name;
+    }
+  };
   std::unordered_set<std::wstring> planned_export_paths;
   planned_export_paths.reserve(targets.size() * 2 + 1);
 
@@ -1487,8 +1498,7 @@ auto ImportExportHandler::BuildExportQueue(
       const bool            is_hdr_export = std::get<2>(source_info);
       if (refuse_hdr_output && is_hdr_export) {
         // An HDR source renders an UltraHDR file; a handoff writes SDR files only (HP3).
-        ++summary.skipped_count_;
-        summary.hdr_refused_names_ << photo_name;
+        refuse_hdr(photo_name);
         continue;
       }
 
@@ -1551,6 +1561,9 @@ auto ImportExportHandler::BuildExportQueue(
       task.options_.ultra_hdr_dither_enabled_ = ultraHdrDitherEnabled;
       task.options_.export_path_              = std::move(export_path);
       task.recipe_                            = ExportRecipe::FromLegacyOptions(task.options_);
+      if (require_rgb8_png) {
+        task.recipe_->alpha_ = ExportAlphaPolicy::DISCARD;
+      }
       task.recipe_->metadata_.mode_ =
           include_metadata ? ExportMetadataMode::STANDARD : ExportMetadataMode::NONE;
       task.recipe_->metadata_.include_location_ = include_gps;
@@ -1591,8 +1604,7 @@ auto ImportExportHandler::BuildExportQueue(
       summary.queued_targets_.emplace_back(elementId, imageId);
     } catch (const ExportHdrRefusedError&) {
       // The committed DRT of the photo has HDR output (HP3).
-      ++summary.skipped_count_;
-      summary.hdr_refused_names_ << photo_name;
+      refuse_hdr(photo_name);
     } catch (const std::exception& e) {
       ++summary.skipped_count_;
       if (summary.first_error_.isEmpty()) {

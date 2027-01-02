@@ -2,7 +2,7 @@
 
 # AltRaw 0.4.0 Python SDK and two official extensions
 
-2027-01-02 | PA1–2 complete, PA3–6 planned | [Feature #1781](https://github.com/zidage/AltRaw/issues/1781)
+2027-01-02 | PA1–3 complete, PA4–6 planned | [Feature #1781](https://github.com/zidage/AltRaw/issues/1781)
 | [Roadmap](../../README.md)
 
 Use one branch, `feature/python-actions`, and one draft PR above
@@ -423,13 +423,109 @@ Success: client → selected session → command → owner result or completed t
 Failure: unknown session, incompatible API, revoked control or failed task → exception → close owned
 resources. Do not retry a write after a lost reply. Preserve the original error.
 
-- [ ] Run AutomationServerTest, AutomationGuiSessionTest and AutomationHeadlessSessionTest.
+- [x] Run AutomationServerTest, AutomationGuiSessionTest and AutomationHeadlessSessionTest.
   Run `python -m unittest discover -s python/tests` in an isolated environment with the built wheel.
-- [ ] Read camera and ISO, change one grade, render full-size pixels and verify dimensions.
+- [x] Read camera and ISO, change one grade, render full-size pixels and verify dimensions.
   Check that GUI exit leaves the GUI running and headless exit stops its own process.
   Test missing metadata, partial success, timeout and temporary file cleanup.
 
-Completion record: pending.
+##### PA3 completion record (2027-01-02)
+
+**Complete above `67bb1746a` on Windows Debug.** See the
+[SDK guide and examples](../../../../python/README.md). API 1 ships in
+`altraw-1.0.0-py3-none-any.whl` (12,779 bytes, SHA-256
+`c0745cfb6d89fc1f593673bc0ce57783ddb752cde1b29ae60305d3abd21d05d5`).
+The private interpreter builds the wheel offline and unpacks that exact file.
+The distribution contains four named modules, metadata and the project license.
+The installed runtime measured 126,057,522 bytes. The external environment uses
+its own pip configuration. The PyPI [project JSON](https://pypi.org/pypi/altraw/json)
+and [simple index](https://pypi.org/simple/altraw/) both returned HTTP 404.
+This establishes no ownership or publishing permission. Verify the release account
+before PA6. No project was registered and no package was uploaded.
+
+```text
+connect(name) → one batch process → session.describe → protocol and export capability
+launch(project) → owned headless process → private record with matching PID and mode
+  → connect → acquire on the socket → edit → release → persist and exit → reap
+photo.info → library.info → supplied fields only
+photo.render → export.run → committed document → original size SDR sRGB PNG
+  → tasks.wait → counts → check PNG header, transparency, profile and integrity
+  → temporary Path → caller closes image → remove private directory
+Lost, late or mismatched reply → disconnect → no replay → preserve the original error
+Failed command or task → retain code, data or terminal record → clean up owned resources
+```
+
+The SDK starts the executable directly because CLI session start detaches the host.
+The process handle also covers startup failure and a lost shutdown reply. Public
+calls refuse session.shutdown. An attached GUI remains available after disconnect.
+The private action pipe uses the same ordered ID checks. PA4 supplies its process.
+The optional `require_rgb8_png` request refuses HDR and incompatible format, depth
+or output color. It sets the existing discard-alpha policy only for that run.
+Ordinary PNG still produced RGBA. RAW capture dimensions do not determine the
+developed image dimensions.
+
+**Verification.** Use the Windows recipe below with the targets in this block.
+Set `$env:LINK='/CGTHREADS:2'` before configure. Each build used four jobs.
+The CTest pattern also included `PythonActionsSdkTest` (a test without a build target).
+
+```powershell
+$targets = @('AutomationServerTest','AutomationGuiSessionTest','AutomationHeadlessSessionTest',
+    'AutomationExportE2ETest','ExportRecipeBuilderTest','ImportExportHandlerTest',
+    'PythonActionsRuntimeTest','ExportQueueTest','AlcedoCliTest','AutomationReferenceDocsTest',
+    'PhotoshopHandoffExportTest')
+$d = "$PWD/build/tmp/python-actions/sdk-work"
+cmd /c scripts\msvc_env.cmd --install build/debug --component Unspecified --prefix "$d/install"
+python -m venv "$d/venv"
+$py = "$d/venv/Scripts/python.exe"
+& $py -I -B -m pip install --only-binary=:all: pillow numpy
+& $py -I -B -m pip install --no-index --no-deps --force-reinstall build/debug/altraw-1.0.0-py3-none-any.whl
+& $py -I -B -m pip check
+$env:ALTRAW_TEST_HOST = "$d/install/bin/alcedo_main.exe"
+$env:ALTRAW_TEST_CLI = "$d/install/bin/alcedo-cli.exe"
+& $py -I -B -m unittest discover -s python/tests -v
+& "$d/install/bin/python/python.exe" -I -B -m unittest discover -s python/tests -v
+```
+
+Configure, builds, install, isolated verification, pip checks and discovery returned 0.
+Compared the wheel contents with both Python installations byte for byte except for
+the installer-managed RECORD. With Pillow 13.0.0 and NumPy 2.6.0 both installations
+ran all 16 tests against the installed host (63.291 s and 61.994 s, exit 0). The first development run
+sent the deliberately invalid environment credential to the fixture's short CLI
+stop and got -32003. The fixture now clears it only on its own stop. The SDK still
+runs with the hostile variable set in the parent.
+
+- CPython 3.14.2 in the external venv and private CPython 3.13.18 opened the test GUI
+  by its actual PID and session name. A peer could not release the writer. After
+  disconnect the same GUI answered and admitted another writer. Only the fixture
+  stopped that GUI. The owned headless process exited with code 0 and its batch
+  child ended. A second launch read the persisted +0.5 EV edit.
+- On an NVIDIA GeForce RTX 3080 Laptop GPU, Vulkan 1.4.341, DSC00800.ARW reported
+  ILCE-7M3 and ISO 400. A new history head followed editor.set. Pillow and NumPy read
+  a nonconstant 5992 × 3992 RGB8 image. The temporary directory disappeared on exit.
+- The other tests exercise unknown sessions, missing projects and metadata, wrong API,
+  malformed IDs, lost replies, startup and command deadlines, shutdown refusal, Stop,
+  retained IDs and partial task results, wrong depth, channels or profile, failed
+  export and cleanup after consumer failure. The CTest entry runs the 13 offline
+  cases and skips the three live cases unless both host paths are set.
+
+CTest discovered 89 cases. The serial run took 214.50 s (exit 8). All 28 required
+cases passed (server 5, GUI 15, headless 7). The 84 passes include CLI 14,
+export automation 3, recipe builder 17, import/export 2, queue 9, runtime 7,
+SDK 1 and Photoshop 4. The public mirror and installed Photoshop tests were disabled.
+One Photoshop TIFF hit DeviceLimit at Export / Scene (172,086,288 bytes short).
+`ctest --test-dir build/debug -R EachTiffEmbedsItsOwnCommittedDrtPrimariesAndCurve -j 1 --output-on-failure`
+passed 1/1 at unchanged quality (exit 0). Both AutomationReferenceDocsTest cases
+failed against the external alcedo-skills-1745 checkout. Compared with PA2,
+export.run now also declares require_rgb8_png. Live schemas are under
+`build/debug/automation_reference`. No external repository changes.
+Console output, thread and storage checks passed. No full suite, desktop input,
+Linux or macOS run in this phase.
+
+**Size and ownership.** PA3 adds 1,034 lines and removes 15 across 20 files.
+The shared PR adds 3,430 lines against `fd0c27067`. The session module owns process lifetimes and
+API routing. The channel owns ordering and deadlines. Photo owns the temporary
+directory. The existing 1,678-line ImportExportHandler maps two recipe policies
+and reports HDR refusal in its queue builder. It has no Python dependency.
 
 ## PA4
 

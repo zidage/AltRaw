@@ -20,19 +20,23 @@ def verify(root):
         if not Path(path).resolve().is_relative_to(root):
             raise RuntimeError(f"External import path: {path}")
 
+    import altraw
     import numpy
     import pip
     from PIL import Image
     from importlib.metadata import distribution
 
-    for package, version in (("numpy", "2.6.0"), ("pillow", "13.0.0"), ("pip", "26.3.1")):
+    versions = (("altraw", "1.0.0"), ("numpy", "2.6.0"), ("pillow", "13.0.0"), ("pip", "26.3.1"))
+    for package, version in versions:
         dist = distribution(package)
         if dist.version != version or not any(
             "dist-info/licenses/LICENSE" in str(p) and dist.locate_file(p).is_file()
             for p in dist.files
         ):
             raise RuntimeError(f"Check {package} {version} and its license")
-    for module in (numpy, pip, Image):
+    if altraw.API_VERSION != 1:
+        raise RuntimeError("Unexpected AltRaw API")
+    for module in (altraw, numpy, pip, Image):
         if not Path(module.__file__).resolve().is_relative_to(root):
             raise RuntimeError(module.__file__)
     license_file = "LICENSE.txt" if sys.platform == "win32" else "lib/python3.13/LICENSE.txt"

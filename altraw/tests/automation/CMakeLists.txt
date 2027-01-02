@@ -2,6 +2,12 @@
 include("${ALCEDO_TEST_ROOT}/cmake/AlcedoTestRegistration.cmake")
 include(GoogleTest)
 
+# Keep the live desktop and full-size RAW checks opt-in.
+add_test(NAME PythonActionsSdkTest.PrivateWheel
+    COMMAND "${actions_root}/${actions_exe}" -I -B -m unittest discover -s python/tests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+set_tests_properties(PythonActionsSdkTest.PrivateWheel PROPERTIES LABELS "ci_automation_flow")
+
 # LABEL replaces the ctest label "automation"; CATEGORIES adds test categories to "ui".
 function(alcedo_add_automation_test target_name)
   cmake_parse_arguments(ARG "" "LABEL" "SOURCES;LIBRARIES;CATEGORIES" ${ARGN})

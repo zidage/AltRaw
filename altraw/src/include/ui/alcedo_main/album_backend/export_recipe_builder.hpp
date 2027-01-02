@@ -63,6 +63,8 @@ struct ExportRecipeOptions {
   /// ExportRecipeBuilder::OutputColors(), which replaces that encoding for the pixels and
   /// the embedded ICC profile (ExportRecipe::output_color_).
   QString output_color      = QStringLiteral("drt");
+  /// Per-run automation request. Does not change the saved panel options.
+  bool    require_rgb8_png  = false;
 };
 
 /// The options of an Edit in Photoshop handoff that the user chooses

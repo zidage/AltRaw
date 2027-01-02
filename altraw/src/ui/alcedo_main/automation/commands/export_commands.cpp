@@ -65,6 +65,7 @@ auto ExportOptionProperties() -> QJsonObject {
       {"quality", integer("JPEG quality, 1 to 100.")},
       {"png_level", integer("PNG compression level, 0 to 9.")},
       {"tiff_compression", one_of(ExportRecipeBuilder::TiffCompressions(), "TIFF compression.")},
+      {"require_rgb8_png", boolean("Require SDR PNG, 8 bits, srgb and discard alpha. Reject HDR.")},
       {"include_metadata", boolean("Write the photo metadata.")},
       {"embed_icc_profile", boolean("Embed the output ICC profile.")},
       {"include_gps", boolean("Write the GPS location of the photo (with include_metadata).")},
@@ -256,8 +257,16 @@ auto RegisterAutomationExportCommands(AutomationCommandRegistry& registry,
                                          {"skipped", QJsonObject{{"type", "integer"}}}},
                              QJsonArray{"task_id", "queued", "skipped"});
   run.handler = [host, tracker](const QJsonObject& params, AutomationReply reply) {
-    const ui::ExportRecipeOptions options =
-        ExportRecipeBuilder::FromVariantMap(RecipeValues(params));
+    auto options             = ExportRecipeBuilder::FromVariantMap(RecipeValues(params));
+    options.require_rgb8_png = params.value("require_rgb8_png").toBool();
+    if (options.require_rgb8_png &&
+        (options.format != QStringLiteral("PNG") || options.bit_depth != 8 ||
+         options.output_color != QStringLiteral("srgb"))) {
+      SendAutomationParamError(
+          reply, QStringLiteral("/require_rgb8_png"),
+          QStringLiteral("RGB8 requires PNG, bit_depth 8 and output_color srgb"));
+      return;
+    }
     if (const auto rejected = ExportRecipeBuilder::Validate(options)) {
       SendAutomationParamError(reply, QStringLiteral("/") + rejected->field, rejected->message);
       return;
