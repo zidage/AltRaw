@@ -142,7 +142,7 @@ def run(ctx,command,params):
         {"point":"editor.floating.panels","id":"form","source":"settings.json"},
         {"point":"editor.context.panels","tool":"masks","id":"mask","source":"settings.json"},
         {"point":"editor.context.panels","tool":"repairs","id":"repair","source":"settings.json"}]})");
-      return ExtensionRegistry(root, {tools, other});
+      return ExtensionRegistry(QDir(root).canonicalPath(), {tools, other});
     };
     return factories;
   }

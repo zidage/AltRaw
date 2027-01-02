@@ -501,13 +501,19 @@ TEST_F(AutomationMixerE2ETest, LostReplyIsReconciledBeforeTheNextWrite) {
   ASSERT_TRUE(client.waitForReadyRead());
   client.abort();
 
-  // A notification can arrive before publication. Reconnect through the CLI and read only.
+  // A notification can precede the commit, and the write still owns the session until its
+  // frame completes. Reconcile both through read-only calls without replaying masks.add.
   const QDeadlineTimer deadline(30000);
   QJsonObject          history;
+  bool                 idle = false;
   do {
     history = Result("editor.history");
+    if (history.value("head_commit") != before) {
+      idle = Result("state.get").value("idle").toBool();
+    }
     ASSERT_FALSE(HasFailure());
-  } while (history.value("head_commit") == before && !deadline.hasExpired());
+  } while (!idle && !deadline.hasExpired());
+  ASSERT_TRUE(idle) << "The mask commit and write completion were not both observed";
   const auto listed = Masks(grade);
   ASSERT_EQ(listed.value("head_commit"), history.value("head_commit"));
   ASSERT_NE(history.value("head_commit"), before);

@@ -61,7 +61,8 @@ def run(ctx, command, params):
 
 struct Installation {
   QByteArray     icon;
-  QTemporaryDir  dir;
+  // macOS exposes the temporary folder through /var. The registry requires a canonical root.
+  QTemporaryDir  dir{QDir::temp().canonicalPath() + "/PythonActionsHostTest-XXXXXX"};
   QJsonObject    manifest = Json(R"({
  "manifest_version":1,"api":1,"version":"3.2.1","entry":"main.py","description":"Optional",
  "commands":[{"id":"read","access":"read","parameters":[
@@ -79,6 +80,8 @@ struct Installation {
   QByteArray     view = R"({"controls":[{"id":"group","type":"section","label":"Tools","controls":[
  {"id":"buttons","type":"grid","label":"Actions","controls":[{"id":"go","type":"button","label":"Go","command":"read"}]}]}]})";
   ExtensionBuild Install(QString id = "org.demo", QByteArray source = script) {
+    EXPECT_TRUE(dir.isValid()) << dir.errorString().toStdString();
+    EXPECT_EQ(dir.path(), QDir(dir.path()).canonicalPath());
     ExtensionBuild build{id, {}};
     manifest["id"] = id;
     EXPECT_TRUE(QDir(dir.path()).mkpath(id));
