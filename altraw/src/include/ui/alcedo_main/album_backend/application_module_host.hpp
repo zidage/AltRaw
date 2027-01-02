@@ -94,6 +94,7 @@ class ApplicationModuleHost final : public QObject {
   /// The error records of the backend and the backend error dialog (#1299).
   Q_PROPERTY(ErrorRecordService* errorRecords READ error_records CONSTANT)
   /// Turn-taking control between the user and an automation agent in the GUI session.
+  Q_PROPERTY(QObject* extensionViews READ extension_views CONSTANT)
   Q_PROPERTY(AgentControlOwner* agentControl READ agent_control CONSTANT)
   Q_PROPERTY(ModelDownloadController* modelDownload READ model_download CONSTANT)
   Q_PROPERTY(altraw::PythonActionsRuntime* pythonRuntime READ python_runtime CONSTANT)
@@ -188,6 +189,7 @@ class ApplicationModuleHost final : public QObject {
   ~ApplicationModuleHost() override;
 
   /// Shared by native surfaces and automation on the host thread.
+  QObject*           extension_views() { return extension_views_; }
   ExtensionRegistry& extensions() { return extensions_; }
 
   // Typed accessors (C++ / tests).
@@ -336,6 +338,7 @@ class ApplicationModuleHost final : public QObject {
   std::unique_ptr<altraw::DownloadService>             download_service_;
   std::unique_ptr<altraw::ModelDownloadService>        model_download_service_;
   ExtensionRegistry                                    extensions_;
+  QObject*                                             extension_views_ = nullptr;
   std::unique_ptr<altraw::PythonActionsRuntime>        python_runtime_;
   std::unique_ptr<altraw::UpdateService>               updates_;
   std::unique_ptr<altraw::LutLibraryService>           lut_library_;

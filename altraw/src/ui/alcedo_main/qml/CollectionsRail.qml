@@ -15,6 +15,9 @@ Rectangle {
     // True while the pointer is on a rail button that shows the sidebar.
     readonly property bool peekHovered: allPhotosHover.hovered || collectionsHover.hovered
 
+    property var maintenanceController: null
+    signal projectMaintenanceRequested()
+    LibraryUtilities { id: utilities; panel: rail }
     signal searchRequested()
     signal backgroundTasksRequested()
     signal allPhotosRequested()
@@ -66,31 +69,21 @@ Rectangle {
         anchors.bottomMargin: appTheme.spaceSm
         spacing: appTheme.spaceXs
 
-        IconActionButton {
-            objectName: "collectionsRailSearch"
-            Layout.alignment: Qt.AlignHCenter
-            compact: true
-            actionName: qsTr("Search")
-            iconSrc: "qrc:/panel_icons/search.svg"
-            iconColorDefault: rail.iconInk(false, searchHover.hovered)
-            onClicked: rail.searchRequested()
-
-            HoverHandler {
-                id: searchHover
-            }
-        }
-
-        IconActionButton {
-            objectName: "collectionsRailBackgroundTasks"
-            Layout.alignment: Qt.AlignHCenter
-            compact: true
-            actionName: qsTr("Background Tasks")
-            iconSrc: "qrc:/panel_icons/clock-play.svg"
-            iconColorDefault: rail.iconInk(false, tasksHover.hovered)
-            onClicked: rail.backgroundTasksRequested()
-
-            HoverHandler {
-                id: tasksHover
+        Repeater {
+            model: utilities.entries
+            delegate: IconActionButton {
+                required property var modelData
+                objectName: "collectionsRail" + (modelData.tabId === "search" ? "Search"
+                    : modelData.tabId === "background-tasks" ? "BackgroundTasks" : modelData.tabId)
+                Layout.alignment: Qt.AlignHCenter
+                compact: true
+                enabled: modelData.available
+                actionName: modelData.label
+                toolTipText: modelData.reason || actionName
+                iconSrc: modelData.iconSource
+                iconColorDefault: rail.iconInk(false, utilityHover.hovered)
+                HoverHandler { id: utilityHover }
+                onClicked: utilities.run(modelData.tabId)
             }
         }
 

@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <QJsonArray>
 #include <QObject>
 #include <QPointer>
 #include <QString>
@@ -173,6 +174,8 @@ class ImportExportHandler final : public QObject {
       int ultraHdrMaxLengthSide, const QString& sdrFormatName, int sdrQuality, int sdrBitDepth,
       int sdrPngCompressionLevel, const QString& sdrTiffCompression, int ultraHdrQuality,
       bool ultraHdrDitherEnabled, const QVariantList& targetEntries);
+  /// Called synchronously after export takes control, before editor release.
+  std::function<QString(const QJsonArray&)> submit_processors;
   void StartExportWithRecipeOptionsForTargets(
       const QString& outputDirUrlOrPath, bool sdrResizeEnabled, int sdrMaxLengthSide,
       int ultraHdrMaxLengthSide, const QString& sdrFormatName, int sdrQuality, int sdrBitDepth,
@@ -413,8 +416,8 @@ class ImportExportHandler final : public QObject {
   /// Render the queued export tasks; the editor GPU resources are released at this point.
   void              RenderQueuedExport(int skippedCount);
   /// End an export whose GPU resource release failed: every queued image fails with @p error.
-  void              FailExportBeforeRender(int queuedCount, int skippedCount,
-                                           const std::string& error);
+  void FailExportBeforeRender(int queuedCount, int skippedCount, const std::string& error,
+                              bool processor = false);
 
   ProjectModule*    project_              = nullptr;
   LibraryModule*    library_              = nullptr;

@@ -9,6 +9,8 @@ import QtQuick.Layouts
 ColumnLayout {
     id: page
     required property var runtime
+    readonly property string index: address.text
+    readonly property string failure: showResult ? runtime.error : ""
     property string saved: ""
     readonly property bool dirty: address.text !== saved
     property bool showResult: true
@@ -17,7 +19,7 @@ ColumnLayout {
     function resetPending() {
         saved = runtime.savedIndex()
         address.text = saved
-        showResult = true
+        showResult = runtime.checking
     }
 
     function applyPending() {
@@ -32,9 +34,6 @@ ColumnLayout {
 
     BentoTile {
         Layout.fillWidth: true
-        Layout.topMargin: 26
-        Layout.leftMargin: 34
-        Layout.rightMargin: 34
         contentHeight: form.implicitHeight
 
         ColumnLayout {
@@ -50,47 +49,55 @@ ColumnLayout {
                 font.weight: appTheme.fontWeightStrong
             }
 
-            TextField {
-                id: address
-                objectName: "pythonIndexUrl"
-                Layout.fillWidth: true
-                Accessible.name: title.text
-                enabled: !page.runtime.checking
-                selectByMouse: true
-                inputMethodHints: Qt.ImhUrlCharactersOnly
-                color: appTheme.textColor
-                font.pixelSize: appTheme.fontSizeBody
-                padding: appTheme.spaceMd
-                onTextEdited: page.showResult = false
-                background: Rectangle {
-                    radius: appTheme.controlRadiusSmall
-                    color: appTheme.controlFillColor
-                    border.color: address.activeFocus ? appTheme.textMutedColor : appTheme.controlBorderColor
-                }
-            }
-
             RowLayout {
                 Layout.fillWidth: true
                 spacing: appTheme.spaceSm
-                DialogActionButton {
+                TextField {
+                    id: address
+                    objectName: "pythonIndexUrl"
+                    Layout.fillWidth: true
+                    Accessible.name: title.text
+                    enabled: !page.runtime.checking
+                    selectByMouse: true
+                    inputMethodHints: Qt.ImhUrlCharactersOnly
+                    color: appTheme.textColor
+                    font.pixelSize: appTheme.fontSizeBody
+                    padding: appTheme.spaceMd
+                    onTextChanged: page.showResult = false
+                    background: Rectangle {
+                        radius: appTheme.controlRadiusSmall
+                        color: appTheme.controlFillColor
+                        border.color: address.activeFocus ? appTheme.textMutedColor : appTheme.controlBorderColor
+                    }
+                }
+                IconActionButton {
                     objectName: "pythonResetIndex"
-                    text: qsTr("Reset")
-                    buttonHeight: 34
-                    buttonWidth: implicitContentWidth + 2 * appTheme.spaceXl
+                    compact: true
+                    iconSrc: "qrc:/panel_icons/reset.svg"
+                    actionName: qsTr("Reset")
                     enabled: !page.runtime.checking && address.text !== page.runtime.defaultIndex
                     onClicked: {
                         address.text = page.runtime.defaultIndex
                         page.showResult = false
                     }
                 }
-                Item { Layout.fillWidth: true }
-                DialogActionButton {
+                IconActionButton {
                     objectName: "pythonCheckIndex"
-                    text: page.runtime.checking ? qsTr("Checking…")
-                        : page.dirty ? qsTr("Save and check") : qsTr("Check")
-                    buttonHeight: 34
-                    buttonWidth: implicitContentWidth + 2 * appTheme.spaceXl
+                    compact: true
                     enabled: !page.runtime.checking
+                    readonly property bool passed: page.showResult && page.runtime.verified
+                    actionName: page.runtime.checking ? qsTr("Checking…")
+                        : page.dirty ? qsTr("Save and check connectivity") : qsTr("Check connectivity")
+                    iconSrc: page.runtime.checking ? "" : page.failure ? "qrc:/panel_icons/close.svg"
+                             : passed ? "qrc:/panel_icons/check.svg" : "qrc:/panel_icons/heart-check.svg"
+                    iconColorDefault: page.failure ? appTheme.dangerColor
+                                      : passed ? appTheme.plotChannelGreenColor : appTheme.iconColor
+                    BusyIndicator {
+                        anchors.centerIn: parent
+                        width: appTheme.iconOpticalSizeCompact
+                        height: width
+                        running: page.runtime.checking
+                    }
                     onClicked: {
                         if (page.applyPending()) {
                             page.showResult = true
@@ -102,15 +109,8 @@ ColumnLayout {
 
             AlertBadge {
                 objectName: "pythonIndexError"
-                text: page.showResult ? page.runtime.error : ""
-            }
-            Label {
-                Layout.fillWidth: true
-                visible: page.showResult && !page.dirty && page.runtime.verified
-                text: qsTr("NumPy and Pillow downloads verified.")
-                color: appTheme.textMutedColor
-                font.pixelSize: appTheme.fontSizeBody
-                wrapMode: Text.Wrap
+                text: page.failure.split("\n")[0]
+                detail: page.failure
             }
         }
     }

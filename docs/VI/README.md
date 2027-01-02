@@ -6,14 +6,18 @@ complements the global token, spacing, typography, icon, and motion rules in
 remains the runtime source of truth for values. This file records how each QML
 surface must use those values.
 
-## Settings > Python
+## Settings > Extensions
 
-- Keep the pip index URL in one `BentoTile`. Put Reset and Check below the field.
-  A changed address makes the action **Save and check**. Done saves without a download.
-  Closing discards unsaved text. Reset puts the PyPI address in the field.
-- While a check runs, disable editing and show **Checking…** on the action.
-  Use `AlertBadge` for errors. Hide the last result when the user edits the URL.
-  Check narrow layouts, tab focus, both languages and both themes.
+- Use the plug in the sidebar. Installed has up to four PackageCards per page in two
+  columns at 600 px and one below. Keep the pager beside the title. Show verified
+  artwork, name, author, version and description. Place declared preferences at the
+  lower left and the switch at the right. Confirm changes the draft. Done applies it.
+- Python follows Installed. Keep the pip index URL, compact reset and heart-check
+  actions on one row. Reset restores PyPI. A changed URL makes Check save first.
+  Replace the glyph in place during the download and on success or failure. Editing
+  and resetting clear it. Use AlertBadge with distinct details for errors.
+- Both Library layouts use the same utility order. Scroll Inspector tabs horizontally
+  when they exceed the width. Show processor controls between HDR and the queue.
 
 ## Spot Healing
 

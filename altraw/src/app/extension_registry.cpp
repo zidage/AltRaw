@@ -353,6 +353,10 @@ struct Package {
       Require(obj.contains("processor") == (point == "export.settings.sections"),
               id + " processor");
       Require(!obj.contains("controls"), id + " controls");
+      if (point == "export.settings.sections") {
+        if (!obj.contains("after")) obj["after"] = "builtin.hdr";
+        if (!obj.contains("before")) obj["before"] = "builtin.queue";
+      }
       if (navigation.contains(point)) {
         Require(obj.contains("command") != obj.contains("open") && !obj.contains("source"), id);
         if (obj.contains("command")) Require(commands.contains(Name(obj, "command")), id);
@@ -556,15 +560,41 @@ QString ExtensionRegistry::Prepare(const QString& id, QJsonObject& values, const
 
 void ExtensionRegistry::Release(const QString& package) { --uses_[package]; }
 
-bool ExtensionRegistry::SetEnabled(const QString& package, bool enabled) {
-  if (!builds_.contains(package) || (!enabled && uses_.value(package))) return false;
+QString ExtensionRegistry::CheckEnabled(const QString& package, bool enabled) const {
+  if (!builds_.contains(package)) return package;
+  if (!enabled && uses_.value(package)) return "In use: " + package;
   if (enabled) {
     try {
       Read(root_, builds_.value(package));
-    } catch (const QString&) {
-      return false;
+    } catch (const QString& error) {
+      return package + ": " + error;
     }
   }
+  return {};
+}
+QString ExtensionRegistry::ApplyEnabled(const QJsonObject&              flags,
+                                        const std::function<QString()>& save) {
+  for (auto it = flags.begin(); it != flags.end(); ++it) {
+    if (!it.value().isBool()) return it.key();
+    const auto error = CheckEnabled(it.key(), it.value().toBool());
+    if (!error.isEmpty()) return error;
+  }
+  const auto error = save();
+  if (!error.isEmpty()) return error;
+  for (auto it = flags.begin(); it != flags.end(); ++it)
+    packages_[it.key()]["enabled"] = it.value();
+  return {};
+}
+bool ExtensionRegistry::RetainProcessor(const QString& id) {
+  const auto item = Entry(id);
+  const auto pkg  = item.value("package").toString();
+  if (item.value("point") != "export.image_processors" || !CheckEnabled(pkg, true).isEmpty())
+    return false;
+  ++uses_[pkg];
+  return true;
+}
+bool ExtensionRegistry::SetEnabled(const QString& package, bool enabled) {
+  if (!CheckEnabled(package, enabled).isEmpty()) return false;
   packages_[package]["enabled"] = enabled;
   return true;
 }

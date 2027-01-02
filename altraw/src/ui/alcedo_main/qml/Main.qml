@@ -845,6 +845,8 @@ ApplicationWindow {
                     theme: root
                     allPhotosSelected: Number(appModules.folders.currentFolderId) === 0
                                        && appModules.folders.libraryRootSelected !== true
+                    maintenanceController: appModules.maintenance
+                    onProjectMaintenanceRequested: root.openProjectMaintenanceDialog()
                     onSearchRequested: root.globalSearchDialog.openFromCollection()
                     onBackgroundTasksRequested: root.openBackgroundTasksDialog()
                     onAllPhotosRequested: {

@@ -821,6 +821,16 @@ void ImportExportHandler::StartExportRun(const QString& outputDirUrlOrPath, bool
   emit exportStateChanged();
   status_->SetTaskState(export_status_text_, 0, false);
 
+  const auto processors = QJsonArray::fromVariantList(recipeOptions.value("processors").toList());
+  if (!processors.isEmpty()) {
+    const auto error =
+        submit_processors ? submit_processors(processors) : tr("No image processor is available.");
+    if (!error.isEmpty()) {
+      editor_restore_pending_ = false;
+      FailExportBeforeRender(export_total_, export_skipped_, error.toStdString(), true);
+      return;
+    }
+  }
   if (!export_gpu_resource_release_.release) {
     RenderQueuedExport(queue_result.skipped_count_);
     return;
@@ -848,13 +858,13 @@ void ImportExportHandler::StartExportRun(const QString& outputDirUrlOrPath, bool
 }
 
 void ImportExportHandler::FailExportBeforeRender(int queuedCount, int skippedCount,
-                                                 const std::string& error) {
+                                                 const std::string& error, bool processor) {
   if (const auto& esvc = project_->handler().export_service()) {
     esvc->ClearAllExportTasks();
   }
   ExportResult failed;
-  failed.failed_stage_ = "release_editor_gpu_resources";
-  failed.message_      = "Releasing the editor GPU resources failed: " + error;
+  failed.failed_stage_ = processor ? "image_processor" : "release_editor_gpu_resources";
+  failed.message_      = processor ? error : "Releasing the editor GPU resources failed: " + error;
   // The run already owns its rows, but no worker will publish their terminal status.
   const auto record    = ExportErrorRecord(false, failed.failed_stage_, failed.message_);
   if (UsesExportQueue(export_run_kind_)) {

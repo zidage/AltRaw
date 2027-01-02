@@ -38,6 +38,11 @@ class ExtensionRegistry {
   /// Recheck installed bytes and acquire one use until Release. Empty error means success.
   QString Prepare(const QString& id, QJsonObject& values, const Check& check, QByteArray& source);
   void    Release(const QString& package);
+  QString        CheckEnabled(const QString& package, bool enabled) const;
+  QStringList    Groups() const { return order_.keys(); }
+  /// Publish only after all resources pass validation and persistence succeeds.
+  QString        ApplyEnabled(const QJsonObject& flags, const std::function<QString()>& save);
+  bool           RetainProcessor(const QString& id);
   /// Reject invalid packages and disabling in-use packages.
   bool    SetEnabled(const QString& package, bool enabled);
 

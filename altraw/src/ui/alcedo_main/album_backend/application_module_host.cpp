@@ -40,8 +40,8 @@
 #include "edit/input/raw_sensor_layout.hpp"
 #include "edit/pipeline/pipeline_executor.hpp"
 #include "edit/runtime/lens/lens_calibration_resolver.hpp"
-#include "io/image/embedded_preview_reader.hpp"
 #include "image/image.hpp"
+#include "io/image/embedded_preview_reader.hpp"
 #include "ui/alcedo_main/album_backend/display_profile_readout.hpp"
 #include "ui/alcedo_main/album_backend/editor_adjustment_models.hpp"
 #include "ui/alcedo_main/album_backend/editor_history_models.hpp"
@@ -51,9 +51,10 @@
 #include "ui/alcedo_main/album_backend/editor_session_mask_asset_port.hpp"
 #include "ui/alcedo_main/album_backend/editor_session_task_port.hpp"
 #include "ui/alcedo_main/album_backend/editor_session_thumbnail_port.hpp"
+#include "ui/alcedo_main/album_backend/extension_views.hpp"
 #include "ui/alcedo_main/album_backend/library_grid_layout_model.hpp"
-#include "ui/alcedo_main/album_backend/library_tile_layer.hpp"
 #include "ui/alcedo_main/album_backend/library_preset_preview_source.hpp"
+#include "ui/alcedo_main/album_backend/library_tile_layer.hpp"
 #include "ui/alcedo_main/album_backend/mask_thumbnail_image_provider.hpp"
 #include "ui/alcedo_main/album_backend/path_utils.hpp"
 #include "ui/alcedo_main/album_backend/system_icon_image_provider.hpp"
@@ -628,6 +629,7 @@ ApplicationModuleHost::ApplicationModuleHost(QObject* parent, LifecycleObserver 
           import_export_->CancelImport();
         }
       });
+  extension_views_ = new ExtensionViews(*this);
   interaction_policy_->SetWriteBusyReader(
       [this] { return import_export_ && import_export_->ExportInFlight(); });
   connect(import_export_.get(), &ImportExportHandler::ExportStateChanged, interaction_policy_.get(),
@@ -1300,6 +1302,7 @@ ApplicationModuleHost::~ApplicationModuleHost() {
   destroy(adjustment_transfer_, "AdjustmentTransferController");
   destroy(nikon_he_recovery_, "NikonHeRecoveryController");
   destroy(photoshop_, "PhotoshopHandoff");
+  delete std::exchange(extension_views_, nullptr);
   destroy(export_recipe_, "ExportRecipeBuilder");
   destroy(export_queue_, "ExportQueue");
   destroy(import_export_, "ImportExportHandler");

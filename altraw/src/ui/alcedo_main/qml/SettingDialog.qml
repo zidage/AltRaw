@@ -63,7 +63,7 @@ Dialog {
     readonly property int lutCategory: 8
     readonly property int aiModelsCategory: 9
     readonly property int aboutCategory: 10
-    readonly property int pythonCategory: 11
+    readonly property int extensionsCategory: 11
     // The AI Models page checks the signed AI model feed once per Settings opening, when it is
     // first shown (AI Models plan, P6).
     property bool aiModelFeedCheckedThisOpening: false
@@ -86,6 +86,8 @@ Dialog {
             // Reopening on the same page does not trigger a category change.
             showLutPage()
             showAiModelsPage()
+        } else {
+            extensionPage.resetPending()
         }
     }
 
@@ -97,6 +99,15 @@ Dialog {
         const rowY = colorLabelsRow.mapToItem(flick.contentItem, 0, 0).y
         const maxY = Math.max(0, flick.contentHeight - flick.height)
         flick.contentY = Math.max(0, Math.min(maxY, rowY - 26))
+    }
+
+    function openExtension(entry) {
+        const pageId = entry.target || entry.id
+        const i = extensionPage.pages.findIndex(p => p.id === pageId)
+        requestedCategory = extensionsCategory + i + 1
+        open()
+        if (entry.point === "settings.overlays")
+            extensionPage.openPreferences(entry, null)
     }
 
     function showLutPage() {
@@ -131,7 +142,7 @@ Dialog {
     }
 
     function resetPendingValues() {
-        pythonPage.resetPending()
+        extensionPage.resetPending()
         updatesPage.resetPending()
         swapSection.resetPending()
         pendingThemeIndex = appTheme.currentThemeIndex
@@ -236,14 +247,14 @@ Dialog {
         if (currentCategory === aiModelsCategory) {
             return qsTr("AI Models")
         }
-        if (currentCategory === pythonCategory)
-            return qsTr("Python")
+        if (currentCategory === extensionsCategory)
+            return qsTr("Extensions")
+        if (currentCategory > extensionsCategory && extensionPage.current)
+            return qsTranslate("Extensions", extensionPage.current.label)
         return qsTr("About")
     }
 
     function currentPageInfoText() {
-        if (currentCategory === pythonCategory)
-            return qsTr("Check downloads and verifies NumPy and Pillow without installing them. Only AltRaw uses this index.")
         if (currentCategory === 3) {
             return qsTr("The AI model runs on this computer, and no photo is uploaded. The labeling speed depends on the CPU, the GPU, and the disk.")
         }
@@ -256,10 +267,6 @@ Dialog {
     function applySettings() {
         if (!swapSection.validatePending())
             return
-        if (!pythonPage.applyPending()) {
-            currentCategory = pythonCategory
-            return
-        }
         if (!updatesPage.applyPending()) {
             currentCategory = updatesCategory
             return
@@ -297,6 +304,15 @@ Dialog {
         }
         if (!swapSection.applyPending())
             return
+        if (!extensionPage.applyPending()) {
+            if (!Object.keys(extensionPage.invalid).length) currentCategory = extensionsCategory
+            Qt.callLater(() => {
+                const flick = pythonScroll.contentItem
+                flick.contentY = extensionPage.failure === appModules.pythonRuntime.error
+                    ? Math.max(0, flick.contentHeight - flick.height) : 0
+            })
+            return
+        }
         messageRequested(qsTr("Settings applied"))
         close()
     }
@@ -497,9 +513,12 @@ Dialog {
                                         { label: qsTr("Keyboard"), icon: "qrc:/panel_icons/keyboard.svg" },
                                         { label: qsTr("LUTs and Color Management"), icon: "qrc:/panel_icons/lut-cube.svg" },
                                         { label: qsTr("AI Models"), icon: "qrc:/panel_icons/sparkles.svg" },
-                                        { label: qsTr("About"), icon: "qrc:/panel_icons/aperture.svg" },
-                                        { label: qsTr("Python"), icon: "qrc:/panel_icons/box-multiple.svg" }
-                                    ]
+                                        { label: qsTr("About"), icon: "qrc:/panel_icons/aperture.svg" }
+                                    ].concat(appModules.extensionViews.catalog["settings.pages/"].map(p => ({
+                                        label: p.package ? qsTranslate("Extensions", p.label) : qsTr("Extensions"),
+                                        icon: p.icon_data || "qrc:/panel_icons/plug.svg",
+                                        page: dialog.extensionsCategory + 1 + extensionPage.pages.findIndex(e => e.id === p.id)
+                                    })))
 
                                     onObjectAdded: function(index, object) {
                                         object.parent = categoryNavColumn
@@ -509,13 +528,18 @@ Dialog {
                                         required property int index
                                         required property var modelData
 
-                                        objectName: "settingsNavItem:" + index
+                                        readonly property int category: modelData.page ?? index
+                                        activeFocusOnTab: true
+                                        Keys.onReturnPressed: dialog.currentCategory = category
+                                        Keys.onSpacePressed: dialog.currentCategory = category
+                                        Accessible.name: modelData.label
+                                        objectName: "settingsNavItem:" + category
                                         Layout.fillWidth: true
                                         Layout.preferredHeight: Math.max(36, categoryNavRow.implicitHeight
                                                                          + appTheme.spaceSm)
                                         radius: 6
                                         // Neutral selection: a light wash of the text color.
-                                        color: dialog.currentCategory === index
+                                        color: dialog.currentCategory === category
                                                ? Qt.rgba(dialog.textColor.r, dialog.textColor.g, dialog.textColor.b, 0.08)
                                                : (categoryMouse.containsMouse ? dialog.hoverColor : "transparent")
 
@@ -533,16 +557,16 @@ Dialog {
                                                 sourceSize.width: 32
                                                 sourceSize.height: 32
                                                 asynchronous: true
-                                                opacity: dialog.currentCategory === index ? 0.95 : 0.72
+                                                opacity: dialog.currentCategory === category ? 0.95 : 0.72
                                             }
 
                                             Label {
                                                 Layout.fillWidth: true
                                                 text: modelData.label
-                                                color: dialog.currentCategory === index ? dialog.textColor : dialog.mutedTextColor
+                                                color: dialog.currentCategory === category ? dialog.textColor : dialog.mutedTextColor
                                                 font.family: appTheme.uiFontFamily
                                                 font.pixelSize: appTheme.fontSizeTitle
-                                                font.weight: dialog.currentCategory === index
+                                                font.weight: dialog.currentCategory === category
                                                              ? appTheme.fontWeightStrong
                                                              : appTheme.fontWeightRegular
                                                 wrapMode: Text.Wrap
@@ -553,7 +577,7 @@ Dialog {
                                                 Layout.preferredHeight: 8
                                                 Layout.alignment: Qt.AlignVCenter
                                                 radius: 4
-                                                visible: index === dialog.updatesCategory
+                                                visible: category === dialog.updatesCategory
                                                          && appModules.updates
                                                          && (appModules.updates.updateDeferred
                                                              || appModules.updates.updateAvailable)
@@ -568,7 +592,7 @@ Dialog {
                                             anchors.fill: parent
                                             hoverEnabled: true
                                             cursorShape: Qt.PointingHandCursor
-                                            onClicked: dialog.currentCategory = index
+                                            onClicked: dialog.currentCategory = category
                                         }
                                     }
                                 }
@@ -642,7 +666,7 @@ Dialog {
                     StackLayout {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        currentIndex: dialog.currentCategory
+                        currentIndex: Math.min(dialog.currentCategory, dialog.extensionsCategory)
 
                         ScrollView {
                             id: languageScroll
@@ -1309,10 +1333,10 @@ Dialog {
                             contentWidth: availableWidth
                             clip: true
 
-                            PythonSettingsPanel {
-                                id: pythonPage
+                            ExtensionSettings {
+                                id: extensionPage
                                 width: pythonScroll.availableWidth
-                                runtime: appModules.pythonRuntime
+                                selected: dialog.currentCategory - dialog.extensionsCategory - 1
                             }
                         }
                     }

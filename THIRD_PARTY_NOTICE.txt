@@ -154,7 +154,8 @@ Icon source: https://github.com/tabler/tabler-icons/blob/main/icons/outline/excl
 AI Mask clothing selection uses the shirt outline with a white stroke.
 Icon source: https://github.com/tabler/tabler-icons/blob/main/icons/outline/shirt.svg
 
-20d) Lucide gpu
+20d) Lucide gpu, plug and check
+Sources: https://github.com/lucide-icons/lucide/tree/main/icons (plug.svg, check.svg, white stroke)
 Upstream: https://github.com/lucide-icons/lucide/blob/main/icons/gpu.svg
 Copyright (c) 2026 Lucide Icons and Contributors
 License: ISC

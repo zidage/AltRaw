@@ -138,9 +138,9 @@ ApplicationWindow {
 }
 )";
 
-constexpr int  kAlbumPage    = 0;
-constexpr int  kImagePage    = 1;
-constexpr int  kExportPage   = 2;
+constexpr auto kAlbumPage    = "builtin.album";
+constexpr auto kImagePage    = "builtin.image";
+constexpr auto kExportPage   = "builtin.export";
 
 // A harness URL in the production QML directory, so InspectorPanel, LibraryInspectorActions,
 // and SelectionState resolve as sibling files.
@@ -220,9 +220,9 @@ class InspectorColumn {
   }
   auto ExportButton() -> QQuickItem* { return Button("libraryInspectorExportButton"); }
 
-  void ShowPage(int page) {
+  void ShowPage(const QString& page) {
     ASSERT_NE(inspector(), nullptr);
-    ASSERT_TRUE(inspector()->setProperty("currentPage", page));
+    ASSERT_TRUE(inspector()->setProperty("pageId", page));
     ProcessEvents(10);
   }
 
@@ -305,7 +305,7 @@ TEST_F(LibraryInspectorActionsQmlTests, AlbumAndImageTabsShowAddToExportQueueAnd
       << Joined(column.warnings());
   ASSERT_NE(column.ExportButton(), nullptr);
 
-  for (const int page : {kAlbumPage, kImagePage}) {
+  for (const auto page : {kAlbumPage, kImagePage}) {
     SCOPED_TRACE(page);
     column.ShowPage(page);
     EXPECT_TRUE(IsShown(column.AddButton()));
@@ -336,7 +336,7 @@ TEST_F(LibraryInspectorActionsQmlTests, AddClickQueuesSelectionClearsItAndOpensE
 
   EXPECT_EQ(backend.export_queue()->Count(), 2);
   EXPECT_EQ(backend.library()->selection()->SelectedCount(), 0);
-  EXPECT_EQ(column.inspector()->property("currentPage").toInt(), kExportPage);
+  EXPECT_EQ(column.inspector()->property("pageId").toString(), kExportPage);
   EXPECT_TRUE(column.inspector()->property("exportPageActive").toBool());
   EXPECT_TRUE(column.ActionWarnings().empty()) << Joined(column.ActionWarnings());
 }
@@ -465,7 +465,7 @@ TEST_F(LibraryInspectorActionsQmlTests, AddButtonIsDisabledWithoutSelectedImages
   ASSERT_TRUE(QMetaObject::invokeMethod(column.AddButton(), "clicked"));
   ProcessEvents(10);
   EXPECT_EQ(backend.export_queue()->Count(), 0);
-  EXPECT_EQ(column.inspector()->property("currentPage").toInt(), kAlbumPage);
+  EXPECT_EQ(column.inspector()->property("pageId").toString(), kAlbumPage);
   EXPECT_TRUE(column.ActionWarnings().empty()) << Joined(column.ActionWarnings());
 }
 

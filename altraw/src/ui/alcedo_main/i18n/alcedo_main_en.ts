@@ -5245,8 +5245,8 @@ Original source files on disk will be kept.</source>
 <context>
     <name>InspectorPanel</name>
     <message>
-        <source>Close Photoshop tab</source>
-        <translation>Close Photoshop tab</translation>
+        <source>Close %1</source>
+        <translation>Close %1</translation>
     </message>
     <message>
         <location filename="../qml/InspectorPanel.qml" line="+127"/>
@@ -6058,7 +6058,7 @@ Create a new layer above it and draw the Mask there?</source>
 </context>
 <context>
     <name>SettingDialog</name>
-    <message><source>Python</source><translation>Python</translation></message>
+    <message><source>Extensions</source><translation>Extensions</translation></message>
     <message><source>Check downloads and verifies NumPy and Pillow without installing them. Only AltRaw uses this index.</source><translation>Check downloads and verifies NumPy and Pillow without installing them. Only AltRaw uses this index.</translation></message>
     <message>
         <location filename="../qml/SettingDialog.qml" line="+164"/>
@@ -7981,9 +7981,8 @@ The verified backup was restored and reopened.</translation>
     <message><source>pip index URL</source><translation>pip index URL</translation></message>
     <message><source>Reset</source><translation>Reset</translation></message>
     <message><source>Checking…</source><translation>Checking…</translation></message>
-    <message><source>Save and check</source><translation>Save and check</translation></message>
-    <message><source>Check</source><translation>Check</translation></message>
-    <message><source>NumPy and Pillow downloads verified.</source><translation>NumPy and Pillow downloads verified.</translation></message>
+    <message><source>Save and check connectivity</source><translation>Save and check connectivity</translation></message>
+    <message><source>Check connectivity</source><translation>Check connectivity</translation></message>
 </context>
 <context>
     <name>altraw::PythonActionsRuntime</name>
@@ -7993,5 +7992,27 @@ The verified backup was restored and reopened.</translation>
     <message><source>Download timed out for %1.</source><translation>Download timed out for %1.</translation></message>
     <message><source>Cannot download %1. %2</source><translation>Cannot download %1. %2</translation></message>
     <message><source>Missing file or incorrect SHA-256 for %1.</source><translation>Missing file or incorrect SHA-256 for %1.</translation></message>
+</context>
+<context>
+    <name>ExtensionSettings</name>
+    <message><source>%1 is in use.</source><translation>%1 is in use.</translation></message>
+    <message><source>Installed</source><translation>Installed</translation></message>
+    <message><source>Python</source><translation>Python</translation></message>
+    <message><source>Previous page</source><translation>Previous page</translation></message>
+    <message><source>Next page</source><translation>Next page</translation></message>
+    <message><source>Confirm</source><translation>Confirm</translation></message>
+    <message><source>Preferences for %1</source><translation>Preferences for %1</translation></message>
+</context>
+<context>
+    <name>altraw::ui::ExtensionViews</name>
+    <message><source>Command unavailable: %1</source><translation>Command unavailable: %1</translation></message>
+    <message><source>View unavailable: %1</source><translation>View unavailable: %1</translation></message>
+    <message><source>Another operation is in progress.</source><translation>Another operation is in progress.</translation></message>
+    <message><source>Cannot save extensions.</source><translation>Cannot save extensions.</translation></message>
+    <message><source>Unavailable image processor: %1</source><translation>Unavailable image processor: %1</translation></message>
+</context>
+<context>
+    <name>altraw::automation::AutomationHostSession</name>
+    <message><source>Another operation is in progress.</source><translation>Another operation is in progress.</translation></message>
 </context>
 </TS>

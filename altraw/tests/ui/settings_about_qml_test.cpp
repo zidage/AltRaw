@@ -269,7 +269,7 @@ TEST(SettingsAboutQmlTest, PythonIndexDiscardsDraftRejectsCredentialsAndResetsTo
   SettingsDialogHarness harness;
   auto*                 dialog = harness.dialog();
   ASSERT_NE(dialog, nullptr) << harness.warnings_.join('\n').toStdString();
-  const int category = dialog->property("pythonCategory").toInt();
+  const int category = dialog->property("extensionsCategory").toInt();
   harness.OpenCategory(category);
   auto* field = harness.item("pythonIndexUrl");
   auto* reset = harness.item("pythonResetIndex");
@@ -390,7 +390,7 @@ TEST(SettingsAboutQmlTest, SettingsPagesUseTheThemeTypeScale) {
 
   QStringList violations;
   const int   about_category = harness.AboutCategory();
-  const int   last_category  = harness.dialog()->property("pythonCategory").toInt();
+  const int   last_category  = harness.dialog()->property("extensionsCategory").toInt();
   for (int category = 0; category <= last_category; ++category) {
     harness.dialog()->setProperty("currentCategory", category);
     ProcessEvents(80);

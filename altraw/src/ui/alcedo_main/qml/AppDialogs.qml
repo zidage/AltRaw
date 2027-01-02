@@ -99,6 +99,14 @@ Item {
             appModules.importExport.StartImportToFolder(urls, folderId)
     }
 
+    Connections {
+        target: appModules.extensionViews
+        function onFailed(message) { root.host.showSnackbar(message) }
+        function onOpenView(view) {
+            if (view.point.startsWith("settings.")) settingsDialogObj.openExtension(view)
+        }
+    }
+
     SettingDialog {
         id: settingsDialogObj
         objectName: "settingsDialog"
@@ -294,7 +302,14 @@ Item {
                 enabled: addToEnabled && !appModules.importExport.exportInFlight
                          && appModules.interactionPolicy.canChangeStateAsUser
             }] : []
-        actions: photoshopActions.concat(root.filmstripDiscardActions(), root.mountedPhotoActions(), [
+        readonly property var extensionActions: {
+            const catalog = appModules.extensionViews.catalog
+            const target = root.imageActionsController.menuOrigin === "library" ? "library" : "editor"
+            return (catalog["menus.items/builtin." + target] || [])
+                .map(e => ({ id: e.id, label: qsTranslate("Extensions", e.label),
+                             enabled: !e.reason, tooltip: e.reason || e.label }))
+        }
+        actions: extensionActions.concat(photoshopActions, root.filmstripDiscardActions(), root.mountedPhotoActions(), [
             {
                 id: "copy-adjustments",
                 label: qsTr("Copy Adjustments"),
@@ -336,6 +351,10 @@ Item {
         }
         onActionRequested: function(actionId) {
             imageContextMenuObj.close()
+            if (extensionActions.some(e => e.id === actionId)) {
+                appModules.extensionViews.activate(actionId)
+                return
+            }
             if (actionId.indexOf("stack-") === 0) {
                 stackActions.request(actionId)
                 return

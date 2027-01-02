@@ -9,17 +9,13 @@
 
 #include "app/extension_process.hpp"
 #include "automation/automation_protocol.hpp"
+#include "ui/alcedo_main/album_backend/extension_views.hpp"
 #include "ui/alcedo_main/automation/automation_command_support.hpp"
 #include "ui/alcedo_main/automation/automation_plugin_commands.hpp"
 
 namespace altraw::automation {
 bool ExtensionCondition(ui::ApplicationModuleHost& host, const QString& name) {
-  if (name == "application.ready") return host.agent_control() != nullptr;
-  if (name == "project.open")
-    return host.project()->ProjectEntered() && !host.project()->ProjectLoading();
-  if (name == "selection.present") return host.library()->selection()->SelectedCount() > 0;
-  if (name == "editor.active") return host.editor_session()->can_edit();
-  return name == "export.idle" && !host.import_export()->ExportInFlight();
+  return static_cast<ui::ExtensionViews*>(host.extension_views())->Condition(name);
 }
 
 namespace {

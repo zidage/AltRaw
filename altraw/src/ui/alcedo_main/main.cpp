@@ -512,11 +512,13 @@ int main(int argc, char* argv[]) {
     // The automation server of the GUI host. An agent changes the session state only while it
     // holds agent control. A start failure leaves the app without the server.
     std::optional<altraw::automation::AutomationHostSession> automation_session;
-    if (altraw::automation::IsGuiAutomationServerEnabled()) {
+    {
+      const bool    listen      = altraw::automation::IsGuiAutomationServerEnabled();
       const QString session_dir = altraw::automation::DefaultAutomationSessionDir();
       altraw::automation::AutomationHostSessionOptions session_options;
       session_options.host_mode      = QStringLiteral("gui");
-      session_options.session_name   = altraw::automation::GuiAutomationSessionName(session_dir);
+      if (listen)
+        session_options.session_name = altraw::automation::GuiAutomationSessionName(session_dir);
       session_options.session_dir    = session_dir;
       session_options.after_shutdown = [&app]() {
         // Quit after the event loop writes the response.
@@ -524,14 +526,17 @@ int main(int argc, char* argv[]) {
       };
       automation_session.emplace(&app_modules, std::move(session_options));
       QString session_error;
-      if (automation_session->Start(&session_error)) {
+      if (!automation_session->StartLocal(&session_error)) {
+        qCCritical(altraw::diag::appLog) << session_error;
+        return 1;
+      }
+      if (listen && automation_session->Start(&session_error)) {
         qCInfo(altraw::diag::appLog).noquote()
             << QStringLiteral("automation.session.ready name=%1 socket=%2")
                    .arg(automation_session->session_name(), automation_session->socket_name());
-      } else {
+      } else if (listen) {
         qCWarning(altraw::diag::appLog).noquote()
             << "automation.session.start.failed" << session_error;
-        automation_session.reset();
       }
     }
 
@@ -553,7 +558,7 @@ int main(int argc, char* argv[]) {
 
     exit_code = app.exec();
     if (automation_session.has_value()) {
-      automation_session->Stop();
+      automation_session.reset();
     }
     // The QML engine owns the editor viewport and its frame sink, and it is destroyed before
     // app_modules. Shut the modules down (and drain the in-flight editor frame) while it lives.

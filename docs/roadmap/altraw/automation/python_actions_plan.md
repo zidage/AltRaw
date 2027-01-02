@@ -2,7 +2,7 @@
 
 # AltRaw 0.4.0 Python SDK, extension host and two official extensions
 
-2027-01-02 | PA1–3 and PA4a complete, PA4b–PA4c and PA5–6 planned | [Feature #1781](https://github.com/zidage/AltRaw/issues/1781)
+2027-01-02 | PA1–3 and PA4a–b implemented, PA4c and PA5–6 planned | [Feature #1781](https://github.com/zidage/AltRaw/issues/1781)
 | [Roadmap](../../README.md)
 
 Track both PRs in #1781. Commit each phase separately in its assigned PR.
@@ -848,20 +848,53 @@ Use the Library, export and Settings hosts in the table above. Obtain mock appro
 Success opens a registered entry, creates its native view and submits a command or saves a preference.
 A failed validation keeps the draft visible and leaves the prior settings and active entries intact.
 
-- [ ] Run PythonActionsViewsTest, CollectionsPanelQmlTest, LibraryInspectorActionsQmlTest,
+- [x] Run PythonActionsViewsTest, CollectionsPanelQmlTest, LibraryInspectorActionsQmlTest,
   PhotoshopHandoffExportTest, ExportRecipeBuilderTest, SettingsAboutQmlTest and PythonActionsRuntimeTest.
-- [ ] Cover tab return, project change, folded utilities, menu and button parity, section order,
+- [x] Cover tab return, project change, folded utilities, menu and button parity, section order,
   invalid input, rejected save, discard, reopen, disable while busy and disable after completion.
-- [ ] Test 0, 1, 4, 5 and 8 installed packages. Verify page bounds, icon identity and retained state
+- [x] Test 0, 1, 4, 5 and 8 installed packages. Verify page bounds, icon identity and retained state
   across pages. Check the overlay, explicit placement and a package without preferences.
   Verify that the Python controls work inside Extensions without a separate sidebar entry.
   Check the reset and heart-check SVG sources, adjacent positions, matching geometry and style,
   translated tooltips, accessible names and keyboard operation at normal and minimum widths.
   Check both result glyphs, the inline error, clearing on edits and reset, and text confirmations.
-- [ ] Verify no child on view creation or parameter edits. Check the approved layouts at minimum width,
+- [x] Verify no child on view creation or parameter edits. Check the approved layouts at minimum width,
   translated labels, tab order, accessible names, empty lists and errors on a desktop.
 
-Completion record: pending.
+##### PA4b completion record (2027-01-02)
+
+Windows Debug from `d33cb2fdf`. The shared Library model and ID-based Inspector use
+`ExtensionViews` for order and availability. A dialog draft holds settings until Done.
+The owner checks values, resource digests and active use before it publishes the flags.
+A failed index save restores the previous extension settings.
+
+```text
+Menu or button → local session → plugins.execute → PA2 writer for writes → PA4a child
+Unavailable command or bad value → refusal before launch → visible error
+Export → recipe builder validates typed options → export takes control → retain processor
+  → test handler or explicit error → release on ExportFinished
+```
+
+StartLocal works without a listener. The optional server shares the registry. PA6 owns
+recipe persistence and image processing. No production or user package was loaded.
+
+**Independent review.** Added two checks that failed against the first implementation.
+File actions appeared only in the photo menu. Register them with TopToolbar instead.
+A temporary Inspector tab reopened after disable and re-enable. Drop removed IDs on save.
+Both checks passed after the fixes. The PA4c editor mock was approved on 2027-01-02.
+
+Built alcedo_main, alcedo_cli and the seven listed targets with the Windows recipe.
+After review, reran the seven suites with anchored CTest and -j 1. Of 88 discovered,
+85 passed, one failed and two were disabled in 200.22 s. The only failure (exit 8)
+was SettingsPagesUseTheThemeTypeScale, the PA1 weight 700 check and dash [#1085](https://github.com/zidage/AltRaw/issues/1085).
+ProductionBinaryLoadsQuickQanavaModule, EditorMemoryIndicatorTest, ApplicationModuleHostLifecycleTest
+and SimplifiedChineseCatalogTest passed 23/23. PythonActionsViewsTest passed 10/10 again on desktop.
+
+Desktop used ALTRAW_TEST_DESKTOP=1 and ALTRAW_TEST_TRANSLATION with the built Chinese qm.
+It covered 0/1/4/5/8 packages, pointer activation of overlay preferences, focus return,
+Space on both index actions at 680 and 320 px with simulated results, temporary tabs at
+260 px, project changes, rejected saves, local Python writes and a CI RAW Vulkan export.
+No full suite, other OS, live pip, external Photoshop or exhaustive theme and focus checks.
 
 ### PA4c
 
