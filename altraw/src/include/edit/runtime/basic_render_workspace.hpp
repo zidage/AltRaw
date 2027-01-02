@@ -32,6 +32,7 @@
 #include "edit/runtime/runtime_invalidation.hpp"
 #include "edit/runtime/runtime_revision.hpp"
 #include "edit/runtime/scene_work_image_pool.hpp"
+#include "edit/runtime/spatial_references.hpp"
 #include "edit/runtime/texture_pool.hpp"
 #include "gpu/gpu_device_memory.hpp"
 #include "gpu/transient_buffer_arena.hpp"
@@ -72,6 +73,7 @@ class BasicRenderWorkspace {
   [[nodiscard]] auto Textures() -> TexturePool<Backend>& { return textures_; }
   [[nodiscard]] auto Textures() const -> const TexturePool<Backend>& { return textures_; }
   [[nodiscard]] auto Values() -> NodeResultCache<Backend>& { return values_; }
+  [[nodiscard]] auto References() -> SpatialReferences& { return references_; }
   [[nodiscard]] auto Images() -> GraphImageCache<Backend>& { return images_; }
   [[nodiscard]] auto Images() const -> const GraphImageCache<Backend>& { return images_; }
   [[nodiscard]] auto SceneWork() -> SceneWorkImagePool<Backend>& { return scene_work_; }
@@ -254,6 +256,12 @@ class BasicRenderWorkspace {
       return;
     }
     invalidation_.CollectAndPropagate(plan, document, input, *lut_resources_);
+    PrepareCollectedResults(plan, document);
+  }
+
+  /// Prepare storage after CollectAndPropagate. The executor also uses those revisions
+  /// to decide whether it needs a separate full-frame recording before BeginRender.
+  void PrepareCollectedResults(const ExecutionPlan& plan, const PipelineDocument& document) {
     // Keep offscreen patches, but release results of deleted or disabled operations.
     values_.EraseIf([&](const GraphValueId& id) {
       const auto port = id.output_port.Value();
@@ -408,6 +416,7 @@ class BasicRenderWorkspace {
     backend_.Wait(command_context);
     mask_coverage_.ReleaseIdle(backend_);
     images_.DiscardUnpublished();
+    references_ = {};
     ReleaseTexturesReplacedByDevelopRewrite();
     develop_rewrite_in_render_ = false;
     transients_.Reset();
@@ -436,8 +445,8 @@ class BasicRenderWorkspace {
   /**
    * @brief Publish recorded writes allowed by the current result persistence.
    *
-   * QualityBase publishes only `develop:sensor_linear` and the prescan of Negative Scan
-   * (@ref kFilmScanPrescanPort). Other recorded writes
+   * QualityBase publishes spatial references, the developed sensor image and the prescan
+   * of Negative Scan (@ref kFilmScanPrescanPort). Other recorded writes
    * stay until @ref DiscardUnpublished after present/download. Interactive
    * publishes every recorded write and drops leftover slots.
    */
@@ -598,6 +607,7 @@ class BasicRenderWorkspace {
   std::uint64_t                  published_view_ = 0;
   SceneWorkImagePool<Backend>                scene_work_{};
   RuntimeInvalidationState       invalidation_{};
+  SpatialReferences                          references_{};
   std::shared_ptr<const LutResourceResolver> lut_resources_ = DefaultLutResourceResolver();
   std::shared_ptr<const MaskAssetReader>     mask_assets_   = DefaultMaskAssetReader();
   MaskCoverageTextureCache<Backend>          mask_coverage_{};

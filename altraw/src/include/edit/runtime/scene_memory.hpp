@@ -11,16 +11,20 @@
 #include "edit/runtime/execution_plan.hpp"
 #include "edit/runtime/input_memory.hpp"
 #include "edit/runtime/scene_work_member.hpp"
+#include "edit/runtime/spatial_references.hpp"
 
 namespace altraw {
 
 /// Read-only facts for an isolated scene inspection on the render thread. The caller owns
 /// the validated leases and completed pool. Identical texture handles denote one allocation.
 struct SceneMemoryBindings {
+  const SpatialReferences*                                               references = nullptr;
   /// True only for a completed result that this frame can reuse without a solve.
   std::function<bool(const RepairRead&)>                                 resident_repair;
   std::function<std::optional<std::uint64_t>(const CompiledPassOutput&)> lease;
   std::function<std::size_t(SceneWorkMember)>                            capacity;
+  /// Completed packed slabs in allocation order, terminated by zero. Offsets start at zero.
+  std::function<std::size_t(std::size_t)>                                slab_capacity;
   bool                                                                   keep_spare = true;
   const MaskAssetReader*                                                 masks      = nullptr;
 #ifdef ALCEDO_ENABLE_BRUSH_MASK

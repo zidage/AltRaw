@@ -92,8 +92,8 @@ class GraphCompiler {
    * plan.geometry is the enlarged render, @p plan.output_geometry the requested one, and @p
    * plan.output_region the requested pixels in the enlarged render. The margin is the maximum of
    * the path sums, rounded up to a power of two, so a radius drag changes the render size rarely.
-   * The origin of the enlarged render falls on the pyramid grid of the largest Clarity band
-   * (#1493).
+   * The origin follows the coarsest pyramid level still computed inside the region.
+   * Coarse Clarity references read the full edit grid separately (#1531).
    *
    * Requires a compiled plan. Binds observation roots and aliases with the geometry.
    * Does not change @p plan.static_key or the pass list. Must run before execute.

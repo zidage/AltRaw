@@ -15,6 +15,7 @@
 #include <string>
 
 #include "edit/runtime/clarity_pyramid_plan.hpp"
+#include "edit/runtime/local_tone_cache_ids.hpp"
 #include "edit/runtime/texture_format.hpp"
 #include "edit/runtime/vulkan/vulkan_kernel_dispatch.hpp"
 #include "edit/runtime/vulkan/vulkan_scene_view.hpp"
@@ -424,10 +425,51 @@ void VulkanNeighborOps::ExecuteClarity(VulkanRenderDevice& device, const FrameSc
                                   channels);
   };
 
-  // The signal and its Gaussian pyramid to the deepest level.
+  const auto* ref      = workspace.References().FindClarity(work.owner);
+  const bool  sample   = ref && !ref->build;
+  const auto  transfer = [&](const ClarityPlane& plane) {
+    const auto id           = ClarityReferenceId(work.owner);
+    auto&      invalidation = workspace.ResultInvalidation();
+    const auto extent       = ref->Storage();
+    const auto detail       = ref->source_detail;
+    const auto needed =
+        invalidation.MakeImageRepresentation(id, extent, TextureFormat::R32f, detail);
+    const auto revision = invalidation.RequiredRevision(id);
+    if (ref->build && (plane.width != static_cast<int>(ref->extent.width) ||
+                       plane.height != static_cast<int>(ref->extent.height)))
+      Fail("Clarity reference size differs from the full edit grid");
+    auto* image = sample ? workspace.Images().BindValidResult(id, revision, needed,
+                                                               backend.CompletedSubmission())
+                          : &workspace.AcquireImageForWrite(
+                               id, {extent.width, extent.height, TextureFormat::R32f});
+    if (!image) Fail("Clarity reference disappeared");
+    const clarity::ReferencePushConstants push{plane.address,
+                                               plane.width,
+                                               plane.height,
+                                               static_cast<int>(ref->extent.width),
+                                               static_cast<int>(ref->extent.height),
+                                               ref->scale_x,
+                                               ref->scale_y,
+                                               ref->offset_x,
+                                               ref->offset_y,
+                                               sample ? 0U : 1U};
+    static const auto                     kernel = clarity::ReferenceDescriptor();
+    const std::array images{VulkanImageBinding{clarity::kReferenceBinding, &image->Texture()}};
+    recorder.Dispatch(kernel, images, push, plane.width, plane.height);
+    if (sample) {
+      ++device.PassStats().clarity_samples;
+    } else {
+      workspace.Images().RecordUnpublished(id, revision, needed,
+                                            device.CommandContext().SubmissionId());
+      ++device.PassStats().clarity_builds;
+    }
+  };
+
+  // Only the remaining local Laplacian levels need a guide on a hit.
+  const int last_guide = sample ? ref->guide_levels : plan.deepest_level;
   std::array<ClarityPlane, kClarityMaxLevel + 2> guide{};
-  guide[0] = level_plane(0);
-  {
+  if (last_guide) {
+    guide[0] = level_plane(0);
     clarity::SignalPushConstants push;
     push.source                                    = source.buffer;
     push.output                                    = guide[0].address;
@@ -439,58 +481,66 @@ void VulkanNeighborOps::ExecuteClarity(VulkanRenderDevice& device, const FrameSc
     static const auto kKernel = clarity::SignalDescriptor();
     recorder.Dispatch(kKernel, images, push, guide[0].width, guide[0].height);
   }
-  for (int level = 1; level <= plan.deepest_level; ++level) {
+  for (int level = 1; level <= last_guide; ++level) {
     guide[level] = level_plane(level);
     recorder.Down(guide[level - 1], guide[level]);
   }
 
-  // The band sum and the activity, from the deepest level down to the gain level. The deepest
-  // level has no band weight, only the pooled magnitude of the level below.
-  static const auto kBand = clarity::BandDescriptor();
-  ClarityPlane      upper{};
-  for (int level = plan.deepest_level; level >= plan.gain_level; --level) {
-    const ClarityPlane         output = level_plane(level, 2);
-    clarity::BandPushConstants push;
-    push.fine        = guide[level - 1].address;
-    push.guide       = guide[level].address;
-    push.upper       = upper.address;
-    push.output      = output.address;
-    push.fine_width  = guide[level - 1].width;
-    push.fine_height = guide[level - 1].height;
-    push.width       = output.width;
-    push.height      = output.height;
-    push.band_weight = plan.band_weights[level];
-    push.pool_weight = plan.band_weights[level - 1];
-    if (push.band_weight != 0.0F || upper.address != 0) {
-      const auto coarse_width  = static_cast<std::int32_t>(ClarityLevelExtent(width, level + 1));
-      const auto coarse_height = static_cast<std::int32_t>(ClarityLevelExtent(height, level + 1));
-      push.coarse_width        = coarse_width;
-      push.coarse_height       = coarse_height;
-      push.coarse_guide        = push.band_weight != 0.0F ? guide[level + 1].address : 0;
+  ClarityPlane coarse;
+  if (sample) {
+    coarse = level_plane(ref->local_level, 2);
+    transfer(coarse);
+  } else {
+    // The band sum and the activity, from the deepest level down to the gain level. The deepest
+    // level has no band weight, only the pooled magnitude of the level below.
+    static const auto kBand = clarity::BandDescriptor();
+    ClarityPlane      upper{};
+    for (int level = plan.deepest_level; level >= plan.gain_level; --level) {
+      const ClarityPlane         output = level_plane(level, 2);
+      clarity::BandPushConstants push;
+      push.fine        = guide[level - 1].address;
+      push.guide       = guide[level].address;
+      push.upper       = upper.address;
+      push.output      = output.address;
+      push.fine_width  = guide[level - 1].width;
+      push.fine_height = guide[level - 1].height;
+      push.width       = output.width;
+      push.height      = output.height;
+      push.band_weight = plan.band_weights[level];
+      push.pool_weight = plan.band_weights[level - 1];
+      if (push.band_weight != 0.0F || upper.address != 0) {
+        const auto coarse_width  = static_cast<std::int32_t>(ClarityLevelExtent(width, level + 1));
+        const auto coarse_height = static_cast<std::int32_t>(ClarityLevelExtent(height, level + 1));
+        push.coarse_width        = coarse_width;
+        push.coarse_height       = coarse_height;
+        push.coarse_guide        = push.band_weight != 0.0F ? guide[level + 1].address : 0;
+      }
+      recorder.Dispatch(kBand, {}, push, output.width, output.height);
+      upper = output;
     }
-    recorder.Dispatch(kBand, {}, push, output.width, output.height);
-    upper = output;
-  }
 
-  // The gain map, beside the band sum.
-  ClarityPlane coarse = level_plane(plan.gain_level, 2);
-  {
-    clarity::GainPushConstants push;
-    push.band                 = upper.address;
-    push.guide                = guide[plan.gain_level].address;
-    push.output               = coarse.address;
-    push.width                = coarse.width;
-    push.height               = coarse.height;
-    push.gain_scale           = plan.gain_scale;
-    push.gain_rate            = plan.gain_rate;
-    push.midtone_emphasis     = plan.midtone_emphasis;
-    push.midtone_center       = plan.midtone_center;
-    push.inv_two_width_sq     = 0.5F / (plan.midtone_width * plan.midtone_width);
-    push.black_fade_low       = plan.black_fade_low;
-    push.black_fade_high      = plan.black_fade_high;
-    push.flags                = plan.black_fade ? clarity::kBlackFade : 0U;
-    static const auto kKernel = clarity::GainDescriptor();
-    recorder.Dispatch(kKernel, {}, push, push.width, push.height);
+    // The gain map, beside the band sum.
+    coarse = level_plane(plan.gain_level, 2);
+    {
+      clarity::GainPushConstants push;
+      push.band                 = upper.address;
+      push.guide                = guide[plan.gain_level].address;
+      push.output               = coarse.address;
+      push.width                = coarse.width;
+      push.height               = coarse.height;
+      push.gain_scale           = plan.gain_scale;
+      push.gain_rate            = plan.gain_rate;
+      push.midtone_emphasis     = plan.midtone_emphasis;
+      push.midtone_center       = plan.midtone_center;
+      push.inv_two_width_sq     = 0.5F / (plan.midtone_width * plan.midtone_width);
+      push.black_fade_low       = plan.black_fade_low;
+      push.black_fade_high      = plan.black_fade_high;
+      push.flags                = plan.black_fade ? clarity::kBlackFade : 0U;
+      static const auto kKernel = clarity::GainDescriptor();
+      recorder.Dispatch(kKernel, {}, push, push.width, push.height);
+    }
+
+    if (ref && ref->from_band) transfer(coarse);
   }
 
   // The pooled sqrt|B| of a snap level at the level above it: three levels down and two expands
@@ -528,8 +578,8 @@ void VulkanNeighborOps::ExecuteClarity(VulkanRenderDevice& device, const FrameSc
 
   // The correction from the band level down to level 1.
   static const auto kCorrect  = clarity::CorrectDescriptor();
-  bool              from_band = true;
-  for (int level = plan.band_low; level >= 1; --level) {
+  bool              from_band = !sample || ref->from_band;
+  for (int level = sample ? ref->local_level - 1 : plan.band_low; level >= 1; --level) {
     const ClarityPlane            output = level_plane(level, 2);
     clarity::CorrectPushConstants push;
     push.guide         = guide[level].address;
@@ -541,11 +591,12 @@ void VulkanNeighborOps::ExecuteClarity(VulkanRenderDevice& device, const FrameSc
     push.height        = output.height;
     push.coarse_width  = coarse.width;
     push.coarse_height = coarse.height;
-    push.band_weight   = plan.band_weights[level];
+    push.band_weight   = from_band ? plan.band_weights[level] : 0.f;
     push.snap_weight   = plan.snap_weights[level];
     push.snap_ratio    = plan.snap_ratio;
     push.flags         = from_band ? clarity::kFromBand : 0U;
     recorder.Dispatch(kCorrect, {}, push, push.width, push.height);
+    if (ref && ref->build && level == ref->level) transfer(output);
     coarse    = output;
     from_band = false;
   }
@@ -555,7 +606,7 @@ void VulkanNeighborOps::ExecuteClarity(VulkanRenderDevice& device, const FrameSc
   apply.coarse        = coarse.address;
   apply.coarse_width  = coarse.width;
   apply.coarse_height = coarse.height;
-  apply.band_weight   = plan.band_weights[0];
+  apply.band_weight   = from_band ? plan.band_weights[0] : 0.f;
   apply.snap_weight   = plan.snap_weights[0];
   apply.snap_ratio    = plan.snap_ratio;
   apply.flags         = from_band ? clarity::kFromBand : 0U;

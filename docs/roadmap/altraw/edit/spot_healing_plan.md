@@ -172,7 +172,9 @@ Spot Heal writes the same Heal mode as manual selection. Search provenance has n
 
 Use finite reference pixel centers and a positive radius. Validate sample counts, extents and allocation arithmetic.
 Reject unknown modes, duplicate IDs, malformed paths and nonfinite coordinates.
-Clip a target to the image. Require matching source support for all affected samples and the boundary.
+Check manual placements and search results for complete source support on the current grid.
+When rendering a saved repair, ignore pixels outside the decoded image on either side of the translation.
+Keep the original offset for every remaining pixel. A larger decode can restore the excluded pixels.
 Never count an area outside the physical image as valid skin or sky.
 
 Keep a single list in `PipelineDocument`. Omit the optional `repairs` field when empty.
@@ -245,7 +247,7 @@ out(p) = T(p) + w(p) (H(p) - T(p))   with w = geometric edge coverage
 Use the union of the stroke discs. Give the interior full weight.
 Use subpixel edge coverage only at the outline. Retracing inside one stroke must not increase the weight.
 Keep the defective interior of T out of the boundary calculation.
-At an image edge, count only valid neighbors. Reject a component without a known exterior neighbor.
+At a target or source edge, count only valid neighbors. Reject a component without a known exterior neighbor.
 Preserve target alpha. Keep RGB in the input encoding. Preserve untouched texels exactly.
 Use no display clamp. Test HDR, negative intermediate values and finite results.
 
@@ -275,7 +277,7 @@ Use the view only to select required patches. Keep the full repair set independe
 | User crop, rotation, zoom or pan on the same decoded grid | Reuse overlapping patches. Sample Geometry again. Solve only newly required or evicted patches. |
 | Grade or DRT edit | Reuse the upstream result. Do not search or solve again on a cache hit. |
 | Source, radius, position, order or enabled state | Invalidate affected patches and dependent reads. Retain the original sensor image. |
-| Source pixels, demosaic, denoise, highlight recovery, Lens correction or decoded grid change | Recompute affected patches from the new input. Keep saved anchors. Report invalid mappings. |
+| Source pixels, demosaic, denoise, highlight recovery, Lens correction or decoded grid change | Recompute affected patches from the new input. Keep saved anchors. Ignore pixels that lack source taps on this grid. |
 
 A Lens setting that changes the sensor image differs from a user crop.
 Eviction can require a new solve. Neither eviction nor a decode change permits a new automatic search.
@@ -534,12 +536,12 @@ No full suite, Linux, macOS, QML input, photo review or repair rendering ran in 
    Keep these reads internal until SH5.
 
 Success — Visible footprint → ordered reads → complete source and target patches on the post-Lens grid.
-Failure — Missing source support → return the offending repair ID and region. Release temporary allocations.
+Failure — Invalid patch storage → reject the read before dispatch. Release temporary allocations.
 
 Run **G**. Add `DistantSourceKeepsSmallReadRegions`, `EarlierOffscreenRepairFeedsVisibleSource`
 and `RotatedCropKeepsReferenceCenters`. Test a clipped stroke, an image corner and nonintegral scale.
 
-- [x] The complete boundary remains available. Moving a source farther away does not grow the view margin.
+- [x] Keep all valid boundary samples. Moving a source farther away does not grow the view margin.
 
 ##### SH3 completion record (2027-01-01)
 
@@ -569,7 +571,7 @@ BindFrameGeometry -> ResolveReads -> PadRenderGeometry -> PlanRepairReads
   -> earlier target and source dependencies -> document order -> RequiredRepairReads
 ExecuteVulkanDevelop -> sensor_linear_output -> ReadVulkanRepairPatches
   -> CopyTexture2DRegion twice -> two leased patches on the decoded grid
-Missing source tap -> report repair ID and required rectangle -> retain previous frame
+Source tap outside this decode -> exclude that target pixel -> retain all supported pixels
 Invalid region -> reject before allocation
 Second allocation fails -> release first lease -> return allocation error -> caller cancels recording
 ```
@@ -1347,7 +1349,7 @@ remain in their existing Qt contexts. All changed production code files stay bel
    Keep private pictures local. Record reproducible crop coordinates and measurements in this section.
 
 Success — Saved repairs → reopen → thumbnail, preview and exported file with the same repairs.
-Failure — Inject a missing source or refused allocation → specific editor and export errors. Verify no false success.
+Failure — Inject a truncated patch or refused allocation → specific editor and export errors. Verify no false success.
 
 Run **D**, **H**, **B**, **S**, **G**, **V**, **R**, **U** and **T**. Add `CropOutsideSourceSurvivesFullExport`
 and `ReopenedThumbnailUsesSavedRepairs`. Report missing platforms and skipped manual checks separately.
@@ -1580,6 +1582,37 @@ frame delivery. `AutomationMaskCommandsTest` (10) and `AutomationEditorCommandsT
 (15) and `AlcedoCliTest` (14) checked command registration, schemas and CLI transport.
 This extension did not run the full suite, Release, Linux, macOS, manual desktop input
 or the optional reference comparison with the separate alcedo-skills repository.
+
+#### SH9 repairs after a decode size change
+
+The maintainer confirmed that the renderer must ignore points outside the image when a demosaic changes its size.
+At `88523b1d4`, one missing source tap stopped the entire frame. Closing the editor saved the new decode setting.
+The next open failed at the same repair.
+
+[PlanRepairReads](../../../../altraw/src/edit/runtime/compiler/repair_regions.cpp) intersects the target with the area that supplies all translated source taps.
+It uses this intersection for the visible region and for dependencies between repairs.
+An empty intersection produces no write on that grid. Earlier repairs remain visible there.
+[Vulkan coverage](../../../../altraw/src/edit/runtime/vulkan/shader/repair.slang) accepts an edge at the last valid source tap.
+It still reports a missing neighbor inside both images. The document keeps its path and source.
+Manual placement and automatic search still require complete support.
+
+**Windows Debug, RTX 3080 Laptop GPU, driver 610.62.** A saved portrait had 101 repairs.
+The source of repair 100 ended at x = 4498. The Bayer image ended at 4490.
+The thumbnail needed 1120 columns on a grid with 1116 columns.
+The headless application opened copies of the original project with AI Denoise off and on.
+Both produced a 341 × 512 thumbnail and a 1366 × 2048 preview.
+On a separate copy, the editor switched from 4490 × 6734 to 4498 × 6742 and back.
+After save and restart, the document matched the original, including all 1088 repair samples.
+The thumbnail and preview each matched their respective files before the switch byte for byte.
+Windows Release also opened a fresh copy with AI Denoise off and rendered both sizes.
+Repair 100 retained its 160 samples and source (4235, 593).
+
+All 134 Debug cases passed with one CTest worker.
+The run covered `GpuDagGeometryTest` (41), `RepairVulkanTest` (46), `VulkanGeometryColorTest` (14),
+`RepairSessionTest` (21), `RepairControlsTest` (9) and `AutomationRepairCommandsTest` (3).
+The new geometry cases check original offsets, empty intersections and unchanged dependencies outside the supported area.
+The Vulkan cases check fractional source edges and preservation of an earlier Clone on the first and repeated frames.
+The full suite, manual desktop input, Linux and macOS were not run for this fix.
 
 ## Acceptance evidence
 

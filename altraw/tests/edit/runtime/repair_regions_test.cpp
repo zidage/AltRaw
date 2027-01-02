@@ -6,7 +6,6 @@
 #include <cstddef>
 #include <initializer_list>
 #include <stdexcept>
-#include <string>
 #include <vector>
 
 #include "edit/geometry/render_request.hpp"
@@ -20,6 +19,7 @@
 #include "edit/runtime/execution_plan.hpp"
 #include "edit/runtime/graph_compiler.hpp"
 #include "edit/runtime/pipeline_point_sample.hpp"
+#include "edit/runtime/repair_placement.hpp"
 
 namespace altraw {
 namespace {
@@ -101,8 +101,10 @@ TEST(RepairRegions, GapBetweenDabsDoesNotRequireAnInvisibleSource) {
   EXPECT_TRUE(plan.repair_reads.empty());
   auto moved                              = View();
   moved.view.visible_rect_in_edit_space.x = 0.5f;
-  EXPECT_THROW(GraphCompiler::BindFrameGeometry(plan, doc, moved), std::runtime_error);
-  EXPECT_TRUE(plan.repair_reads.empty());
+  GraphCompiler::BindFrameGeometry(plan, doc, moved);
+  ASSERT_EQ(plan.repair_reads.size(), 1U);
+  EXPECT_EQ(plan.repair_reads.front().source.y, 0);
+  EXPECT_EQ(plan.repair_reads.front().target.y, 300);
 }
 
 TEST(RepairRegions, RotatedCropKeepsReferenceCenters) {
@@ -189,26 +191,63 @@ TEST(RepairRegions, FilterTapsOutsideVisibleRectangleSelectEarlierTexels) {
   EXPECT_EQ(output.repair_reads[0].operation_index, 0U);
 }
 
-TEST(RepairRegions, MissingFractionalSourceTapNamesRepairAndKeepsPreviousFrame) {
+TEST(RepairRegions, FractionalSourceKeepsOnlyCompleteTapsAndManualPlacementStaysStrict) {
   const auto doc =
       Photo({{"bad-edge", {{300.5f, 300.5f}}, 2, {1020.75f, 300.5f}, RepairMode::Heal, true},
              {"ok", {{750.5f, 750.5f}}, 3, {900.5f, 900.5f}, RepairMode::Heal, true}});
   auto previous                            = View();
   previous.view.visible_rect_in_edit_space = {0.6875f, 0.6875f, 0.125f, 0.125f};
   auto plan                                = GraphCompiler::Compile(doc, kGrid, previous);
-  try {
-    GraphCompiler::BindFrameGeometry(plan, doc, {});
-    FAIL() << "The rightmost source tap is outside the image";
-  } catch (const std::runtime_error& error) {
-    const std::string message{error.what()};
-    EXPECT_NE(message.find("bad-edge"), std::string::npos);
-    EXPECT_NE(message.find("1017"), std::string::npos);
-    EXPECT_NE(message.find("1025"), std::string::npos);
-  }
   ASSERT_EQ(plan.repair_reads.size(), 1U);
   EXPECT_EQ(plan.repair_reads.front().operation_index, 1U);
-  EXPECT_EQ(plan.geometry.render_extent, (Extent2D{128, 128}));
-  EXPECT_EQ(plan.repair_reads.front().target, (RectI{746, 746, 9, 9}));
+  GraphCompiler::BindFrameGeometry(plan, doc, {});
+  ASSERT_EQ(plan.repair_reads.size(), 2U);
+  const auto& read = plan.repair_reads.front();
+  EXPECT_EQ(read.target, (RectI{297, 297, 6, 7}));
+  EXPECT_EQ(read.source, (RectI{1017, 297, 7, 7}));
+  EXPECT_EQ(read.source_fraction.x, 0.25f);
+  EXPECT_THROW(compiler::ValidateRepairPlacement(doc.Repairs().front(), plan.geometry),
+               std::runtime_error);
+}
+
+TEST(RepairRegions, DecodeChangesKeepTheStrokeOffsetAndRestoreTheFullSource) {
+  const auto doc =
+      Photo({{"edge", {{4206, 650}, {4455, 1197}}, 13, {4235, 593}, RepairMode::Heal, true}});
+  constexpr Extent2D full{4498, 6742}, bayer{4490, 6734}, thumb{1116, 1678};
+  for (const auto grid : {DevelopCompileSource{DevelopInputKind::DenoisedRgb, full, full, full},
+                          DevelopCompileSource{DevelopInputKind::BayerCfa, bayer, bayer, bayer},
+                          DevelopCompileSource{DevelopInputKind::BayerCfa, thumb, thumb, bayer},
+                          DevelopCompileSource{DevelopInputKind::DenoisedRgb, full, full, full}}) {
+    const auto plan = GraphCompiler::Compile(doc, grid, {});
+    ASSERT_EQ(plan.repair_reads.size(), 1U);
+    const auto& read = plan.repair_reads.front();
+    EXPECT_EQ(read.source.X1(), grid.develop_output_extent.width);
+    EXPECT_EQ(read.target.X1(), grid.develop_output_extent == thumb  ? 1108
+                                : grid.develop_output_extent == full ? 4469
+                                                                     : 4461);
+    const auto& scale = plan.geometry.decoded_to_reference.m;
+    EXPECT_NEAR((read.source.x - read.target.x + read.source_fraction.x) * scale[0], 29, 1e-4);
+    EXPECT_NEAR((read.source.y - read.target.y + read.source_fraction.y) * scale[4], -57, 1e-4);
+    EXPECT_EQ(doc.Repairs().front().Source(), (Vector2{4235, 593}));
+  }
+}
+
+TEST(RepairRegions, MissingSourcesAndClippedDabsCreateNoReadsOrDependencies) {
+  const auto doc =
+      Photo({{"outside", {{300, 300}}, 2, {2000, 300}, RepairMode::Heal, true},
+             {"boundary-only", {{300, 300}}, 2, {1026, 300}, RepairMode::Clone, true},
+             {"offscreen", {{800, 300}, {300, 300}}, 4, {200.5f, 300}, RepairMode::Heal, true},
+             {"visible", {{320, 300}}, 2, {300, 300}, RepairMode::Clone, true}});
+  const auto view = GraphCompiler::Compile(doc, kGrid, View());
+  ASSERT_EQ(view.repair_reads.size(), 1U);
+  EXPECT_EQ(view.repair_reads[0].operation_index, 3U);
+  const auto full = GraphCompiler::Compile(doc, kGrid, {});
+  ASSERT_EQ(full.repair_reads.size(), 2U);
+  EXPECT_EQ(full.repair_reads[0].operation_index, 2U);
+  EXPECT_EQ(full.repair_reads[0].source.x, 0);
+  EXPECT_EQ(full.repair_reads[0].target.x, 600);
+  EXPECT_EQ(full.repair_reads[0].source_fraction.x, 0.5f);
+  EXPECT_EQ(full.repair_reads[1].batch_begin, 0U);
 }
 
 TEST(RepairRegions, LargeDecodedPatchRejectsOverflowBeforeAllocatingPixels) {

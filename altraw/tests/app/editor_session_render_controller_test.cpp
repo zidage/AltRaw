@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <memory>
 #include <string>
 #include <vector>
@@ -810,6 +811,34 @@ class EditorSessionDetailRegionTest : public EditorSessionRenderControllerTest {
 
   EditorSessionBootstrapSchedulerPort* sched_ = nullptr;
 };
+
+TEST_F(EditorSessionDetailRegionTest, DetailRefreshKeepsTheNativeRectangleAfterResizeAndPan) {
+  for (const auto [x, width, height] :
+       {std::array{3181, 1590, 955}, {2100, 2386, 1591}, {0, 2386, 1591}, {6362, 1590, 955}}) {
+    auto region              = Region(x);
+    region.reference_width_  = 7952;
+    region.reference_height_ = 5304;
+    region.target_width_     = width;
+    region.target_height_    = height;
+    region.scale_x_          = float(width) / region.reference_width_;
+    region.scale_y_          = float(height) / region.reference_height_;
+    EditorRenderCommand command;
+    command.reason      = EditorRenderReason::DetailRefresh;
+    command.view_region = region;
+    const auto event    = render_->RouteViewChange(command, lifecycle_->identity(),
+                                                   lifecycle_->active_image_load_request(),
+                                                   EditorSessionState::Interactive);
+    ASSERT_EQ(event.kind, EditorRenderEventKind::RenderRouted);
+    const auto& request = sched_->scheduled().back();
+    ASSERT_EQ(request.request_id, event.request_id);
+    EXPECT_EQ(request.intent.frame_role, FrameRole::DetailPatch);
+    ASSERT_TRUE(request.intent.view_region);
+    EXPECT_EQ(request.intent.view_region->x_, x);
+    EXPECT_EQ(request.intent.view_region->target_width_, width);
+    EXPECT_EQ(request.intent.view_region->target_height_, height);
+    CompleteAll();
+  }
+}
 
 TEST_F(EditorSessionDetailRegionTest, RegionRendersWhileTheQualityBaseOfTheEditorTargetWaits) {
   // The settled edit is in flight: a Detail patch of the editor target would wait for it.

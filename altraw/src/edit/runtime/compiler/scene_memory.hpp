@@ -12,6 +12,9 @@ namespace altraw::memory {
 void TraceRepairs(InputTrace& trace, const ExecutionPlan& plan, const PipelineDocument& document,
                   const SceneMemoryBindings& bindings);
 
+/// Camera observations read original pixels, including when repairs changed Geometry.
+void TraceCameraSample(InputTrace& trace, const ExecutionPlan& plan);
+
 /// Continue from the prepared AP1 range, preserving pending uploads and retained backing.
 void TraceScene(InputTrace& trace, const ExecutionPlan& plan, const BoundScene& bound,
                 const PipelineDocument& document, const PipelineApplyRequest& request,

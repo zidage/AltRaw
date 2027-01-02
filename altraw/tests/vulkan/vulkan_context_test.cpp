@@ -327,6 +327,24 @@ TEST_F(VulkanContextTest, DirectMlResolvesThePhysicalDeviceAndSharesHostReservat
 }
 #endif
 
+TEST_F(VulkanContextTest, DisplayImageDrawsOnlyFromItsOwnPendingFrame) {
+  auto&              context = VulkanContext::Create(OptionsOfThisRun());
+  auto&              manager = context.RenderMemory();
+  constexpr uint64_t bytes   = 16ULL << 20;
+  auto               other   = manager.ReserveLocal("Other render", bytes);
+  {
+    VulkanBlockRequest frame("Interactive render");
+    VulkanBlockRequest::ReserveFrame(bytes, 0, 0);
+    auto       image = CreateVulkanPipelineFrameImage(context, 1199, 943);
+    const auto usage = manager.InspectDeviceLocal();
+    EXPECT_GT(image.bytes, 0u);
+    EXPECT_EQ(usage.pending, 2 * bytes - (std::min)(bytes, image.bytes));
+    EXPECT_GE(usage.committed, image.bytes);
+    DestroyVulkanSharedFrameImage(context, image);
+  }
+  EXPECT_EQ(manager.InspectDeviceLocal().pending, bytes);
+}
+
 TEST_F(VulkanContextTest, FrameClaimPaysForVmaGrowthUntilThePhysicalBlockIsFreed) {
   auto&              context = VulkanContext::Create(OptionsOfThisRun());
   auto&              manager = context.RenderMemory();

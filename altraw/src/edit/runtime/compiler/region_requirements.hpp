@@ -18,8 +18,7 @@ namespace altraw::compiler {
 auto RepairTargetRegion(std::span<const Vector2> path, float radius,
                         const ResolvedRenderGeometry& geometry) -> RectI;
 
-/// Select complete post-Lens reads for the padded frame. Reject unsupported source
-/// regions before publishing the frame or allocating any textures.
+/// Select post-Lens reads for pixels with both target and source support on this grid.
 auto PlanRepairReads(std::span<const RepairOperation> repairs,
                      const ResolvedRenderGeometry&    geometry) -> std::vector<RepairRead>;
 

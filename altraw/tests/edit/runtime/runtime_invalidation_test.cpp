@@ -622,6 +622,33 @@ TEST(RuntimeInvalidation, SiblingMaskSourceStaysValidWhenOneMaskChanges) {
   EXPECT_TRUE(harness.Current(LocalToneSourceId(harness.Primary().node_id)));
 }
 
+TEST(RuntimeInvalidation, GradeMaskAndDisplayProfileOnlyAffectDownstreamClarity) {
+  ValidityHarness harness;
+  const MaskId    mask{"mask.radial"};
+  grade_mask_test::AddRadialMask(harness.document, mask);
+  harness.Recompile();
+  harness.PublishCurrent();
+  const auto grade           = ClarityReferenceId(harness.Primary().node_id);
+  const auto post            = ClarityReferenceId(harness.plan.drt.node_id);
+  const auto input_revision  = harness.Required(grade);
+  const auto output_revision = harness.Required(post);
+  ASSERT_NE(input_revision, 0);
+  ASSERT_NE(output_revision, 0);
+  harness.document.PrimaryGrade()->SetMaskOpacity(mask, .4f);
+  harness.Collect();
+  EXPECT_EQ(harness.Required(grade), input_revision);
+  EXPECT_GT(harness.Required(post), output_revision);
+  const auto identity = [&](const GraphValueId& id) {
+    return harness.invalidation.MakeImageRepresentation(id, {8, 6}, TextureFormat::R32f).identity;
+  };
+  const auto scene                                            = identity(grade);
+  const auto display                                          = identity(post);
+  harness.plan.output_color_override.emplace().peak_luminance = 400.f;
+  harness.Collect();
+  EXPECT_EQ(identity(grade), scene);
+  EXPECT_NE(identity(post), display);
+}
+
 TEST(RuntimeInvalidation, ViewportChangeKeepsCanonicalLlfAndMismatchesFrameResults) {
   ValidityHarness harness;
   harness.PublishCurrent();
@@ -776,7 +803,7 @@ TEST(RuntimeInvalidation, RemovingMaskInvalidatesGradeOutputNotDevelop) {
   EXPECT_GT(harness.Required(harness.Primary().scene_output), grade);
 }
 
-TEST(ResultPersistence, QualityBaseRolePersistsOnlySensorDevelopAndTheNegativeScanPrescan) {
+TEST(ResultPersistence, QualityBaseKeepsSpatialReferencesAndLeavesViewportImagesAlone) {
   const GraphValueId sensor{NodeId{"develop"}, PortId{"sensor_linear"}};
   const GraphValueId geometry{NodeId{"geometry"}, PortId{"scene_source"}};
   // The prescan of Negative Scan has a fixed size and covers the full frame, so a QualityBase
@@ -795,6 +822,9 @@ TEST(ResultPersistence, QualityBaseRolePersistsOnlySensorDevelopAndTheNegativeSc
             ResultPersistenceScope::AllCurrentResults);
   EXPECT_EQ(ResultPersistenceScopeForRole(FrameRole::QualityBase),
             ResultPersistenceScope::SensorDevelopOnly);
+  for (const auto& id : {ClarityReferenceId(drt), LocalToneSourceId(NodeId{"grade"}),
+                         LocalToneResultId(NodeId{"grade"}), ClarityReferenceId(NodeId{"grade"})})
+    EXPECT_TRUE(PersistsGraphValue(ResultPersistenceScope::SensorDevelopOnly, id, sensor));
   EXPECT_TRUE(PersistsGraphValue(ResultPersistenceScope::SensorDevelopOnly, sensor, sensor));
   EXPECT_FALSE(PersistsGraphValue(ResultPersistenceScope::SensorDevelopOnly, geometry, sensor));
   EXPECT_TRUE(PersistsGraphValue(ResultPersistenceScope::AllCurrentResults, geometry, sensor));

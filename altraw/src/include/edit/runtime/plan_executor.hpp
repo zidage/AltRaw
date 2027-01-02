@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "edit/graph/pipeline_document.hpp"
@@ -26,6 +27,7 @@
 #include "edit/runtime/frame_scene_binding.hpp"
 #include "edit/runtime/gpu_node_pass_stats.hpp"
 #include "edit/runtime/gpu_work_sample.hpp"
+#include "edit/runtime/graph_compiler.hpp"
 #include "edit/runtime/mask_coverage_probe_record.hpp"
 #include "edit/runtime/mixer_dispatch.hpp"
 #include "edit/runtime/pass_encoder.hpp"
@@ -42,6 +44,7 @@
 #include "edit/runtime/render_progress.hpp"
 #include "edit/runtime/result_persistence.hpp"
 #include "edit/runtime/runtime_invalidation.hpp"
+#include "edit/runtime/spatial_references.hpp"
 #include "edit/runtime/texture_format.hpp"
 #include "gpu/transient_allocation_policy.hpp"
 #include "utils/diagnostics/preview_performance.hpp"
@@ -130,8 +133,7 @@ class PlanExecutor {
       if (point_sample != nullptr) {
         point_sample->recorded = false;
       }
-      auto& workspace = device.Workspace();
-      workspace.TransientBuffers().SetAllocationPolicy(transient_policy);
+      auto&      workspace = device.Workspace();
       const bool exact_release =
           transient_policy == TransientAllocationPolicy::ExactRelease;
       if constexpr (requires(Backend& backend, const ExecutionPlan& compiled) {
@@ -139,11 +141,24 @@ class PlanExecutor {
                     }) {
         workspace.Device().WarmUpPlan(plan);
       }
+      auto& invalidation = workspace.ResultInvalidation();
+      invalidation.CollectAndPropagate(plan, document, input, workspace.LutResources());
+      SpatialReferences references;
+#ifdef HAVE_VULKAN
+      if constexpr (std::is_same_v<Backend, VulkanBackend>) {
+        // A full batch render evaluates every level directly, including for export.
+        if (!exact_release || !plan.full_edit) {
+          references = PrepareReferences(device, plan, input, document, request, join);
+        }
+      }
+#endif
+      workspace.TransientBuffers().SetAllocationPolicy(transient_policy);
       device.BeginRender();
+      if constexpr (requires { workspace.References(); })
+        workspace.References() = std::move(references);
       workspace.SetResultPersistence(persistence, plan.sensor_linear_output);
       workspace.AlignParameterLayout(plan.static_key.topology_hash);
-      auto&      invalidation  = workspace.ResultInvalidation();
-      workspace.PrepareResultValidity(plan, document, input);
+      workspace.PrepareCollectedResults(plan, document);
       const ImageExtent sensor_extent{plan.source.develop_output_extent.width,
                                       plan.source.develop_output_extent.height};
       const ImageExtent geometry_extent{plan.geometry.render_extent.width,
@@ -185,6 +200,20 @@ class PlanExecutor {
           defer_parameters ? &parameter_bytes : nullptr);
       if (!join && bound.Runs(plan, GpuPassKind::SceneJoin))
         throw std::runtime_error("Missing scene join encoder");
+      // BeginRender waited for the previous submission. Return incompatible storage before
+      // placement reads heap usage and the application limit. Scene writes still allocate lazily.
+      if (bound.Writes(plan.sensor_linear_output)) {
+        workspace.ReleaseStalePublishedImagesAndIdleTextures(plan.sensor_linear_output);
+        workspace.TransientBuffers().ReleaseDeviceMemory();
+      }
+      workspace.EnsureSceneWorkImages(geometry_extent);
+      auto& pool       = workspace.SceneWork();
+      bool  keep_spare = !exact_release;
+      if constexpr (requires { workspace.Device().CanKeepSceneSpare(plan.scene_bytes); }) {
+        if (keep_spare && pool.Capacity(SceneWorkMember{bound.SlotCount()}))
+          keep_spare = workspace.Device().CanKeepSceneSpare(plan.scene_bytes);
+      }
+      pool.Trim(bound.SlotCount() + keep_spare);
 #ifdef HAVE_VULKAN
       std::optional<VulkanMemoryTransfer> moves;
       if constexpr (std::is_same_v<Backend, VulkanBackend>) {
@@ -219,7 +248,6 @@ class PlanExecutor {
           const bool highlights_reconstruct =
               develop_node != nullptr && develop_node->Params().Params().highlights_reconstruct;
           const auto h2d_before = workspace.Device().HostToDeviceBytes();
-          workspace.ReleaseStalePublishedImagesAndIdleTextures(plan.sensor_linear_output);
           {
             GpuWorkSample<Device> gpu(device);
             try {
@@ -340,14 +368,6 @@ class PlanExecutor {
 #ifdef HAVE_VULKAN
       recheck(ExportBoundary::Scene);
 #endif
-      workspace.EnsureSceneWorkImages(geometry_extent);
-      auto& pool       = workspace.SceneWork();
-      bool  keep_spare = !exact_release;
-      if constexpr (requires { workspace.Device().CanKeepSceneSpare(plan.scene_bytes); }) {
-        if (keep_spare && pool.Capacity(SceneWorkMember{bound.SlotCount()}))
-          keep_spare = workspace.Device().CanKeepSceneSpare(plan.scene_bytes);
-      }
-      pool.Trim(bound.SlotCount() + keep_spare);
       const auto& work         = bound.Work();
       const auto& steps        = work.steps;
       int         grade_index  = 0;
@@ -579,6 +599,18 @@ class PlanExecutor {
         }
       }
       const bool mixers_completed = mixers.Complete(device, plan);
+      // The driver may lower the budget after a large scene allocation. No scene member
+      // has a reader after the observations. Return these buffers before the presenter
+      // allocates the visible crop if another image no longer fits.
+      if constexpr (requires { workspace.Device().CanKeepSceneSpare(plan.scene_bytes); }) {
+        if (!exact_release && !display_valid && request && request->sink &&
+            plan.geometry.render_extent != plan.output_geometry.render_extent &&
+            pool.MemberCount() && !workspace.Device().CanKeepSceneSpare(plan.scene_bytes)) {
+          if (!mixers_completed)
+            workspace.Device().SynchronizeRecordedWork(device.CommandContext());
+          pool.Trim(0);
+        }
+      }
       if (exact_release) {
         if (!mixers_completed) workspace.Device().SynchronizeRecordedWork(device.CommandContext());
         workspace.TransientBuffers().Reset();
@@ -624,6 +656,63 @@ class PlanExecutor {
   }
 
  private:
+  /// Run the same graph on a full edit grid only when a required input is missing.
+  /// This recording owns a separate reservation. Its writes become visible together
+  /// after completion. It never presents or replaces viewport-sized results.
+  template <class Device, class Join>
+  static auto PrepareReferences(Device& device, const ExecutionPlan& plan,
+                                const PreparedRawInput& input, const PipelineDocument& document,
+                                const PipelineApplyRequest* request, const Join& join)
+      -> SpatialReferences {
+    auto&             workspace = device.Workspace();
+    auto&             validity  = workspace.ResultInvalidation();
+    SpatialReferences refs;
+    bool              waited   = false;
+    const auto        resident = [&](const GraphValueId& id, ImageExtent extent, unsigned detail) {
+      if (!waited) {
+        device.WaitIdle();
+        waited = true;
+      }
+      const auto needed = validity.MakeImageRepresentation(id, extent, TextureFormat::R32f, detail);
+      return workspace.Images().FindValidResult(id, validity.RequiredRevision(id), needed,
+                                                       workspace.Device().CompletedSubmission());
+    };
+    refs.Resolve(plan, document, resident);
+    if (!refs.needs_full_input) return refs;
+
+    auto build                          = MakeQualityBaseApplyRequest({}, plan.document_geometry);
+    build.geometry.resolution.max_edge  = 0;
+    build.geometry.view.viewport_extent = SpatialReferenceExtent(plan.geometry.edit_extent);
+    build.geometry.resolution.quality   = plan.geometry.filter == TextureFilter::Bicubic
+                                              ? RenderQuality::Export
+                                              : RenderQuality::Preview;
+    build.output_color                  = plan.output_color_override;
+    if (request) build.cancel_requested = request->cancel_requested;
+    // Keep the compiled passes, including caller-supplied scene operations. The prepass
+    // needs independent geometry and read bindings while the original region stays bound.
+    ExecutionPlan full = plan;
+    GraphCompiler::BindFrameGeometry(full, document, build.geometry);
+    full.output_color_override = build.output_color;
+    if (full.geometry.render_extent != build.geometry.view.viewport_extent || !full.full_edit ||
+        full.geometry.edit_to_render.m[2] != 0.f || full.geometry.edit_to_render.m[5] != 0.f)
+      throw std::runtime_error("Incomplete spatial reference grid");
+    Execute(device, full, input, document, false, TransientAllocationPolicy::SessionPacked,
+            ResultPersistenceScope::SensorDevelopOnly, nullptr, nullptr, nullptr, nullptr, join,
+            request ? &build : nullptr);
+    device.WaitIdle();
+    if (build.cancel_requested && build.cancel_requested()) {
+      workspace.Images().DiscardUnpublished();
+      throw RenderCancelled("Cancelled spatial reference build");
+    }
+    device.PublishResults();
+    validity.CompleteMatchingImages(workspace.Images());
+    workspace.Images().DiscardUnpublished();
+    validity.CollectAndPropagate(plan, document, input, workspace.LutResources());
+    refs.Resolve(plan, document, resident);
+    if (refs.needs_full_input) throw std::runtime_error("Missing full-frame spatial reference");
+    return refs;
+  }
+
   static constexpr TextureFormat kResultFormat = TextureFormat::Rgba32f;
 
   template <class Workspace>

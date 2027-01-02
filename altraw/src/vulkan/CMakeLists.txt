@@ -154,7 +154,7 @@ alcedo_add_slang_kernels(AlcedoVulkanKernels
     GROUP clarity
     SOURCE "${ALCEDO_SRC_ROOT}/edit/runtime/vulkan/shader/clarity.slang"
     KERNELS clarity_signal clarity_band clarity_gain clarity_texture clarity_expand clarity_correct
-            clarity_apply
+            clarity_apply clarity_reference
     INCLUDE_DIRS "${ALCEDO_INCLUDE_ROOT}" "${ALCEDO_SRC_ROOT}"
 )
 

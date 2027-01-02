@@ -489,6 +489,10 @@ auto ExecuteVulkanLocalTone(VulkanRenderDevice& device, const FrameSceneBinding&
       device, adjusted, working, original, grade_id, shadows_slider, highlights_slider, geometry,
       mix, mask_id);
   ReleaseTransientsAfterMark(device, mark);
+  auto& stats = device.PassStats();
+  stats.tone_samples += executed.sampled_canonical_reference;
+  stats.tone_result_builds += executed.rebuilt_reference;
+  stats.tone_source_builds += executed.rebuilt_reference && !executed.trace.reuse_source;
   VulkanLocalToneResult tone;
   tone.reference_resource_id       = executed.reference_resource_id;
   tone.rebuilt_reference           = executed.rebuilt_reference;

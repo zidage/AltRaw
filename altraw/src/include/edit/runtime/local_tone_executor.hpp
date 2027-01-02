@@ -92,13 +92,21 @@ class LocalToneExecutor {
     }
     const bool full_edit =
         CoversFullEditSpace(geometry);
-    const int current_long_edge =
-        std::max(static_cast<int>(width), static_cast<int>(height));
-    const auto lookup =
-        persist_llf ? Ops::LookupCanonical(device, source_id, result_id, current_long_edge, geometry)
-                    : LocalToneCanonicalLookup{};
-    const auto decision =
-        DecideLocalTone(persist_llf, lookup, full_edit, current_long_edge, width, height, geometry);
+    const auto grid = local_tone_mapping::ComputeMaskDimensions(
+        geometry.full_reference_extent.width, geometry.full_reference_extent.height,
+        local_tone_mapping::kReferenceMaskMaxLongEdge);
+    const int  current_long_edge = std::max(grid.width, grid.height);
+    const auto decision          = [&]() {
+      if constexpr (requires { workspace.References(); }) {
+        const auto& decisions = workspace.References().tone;
+        if (const auto it = decisions.find(grade_id); it != decisions.end()) return it->second;
+      }
+      const auto lookup = persist_llf ? Ops::LookupCanonical(device, source_id, result_id,
+                                                                      current_long_edge, geometry)
+                                               : LocalToneCanonicalLookup{};
+      return DecideLocalTone(persist_llf, lookup, full_edit, current_long_edge, width, height,
+                                      geometry);
+    }();
 
     LocalTonePreparedMaps<Ops> maps;
     maps.decision     = decision;

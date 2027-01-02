@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <functional>
 #include <map>
 #include <span>
 #include <vector>
@@ -11,6 +12,7 @@
 #include "edit/runtime/execution_plan.hpp"
 #include "edit/runtime/frame_scene_binding.hpp"
 #include "edit/runtime/parameter_arena.hpp"
+#include "edit/runtime/spatial_references.hpp"
 #include "gpu/transient_buffer_arena.hpp"
 #include "memory_trace.hpp"
 
@@ -65,10 +67,22 @@ class Textures {
 class TransientStorage {
  public:
   TransientStorage(InputTrace& trace, bool exact) : t_(trace), exact_(exact) {}
+  void BindRetained(const std::function<std::size_t(std::size_t)>& capacity) {
+    if (exact_ || !capacity) return;
+    first_retained_ = t_.plan.ranges.size();
+    while (const auto bytes = capacity(slabs_.size())) {
+      const auto id = t_.Allocate("Retained scratch", bytes, Buffer, {}, true);
+      slabs_.emplace_back(id, 0);
+      t_.plan.retained_slab_used.push_back(false);
+    }
+  }
+
   auto Plane(std::string_view name, Extent2D extent, Bytes stride) -> Id {
     using Arena      = TransientBufferArena<VulkanBackend>;
     const auto bytes = Size(extent, stride);
     const auto bind  = [&](Id id, Bytes offset) {
+      if (id >= first_retained_ && id - first_retained_ < t_.plan.retained_slab_used.size())
+        t_.plan.retained_slab_used[id - first_retained_] = true;
       t_.Event(Bind, id);
       t_.plan.events.back().plane = TransientPlane{name, extent, offset, bytes};
       return id;
@@ -146,6 +160,7 @@ class TransientStorage {
  private:
   InputTrace&                       t_;
   bool                              exact_;
+  Id                                first_retained_ = 0;
   std::vector<std::pair<Id, Bytes>> slabs_;
   std::vector<Bytes>                mark_;
 };
@@ -186,7 +201,10 @@ class SceneStorage {
     trace.Event(Read, id);
   }
 
-  void Clarity(const GradeNeighborParams& params) {
+  const SpatialReferences* references = nullptr;
+
+  void                     Clarity(const NodeId& owner, const GradeNeighborParams& params) {
+    const auto* ref   = references ? references->FindClarity(owner) : nullptr;
     const auto plan  = MakeClarityPyramidPlan(params);
     const auto plane = [&](int level, Bytes channels = 1) {
       scratch.Plane(
@@ -194,10 +212,20 @@ class SceneStorage {
           {ClarityLevelExtent(render.width, level), ClarityLevelExtent(render.height, level)},
           channels * sizeof(float));
     };
-    for (int i = 0; i <= plan.deepest_level; ++i) plane(i);
-    for (int i = plan.deepest_level; i >= plan.gain_level; --i) plane(i, 2);
-    plane(plan.gain_level, 2);
-    for (int i = plan.band_low; i >= 0; --i) {
+    const bool sample = ref && !ref->build;
+    const int  guide  = sample ? ref->guide_levels : plan.deepest_level;
+    if (guide)
+      for (int i = 0; i <= guide; ++i) plane(i);
+    if (sample) {
+      const Extent2D grid{ref->Storage().width, ref->Storage().height};
+      trace.Event(Read, trace.Allocate("Clarity reference", Size(grid, 4), R32f, grid, true));
+      plane(ref->local_level, 2);
+    } else {
+      for (int i = plan.deepest_level; i >= plan.gain_level; --i) plane(i, 2);
+      plane(plan.gain_level, 2);
+      if (ref) textures.Take("Clarity reference", R32f, ref->Storage());
+    }
+    for (int i = sample ? ref->local_level - 1 : plan.band_low; i >= 0; --i) {
       if (i) plane(i, 2);
       if (plan.snap_weights[i] != 0.f)
         for (int offset : {0, 1, 2, 3, 2, 1}) plane(i + offset);
@@ -229,7 +257,7 @@ class SceneStorage {
   /// Allocate or reuse staging for a blocking read. The previous band can still be on the host.
   auto Readback(std::string_view name, Bytes bytes, std::optional<Id> busy = {}) -> Id;
   void DownloadImage(Id source, Extent2D extent);
-  void Output(Id display, const ExecutionPlan& plan);
+  void Output(Id display, const ExecutionPlan& plan, bool download);
 
  private:
   std::optional<Id> dummy_lut_, dummy_color_, dummy_mask_;

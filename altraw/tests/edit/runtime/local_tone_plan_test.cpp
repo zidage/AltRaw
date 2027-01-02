@@ -59,6 +59,15 @@ TEST(LocalTonePlan, ValidCanonicalResultSamplesWithoutRebuild) {
   EXPECT_TRUE(decision.persist_canonical);
 }
 
+TEST(LocalTonePlan, LargerTargetDoesNotReplaceAValidReferenceGrid) {
+  const auto                     geometry = MakeFullGeometry(6000);
+  const LocalToneCanonicalLookup hit{true, true, 2048, {2048, 2048}};
+  const auto decision = DecideLocalTone(true, hit, true, 6000, 6000, 6000, geometry);
+  EXPECT_EQ(decision.action, LocalToneAction::SampleCanonical);
+  EXPECT_EQ(decision.mask_extent, hit.extent);
+  EXPECT_EQ(decision.pyramid_level_count, 0);
+}
+
 TEST(LocalTonePlan, SliderEditReusesSourceAndRebuildsResult) {
   LocalToneCanonicalLookup lookup;
   lookup.source_valid     = true;
@@ -95,7 +104,7 @@ TEST(LocalTonePlan, IsolatedViewportWithoutCacheDoesNotPersist) {
   EXPECT_FALSE(decision.persist_canonical);
 }
 
-TEST(LocalTonePlan, QualityBaseBypassIgnoresCacheAndDoesNotPersist) {
+TEST(LocalTonePlan, IsolatedComputationIgnoresCacheAndDoesNotPersist) {
   LocalToneCanonicalLookup lookup;
   lookup.source_valid     = true;
   lookup.result_valid     = true;

@@ -122,6 +122,8 @@ struct InputMemoryPlan {
   Extent2D                             sensor{}, decoded{}, render{}, output{};
   std::vector<InputRange>              ranges;
   std::vector<InputMemoryEvent>        events;
+  /// Packed slabs in arena order. A plane can use a slab even after an earlier pass rewinds it.
+  std::vector<bool>                    retained_slab_used;
   /// The cold report outlives the compiler plan. Index its node IDs by FrameWork step.
   std::vector<NodeId>                  step_nodes;
   ExportMemoryBoundaries               boundaries;

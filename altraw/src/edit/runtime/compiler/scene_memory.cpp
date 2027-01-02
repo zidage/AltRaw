@@ -61,7 +61,10 @@ class SceneTrace {
 
   void Run(const SceneMemoryBindings& bindings, const std::map<GraphValueId, Bytes>& leases = {}) {
     bindings_        = &bindings;
+    storage_.references = bindings.references;
     t_.stage         = "Scene input";
+    if (!bound_.Writes(plan_.sensor_linear_output))
+      storage_.scratch.BindRetained(bindings.slab_capacity);
     const auto bytes = Size(extent_, 16);
     if (bindings.capacity) {
       for (Id member = 0; member < members_.size(); ++member) {
@@ -171,13 +174,21 @@ class SceneTrace {
       RetireMembers({});
       storage_.textures.ReleaseIdle();
     }
-    if (request_.require_host_output) {
+    const auto output = t_.plan.output;
+    if (request_.sink && (request_.sink->GetWidth() != static_cast<int>(output.width) ||
+                          request_.sink->GetHeight() != static_cast<int>(output.height))) {
+      t_.step.reset();
+      t_.stage = "Presentation";
+      t_.Allocate("Display frame", Size(output, 8), Rgba16f, output);
+    }
+    // RegionTexture also crops a padded detail frame for the viewport, without a host copy.
+    if (request_.require_host_output || (request_.sink && extent_ != t_.plan.output)) {
       t_.step.reset();
       t_.plan.boundaries.readback = t_.plan.events.size();
-      t_.stage = "Download";
+      t_.stage                    = request_.require_host_output ? "Download" : "Presentation";
       t_.owner = "Display";
-      if (!display_) throw std::runtime_error("No display image for download");
-      storage_.Output(*display_, plan_);
+      if (!display_) throw std::runtime_error("No display image for output");
+      storage_.Output(*display_, plan_, request_.require_host_output);
     }
   }
 
@@ -422,25 +433,41 @@ class SceneTrace {
     }
   }
 
-  void LocalTone(const GradeSchedule& schedule) {
+  void LocalTone(const NodeId& owner, const GradeSchedule& schedule) {
     const auto& g = plan_.geometry;
-    const auto  decision =
-        DecideLocalTone(persist_, {}, CoversFullEditSpace(g),
-                        std::max(extent_.width, extent_.height), extent_.width, extent_.height, g);
+    const auto* refs     = bindings_->references;
+    const auto  decision = refs && refs->tone.contains(owner)
+                               ? refs->tone.at(owner)
+                               : DecideLocalTone(true, {}, CoversFullEditSpace(g),
+                                                 std::max(extent_.width, extent_.height),
+                                                 extent_.width, extent_.height, g);
     const auto samples =
         local_tone_mapping::BuildSamples(ClampedLocalToneShadow(schedule.shadows_slider),
                                          ClampedLocalToneHighlight(schedule.highlights_slider))
             .size();
     storage_.Upload("Local tone samples",
                     samples * vulkan::local_tone_kernels::kSampleFloats * sizeof(float));
+    const Extent2D grid{decision.mask_extent.width, decision.mask_extent.height};
+    const auto     read = [&](std::string_view name) {
+      const auto id = t_.Allocate(name, Size(grid, 4), R32f, grid, true);
+      t_.Event(Read, id);
+    };
+    if (decision.action == LocalToneAction::SampleCanonical) {
+      read("Local tone source");
+      read("Local tone reference");
+      storage_.scratch.Plane("Local tone source copy", grid, sizeof(float));
+      storage_.scratch.Plane("Local tone result copy", grid, sizeof(float));
+    }
+    if (decision.reuse_source) read("Local tone source");
     for (int level = 0; level < decision.pyramid_level_count; ++level) {
       const Extent2D area{static_cast<unsigned>(decision.widths[level]),
                           static_cast<unsigned>(decision.heights[level])};
       storage_.scratch.Plane("Local tone layers", area, (level ? samples + 1 : 1) * sizeof(float));
       storage_.scratch.Plane("Local tone result", area, sizeof(float));
     }
-    if (decision.persist_canonical) {
-      storage_.textures.Take("Local tone source", R32f, decision.mask_extent);
+    if (decision.persist_canonical && decision.action != LocalToneAction::SampleCanonical) {
+      if (!decision.reuse_source)
+        storage_.textures.Take("Local tone source", R32f, decision.mask_extent);
       storage_.textures.Take("Local tone reference", R32f, decision.mask_extent);
     }
     storage_.scratch.Rewind();
@@ -494,7 +521,7 @@ class SceneTrace {
     storage_.DummyImages();
     for (Id i = 0; i < schedule.ops.size(); ++i) {
       const auto& op = schedule.ops[i];
-      if (op.kind == CompiledGradeStageKind::LocalLaplacian) LocalTone(schedule);
+      if (op.kind == CompiledGradeStageKind::LocalLaplacian) LocalTone(pass.owner, schedule);
       if (op.kind == CompiledGradeStageKind::Neighborhood) {
         const auto behavior = static_cast<AdjustmentBehavior>(op.neighbor.behavior);
         if (behavior == AdjustmentBehavior::SkinRetouch) {
@@ -508,7 +535,7 @@ class SceneTrace {
               [](skin::Pass, skin::Scales, skin::Scales) {},
               [&](const auto& mark) { scratch.RewindToMark(mark); });
         } else if (behavior == AdjustmentBehavior::Clarity) {
-          storage_.Clarity(op.neighbor);
+          storage_.Clarity(pass.owner, op.neighbor);
           storage_.scratch.Rewind();
         } else {
           storage_.Upload("Detail parameters", sizeof(GradeNeighborParams));
@@ -624,6 +651,13 @@ void TraceRepairs(InputTrace& t, const ExecutionPlan& plan, const PipelineDocume
   t.Retire(index);
 }
 
+void TraceCameraSample(InputTrace& t, const ExecutionPlan& plan) {
+  if (!plan.repair_reads.empty() && !IsIdentityResample(plan.geometry))
+    t.Image("Original camera sample", t.plan.render);
+  t.Allocate("Sample order", sizeof(std::uint32_t));
+  t.Allocate("Sample sums", kPipelinePointSampleSumCount * sizeof(float));
+}
+
 void TraceScene(InputTrace& trace, const ExecutionPlan& plan, const BoundScene& bound,
                 const PipelineDocument& document, const PipelineApplyRequest& request,
                 const LutResourceResolver& resources, const SceneMemoryBindings& bindings,
@@ -673,16 +707,15 @@ auto DescribeSceneMemory(const ExecutionPlan& plan, const PipelineDocument& docu
           leases.emplace(output.value, *handle);
           return true;
         });
-    if (!plan.repair_reads.empty()) {
-      if (bound.Runs(plan, GpuPassKind::GeometryResample) &&
-          (!fused || bound.Writes(plan.develop_output))) {
-        memory::TraceRepairs(trace, plan, document, bindings);
-        if (!fused) trace.Image("Geometry", trace.plan.render);
-      }
-      if (point && point->stage == PipelineSampleStage::DevelopCameraRgb &&
-          !IsIdentityResample(plan.geometry))
-        trace.Image("Original camera sample", trace.plan.render);
+    trace.stage = "Geometry";
+    if (fused ? bound.Writes(plan.develop_output)
+              : bound.Runs(plan, GpuPassKind::GeometryResample)) {
+      memory::TraceRepairs(trace, plan, document, bindings);
+      if (!fused && plan.encode_geometry_resample) trace.Image("Geometry", trace.plan.render);
     }
+    if (point && point->stage == PipelineSampleStage::DevelopCameraRgb)
+      memory::TraceCameraSample(trace, plan);
+    trace.stage = "Scene input";
     if (bound.Writes(plan.develop_output)) trace.plan.ap1 = trace.Image("AP1", trace.plan.render);
     memory::ParameterStorage::CommandContext context;
     arena.UploadDirty(context);

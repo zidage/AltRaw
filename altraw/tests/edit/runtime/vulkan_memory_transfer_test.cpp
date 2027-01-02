@@ -527,6 +527,50 @@ TEST_F(VulkanMoves, OneKeptBlockCanFundOnlyOneCompatibleQueueAllocation) {
   EXPECT_EQ(backend.KeptMemoryBytes(), 0u);
 }
 
+TEST_F(VulkanMoves, PanReclaimsIdleImagesWithoutDiscardingTheSensorOrAPresentationLease) {
+  const auto           input = Input();
+  const auto           doc   = Branches(false);
+  VulkanRenderDevice   device;
+  auto&                ws      = device.Workspace();
+  auto&                backend = ws.Device();
+  PipelineApplyRequest request;
+  request.submission.metadata.frame_role = FrameRole::DetailPatch;
+  const auto render                      = [&](float x) {
+    request.geometry.view.visible_rect_in_edit_space = {x, 0.f, 0.5f, 1.f};
+    const auto plan   = GraphCompiler::Compile(doc, input.CompileSource(), request.geometry);
+    const auto output = device.Execute(
+        plan, input, doc, true, TransientAllocationPolicy::SessionPacked,
+        ResultPersistenceScope::AllCurrentResults, nullptr, nullptr, nullptr, nullptr, &request);
+    device.WaitIdle();
+    auto       pixels = DownloadImage(device, output);
+    const auto size   = plan.geometry.render_extent;
+    ExpectFiniteImage("pan", pixels, size.width, size.height);
+    ExpectInRange("pan", pixels, -0.1f, 1.1f);
+    return pixels;
+  };
+  const auto left = render(0);
+  const auto plan = GraphCompiler::Compile(doc, input.CompileSource(), request.geometry);
+  ASSERT_NE(ws.Images().Find(plan.display_output), nullptr);
+  auto       held  = ws.Textures().DuplicateLease(ws.Images().Find(plan.display_output)->Handle());
+  // Only one more full image fits. The previous Geometry and AP1 are idle after the pan.
+  const auto bytes = VulkanInputRequirements(
+                         {InputStorage::Rgba32f, plan.scene_bytes, plan.geometry.render_extent})
+                         .bytes;
+  const auto limit = backend.AllocationTotals().live_bytes + bytes + bytes / 2;
+  backend.SetMemoryLimitBytes(limit);
+  backend.ResetPeakBytes();
+  const auto right = render(0.5f);
+  EXPECT_NE(left, right);
+  EXPECT_EQ(render(0), left);
+  EXPECT_EQ(device.PassStats().sensor_develop_execute, 1u);
+  EXPECT_EQ(device.PassStats().geometry_execute, 3u);
+  EXPECT_LE(backend.PeakLiveBytes(), limit);
+  std::vector<float> presented(left.size());
+  backend.DownloadTexture2D(held.Texture(), std::as_writable_bytes(std::span(presented)),
+                            device.CommandContext());
+  EXPECT_EQ(presented, left);
+}
+
 TEST_F(VulkanMoves, UnchangedFrameAddsNoCopyOrWait) {
   VulkanRenderDevice   device;
   auto&                backend = device.Workspace().Device();

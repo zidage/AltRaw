@@ -31,6 +31,18 @@ inline constexpr std::string_view kTexture            = "clarity_texture";
 inline constexpr std::string_view kExpand             = "clarity_expand";
 /// The correction of one level from the level above.
 inline constexpr std::string_view kCorrect            = "clarity_correct";
+/// Store or sample the correction and gain of a full edit grid.
+inline constexpr std::string_view kReference          = "clarity_reference";
+inline constexpr uint32_t         kReferenceBinding   = 4;
+struct ReferencePushConstants {
+  VkDeviceAddress plane;
+  int32_t         width, height, reference_width, reference_height;
+  float           scale_x, scale_y, offset_x, offset_y;
+  uint32_t        store;
+  uint32_t        pad = 0;
+};
+static_assert(sizeof(ReferencePushConstants) == 48);
+
 /// The correction of each pixel, the composition, and the mix.
 inline constexpr std::string_view kApply              = "clarity_apply";
 /// Workgroup 16 x 16 x 1 of every kernel.
@@ -194,6 +206,11 @@ template <class PushConstants>
   return Descriptor<CorrectPushConstants>(kCorrect, {});
 }
 
+[[nodiscard]] inline auto ReferenceDescriptor() -> VulkanKernelDescriptor {
+  return Descriptor<ReferencePushConstants>(
+      kReference, {{kReferenceBinding, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}});
+}
+
 [[nodiscard]] inline auto ApplyDescriptor() -> VulkanKernelDescriptor {
   return Descriptor<ApplyPushConstants>(kApply,
                                         {{kSourceBinding, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
@@ -203,8 +220,8 @@ template <class PushConstants>
 }
 
 [[nodiscard]] inline auto AllDescriptors() -> std::vector<VulkanKernelDescriptor> {
-  return {SignalDescriptor(), BandDescriptor(),    GainDescriptor(), TextureDescriptor(),
-          ExpandDescriptor(), CorrectDescriptor(), ApplyDescriptor()};
+  return {SignalDescriptor(), BandDescriptor(),    GainDescriptor(),      TextureDescriptor(),
+          ExpandDescriptor(), CorrectDescriptor(), ReferenceDescriptor(), ApplyDescriptor()};
 }
 
 }  // namespace altraw::vulkan::clarity_kernels

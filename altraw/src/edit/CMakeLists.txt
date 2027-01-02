@@ -152,6 +152,7 @@ endif()
 set(EDIT_RUNTIME_SRCS
     ${ALCEDO_SRC_ROOT}/edit/runtime/adjustment_runtime.cpp
     ${ALCEDO_SRC_ROOT}/edit/runtime/clarity_pyramid_plan.cpp
+    ${ALCEDO_SRC_ROOT}/edit/runtime/spatial_references.cpp
     ${ALCEDO_SRC_ROOT}/edit/runtime/diffusion_filter_plan.cpp
     ${ALCEDO_SRC_ROOT}/edit/runtime/film_grain_plan.cpp
     ${ALCEDO_SRC_ROOT}/edit/runtime/film_print_plan.cpp

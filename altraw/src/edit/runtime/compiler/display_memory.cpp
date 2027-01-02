@@ -280,7 +280,7 @@ struct DisplayOps {
                              unsigned) {
     const auto output = d.Post("Clarity", src, dst);
     d.storage.DummyImages();
-    d.storage.Clarity(work.params);
+    d.storage.Clarity(work.owner, work.params);
     d.WriteDestination(dst, output);
     d.storage.scratch.Rewind();
   }
@@ -397,7 +397,7 @@ void SceneStorage::DownloadImage(Id source, Extent2D extent) {
 
 /// The presenter crops an expanded render before the copy. Only the pipeline pixels are
 /// returned. A writer resize is outside this request.
-void SceneStorage::Output(Id display, const ExecutionPlan& plan) {
+void SceneStorage::Output(Id display, const ExecutionPlan& plan, bool download) {
   auto       source = display;
   const auto output = plan.output_geometry.render_extent;
   if (render != output) {
@@ -406,9 +406,14 @@ void SceneStorage::Output(Id display, const ExecutionPlan& plan) {
     trace.Event(Write, source);
     trace.Event(LastUse, display);
   }
-  const auto host = trace.Allocate("Output pixels", Size(output, 16), Host, output);
-  DownloadImage(source, output);
+  if (download) {
+    const auto host = trace.Allocate("Output pixels", Size(output, 16), Host, output);
+    DownloadImage(source, output);
+    trace.Event(Write, host);
+  } else {
+    trace.Event(Read, source);
+    trace.Event(LastUse, source);
+  }
   if (source != display) textures.Return(source);
-  trace.Event(Write, host);
 }
 }  // namespace altraw::memory

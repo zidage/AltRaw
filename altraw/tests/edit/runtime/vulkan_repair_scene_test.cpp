@@ -25,6 +25,7 @@
 #include "edit/graph/develop_node_model.hpp"
 #include "edit/graph/repair_operation.hpp"
 #include "edit/input/raw_input_loader.hpp"
+#include "edit/operators/models/clarity_model.hpp"
 #include "edit/operators/models/grade_skin_retouch_model.hpp"
 #include "edit/operators/models/scalar_operator_model.hpp"
 #include "edit/operators/models/sharpen_model.hpp"
@@ -113,6 +114,134 @@ struct Photo {
   }
   auto Geometry() -> std::vector<float> { return DownloadImage(device, plan.geometry_output); }
 };
+
+TEST_F(RepairScene, CachedSensorBudgetsOnlySeparateGeometryAndOriginalCameraSamples) {
+  Photo p;
+  for (bool repair : {false, true}) {
+    if (repair) Install(p.doc, {Spot()});
+    for (bool resize : {false, true}) {
+      for (bool base : {false, true}) {
+        for (bool sample : {false, true}) {
+          SCOPED_TRACE(::testing::Message() << repair << resize << base << sample);
+          PipelineApplyRequest request;
+          request.submission.metadata.frame_role =
+              base ? FrameRole::QualityBase : FrameRole::DetailPatch;
+          if (resize) request.geometry.resolution.max_edge = kWidth / 2;
+          if (sample)
+            request.pipeline_point_sample =
+                PipelinePointSampleRequest{PipelineSampleStage::DevelopCameraRgb, {}, 0.5f, 0.5f};
+          const auto plan =
+              GraphCompiler::Compile(p.doc, p.input.CompileSource(), request.geometry);
+          const auto prepared =
+              DescribePreparedFrame(plan, p.doc, p.input, request, VulkanInputRequirements, false,
+                                    false, *DefaultLutResourceResolver(), {});
+          ASSERT_TRUE(prepared.plan) << prepared.reason;
+          const bool separate = (repair || resize) && (!base || sample);
+          const auto count    = [&](const InputMemoryPlan& trace, std::string_view name) {
+            return std::ranges::count(trace.ranges, name, &InputRange::owner);
+          };
+          EXPECT_EQ(count(*prepared.plan, "Geometry"), separate);
+          for (bool cached : {false, true}) {
+            if (cached && base) continue;
+            SceneMemoryBindings bindings;
+            bindings.lease = [&](const auto& output) -> std::optional<std::uint64_t> {
+              if (output.value == plan.sensor_linear_output) return 1;
+              if (cached && output.value == plan.geometry_output) return 2;
+              return {};
+            };
+            const auto warm =
+                DescribeSceneMemory(plan, p.doc, request, VulkanInputRequirements, bindings);
+            ASSERT_TRUE(warm.plan) << warm.reason;
+            EXPECT_EQ(count(*warm.plan, "Geometry"), separate && !cached);
+            EXPECT_EQ(count(*warm.plan, "Repair tile index"), repair && !cached);
+            EXPECT_EQ(count(*warm.plan, "Original camera sample"), repair && resize && sample);
+            for (const auto name : {"Sample order", "Sample sums", "Original camera sample", "AP1"})
+              EXPECT_EQ(count(*warm.plan, name), count(*prepared.plan, name)) << name;
+            if (separate && !cached) {
+              const auto image =
+                  std::ranges::find(warm.plan->ranges, "Geometry", &InputRange::owner);
+              ASSERT_NE(image, warm.plan->ranges.end());
+              EXPECT_EQ(image->allocation.storage, InputStorage::Rgba32f);
+              EXPECT_EQ(image->allocation.extent, plan.geometry.render_extent);
+              EXPECT_EQ(image->allocation.bytes, plan.scene_bytes);
+              EXPECT_EQ(PlanVulkanScene(*warm.plan, image->capacity - 1).status,
+                        RenderPlacement::DeviceLimit);
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+TEST_F(RepairScene, DetailResizesAndSensorRewritesRecoverAtTheSameDeviceLimit) {
+  Photo p;
+  multi_grade_test::AddCleanGradesBeforeDrt(p.doc, {"finish"});
+  const auto   primary = p.doc.PrimaryGrade()->Id();
+  const NodeId finish{"finish"};
+  for (const auto& id : {primary, finish}) {
+    multi_grade_test::GradeAdjustment<GradeSkinRetouchModel>(p.doc, id,
+                                                             type_ids::GradeSkinRetouch())
+        .ApplyUpdate({.smoothing = 60, .brightness = 15});
+    multi_grade_test::GradeAdjustment<GradeClarityModel>(p.doc, id, type_ids::GradeClarity())
+        .SetValue(id == primary ? -24.f : 15.f);
+  }
+  auto& exposure =
+      multi_grade_test::GradeAdjustment<ExposureModel>(p.doc, finish, type_ids::Exposure());
+  auto&                 ws      = p.device.Workspace();
+  auto&                 backend = ws.Device();
+  // One 16 MiB slab fits with the images. A second charge for that slab cannot fit.
+  constexpr std::size_t limit   = 24u << 20;
+  backend.SetMemoryLimitBytes(limit);
+  std::string reason;
+  p.device.SetErrorReporter([&](std::string_view error) { reason = error; });
+  p.view.resolution.max_edge = 144;
+  const auto original        = p.Render();
+  const auto capacity        = ws.TransientBuffers().capacity_bytes();
+  ASSERT_EQ(capacity, 16u << 20);
+  const auto run = [&](unsigned edge, float ev) {
+    p.view.resolution.max_edge = edge;
+    exposure.SetValue(ev);
+    // ResetPeakBytes includes the previous frame, even when the new limit is lower.
+    const auto before = backend.AllocationTotals().live_bytes;
+    backend.ResetPeakBytes();
+    auto pixels = p.Render();
+    EXPECT_LE(backend.PeakLiveBytes(), std::max(before, limit));
+    EXPECT_LE(backend.AllocationTotals().live_bytes, limit);
+    EXPECT_EQ(ws.TransientBuffers().capacity_bytes(), capacity);
+    return pixels;
+  };
+  // A larger earlier frame left an extra slab. The current grades fit in the first one.
+  auto& arena = ws.TransientBuffers();
+  backend.SetMemoryLimitBytes(0);
+  arena.Reset();
+  (void)arena.Allocate(capacity);
+  (void)arena.Allocate(1);
+  ASSERT_EQ(arena.slab_count(), 2u);
+  backend.SetMemoryLimitBytes(limit);
+  EXPECT_NE(run(144, 0.25f), original);
+  for (auto edge : {172u, 112u, 172u, 144u}) {
+    const auto pixels = run(edge, 0);
+    EXPECT_EQ(pixels.size(), edge * edge / 2 * 4);
+    if (edge == 144) EXPECT_EQ(pixels, original);
+  }
+  EXPECT_EQ(p.device.PassStats().sensor_develop_execute, 1u);
+  for (bool rewrite : {false, true}) {
+    if (rewrite) p.input = Input(true);
+    const auto submitted = backend.SubmitCount();
+    backend.SetMemoryLimitBytes(1);
+    p.view.resolution.max_edge = 180;
+    EXPECT_THROW((void)p.Render(), std::runtime_error);
+    EXPECT_NE(reason.find("DeviceLimit"), std::string::npos) << reason;
+    EXPECT_EQ(backend.SubmitCount(), submitted);
+    EXPECT_EQ(ws.SceneWork().CurrentBytes(), 0u);
+    EXPECT_EQ(ws.TransientBuffers().capacity_bytes(), rewrite ? 0u : capacity);
+    backend.SetMemoryLimitBytes(limit);
+    const auto recovered = run(144, 0);
+    EXPECT_EQ(recovered == original, !rewrite);
+    EXPECT_EQ(p.device.PassStats().sensor_develop_execute, rewrite ? 2u : 1u);
+  }
+}
 
 TEST_F(RepairScene, EmptyListKeepsPassesAndAllocations) {
   Photo a, b;
@@ -341,6 +470,22 @@ TEST_F(RepairScene, LatestCoveredTapWinsAcrossGapsOrderAndFractionalReads) {
   image = p.Geometry();
   EXPECT_EQ(image.at(At(64)), image.at(At(104)));
   EXPECT_EQ(image.at(At(32)), image.at(At(104)));
+}
+
+TEST_F(RepairScene, ClippedCloneLeavesEarlierPixelsBeyondTheLastSourceTap) {
+  Photo      p;
+  const auto bright = Spot("bright", 64.5f, 144.5f, RepairMode::Clone);
+  const auto edge   = Spot("edge", 64.5f, 191.5f, RepairMode::Clone);
+  Install(p.doc, {bright, edge});
+  for (int frame = 0; frame < 2; ++frame) {
+    p.Render();
+    const auto image = p.Geometry();
+    EXPECT_NE(image.at(At(144)), image.at(At(191)));
+    EXPECT_EQ(image.at(At(64)), image.at(At(191)));
+    EXPECT_EQ(image.at(At(65)), image.at(At(145)));
+    EXPECT_EQ(p.device.PassStats().repair_clones, 2u);
+    EXPECT_EQ(p.device.PassStats().repair_searches, 0u);
+  }
 }
 
 TEST_F(RepairScene, CameraSampleKeepsOriginalPixelsOnColdAndCachedViews) {

@@ -14,6 +14,11 @@ namespace altraw {
  * G7R.5 adds timing and allocation fields. Tests must assert these counters, not ResourceId.
  */
 struct GpuNodePassStats {
+  std::uint64_t         clarity_builds                = 0;
+  std::uint64_t         clarity_samples               = 0;
+  std::uint64_t         tone_source_builds            = 0;
+  std::uint64_t         tone_result_builds            = 0;
+  std::uint64_t         tone_samples                  = 0;
   std::uint64_t sensor_develop_execute = 0;
   std::uint64_t sensor_develop_skip    = 0;
   std::uint64_t         repair_searches               = 0;

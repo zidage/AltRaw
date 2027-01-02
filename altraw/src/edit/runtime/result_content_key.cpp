@@ -433,6 +433,8 @@ void GradeKeys(const GpuPassDesc& pass, const ColorGradeNodeModel& grade,
                        : group == ColorGradeCompileGroup::LocalTone ? tone
                                                                     : detail;
     hash.MixText(id.Value()).MixText(model->Type().Text()).MixText(model->ToJson().dump());
+    if (model->Type() == type_ids::GradeClarity())
+      keys.values[ClarityReferenceId(pass.owner)] = detail.Key();
   }
   keys.values[LocalToneSourceId(pass.owner)] = detail.Key();
   const auto result                          = tone.MixKey(detail.Key()).Key();
@@ -633,6 +635,9 @@ auto CanonicalKeys(const ExecutionPlan& plan, const PreparedRawInput& input,
               .MixF32(profile->peak_luminance);
         }
         keys.values[plan.drt.scene_output] = display.Key();
+        if (const auto* clarity = drt->FindAdjustmentByType(type_ids::Clarity()))
+          keys.values[ClarityReferenceId(pass.owner)] =
+              ContentHash{}.MixKey(display.Key()).MixText(clarity->ToJson().dump()).Key();
         MixDrtPost(display, *drt);
         keys.values[plan.display_output] = display.Key();
         break;

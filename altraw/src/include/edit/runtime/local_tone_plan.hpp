@@ -125,7 +125,7 @@ struct LocalToneDecisionTrace {
 /**
  * @brief Choose sample / reuse-source / full rebuild for one LLF encode.
  *
- * @param persist_llf False for QualityBase downstream bypass. Isolated work still runs.
+ * @param persist_llf False for an isolated computation. Isolated work still runs.
  * @param lookup Persistence-qualified canonical hit. Ignored when @p persist_llf is false.
  * @param input_width Render-space width of the Grade stage being adjusted.
  */
@@ -141,17 +141,15 @@ struct LocalToneDecisionTrace {
   const bool source_valid =
       persist_llf && lookup.source_valid && lookup.source_long_edge > 0;
   const bool result_valid = source_valid && lookup.result_valid;
-  const bool upgrade_detail =
-      full_edit && current_long_edge > lookup.source_long_edge;
-  const bool sample_canonical = result_valid && !upgrade_detail;
-  const bool reuse_source     = source_valid && !upgrade_detail;
+  // The canonical grid has a fixed resolution. Viewport pixels do not upgrade its detail.
+  const bool        reuse_source = source_valid;
 
   LocalToneDecision decision;
   decision.current_long_edge         = current_long_edge;
   decision.write_canonical_reference = full_edit;
   decision.reuse_source              = reuse_source;
   decision.persist_canonical         = persist_llf && (full_edit || reuse_source);
-  if (sample_canonical) {
+  if (result_valid) {
     decision.action       = LocalToneAction::SampleCanonical;
     decision.reuse_source = false;
     decision.mask_extent  = lookup.extent.width != 0
