@@ -1187,6 +1187,7 @@ Item {
                 // ── HDR Export ───────────────────────────────────────
                 CollapsibleSection {
                     id: hdrSection
+                    objectName: "exportHdrSection"
                     visible: !root.singlePhoto || root.namingSampleIsHdr
                     Layout.fillWidth: true
                     Layout.leftMargin: appTheme.spaceSm
@@ -1266,6 +1267,7 @@ Item {
                         Layout.leftMargin: appTheme.spaceSm
                         Layout.rightMargin: appTheme.spaceSm
                         ThemeSwitch {
+                            objectName: "exportProcessor_" + processor.entry.id
                             enabled: root.controlsEnabled
                             text: qsTranslate("Extensions", processor.entry.label)
                             checked: !!root.processorEnabled[processor.entry.id]
@@ -1299,6 +1301,7 @@ Item {
                 // ── Export Queue (scrollable) ────────────────────────
                 CollapsibleSection {
                     id: queueSection
+                    objectName: "exportQueueSection"
                     visible: !root.inEditor || root.visibleExportRows.length > 0
                     Layout.fillWidth: true
                     Layout.leftMargin: appTheme.spaceSm

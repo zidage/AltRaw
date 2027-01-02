@@ -119,7 +119,11 @@ Item {
         case "waveform": return qsTr("Waveform")
         case "rgbParade": return qsTr("RGB Parade")
         case "vectorscope": return qsTr("Vectorscope")
-        default: return type
+        default: {
+            const card = appModules.extensionViews.catalog["editor.inspect.cards/"]
+                ?.find(e => e.id === type)
+            return card ? qsTranslate("Extensions", card.label) : type
+        }
         }
     }
 
@@ -285,7 +289,7 @@ Item {
                     typeLabel: root.typeLabel
                     bodyHeight: cardDelegate.cardType === "vectorscope"
                                 ? root.vectorscopeBodyHeight
-                                : (cardDelegate.scopeCard ? appTheme.editorInspectScopeHeight
+                                : (cardDelegate.cardType !== "navigator" ? appTheme.editorInspectScopeHeight
                                                           : root.navigatorBodyHeight)
 
                     onDragMoved: function (offset, scenePosition) {

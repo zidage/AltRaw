@@ -265,6 +265,11 @@ Item {
                 }
             }
 
+            ExtensionSections {
+                group: "editor.adjustments.sections/builtin.tone"
+                enabled: root.controlsEnabled
+            }
+
             EditorToneCurveSection {
                 id: curveGroup
                 Layout.fillWidth: true

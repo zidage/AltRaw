@@ -23,7 +23,7 @@ GridLayout {
             required property var modelData
             readonly property var spec: modelData
             readonly property string label: qsTranslate("Extensions", spec.label)
-            readonly property var value: group.form.values[spec.id] ?? spec.default
+            readonly property var value: group.form?.values[spec.id] ?? spec.default
             Layout.fillWidth: true
             Layout.preferredWidth: 1
             function set(v) { group.form.edit(spec.id, v) }
@@ -53,11 +53,12 @@ GridLayout {
             Component {
                 id: action
                 DialogActionButton {
+                    objectName: "extensionCommand_" + field.spec.command
                     readonly property string reason: appModules.extensionViews.catalog
                         && appModules.extensionViews.reason(field.spec.command)
                     text: field.label
                     buttonHeight: appTheme.iconButtonHitSizeCompact
-                    enabled: !reason && !group.form.error
+                    enabled: !reason && !!group.form && !group.form.error
                     Accessible.name: text
                     Accessible.description: reason
                     ToolTip.text: reason || text
@@ -103,7 +104,7 @@ GridLayout {
                         readonly property real step: 0.01
                         readonly property int precision: 2
                         readonly property string suffix: ""
-                        readonly property bool valid: !group.form.error
+                        readonly property bool valid: !!group.form && !group.form.error
                         function beginDrag() {}
                         function finishDrag() {}
                         function commitImmediately() {}

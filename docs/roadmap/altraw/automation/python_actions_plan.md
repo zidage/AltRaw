@@ -2,7 +2,7 @@
 
 # AltRaw 0.4.0 Python SDK, extension host and two official extensions
 
-2027-01-02 | PA1–3 and PA4a–b implemented, PA4c and PA5–6 planned | [Feature #1781](https://github.com/zidage/AltRaw/issues/1781)
+2027-01-02 | PA1 through PA4c complete, PA5 and PA6 planned | [Feature #1781](https://github.com/zidage/AltRaw/issues/1781)
 | [Roadmap](../../README.md)
 
 Track both PRs in #1781. Commit each phase separately in its assigned PR.
@@ -927,17 +927,108 @@ Success opens a view by ID, executes its command once and restores the prior edi
 If context disappears, reject the action before launch. Remove unavailable views without changing history.
 If a child fails after its view closes, show the error in the task and return control through PA4a.
 
-- [ ] Run PythonActionsEditorTest, PythonActionsHostTest, PythonActionsViewsTest, EditorInspectCardsModelTest,
+- [x] Run PythonActionsEditorTest, PythonActionsHostTest, PythonActionsViewsTest, EditorInspectCardsModelTest,
   EditorAdjustmentSnapshotQmlTest, EditorComparisonControllerTest, EditorMasksPanelQmlTest and AutomationGuiSessionTest.
-- [ ] Check both rails, section order, card limits, tool exit, selection and scroll restoration, reopen,
+- [x] Check both rails, section order, card limits, tool exit, selection and scroll restoration, reopen,
   switching photos and removal of an active extension. Verify unchanged history on navigation.
-- [ ] On a desktop, check two floating panels, dragging, narrow layouts, focus, Escape and Stop after close.
+- [x] On a desktop, check two floating panels, dragging, narrow layouts, focus, Escape and Stop after close.
   Compare the editor and export layouts with the approved mock. Record unavailable checks separately.
-- [ ] Demonstrate every point in the table. Add a new test package without changing shell QML or controllers.
+- [x] Demonstrate every point in the table. Add a new test package without changing shell QML or controllers.
   Verify the same command result and error through the UI and SDK. Inspect the product install for test files.
   Record evidence in #1782 and keep #1781 open.
 
-Completion record: pending.
+##### PA4c completion record (2027-01-02)
+
+**Status.** Complete on Windows Debug. The eight required suites passed 98/98.
+Including workspace switching, module lifecycle, translations and the production QML
+import, 120/120 distinct tests passed. Counts use the last result per test name across
+the initial run and targeted reruns.
+
+**Scope.** Windows Debug, based on `d73002311`. The approved 2027-01-02 mock keeps
+the labeled rail and native Inspect headers. The package icon comes from the verified
+bytes. Native pages keep their aliases and node projection rules. Only extension IDs
+persist for the left page. Native pages still start folded. Card placement uses the
+existing Inspect setting and limits. Package cards contribute no scope bits.
+
+**Placement.** The registry orders sections within a target. Tone places them between
+the tone sliders and the curve. Other scrollable pages put them after the native
+controls. LUT, mixer, comparison and tools have a bounded scroll area
+to keep confirmation reachable. An `editor.context.panels` entry specifies `tool` as
+`masks` or `repairs`. The native tool owns entry and exit. No package starts a tool
+by selecting a page. Floating tools use the editor surface, a grip and a close action.
+They store coordinates by qualified ID and clamp the displayed position to the editor.
+
+```text
+Build list → ExtensionRegistry → ExtensionViews → ordered rail and adjustment entries
+  → controller page selection, Inspect model, or editor floating host → ExtensionView
+Button or rail command → local session → plugins.execute → child → task activity and reply
+SDK → same registry and child → same result or error
+Unavailable ID → refusal before launch → failed signal → application notice
+Disable → refresh available pages and cards → release unavailable views
+Close panel → task stays active → error in task activity or Stop → writer released
+```
+
+**Verification.** The eight listed suites initially reached 97/97 across the first run
+and the focused rerun. Review added a case for export placement and removal.
+
+| Test or suite | Observed result |
+| --- | --- |
+| RegisteredPagesAndDockingKeepSelectionAndHistory | Ordered rail and sections, scroll and fold, pointer drag to the right dock, limits 3 and 2, no added scope bits, restored IDs and dock after controller recreation, unchanged node and history, explicit rejection and disable |
+| FloatingToolsRaiseDragClampReopenAndRestoreKeyboardFocus | Desktop click, two windows, raise and reuse, drag, Escape and focus, reopen at saved position, visible close and one column at 300 px |
+| ButtonAndSdkReturnIdenticalResultsAndErrorsAndStopOutlivesView | Desktop click and installed SDK in the test runtime via CLI and GUI socket matched result, code and message. The task retained the failure. Busy blocked the direct command. Stop after closing released control. |
+| ChangingPhotosClosesWindowsAndClosingEditorRefusesActions | Second CI RAW and editor close removed windows. Inactive command refused before execution. |
+| ContextToolsReturnToRegisteredAdjustmentPage | Linear mask Confirm and Spot Healing Done removed tool sections and restored the registered page. |
+| PythonActionsHostTest, PythonActionsViewsTest | 19/19 and 11/11. Includes the other manifest locations, preferences and export admission. |
+| EditorInspectCardsModelTest, EditorAdjustmentSnapshotQmlTest | 19/19 and 17/17 |
+| EditorComparisonControllerTest, EditorMasksPanelQmlTest, AutomationGuiSessionTest | 6/6, 6/6 and 15/15 |
+
+Built alcedo_main, alcedo_cli, the eight targets above and the following three direct
+checks with the [Windows commands](#build-and-evidence), LINK=/CGTHREADS:2.
+With ALTRAW_TEST_DESKTOP=1, ran CTest -N and then -j 1 --output-on-failure using
+`^(PythonActionsEditorTest|PythonActionsHostTest|PythonActionsViewsTest|EditorInspectCardsModelTest|EditorAdjustmentSnapshotQmlTest|EditorComparisonControllerTest|EditorMasksPanelQmlTest|AutomationGuiSessionTest|EditorWorkspaceSwitchQmlTest|ApplicationModuleHostLifecycleTest|SimplifiedChineseCatalogTest)\.`.
+Initial 111/118 in 536.74 s. Fixed form destruction bindings, test QML type registration,
+the translation count and clipped bottom padding observed in desktop captures.
+Rebuilt and reran PythonActionsEditorTest, PythonActionsViewsTest, SimplifiedChineseCatalogTest
+and the failing workspace case. 27/28 passed in 121.87 s. Before independent review,
+117/118, including lifecycle 2/2, translations 12/12 and workspace switch 6/7.
+
+**Independent review.** EditorFollowsManualSidebarToggleAndRendersOnce, line 810,
+counted two size submissions per fold instead of one. The isolated run also failed
+with the QML from `git archive d73002311 altraw/src/ui/alcedo_main/qml` and the
+current C++ binaries. Restored the test path, rebuilt and reproduced with current QML.
+The interaction extent can change after the stage size. Both notifications submitted
+the same presentation size. Only a stage size or pixel ratio change now updates the
+render target. Both notifications still synchronize interaction metrics. The original
+test passed unchanged. All seven EditorWorkspaceSwitchQmlTest cases and the production
+QML import passed in 204.34 s.
+
+The first desktop check found both Tone extensions below the curve. Moved the insertion
+point and checked the actual bounds of the native and registered controls. The desktop
+test now drags the registered Inspect card by its grip to the adjustment dock. Two columns
+in a floating panel use the native grid width and margins. Both layout tests passed
+in 28.04 s. ExportSectionStaysBetweenHdrAndQueueAndLeavesTheRecipeWhenDisabled checked
+the actual HDR, processor and Queue bounds at 320 px. The test enabled the processor,
+disabled its package and verified its removal from the panel and the draft recipe.
+
+After rebuilding the application, the final run passed 42/42 in 104.51 s with
+`^(PythonActionsEditorTest|PythonActionsViewsTest|EditorComparisonControllerTest|EditorInspectCardsModelTest)\.|^ProductionBinaryLoadsQuickQanavaModule$`.
+
+**Install.** Ran the Windows Debug install with --component Unspecified and an absolute
+prefix under build/tmp/python-actions/pa4c, then the installed python.exe -I -B with
+scripts/python_actions/verify.py. CPython 3.13.18 passed. The installed application
+matched the built executable by SHA-256. Among 4,993 files the only manifest.json
+was for film print. No fixture marker in installed EXE, Python or JSON files and no
+test executable. Both editor packages exist only in the test fixture.
+
+**Review limits.** Desktop tests use production panels in a test window with a Vulkan
+session and headless frame sink. Checked wide and narrow captures and measured the
+order of the controls against the approved layout. No whole-application visual pass
+across themes, full suite, other operating systems, live PyPI or Photoshop run.
+
+**Ownership.** Floating windows
+and view scrolling have separate QML owners. EditorWorkspace and the display panel
+only host controls. The existing session controller retains page normalization and
+selection. The two CMake lists, translation catalog and plan remain shared files.
 
 ## PA5
 

@@ -192,6 +192,37 @@ TEST_F(Views, MenuAndUtilityShareLocalWriteWithoutListener) {
   EXPECT_EQ(file.readAll(), "go\ngo\n");
 }
 
+TEST_F(Views, ExportSectionStaysBetweenHdrAndQueueAndLeavesTheRecipeWhenDisabled) {
+  Install();
+  ASSERT_NO_FATAL_FAILURE(Load(R"qml(ExportInspectorPanel {
+    width:320; height:620; pageActive:true
+    readonly property string processors: JSON.stringify(recipeOptions().processors)
+  })qml"));
+  auto* panel  = Find("exportInspectorPanel");
+  auto* hdr    = Find("exportHdrSection");
+  auto* queue  = Find("exportQueueSection");
+  auto* toggle = Find("exportProcessor_org.demo0.options");
+  ASSERT_TRUE(panel && hdr && toggle && queue) << warnings_.join('\n').toStdString();
+  auto submitted = [&]() {
+    return QJsonDocument::fromJson(panel->property("processors").toByteArray()).array();
+  };
+  EXPECT_TRUE(submitted().empty());
+  ASSERT_TRUE(QMetaObject::invokeMethod(toggle, "toggle"));
+  ProcessEvents(200);
+  ASSERT_EQ(submitted().size(), 1);
+  EXPECT_EQ(submitted().first().toObject()["processor"].toString(), "org.demo0.process");
+  auto* form = toggle->parentItem();
+  ASSERT_TRUE(Find("adjustmentSlider", form));
+  EXPECT_LE(hdr->mapToScene({0, hdr->height()}).y(), form->mapToScene({}).y());
+  EXPECT_LE(form->mapToScene({0, form->height()}).y(), queue->mapToScene({}).y());
+  EXPECT_TRUE(
+      views_->save({{"org.demo0", false}}, {}, host_->python_runtime()->savedIndex()).isEmpty());
+  ProcessEvents();
+  EXPECT_FALSE(Find("exportProcessor_org.demo0.options"));
+  EXPECT_TRUE(submitted().empty());
+  EXPECT_FALSE(QFile::exists(marker_));
+}
+
 TEST_F(Views, SubmissionValidatesAndRetainsProcessorUntilExportFinishes) {
   Install();
   auto list = views_->Catalog()["export.settings.sections/"].toArray();

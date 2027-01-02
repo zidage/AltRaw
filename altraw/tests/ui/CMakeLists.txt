@@ -3899,3 +3899,24 @@ alcedo_ui_gtest_discover_tests(EditorCheckpointNavigationTest
     PROPERTIES LABELS "workspace_qml;interaction_policy;integration")
 alcedo_register_test_target(EditorCheckpointNavigationTest ui)
 alcedo_link_quickqanava_qml(EditorCheckpointNavigationTest)
+
+add_executable(PythonActionsEditorTest
+    ${ALCEDO_TEST_ROOT}/ui/python_actions_editor_test.cpp
+    ${ALCEDO_SRC_DIR}/ui/alcedo_main/application_module_qml_types.cpp
+    ${ALCEDO_SRC_DIR}/config/resource.qrc
+)
+target_include_directories(PythonActionsEditorTest PRIVATE ${ALCEDO_INCLUDE_DIR} ${ALCEDO_TEST_DIR})
+target_link_libraries(PythonActionsEditorTest PRIVATE
+    AutomationHostLib AppDiagnostics GTest::gtest Qt6::Core Qt6::Test Qt6::Qml Qt6::Quick
+    Qt6::QuickControls2 Qt6::QuickEffects Qt6::Svg Qt6::Widgets)
+alcedo_link_quickqanava_qml(PythonActionsEditorTest)
+target_compile_definitions(PythonActionsEditorTest PRIVATE ALTRAW_EDITOR_CLI="$<TARGET_FILE:alcedo_cli>" ALCEDO_TEST_SRC_DIR="${ALCEDO_SRC_DIR}")
+alcedo_ui_gtest_discover_tests(PythonActionsEditorTest
+    TEST_PREFIX "PythonActionsEditorTest."
+    PROPERTIES LABELS "workspace_qml;editor"
+)
+alcedo_register_test_target(PythonActionsEditorTest ui)
+add_dependencies(PythonActionsEditorTest PythonActionsFiles alcedo_cli)
+add_custom_command(TARGET PythonActionsEditorTest POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${actions_root}
+            "$<TARGET_FILE_DIR:PythonActionsEditorTest>/python" VERBATIM)

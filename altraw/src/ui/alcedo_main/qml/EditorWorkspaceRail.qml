@@ -165,9 +165,40 @@ Item {
     readonly property real totalWidth: railWidth + panelRevealWidth
     readonly property string bodyPage: _lastBodyPage
 
+    property var floatingIds: []
+    property var pageOffsets: ({})
+    readonly property var views: typeof appModules !== "undefined" ? appModules?.extensionViews : null
+    readonly property var pages: views?.catalog["editor.rail.panels/"] || []
+    readonly property var railEntries: views?.catalog["editor.rail.items/"] || []
+
+    // Keep the built-in controls alive across catalog and busy-state changes.
+    function after(anchor) {
+        const entries = []
+        let previous = ""
+        for (const item of railEntries) {
+            if (!item.package) previous = item.id
+            else if (previous === anchor) entries.push(item)
+        }
+        return entries
+    }
+    Connections {
+        target: root.views || null
+        function onOpenView(view) {
+            if (!root.visible) return
+            if (view.point === "editor.rail.panels") root.selectPage(view.id)
+            if (view.point === "editor.adjustments.panels") root.editorSession.activeAdjustmentPanel = view.id
+            if (view.point !== "editor.inspect.cards" || !root.inspectCards) return
+            const cards = root.inspectCards
+            const i = cards.openTypes.indexOf(view.id)
+            if (i >= 0) cards.removeCard(i)
+            else if (cards.addCard(view.id)) cards.areaVisible = true
+            else root.views.failed(qsTr("Close an Inspect card first."))
+        }
+    }
+
     function isPanelPage(page) {
         return page === "history" || page === "versions" || page === "nodes"
-                || page === "maskgroups" || page === "luts"
+                || page === "maskgroups" || page === "luts" || pages.some(e => e.id === page)
     }
 
     readonly property string statusMessage: {
@@ -312,97 +343,146 @@ Item {
         border.width: 1
         border.color: root.colCardBorder
 
-        Column {
-            anchors.top: parent.top
-            anchors.left: parent.left
-            anchors.right: parent.right
+        Flickable {
+            id: railScroll
+            anchors.fill: parent
             anchors.margins: appTheme.spaceXs
-            spacing: appTheme.spaceXs
+            clip: true
+            contentWidth: width
+            contentHeight: buttons.height
+            boundsBehavior: Flickable.StopAtBounds
 
-            component RailButton: EditorRailButton {
-                width: parent ? parent.width : implicitWidth
-                textColor: root.colText
-                mutedColor: root.colMuted
-                fillIdle: root.colCardSurface
-                fillHover: appTheme.buttonHoveredFillColor
-                fillPressed: appTheme.buttonPressedFillColor
-            }
-
-            RailButton {
-                id: inspectRailButton
-                objectName: "editorInspectRailButton"
-                enabled: root.inspectCards !== null
-                selected: root.inspectShown
-                iconSrc: "qrc:/panel_icons/inspect.svg"
-                label: qsTr("Inspect")
-                actionName: selected ? qsTr("Hide Inspect Cards") : qsTr("Show Inspect Cards")
-                onClicked: root.inspectCards.areaVisible = !root.inspectShown
-            }
-
-            // Separates the card area toggle from the page toggles below.
-            Rectangle {
+            Column {
+                id: buttons
                 width: parent.width
-                height: 1
-                color: root.colCardBorder
-            }
+                spacing: appTheme.spaceXs
 
-            RailButton {
-                id: historyRailButton
-                objectName: "editorHistoryRailButton"
-                selected: root.activePage === "history"
-                iconSrc: "qrc:/history_icons/git-commit-horizontal.svg"
-                label: qsTr("History")
-                actionName: selected ? qsTr("Hide Edit History") : qsTr("Show Edit History")
-                onClicked: root.selectPage("history")
-            }
+                component RailButton: EditorRailButton {
+                    width: parent ? parent.width : implicitWidth
+                    textColor: root.colText
+                    mutedColor: root.colMuted
+                    fillIdle: root.colCardSurface
+                    fillHover: appTheme.buttonHoveredFillColor
+                    fillPressed: appTheme.buttonPressedFillColor
+                    onActiveFocusChanged: {
+                        if (!activeFocus) return
+                        railScroll.contentY = Math.max(0, Math.min(y,
+                            Math.max(railScroll.contentY, y + height - railScroll.height)))
+                    }
+                }
 
-            RailButton {
-                id: versionsRailButton
-                objectName: "editorVersionsRailButton"
-                enabled: root.versionCheckoutEnabled
-                selected: root.activePage === "versions"
-                iconSrc: "qrc:/panel_icons/versions.svg"
-                label: qsTr("Versions")
-                actionName: selected ? qsTr("Hide Versions") : qsTr("Show Versions")
-                onClicked: root.selectPage("versions")
-            }
+                component Entries: Repeater {
+                    id: slot
+                    required property string anchor
+                    readonly property var items: root.after(anchor)
+                    model: items.length
+                    delegate: RailButton {
+                        required property int index
+                        readonly property var entry: slot.items[index] || {}
+                        objectName: "editorRail_" + (entry.id || "")
+                        label: qsTranslate("Extensions", entry.label || "")
+                        iconSrc: entry.icon_data || "qrc:/panel_icons/plug.svg"
+                        selected: !!entry.open && (root.activePage === entry.open
+                            || root.editorSession?.activeAdjustmentPanel === entry.open
+                            || root.floatingIds.includes(entry.open)
+                            || !!root.inspectCards?.openTypes.includes(entry.open))
+                        enabled: !entry.reason
+                        toolTipText: entry.reason || label
+                        onClicked: root.views.activate(entry.id)
+                    }
+                }
+                Entries { anchor: "" }
+                RailButton {
+                    id: inspectRailButton
+                    objectName: "editorInspectRailButton"
+                    enabled: root.inspectCards !== null
+                    selected: root.inspectShown
+                    iconSrc: "qrc:/panel_icons/inspect.svg"
+                    label: qsTr("Inspect")
+                    actionName: selected ? qsTr("Hide Inspect Cards") : qsTr("Show Inspect Cards")
+                    onClicked: root.inspectCards.areaVisible = !root.inspectShown
+                }
 
-            RailButton {
-                id: nodesRailButton
-                objectName: "editorNodesRailButton"
-                selected: root.activePage === "nodes" || root.activePage === "maskgroups"
-                iconSrc: "qrc:/panel_icons/sitemap.svg"
-                label: qsTr("Nodes")
-                actionName: selected ? qsTr("Hide Nodes") : qsTr("Show Nodes")
-                onClicked: root.selectPage(selected ? root.activePage : root.lastGraphView)
-            }
+                // Separates the card area toggle from the page toggles below.
+                Rectangle {
+                    width: parent.width
+                    height: 1
+                    color: root.colCardBorder
+                }
 
-            RailButton {
-                id: lutsRailButton
-                objectName: "editorLutsRailButton"
-                selected: root.activePage === "luts"
-                iconSrc: "qrc:/panel_icons/box.svg"
-                label: qsTr("LUTs")
-                actionName: selected ? qsTr("Hide LUT Browser") : qsTr("Show LUT Browser")
-                onClicked: root.selectPage("luts")
-            }
+                Entries { anchor: "builtin.inspect" }
+                RailButton {
+                    id: historyRailButton
+                    objectName: "editorHistoryRailButton"
+                    selected: root.activePage === "history"
+                    iconSrc: "qrc:/history_icons/git-commit-horizontal.svg"
+                    label: qsTr("History")
+                    actionName: selected ? qsTr("Hide Edit History") : qsTr("Show Edit History")
+                    onClicked: root.selectPage("history")
+                }
 
-            // Separates the panel toggles above from the dialog launcher below.
-            Rectangle {
-                width: parent.width
-                height: 1
-                color: root.colCardBorder
-            }
+                Entries { anchor: "builtin.history" }
+                RailButton {
+                    id: versionsRailButton
+                    objectName: "editorVersionsRailButton"
+                    enabled: root.versionCheckoutEnabled
+                    selected: root.activePage === "versions"
+                    iconSrc: "qrc:/panel_icons/versions.svg"
+                    label: qsTr("Versions")
+                    actionName: selected ? qsTr("Hide Versions") : qsTr("Show Versions")
+                    onClicked: root.selectPage("versions")
+                }
 
-            RailButton {
-                id: backgroundTasksRailButton
-                objectName: "editorBackgroundTasksRailButton"
-                enabled: root.host !== null
-                iconSrc: "qrc:/panel_icons/clock-play.svg"
-                label: qsTr("Tasks")
-                actionName: qsTr("Background Tasks")
-                onClicked: root.host.openBackgroundTasksDialog()
+                Entries { anchor: "builtin.versions" }
+                RailButton {
+                    id: nodesRailButton
+                    objectName: "editorNodesRailButton"
+                    selected: root.activePage === "nodes" || root.activePage === "maskgroups"
+                    iconSrc: "qrc:/panel_icons/sitemap.svg"
+                    label: qsTr("Nodes")
+                    actionName: selected ? qsTr("Hide Nodes") : qsTr("Show Nodes")
+                    onClicked: root.selectPage(selected ? root.activePage : root.lastGraphView)
+                }
+
+                Entries { anchor: "builtin.nodes" }
+                RailButton {
+                    id: lutsRailButton
+                    objectName: "editorLutsRailButton"
+                    selected: root.activePage === "luts"
+                    iconSrc: "qrc:/panel_icons/box.svg"
+                    label: qsTr("LUTs")
+                    actionName: selected ? qsTr("Hide LUT Browser") : qsTr("Show LUT Browser")
+                    onClicked: root.selectPage("luts")
+                }
+
+                Entries { anchor: "builtin.luts" }
+                // Separates the panel toggles above from the dialog launcher below.
+                Rectangle {
+                    width: parent.width
+                    height: 1
+                    color: root.colCardBorder
+                }
+
+                RailButton {
+                    id: backgroundTasksRailButton
+                    objectName: "editorBackgroundTasksRailButton"
+                    enabled: root.host !== null
+                    iconSrc: "qrc:/panel_icons/clock-play.svg"
+                    label: qsTr("Tasks")
+                    actionName: qsTr("Background Tasks")
+                    onClicked: root.host.openBackgroundTasksDialog()
+                }
+                Entries { anchor: "builtin.tasks" }
             }
+        }
+    }
+
+    Component {
+        id: extensionPage
+        EditorExtensionPage {
+            offsets: root.pageOffsets
+            entry: root.pages.find(e => e.id === root.bodyPage) || {}
+            Component.onDestruction: root._panelBodyDestroyCount += 1
         }
     }
 
@@ -522,6 +602,7 @@ Item {
                             return maskGroupsBodyComponent
                         if (root.bodyPage === "luts")
                             return lutsBodyComponent
+                        if (root.pages.some(e => e.id === root.bodyPage)) return extensionPage
                         return null
                     }
 

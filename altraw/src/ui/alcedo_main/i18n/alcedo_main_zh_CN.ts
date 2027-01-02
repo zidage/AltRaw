@@ -7232,7 +7232,12 @@ Refresh the library afterwards; they are listed under the User category. Import 
     </message>
 </context>
 <context>
+    <name>EditorFloatingTools</name>
+    <message><source>Close</source><translation>关闭</translation></message>
+</context>
+<context>
     <name>EditorWorkspaceRail</name>
+    <message><source>Close an Inspect card first.</source><translation>请先关闭一张检视卡片。</translation></message>
     <message>
         <location filename="../qml/EditorWorkspaceRail.qml" line="+38"/>
         <source>Resolve the editor save first</source>

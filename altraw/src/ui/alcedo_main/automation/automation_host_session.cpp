@@ -94,10 +94,14 @@ bool AutomationHostSession::StartLocal(QString* error) {
     auto run = [this, views, owner, write, caller, id, values](ui::AgentControlRefusal refusal) {
       if (refusal != ui::AgentControlRefusal::None)
         return emit views->failed(tr("Another operation is in progress."));
-      auto result = [owner, caller, write,
+      auto result = [owner, caller, write, id,
                      views = QPointer<ui::ExtensionViews>(views)](AutomationResponse response) {
         if (write && owner && owner->Owns(caller) && !owner->Release(caller))
           owner->Disconnect(caller);
+        if (views)
+          emit views->completed(id, response.result.toObject(),
+                                response.error ? static_cast<int>(response.error->code) : 0,
+                                response.error ? response.error->message : QString{});
         if (views && response.error) emit views->failed(response.error->message);
       };
       registry_.Dispatch({1, "plugins.execute", {{"command", id}, {"params", values}}},

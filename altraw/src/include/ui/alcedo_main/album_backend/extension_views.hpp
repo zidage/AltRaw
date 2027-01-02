@@ -36,6 +36,8 @@ class ExtensionViews final : public QObject {
   void saved();
   void changed();
   void failed(QString message);
+  /// Terminal RPC response, independent of the lifetime of the originating view.
+  void completed(QString command, QJsonObject result, int code, QString message);
   void openView(QJsonObject view);
   void execute(QString id, QJsonObject values);
 

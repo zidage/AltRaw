@@ -12,7 +12,7 @@ ColumnLayout {
     property var drafts: ({})
     signal edited(string id, var values)
     signal validation(string id, string message)
-    property var entries: (appModules.extensionViews.catalog[group] || []).filter(e => e.package)
+    property var entries: (typeof appModules !== "undefined" && appModules?.extensionViews?.catalog[group] || []).filter(e => e.package)
     visible: entries.length > 0
     Layout.fillWidth: true
     spacing: appTheme.spaceMd
@@ -22,12 +22,13 @@ ColumnLayout {
             required property int index
             readonly property var entry: sections.entries[index]
             Layout.fillWidth: true
-            title: qsTranslate("Extensions", entry.label)
+            objectName: "extensionSection_" + (entry?.id || "")
+            title: qsTranslate("Extensions", entry?.label || "")
             bodyContentHeight: content.implicitHeight
             ExtensionView {
                 id: content
                 width: parent.width
-                entry: sections.entries[parentSection.index]
+                entry: parentSection.entry || {}
                 initial: sections.drafts[viewId] || appModules.extensionViews.preferences[viewId] || {}
                 onEdited: values => sections.edited(viewId, values)
                 onErrorChanged: sections.validation(viewId, error)

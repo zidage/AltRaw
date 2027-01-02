@@ -71,7 +71,8 @@ const QMap<QString, int>& ExpectedContextMessageCounts() {
       {QStringLiteral("EditorNodesPanel"), 19},
       {QStringLiteral("EditorPostProcessPanel"), 11},
       {QStringLiteral("EditorWhiteBalanceSection"), 6},
-      {QStringLiteral("EditorWorkspaceRail"), 18},
+      {QStringLiteral("EditorFloatingTools"), 1},
+      {QStringLiteral("EditorWorkspaceRail"), 19},
       {QStringLiteral("InspectorToggleButton"), 4},
       {QStringLiteral("RepairViewport"), 12},
       {QStringLiteral("SpotHealingPanel"), 13},
@@ -82,7 +83,7 @@ const QMap<QString, int>& ExpectedContextMessageCounts() {
   return counts;
 }
 
-constexpr int kExpectedTargetMessageTotal = 565;
+constexpr int kExpectedTargetMessageTotal = 567;
 
 /// Parses a Qt TS catalog into context -> messages. Numerus translations keep
 /// their combined <numerusform> text so placeholder checks stay meaningful.
@@ -310,6 +311,9 @@ TEST(SimplifiedChineseCatalogTest, CompiledCatalogTranslatesQmlAndCppContexts) {
   ASSERT_FALSE(translator.isEmpty());
   ASSERT_TRUE(QCoreApplication::installTranslator(&translator));
 
+  EXPECT_EQ(QCoreApplication::translate("EditorFloatingTools", "Close"), QStringLiteral("关闭"));
+  EXPECT_EQ(QCoreApplication::translate("EditorWorkspaceRail", "Close an Inspect card first."),
+            QStringLiteral("请先关闭一张检视卡片。"));
   EXPECT_EQ(QCoreApplication::translate("SettingDialog", "GPU memory swap"),
             QStringLiteral("GPU 内存交换"));
   EXPECT_EQ(QCoreApplication::translate("SettingDialog", "System RAM limit"),

@@ -102,6 +102,21 @@ auto EditorInspectCardsModel::LayoutJson(const std::vector<Card>& cards, bool ar
   return QString::fromUtf8(QJsonDocument(layout).toJson(QJsonDocument::Compact));
 }
 
+void EditorInspectCardsModel::SetExtensionCards(const QStringList& ids) {
+  QStringList types;
+  for (const auto& type : available_types_)
+    if (IsKnownType(type)) types.append(type);
+  types.append(ids);
+  if (types == available_types_) return;
+  beginResetModel();
+  available_types_ = std::move(types);
+  Load();
+  endResetModel();
+  emit LayoutChanged();
+  emit AreaVisibleChanged();
+  UpdateScopeMask();
+}
+
 void EditorInspectCardsModel::Load() {
   std::vector<Card> stored = DefaultCards();
   bool              visible = true;

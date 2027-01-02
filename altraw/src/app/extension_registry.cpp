@@ -346,6 +346,8 @@ struct Package {
       }
       Require(obj.contains("target") == (targets.contains(point) || point == "menus.items"),
               id + " target");
+      if (point == "editor.context.panels")
+        Require(obj.value("tool") == "masks" || obj.value("tool") == "repairs", id + " tool");
       if (point == "menus.items")
         Require(obj.value("target") == "builtin.file" || obj.value("target") == "builtin.library" ||
                     obj.value("target") == "builtin.editor",

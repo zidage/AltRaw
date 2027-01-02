@@ -7,6 +7,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QString>
+#include <QStringList>
 #include <QTimer>
 #include <QVariantMap>
 #include <QtGlobal>
@@ -598,6 +599,8 @@ class EditorSessionController final : public QObject, public IEditorAdjustmentSu
   void               set_filmstrip_collapsed(bool collapsed);
   void               set_filmstrip_expanded_height(double height);
   void               set_filmstrip_scroll_position(double position);
+  /// Apply currently available editor views on the UI thread without projecting a node.
+  void               SetExtensionPages(const QStringList& panels, const QStringList& pages);
   void               set_active_adjustment_panel(const QString& panel);
   void               set_editor_tool_panel_page(const QString& page);
 
@@ -614,6 +617,7 @@ class EditorSessionController final : public QObject, public IEditorAdjustmentSu
 
   void FilmstripUiChanged();
   void ImageExifChanged();
+  void ExtensionPageUnavailable(QString id);
   void DesktopUiChanged();
   void PresentationBindingChanged();
   /// Result of presenting the coverage preview again after the bound viewport lost the displayed
@@ -717,8 +721,8 @@ class EditorSessionController final : public QObject, public IEditorAdjustmentSu
   /// Show the Compare page while the backend comparison is open, and restore the panel that was
   /// active before it when the comparison closes.
   void SyncComparisonAdjustmentPanel();
-  [[nodiscard]] static auto       NormalizeAdjustmentPanel(const QString& panel) -> QString;
-  [[nodiscard]] static auto       NormalizeToolPanelPage(const QString& page) -> QString;
+  [[nodiscard]] auto              NormalizeAdjustmentPanel(const QString& panel) const -> QString;
+  [[nodiscard]] auto              NormalizeToolPanelPage(const QString& page) const -> QString;
 
   altraw::IEditorSessionBackend*  session_backend_    = nullptr;
   InteractionPolicyController*    interaction_policy_ = nullptr;
@@ -764,6 +768,8 @@ class EditorSessionController final : public QObject, public IEditorAdjustmentSu
   QString                         persist_error_;
 
   QString                         active_adjustment_panel_       = QStringLiteral("tone");
+  QStringList                     extension_panels_, extension_pages_;
+  QString                         pending_panel_, pending_page_;
   QString                         panel_before_mixer_            = QStringLiteral("tone");
   QString                         panel_before_mask_edit_        = QStringLiteral("tone");
   bool                            mask_edit_was_active_          = false;

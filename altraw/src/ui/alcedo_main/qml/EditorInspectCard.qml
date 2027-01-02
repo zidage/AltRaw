@@ -355,7 +355,16 @@ Rectangle {
         visible: active
         sourceComponent: root.scopeCard ? scopeBodyComponent
                                         : (root.cardType === "navigator" ? navigatorBodyComponent
-                                                                         : null)
+                                                                         : packageBody)
+    }
+
+    Component {
+        id: packageBody
+        EditorExtensionPage {
+            showTitle: false
+            entry: appModules.extensionViews.catalog["editor.inspect.cards/"]
+                ?.find(e => e.id === root.cardType) || {}
+        }
     }
 
     Component {

@@ -1052,6 +1052,8 @@ set(ALCEDO_MAIN_QML_FILES
     "${ALCEDO_UI_SHELL_ROOT}/qml/WelcomeRecentProjectList.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/UpdateNotice.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/PythonSettingsPanel.qml"
+    "${ALCEDO_UI_SHELL_ROOT}/qml/EditorExtensionPage.qml"
+    "${ALCEDO_UI_SHELL_ROOT}/qml/EditorFloatingTools.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/ExtensionView.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/ExtensionControls.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/ExtensionSettings.qml"

@@ -37,6 +37,25 @@ ExtensionViews::ExtensionViews(ApplicationModuleHost& host) : QObject(&host), ho
   host.import_export()->submit_processors = [this](const auto& items) {
     return Resolve(items, true);
   };
+  auto* editor = host.editor_session();
+  connect(editor, &EditorSessionController::ExtensionPageUnavailable, this,
+          [this](const QString& id) { emit failed(tr("View unavailable: %1").arg(id)); });
+  const auto refresh = [this, editor] {
+    if (host_.extensions().Packages().isEmpty()) return;
+    const auto ids = [this](const QString& point) {
+      QStringList result;
+      for (auto entry : host_.extensions().Entries(
+               point, {}, [this](const auto& name) { return Condition(name); })) {
+        if (entry.toObject().contains("package"))
+          result.append(entry.toObject().value("id").toString());
+      }
+      return result;
+    };
+    editor->SetExtensionPages(ids("editor.adjustments.panels"), ids("editor.rail.panels"));
+    editor->inspect_cards()->SetExtensionCards(ids("editor.inspect.cards"));
+  };
+  connect(this, &ExtensionViews::changed, this, refresh);
+  refresh();
   connect(this, &ExtensionViews::saved, this, &ExtensionViews::changed);
 }
 
