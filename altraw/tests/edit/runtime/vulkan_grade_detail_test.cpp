@@ -40,6 +40,7 @@
 #include "edit/runtime/pipeline_point_sample.hpp"
 #include "edit/runtime/render_cancelled.hpp"
 #include "edit/runtime/scene_memory.hpp"
+#include "edit/runtime/skin_retouch_cache.hpp"
 #include "edit/runtime/texture_format.hpp"
 #include "edit/runtime/vulkan/vulkan_develop_pass.hpp"
 #include "edit/runtime/vulkan/vulkan_geometry_camera_pass.hpp"
@@ -223,6 +224,115 @@ TEST_F(VulkanGradeDetailTest, InactiveRetouchPreservesLegacyPixelsAndBrightnessA
 auto Retouch(PipelineDocument& doc) -> GradeSkinRetouchModel& {
   return multi_grade_test::GradeAdjustment<GradeSkinRetouchModel>(doc, doc.PrimaryGrade()->Id(),
                                                                   type_ids::GradeSkinRetouch());
+}
+
+TEST_F(VulkanGradeDetailTest, RetouchReusesOnlyMatchingFiltersAcrossEditsAndViews) {
+  auto       doc   = multi_grade_test::MakeIdentityGradeDocument();
+  const auto input = MakeInput(769, 513);
+  const auto id    = doc.PrimaryGrade()->Id();
+  auto&      skin  = Retouch(doc);
+  auto& exposure = multi_grade_test::GradeAdjustment<ExposureModel>(doc, id, type_ids::Exposure());
+  VulkanRenderDevice device;
+  auto&              ws     = device.Workspace();
+  const auto         render = [&](SkinReuse expected, bool inspect = false) {
+    PipelineApplyRequest request;
+    const auto           role = inspect ? FrameRole::DetailPatch : FrameRole::InteractivePrimary;
+    request.submission.metadata.frame_role = role;
+    if (inspect) request.geometry.view.visible_rect_in_edit_space = {.25f, .25f, .5f, .5f};
+    request.geometry.resolution.max_edge = 320;
+    ws.SetResultView(inspect ? 1 : 0);
+    const auto plan = GraphCompiler::Compile(doc, input.CompileSource(), request.geometry);
+    const auto output = device.Execute(
+        plan, input, doc, true, TransientAllocationPolicy::SessionPacked,
+        ResultPersistenceScopeForRole(role), nullptr, nullptr, nullptr, nullptr, &request);
+    device.WaitIdle();
+    EXPECT_EQ(ws.References().Skin(id).action, expected);
+    const auto pixels = DownloadImage(device, output);
+    ExpectFiniteImage("retouch", pixels, plan.geometry.render_extent.width,
+                              plan.geometry.render_extent.height);
+    ExpectInRange("retouch", pixels, -0.1f, 1.1f);
+    return pixels;
+  };
+  skin.ApplyUpdate({.smoothing = 60});
+  const auto original = render(SkinReuse::Build);
+  const auto region   = render(SkinReuse::Build, true);
+  skin.ApplyUpdate({.smoothing = 20});
+  EXPECT_GT(MaxDifference(original, render(SkinReuse::Apply)), 1.e-5f);
+  EXPECT_GT(MaxDifference(region, render(SkinReuse::Apply, true)), 1.e-5f);
+  skin.ApplyUpdate({.smoothing = 60});
+  EXPECT_EQ(original, render(SkinReuse::Apply));
+  exposure.SetValue(.5f);
+  EXPECT_GT(MaxDifference(original, render(SkinReuse::Read)), 1.e-3f);
+  exposure.SetValue(0);
+  EXPECT_EQ(original, render(SkinReuse::Read));
+  skin.ApplyUpdate({.smoothing = 60, .radius = 32});
+  EXPECT_GT(MaxDifference(original, render(SkinReuse::Build)), 1.e-5f);
+  skin.ApplyUpdate({.smoothing = 60});
+  EXPECT_EQ(original, render(SkinReuse::Build));
+  doc.Geometry().SetRotationDegrees(4);
+  render(SkinReuse::Build);
+  doc.PrimaryGrade()->SetMix(.4f);
+  render(SkinReuse::Read);
+  skin.ApplyUpdate({.mode           = SkinRetouchMode::FrequencySeparation,
+                    .smoothing      = 70,
+                    .hue_uniformity = 30,
+                    .brightness     = 20});
+  const auto           hot = render(SkinReuse::Apply);
+  VulkanRenderDevice   fresh;
+  PipelineApplyRequest request;
+  request.geometry.resolution.max_edge = 320;
+  const auto plan   = GraphCompiler::Compile(doc, input.CompileSource(), request.geometry);
+  const auto output = fresh.Execute(plan, input, doc, true);
+  fresh.WaitIdle();
+  EXPECT_EQ(hot, DownloadImage(fresh, output));
+}
+
+TEST_F(VulkanGradeDetailTest, RetouchRebuildsDownstreamFiltersAndSharesTheClarityGrid) {
+  auto         doc   = multi_grade_test::MakeIdentityGradeDocument();
+  const auto   input = MakeInput(769, 513);
+  const auto   first = doc.PrimaryGrade()->Id();
+  const NodeId second{"second"};
+  multi_grade_test::AddCleanGradesBeforeDrt(doc, {"second"});
+  auto& a = Retouch(doc);
+  auto& b = multi_grade_test::GradeAdjustment<GradeSkinRetouchModel>(doc, second,
+                                                                     type_ids::GradeSkinRetouch());
+  GradeClarity(doc, second).SetValue(-24);
+  a.ApplyUpdate({.smoothing = 40});
+  b.ApplyUpdate({.smoothing = 21, .texture = 27});
+  VulkanRenderDevice device;
+  auto&              ws     = device.Workspace();
+  const auto         render = [&](SkinReuse upstream, SkinReuse downstream) {
+    PipelineApplyRequest request;
+    request.submission.metadata.frame_role = FrameRole::InteractivePrimary;
+    request.geometry.resolution.max_edge   = 320;
+    const auto plan = GraphCompiler::Compile(doc, input.CompileSource(), request.geometry);
+    const auto output = device.Execute(
+        plan, input, doc, true, TransientAllocationPolicy::SessionPacked,
+        ResultPersistenceScope::AllCurrentResults, nullptr, nullptr, nullptr, nullptr, &request);
+    device.WaitIdle();
+    EXPECT_EQ(ws.References().Skin(first).action, upstream);
+    EXPECT_EQ(ws.References().Skin(second).action, downstream);
+    const auto pixels = DownloadImage(device, output);
+    ExpectFiniteImage("retouch with clarity", pixels, plan.geometry.render_extent.width,
+                              plan.geometry.render_extent.height);
+    ExpectInRange("retouch with clarity", pixels, -0.1f, 1.1f);
+    return pixels;
+  };
+  const auto original = render(SkinReuse::Build, SkinReuse::Build);
+  const auto grid     = SkinCache{.grid = true}.Id(second, 0);
+  ASSERT_NE(ws.Images().Find(grid), nullptr);
+  const auto low = ws.Images().Find(grid)->Handle();
+  b.ApplyUpdate({.smoothing = 75, .texture = 27});
+  EXPECT_GT(MaxDifference(original, render(SkinReuse::Read, SkinReuse::Apply)), 1.e-5f);
+  ASSERT_NE(ws.Images().Find(grid), nullptr);
+  EXPECT_EQ(ws.Images().Find(grid)->Handle(), low);
+  b.ApplyUpdate({.smoothing = 21, .texture = 27});
+  EXPECT_EQ(original, render(SkinReuse::Read, SkinReuse::Apply));
+  a.ApplyUpdate({.smoothing = 90});
+  EXPECT_GT(MaxDifference(original, render(SkinReuse::Apply, SkinReuse::Build)), 1.e-5f);
+  a.ApplyUpdate({.smoothing = 40});
+  EXPECT_EQ(original, render(SkinReuse::Apply, SkinReuse::Build));
+  EXPECT_EQ(device.PassStats().clarity_builds, 5);
 }
 
 TEST_F(VulkanGradeDetailTest, RetouchMaskAndMixApplyOnce) {
@@ -924,6 +1034,11 @@ TEST_F(VulkanGradeDetailTest, ColdDetailAndResizedViewsShareOnlyCurrentSpatialRe
     EXPECT_NE(std::string(e.what()).find("DeviceLimit"), std::string::npos) << e.what();
   }
   EXPECT_EQ(ws.Images().PublishedRevision(reference), 0);
+  for (const bool grid : {false, true}) {
+    const SkinCache cache{.grid = grid};
+    for (unsigned plane = 0; plane < 3; ++plane)
+      EXPECT_EQ(ws.Images().PublishedRevision(cache.Id(id, plane)), 0);
+  }
   ws.Device().SetMemoryLimitBytes(512U << 20);
   render(DetailPatch, 120, center);
   EXPECT_NE(ws.Images().PublishedRevision(reference), 0);

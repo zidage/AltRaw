@@ -16,6 +16,7 @@
 
 #include "edit/runtime/clarity_pyramid_plan.hpp"
 #include "edit/runtime/local_tone_cache_ids.hpp"
+#include "edit/runtime/skin_retouch_cache.hpp"
 #include "edit/runtime/texture_format.hpp"
 #include "edit/runtime/vulkan/vulkan_kernel_dispatch.hpp"
 #include "edit/runtime/vulkan/vulkan_scene_view.hpp"
@@ -292,7 +293,8 @@ void VulkanNeighborOps::ExecuteSkinRetouch(VulkanRenderDevice& device, const Fra
                                            std::uint32_t width, std::uint32_t height) {
   namespace skin = vulkan::skin_retouch;
   if (static_cast<AdjustmentBehavior>(work.params.behavior) != AdjustmentBehavior::SkinRetouch ||
-      !std::isfinite(work.params.sigma_x) || work.params.sigma_x < 1.5F || !dst.IsWorkImage()) {
+      !std::isfinite(work.params.sigma_x) || work.params.sigma_x < 1.5F ||
+      work.params.sigma_x > 64.0F || !dst.IsWorkImage()) {
     throw std::invalid_argument("Skin Retouch requires a scaled radius and a Grade work buffer");
   }
   auto&      workspace   = device.Workspace();
@@ -308,8 +310,37 @@ void VulkanNeighborOps::ExecuteSkinRetouch(VulkanRenderDevice& device, const Fra
   }
   const auto values =
       parameters.DeviceAddress() + work.fused_offset + offsetof(GradeAdjustmentParams, values);
-  const std::array images{VulkanImageBinding{0, VulkanSceneImageBinding(backend, source)}};
-  const auto       groups   = WorkgroupsCovering(width, height, skin::kTile, skin::kTile);
+  const auto cache    = workspace.References().Skin(work.owner);
+  const bool keep     = cache.action != SkinReuse::None;
+  const bool reuse    = cache.action == SkinReuse::Apply;
+  auto&      validity = workspace.ResultInvalidation();
+  const auto image    = [&](unsigned i) -> const VulkanBackend::Texture2D* {
+    if (!keep) return &backend.DummyStorageImage(TextureFormat::Rgba32f);
+    const auto id = cache.Id(work.owner, i);
+    const auto needed =
+        validity.MakeImageRepresentation(id, {width, height}, TextureFormat::Rgba32f);
+    const auto revision = validity.RequiredRevision(id);
+    if ((reuse && i < 2) || cache.action == SkinReuse::Read) {
+      const auto* found =
+          workspace.Images().BindValidResult(id, revision, needed, backend.CompletedSubmission());
+      if (!found || workspace.Images().PublishedAuxiliary(id) != cache.filter_key)
+        Fail("Skin Retouch image changed after placement");
+      return &found->Texture();
+    }
+    auto& lease = workspace.AcquireImageForWrite(id, {width, height, TextureFormat::Rgba32f});
+    workspace.Images().RecordUnpublished(id, revision, needed,
+                                            device.CommandContext().SubmissionId(), cache.filter_key);
+    return &lease.Texture();
+  };
+  if (cache.action == SkinReuse::Read) {
+    backend.CopyImageToBuffer(*image(2), workspace.SceneWork().Member(dst.member).Storage(), 0,
+                              device.CommandContext());
+    return;
+  }
+  const std::array images{VulkanImageBinding{0, VulkanSceneImageBinding(backend, source)},
+                          VulkanImageBinding{1, image(0)}, VulkanImageBinding{2, image(1)},
+                          VulkanImageBinding{3, image(2)}};
+
   auto&            arena    = workspace.TransientBuffers();
   const auto       bytes    = static_cast<std::size_t>(width) * height * skin::kPixelBytes;
   const auto       allocate = [&](const char* name) -> VkDeviceAddress {
@@ -318,13 +349,20 @@ void VulkanNeighborOps::ExecuteSkinRetouch(VulkanRenderDevice& device, const Fra
     return reinterpret_cast<std::uintptr_t>(plane);
   };
   const auto dispatch = [&](skin::Pass pass, skin::Scales rows, skin::Scales filtered) {
-    const skin::Push push{source.buffer, destination.buffer, values, rows, filtered, width,
-                          height,        work.params.sigma_x};
-    RecordKernelDispatch(backend, device.CommandContext(), skin::Descriptor(pass), images,
-                         PushConstantBytes(push), groups);
+    const skin::Push push{source.buffer, destination.buffer,  values,        rows, filtered, width,
+                          height,        work.params.sigma_x, keep ? 1U : 0U};
+    const auto  groups = pass == skin::Pass::Horizontal ? WorkgroupsCovering(width, height, 128, 1)
+                         : pass == skin::Pass::Vertical
+                             ? WorkgroupsCovering(width, height, 4, 32)
+                             : WorkgroupsCovering(width, height, skin::kTile, skin::kTile);
+    const auto& kernel = skin::Descriptor(pass);
+    RecordKernelDispatch(backend, device.CommandContext(), kernel,
+                         std::span(images).first(kernel.bindings.size()), PushConstantBytes(push),
+                         groups);
   };
-  skin::Run(arena, allocate, dispatch,
-            [&](const auto& mark) { ReleaseTransientsAfterMark(device, mark); });
+  skin::Run(
+      arena, allocate, dispatch,
+      [&](const auto& mark) { ReleaseTransientsAfterMark(device, mark); }, keep, reuse);
 }
 
 void VulkanNeighborOps::ExecuteSharpen(VulkanRenderDevice& device, const FrameSceneBinding& src,

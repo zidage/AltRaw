@@ -10,6 +10,7 @@
 #include "edit/runtime/clarity_pyramid_plan.hpp"
 #include "edit/runtime/execution_plan.hpp"
 #include "edit/runtime/local_tone_plan.hpp"
+#include "edit/runtime/skin_retouch_cache.hpp"
 
 namespace altraw {
 
@@ -18,7 +19,22 @@ namespace altraw {
 struct SpatialReferences {
   std::map<NodeId, ClarityReference>  clarity;
   std::map<NodeId, LocalToneDecision> tone;
-  bool                                needs_full_input = false;
+  std::map<NodeId, SkinCache>         skin;
+
+  [[nodiscard]] auto                  Skin(const NodeId& owner) const -> SkinCache {
+    const auto it = skin.find(owner);
+    return it == skin.end() ? SkinCache{} : it->second;
+  }
+
+  bool               needs_full_input = false;
+  bool               reference_only   = false;
+
+  [[nodiscard]] auto Builds(const NodeId& owner) const -> bool {
+    const auto* ref = FindClarity(owner);
+    const auto  it  = tone.find(owner);
+    return (ref && ref->build) ||
+           (it != tone.end() && it->second.action != LocalToneAction::SampleCanonical);
+  }
 
   [[nodiscard]] auto FindClarity(const NodeId& owner) const -> const ClarityReference* {
     const auto it = clarity.find(owner);

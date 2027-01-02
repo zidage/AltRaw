@@ -109,7 +109,8 @@ class PlanExecutor {
       const std::function<void(Device&, const GpuPassDesc&, std::span<const FrameSceneBinding>,
                                const FrameSceneBinding&)>& join         = {},
       const PipelineApplyRequest*                          request      = nullptr,
-      FrameAllocations<Backend>*                           allocations  = nullptr) -> GraphValueId {
+      FrameAllocations<Backend>* allocations = nullptr, bool reference_only = false)
+      -> GraphValueId {
     FrameAllocations<Backend> recording;
     try {
       const int  grade_count = static_cast<int>(plan.grade_nodes.size());
@@ -154,8 +155,12 @@ class PlanExecutor {
 #endif
       workspace.TransientBuffers().SetAllocationPolicy(transient_policy);
       device.BeginRender();
-      if constexpr (requires { workspace.References(); })
+      const SpatialReferences* frame_references = nullptr;
+      if constexpr (requires { workspace.References(); }) {
+        references.reference_only = reference_only;
         workspace.References() = std::move(references);
+        frame_references          = &workspace.References();
+      }
       workspace.SetResultPersistence(persistence, plan.sensor_linear_output);
       workspace.AlignParameterLayout(plan.static_key.topology_hash);
       workspace.PrepareCollectedResults(plan, document);
@@ -197,7 +202,7 @@ class PlanExecutor {
                               id == plan.sensor_linear_output ? sensor_extent : geometry_extent,
                               completed, stats, mask ? TextureFormat::R8 : kResultFormat);
           },
-          defer_parameters ? &parameter_bytes : nullptr);
+          defer_parameters ? &parameter_bytes : nullptr, frame_references);
       if (!join && bound.Runs(plan, GpuPassKind::SceneJoin))
         throw std::runtime_error("Missing scene join encoder");
       // BeginRender waited for the previous submission. Return incompatible storage before
@@ -698,7 +703,7 @@ class PlanExecutor {
       throw std::runtime_error("Incomplete spatial reference grid");
     Execute(device, full, input, document, false, TransientAllocationPolicy::SessionPacked,
             ResultPersistenceScope::SensorDevelopOnly, nullptr, nullptr, nullptr, nullptr, join,
-            request ? &build : nullptr);
+            request ? &build : nullptr, nullptr, true);
     device.WaitIdle();
     if (build.cancel_requested && build.cancel_requested()) {
       workspace.Images().DiscardUnpublished();

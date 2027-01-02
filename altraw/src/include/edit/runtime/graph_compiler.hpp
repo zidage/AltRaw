@@ -15,6 +15,7 @@
 #include "edit/runtime/execution_plan.hpp"
 #include "edit/runtime/mask_coverage_probe.hpp"
 #include "edit/runtime/pipeline_point_sample.hpp"
+#include "edit/runtime/spatial_references.hpp"
 
 namespace altraw {
 
@@ -28,6 +29,7 @@ struct FrameObservations {
   /// Return true when the selected stages require no destination.
   std::function<bool(const NodeId&, bool needs_output)> bind_grade;
   bool                                                  decode_in_drt = false;
+  const SpatialReferences*                              references    = nullptr;
 };
 
 /// A scene operation supplied for one compilation. No global registration or document codec.

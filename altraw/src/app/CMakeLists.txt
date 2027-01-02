@@ -838,6 +838,9 @@ def_library(EditorSessionService
                  EditorSerialFrameAdmission EditorMaskCreationController EditorNodeGraphProjection EditorComparisonService
                  AiMaskAnalysisImage BrowserPreviewImage
 )
+# The public repair callback takes PipelineExecutor by reference. Consumers need its headers only.
+target_include_directories(EditorSessionService INTERFACE
+    "$<TARGET_PROPERTY:EditPipeline,INTERFACE_INCLUDE_DIRECTORIES>")
 # The session header holds the coverage preview by value.
 target_link_libraries(EditorSessionService PUBLIC EditorMaskCoveragePreview)
 
