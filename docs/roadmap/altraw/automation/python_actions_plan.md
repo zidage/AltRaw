@@ -2,7 +2,7 @@
 
 # AltRaw 0.4.0 Python SDK and two official extensions
 
-2027-01-02 | Planned | [Feature #1781](https://github.com/zidage/AltRaw/issues/1781)
+2027-01-02 | PA1 complete, PA2–6 planned | [Feature #1781](https://github.com/zidage/AltRaw/issues/1781)
 | [Roadmap](../../README.md)
 
 Use one branch, `feature/python-actions`, and one draft PR above
@@ -148,7 +148,7 @@ Confirm the two native layouts with a mock before product UI edits. Follow DESIG
 
 ## Phase budget
 
-All phases are planned. Estimates include tests, integration, resources and documentation.
+Estimates include tests, integration, resources and documentation.
 Keep the shared PR below 10,000 added lines. Recheck actual totals after each phase.
 
 | Phase | Owner and split reason | Needs | Changed lines |
@@ -186,17 +186,90 @@ Record any change to the approach and its reason in the phase. Split work before
 Success: settings → validated index → explicit check → verified wheels → cleanup.
 Failure: invalid input keeps the prior setting. TLS, missing wheel or hash failure stops the check.
 
-- [ ] Run PythonActionsRuntimeTest and the installed interpreter with `-I -B`.
+- [x] Run PythonActionsRuntimeTest and the installed interpreter with `-I -B`.
   Imports must use the packaged versions with no system Python. Test offline startup, reset,
   persistence, hostile environment variables, bad URLs and a wrong hash.
-- [ ] Record the package size change and paths on each shipping platform.
+- [x] Record the package size change and paths on each shipping platform.
 
 Planning evidence only. On Windows x64 the standalone archive SHA-256 was
 `92289fa6f7d1a60d0f2d16518af4e18061a6a2f9408876ff8b74a7c7e87c212b`.
 The isolated interpreter ran all 11 EdgeprintTest cases at a3bb009 with those wheels.
 This checks algorithm compatibility only. The AltRaw package still needs verification.
 
-Completion record: pending.
+##### PA1 completion record (2027-01-02)
+
+**Complete on the PA1 changes above `854ad6546`.** The build checks the three pinned
+downloads and unpacks the two wheels directly into private site-packages. Both have only
+site-packages entries. This keeps native libraries and notices together without running pip
+during installation. The interpreter supplies pip 26.3.1. The Windows build omits PDB files.
+Linux uses the stripped archive of the same build. macOS uses the macOS 11 arm64 wheels
+to support the 13.3 deployment target. The build signs native modules before the outer app.
+
+```text
+Settings > Python > Done → validate → QSettings python/pipIndex → no network
+Check (Save and check after edits) → saved URL → private CPython -I -B → pip download
+  → NumPy then Pillow → check file names and SHA-256 → remove temporary directory → verified
+Invalid URL → retain prior setting and display error
+TLS, missing wheel or wrong hash → stop at failed package → clean up → AlertBadge
+```
+
+The table measures new runtime files in bytes. It excludes directory entries, symlinks and
+installer overhead. The input sizes sum the three compressed downloads. A final signed
+installer can have a different compression ratio.
+
+| Target | Interpreter relative to install root | Input bytes | Added file bytes | Evidence |
+| --- | --- | ---: | ---: | --- |
+| Windows x64 | `bin/python/python.exe` | 69,859,759 | 126,026,961 | Installed Debug tree, offline imports, pixel transfer and live PyPI |
+| Linux x86-64 | `usr/bin/python/bin/python3.13` in AppDir | 55,183,589 | 170,143,467 | Staged and ran on Ubuntu 22.04 under WSL with an empty environment, checked live PyPI |
+| macOS arm64 | `AltRaw.app/Contents/Resources/python/bin/python3.13` | 39,321,122 | 115,178,352 | Staged before signing, inspected Mach-O and licenses, downloaded both locked wheels with pip on Windows |
+
+Windows commands from the repository root, with the test PATH from the build recipe below
+and `LINK=/CGTHREADS:2`. Each build ran separately with `--parallel 4`.
+
+```powershell
+cmd /c scripts\msvc_env.cmd --preset win_debug
+foreach ($t in 'alcedo_main','alcedo_cli','alcedo_update_installer','PythonActionsRuntimeTest','ApplicationModuleHostLifecycleTest','SettingsAboutQmlTest') {
+    cmd /c scripts\msvc_env.cmd --build --preset win_debug --target $t --parallel 4
+}
+$pattern = '^(PythonActionsRuntimeTest|ApplicationModuleHostLifecycleTest|SettingsAboutQmlTest)\.'
+ctest --test-dir build/debug -N -R $pattern
+ctest --test-dir build/debug -R $pattern -j 1 --output-on-failure
+& build/debug/altraw/tests/app/PythonActionsRuntimeTest_runtime/PythonActionsRuntimeTest.exe --gtest_also_run_disabled_tests --gtest_filter=MirrorCheck.DISABLED_PublicIndexDeliversThePinnedWheels
+ctest --test-dir build/debug -R '^ProductionBinaryLoadsQuickQanavaModule$' -j 1 --output-on-failure
+cmd /c scripts\msvc_env.cmd --install build/debug --component Unspecified --prefix D:/Projects/pu-erh_lab/build/tmp/python-actions/install
+& build/tmp/python-actions/install/bin/python/python.exe -I -B scripts/python_actions/verify.py build/tmp/python-actions/install/bin/python
+cpack --config build/debug/CPackConfig.cmake -G NSIS -B D:/Projects/pu-erh_lab/build/tmp/python-actions/package
+7z x build/tmp/python-actions/package/AltRaw-0.3.9-Windows-AMD64.exe -obuild/tmp/python-actions/extracted 'bin\python\*'
+& build/tmp/python-actions/extracted/bin/python/python.exe -I -B scripts/python_actions/verify.py build/tmp/python-actions/extracted/bin/python
+```
+
+Configure, build and discovery returned 0. CTest found 15 tests. It ran 14 and passed 13
+(exit 8). The separate public download passed (exit 0). The offline mirror tests run the
+packaged pip in a test-only copy with a local file adapter for `mirror.invalid`.
+
+| Suite | Result and assertions |
+| --- | --- |
+| PythonActionsRuntimeTest | 7/7 offline and 1/1 explicit PyPI. Reopen, reset, invalid stored and typed URLs, hostile environment, isolated imports, both downloads, cleanup, bad Pillow hash, missing NumPy and TLS failure. |
+| ApplicationModuleHostLifecycleTest | 2/2. The host exposes an idle runtime and destroys services in reverse order. |
+| SettingsAboutQmlTest | 4/5. The Python page discarded a draft, rejected credentials, saved and reset. The existing type scale failure matches [#1085](https://github.com/zidage/AltRaw/issues/1085) exactly. The check and dash in ThemeCheckBox use weight 700. |
+
+The production QML import test passed (1/1). The install uses the default application
+component so CPack includes Python. The first relative-prefix check failed to start Python.
+The install now resolves its absolute path. Qt deployment also needs an absolute prefix.
+The absolute-prefix install and the installed interpreter check returned 0.
+CPack, 7-Zip extraction and the isolated interpreter from the NSIS archive returned 0.
+All 4,463 Python files matched the installed tree by SHA-256. Their packed sizes total
+33,707,509 bytes in the 185,004,798-byte Debug installer. The console output, thread
+and storage boundary checks passed.
+
+**Size and ownership.** This phase adds 1,079 lines and removes 10 across 25 files.
+The shared PR adds 1,461 lines against `fd0c27067`. The largest new file is the 195-line
+runtime test. The existing large host, dialog, CMake files and catalogs only wire the new
+service, panel, package scripts, tests and translations. The service owns the child and
+temporary files. The panel owns unsaved text.
+
+No full suite, physical desktop input, Linux AppImage, native macOS execution or signing
+ran here. The macOS CI configuration includes the offline runtime tests.
 
 ## PA2
 

@@ -6,6 +6,15 @@ complements the global token, spacing, typography, icon, and motion rules in
 remains the runtime source of truth for values. This file records how each QML
 surface must use those values.
 
+## Settings > Python
+
+- Keep the pip index URL in one `BentoTile`. Put Reset and Check below the field.
+  A changed address makes the action **Save and check**. Done saves without a download.
+  Closing discards unsaved text. Reset puts the PyPI address in the field.
+- While a check runs, disable editing and show **Checking…** on the action.
+  Use `AlertBadge` for errors. Hide the last result when the user edits the URL.
+  Check narrow layouts, tab focus, both languages and both themes.
+
 ## Spot Healing
 
 - Put the bandage beside the mask buttons in `EditorAdjustmentHeader.qml`.

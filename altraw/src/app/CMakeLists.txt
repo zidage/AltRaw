@@ -42,6 +42,16 @@ if(NOT TARGET unofficial::ed25519::ed25519)
     add_library(unofficial::ed25519::ed25519 ALIAS alcedo_ed25519)
 endif()
 
+def_library(PythonActionsRuntime
+    SOURCES
+        "${ALCEDO_APP_ROOT}/python_actions_runtime.cpp"
+        "${ALCEDO_INCLUDE_ROOT}/app/python_actions_runtime.hpp"
+    PUBLIC_DEPS Qt6::Core
+)
+if(APPLE AND ALCEDO_MACOS_BUNDLE)
+    target_compile_definitions(PythonActionsRuntime PRIVATE ALTRAW_PYTHON_BUNDLE)
+endif()
+
 def_library(DownloadService
     SOURCES
         "${ALCEDO_APP_ROOT}/download_service.cpp"

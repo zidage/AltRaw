@@ -34,6 +34,7 @@
 #include "app/model_asset_catalog.hpp"
 #include "app/project_package_backend.hpp"
 #include "app/project_service.hpp"
+#include "app/python_actions_runtime.hpp"
 #include "edit/graph/develop_node_model.hpp"
 #include "edit/input/ai_denoise_model_session.hpp"
 #include "edit/input/raw_sensor_layout.hpp"
@@ -149,6 +150,8 @@ ApplicationModuleHost::ApplicationModuleHost(QObject* parent, LifecycleObserver 
   model_download_service_ =
       std::make_unique<altraw::ModelDownloadService>(*download_service_);
   RecordConstruction("ModelDownloadService", model_download_service_.get());
+  python_runtime_ = std::make_unique<altraw::PythonActionsRuntime>(this);
+  RecordConstruction("PythonActionsRuntime", python_runtime_.get());
   updates_ = std::make_unique<altraw::UpdateService>(*download_service_, this);
   RecordConstruction("UpdateService", updates_.get());
   // Loads the persisted LUT inventory without network access (plan 4.3).
@@ -1282,6 +1285,7 @@ ApplicationModuleHost::~ApplicationModuleHost() {
   destroy(lut_packages_, "LutPackageService");
   destroy(lut_library_, "LutLibraryService");
   destroy(updates_, "UpdateService");
+  destroy(python_runtime_, "PythonActionsRuntime");
   destroy(model_download_service_, "ModelDownloadService");
   destroy(download_service_, "DownloadService");
   destroy(agent_control_, "AgentControlOwner");

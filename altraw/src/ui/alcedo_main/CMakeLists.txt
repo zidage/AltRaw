@@ -502,6 +502,7 @@ target_link_libraries(AlbumBackendLib
         ImportService
         # Import defaults settings: the look of RAW history roots (#918).
         RawImportLookSettings
+        PythonActionsRuntime
         ExportService
         PipelineMgmtService
         AdjustmentTransferService
@@ -1047,6 +1048,7 @@ set(ALCEDO_MAIN_QML_FILES
     "${ALCEDO_UI_SHELL_ROOT}/qml/WelcomeProjectPreviewAdapter.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/WelcomeRecentProjectList.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/UpdateNotice.qml"
+    "${ALCEDO_UI_SHELL_ROOT}/qml/PythonSettingsPanel.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/UpdatesSettingsPanel.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/UpdatePrivacyRows.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/UpdatePrivacyDialog.qml"
@@ -1374,6 +1376,7 @@ qt_add_translations(TARGETS alcedo_main
         AlbumBackendLib
         UiLocalization
         UpdateService
+        PythonActionsRuntime
     # QML_FILES are embedded by qt_add_qml_module(), but are not guaranteed to
     # be visible to lupdate through SOURCE_TARGETS when the module is changed
     # without a full configure. Keep this list derived from the QML module list

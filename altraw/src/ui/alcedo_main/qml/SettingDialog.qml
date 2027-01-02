@@ -63,6 +63,7 @@ Dialog {
     readonly property int lutCategory: 8
     readonly property int aiModelsCategory: 9
     readonly property int aboutCategory: 10
+    readonly property int pythonCategory: 11
     // The AI Models page checks the signed AI model feed once per Settings opening, when it is
     // first shown (AI Models plan, P6).
     property bool aiModelFeedCheckedThisOpening: false
@@ -130,6 +131,7 @@ Dialog {
     }
 
     function resetPendingValues() {
+        pythonPage.resetPending()
         updatesPage.resetPending()
         swapSection.resetPending()
         pendingThemeIndex = appTheme.currentThemeIndex
@@ -234,10 +236,14 @@ Dialog {
         if (currentCategory === aiModelsCategory) {
             return qsTr("AI Models")
         }
+        if (currentCategory === pythonCategory)
+            return qsTr("Python")
         return qsTr("About")
     }
 
     function currentPageInfoText() {
+        if (currentCategory === pythonCategory)
+            return qsTr("Check downloads and verifies NumPy and Pillow without installing them. Only AltRaw uses this index.")
         if (currentCategory === 3) {
             return qsTr("The AI model runs on this computer, and no photo is uploaded. The labeling speed depends on the CPU, the GPU, and the disk.")
         }
@@ -250,6 +256,10 @@ Dialog {
     function applySettings() {
         if (!swapSection.validatePending())
             return
+        if (!pythonPage.applyPending()) {
+            currentCategory = pythonCategory
+            return
+        }
         if (!updatesPage.applyPending()) {
             currentCategory = updatesCategory
             return
@@ -473,7 +483,7 @@ Dialog {
                                 // delegate-model never completes under an
                                 // offscreen test window, so nav items would never
                                 // materialize for QML tests (and this list is
-                                // fixed at eleven entries, so eager creation is
+                                // fixed at twelve entries, so eager creation is
                                 // equivalent in production).
                                 Instantiator {
                                     model: [
@@ -487,7 +497,8 @@ Dialog {
                                         { label: qsTr("Keyboard"), icon: "qrc:/panel_icons/keyboard.svg" },
                                         { label: qsTr("LUTs and Color Management"), icon: "qrc:/panel_icons/lut-cube.svg" },
                                         { label: qsTr("AI Models"), icon: "qrc:/panel_icons/sparkles.svg" },
-                                        { label: qsTr("About"), icon: "qrc:/panel_icons/aperture.svg" }
+                                        { label: qsTr("About"), icon: "qrc:/panel_icons/aperture.svg" },
+                                        { label: qsTr("Python"), icon: "qrc:/panel_icons/box-multiple.svg" }
                                     ]
 
                                     onObjectAdded: function(index, object) {
@@ -1290,6 +1301,18 @@ Dialog {
                                 Layout.fillWidth: true
                                 updateService: appModules.updates
                                 logFolder: appModules.logFolder
+                            }
+                        }
+
+                        ScrollView {
+                            id: pythonScroll
+                            contentWidth: availableWidth
+                            clip: true
+
+                            PythonSettingsPanel {
+                                id: pythonPage
+                                width: pythonScroll.availableWidth
+                                runtime: appModules.pythonRuntime
                             }
                         }
                     }

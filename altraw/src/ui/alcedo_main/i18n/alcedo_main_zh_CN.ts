@@ -9662,6 +9662,8 @@ Create a new layer above it and draw the Mask there?</source>
 </context>
 <context>
     <name>SettingDialog</name>
+    <message><source>Python</source><translation>Python</translation></message>
+    <message><source>Check downloads and verifies NumPy and Pillow without installing them. Only AltRaw uses this index.</source><translation>检查时会下载并校验 NumPy 和 Pillow，不会安装。此镜像设置仅对 AltRaw 生效。</translation></message>
     <message><source>GPU memory swap</source><translation>GPU 内存交换</translation></message>
     <message><source>System RAM limit</source><translation>系统内存上限</translation></message>
     <message><source>Automatic</source><translation>自动</translation></message>
@@ -12863,5 +12865,23 @@ The verified backup was restored and reopened.</source>
     <message><source>Modified %1</source><translation>修改 %1 处</translation></message>
     <message><source>Removed %1</source><translation>删除 %1 处</translation></message>
     <message><source>, </source><translation>，</translation></message>
+</context>
+<context>
+    <name>PythonSettingsPanel</name>
+    <message><source>pip index URL</source><translation>pip 镜像地址</translation></message>
+    <message><source>Reset</source><translation>重置</translation></message>
+    <message><source>Checking…</source><translation>正在检查…</translation></message>
+    <message><source>Save and check</source><translation>保存并检查</translation></message>
+    <message><source>Check</source><translation>检查</translation></message>
+    <message><source>NumPy and Pillow downloads verified.</source><translation>NumPy 和 Pillow 已下载并通过校验。</translation></message>
+</context>
+<context>
+    <name>altraw::PythonActionsRuntime</name>
+    <message><source>Enter one HTTPS index URL without credentials, query or fragment.</source><translation>请输入一个 HTTPS 镜像地址，不能包含凭据、查询参数或片段。</translation></message>
+    <message><source>Cannot save the pip index.</source><translation>无法保存 pip 镜像地址。</translation></message>
+    <message><source>Cannot start packaged Python: %1</source><translation>无法启动内置 Python。%1</translation></message>
+    <message><source>Download timed out for %1.</source><translation>下载 %1 超时。</translation></message>
+    <message><source>Cannot download %1. %2</source><translation>无法下载 %1。%2</translation></message>
+    <message><source>Missing file or incorrect SHA-256 for %1.</source><translation>%1 文件缺失或 SHA-256 校验失败。</translation></message>
 </context>
 </TS>

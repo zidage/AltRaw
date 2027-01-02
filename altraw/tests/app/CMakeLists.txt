@@ -2,6 +2,30 @@
 set(ALCEDO_TEST_APP_ROOT "${ALCEDO_TEST_ROOT}/app")
 include("${ALCEDO_TEST_ROOT}/cmake/AlcedoTestRegistration.cmake")
 
+add_executable(PythonActionsRuntimeTest ${ALCEDO_TEST_ROOT}/app/python_actions_runtime_test.cpp)
+target_link_libraries(PythonActionsRuntimeTest PRIVATE PythonActionsRuntime Qt6::Network GTest::gtest)
+add_dependencies(PythonActionsRuntimeTest PythonActionsFiles)
+target_compile_definitions(PythonActionsRuntimeTest PRIVATE
+    PYTHON_ACTIONS_ROOT="${actions_root}" PYTHON_ACTIONS_EXE="${actions_exe}"
+    PYTHON_ACTIONS_VERIFY="${actions_dir}/verify.py")
+if(WIN32)
+    set(test_site Lib/site-packages)
+else()
+    set(test_site lib/python3.13/site-packages)
+endif()
+set(test_python "$<TARGET_FILE_DIR:PythonActionsRuntimeTest>/python")
+configure_file(python_mirror_fixture.py python_mirror_fixture.py @ONLY)
+set_property(TARGET PythonActionsRuntimeTest APPEND PROPERTY LINK_DEPENDS
+    "${CMAKE_CURRENT_BINARY_DIR}/python_mirror_fixture.py" "${CMAKE_BINARY_DIR}/python-runtime.stamp")
+# Only the test executable sees the local mirror fixture. Its copy cannot enter the install.
+add_custom_command(TARGET PythonActionsRuntimeTest POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${actions_root}" "${test_python}"
+    COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_BINARY_DIR}/python_mirror_fixture.py"
+            "${test_python}/${test_site}/sitecustomize.py" VERBATIM)
+gtest_discover_tests(PythonActionsRuntimeTest TEST_PREFIX "PythonActionsRuntimeTest."
+    PROPERTIES RESOURCE_LOCK python_mirror_fixture LABELS "ci_core_flow")
+alcedo_register_test_target(PythonActionsRuntimeTest app ci_core)
+
 add_executable(PhotoshopLocatorTest ${ALCEDO_TEST_ROOT}/app/photoshop_locator_test.cpp)
 target_include_directories(PhotoshopLocatorTest PRIVATE ${ALCEDO_INCLUDE_DIR})
 target_link_libraries(PhotoshopLocatorTest PRIVATE PhotoshopLocator GTest::gtest_main)

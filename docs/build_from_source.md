@@ -398,6 +398,18 @@ cmake --build --preset macos_debug --target tidy
 
 ## 7) Packaging / 打包
 
+The first build of `alcedo_main` or `PythonActionsRuntimeTest` downloads the three files
+for the target in [the Python lock](../scripts/python_actions/lock.json). For an offline build,
+put these files with their original names in `<build-dir>/python-downloads/` first.
+CMake checks each SHA-256. The build and install run the private interpreter with `-I -B`
+to check native imports, licenses and installed size. No system Python or pip install is needed
+for this step. Only **Settings > Python > Check** contacts the saved index.
+
+首次构建 `alcedo_main` 或 `PythonActionsRuntimeTest` 时会下载[锁定清单](../scripts/python_actions/lock.json)
+中对应平台的三个文件。离线构建前请按原文件名放入 `<构建目录>/python-downloads/`。
+CMake 逐个校验 SHA-256。构建和安装时使用内置解释器以 `-I -B` 检查原生模块、许可文件和安装大小。
+该步骤无需系统 Python 或 pip。只有在“设置 > Python”中点击检查才会访问保存的镜像。
+
 Windows:
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/package_windows.ps1 -BuildDir build/release -Preset win_release

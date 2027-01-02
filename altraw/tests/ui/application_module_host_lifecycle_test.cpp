@@ -100,6 +100,9 @@ TEST_F(ApplicationModuleHostLifecycleTests,
     EXPECT_NE(host.background_tasks(), nullptr);
     EXPECT_NE(host.interaction_policy(), nullptr);
     EXPECT_NE(host.model_download(), nullptr);
+    ASSERT_NE(host.python_runtime(), nullptr);
+    EXPECT_FALSE(host.python_runtime()->checking());
+    EXPECT_FALSE(host.python_runtime()->verified());
     EXPECT_NE(host.updates(), nullptr);
     EXPECT_NE(host.lut_library(), nullptr);
     EXPECT_NE(host.lut_packages(), nullptr);
@@ -138,6 +141,7 @@ TEST_F(ApplicationModuleHostLifecycleTests,
         {"interactionPolicy", "altraw::ui::InteractionPolicyController*"},
         {"agentControl", "altraw::ui::AgentControlOwner*"},
         {"modelDownload", "altraw::ui::ModelDownloadController*"},
+        {"pythonRuntime", "altraw::PythonActionsRuntime*"},
         {"updates", "altraw::UpdateService*"},
         {"lutLibrary", "altraw::LutLibraryService*"},
         {"lutPackages", "altraw::LutPackageService*"},

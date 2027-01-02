@@ -1078,6 +1078,9 @@ endif()
 # Explorer caches shortcut icons by path. Give each icon revision a new file name.
 set(ALTRAW_SHORTCUT_ICON "altraw_bluebar_02.ico")
 add_subdirectory(${CMAKE_SOURCE_DIR}/altraw/src)
+if(TARGET alcedo_main)
+    include(scripts/python_actions/runtime.cmake)
+endif()
 if(ALCEDO_BUILD_TESTS)
     add_subdirectory(${CMAKE_SOURCE_DIR}/altraw/tests)
 endif()
@@ -1280,6 +1283,7 @@ if(TARGET ${ALCEDO_MAIN_BIN})
         if(APPLE)
             alcedo_remove_installed_metal_runtime_libs("${CMAKE_INSTALL_BINDIR}/metallib")
         endif()
+        install_python_actions("${CMAKE_INSTALL_BINDIR}")
         install(TARGETS alcedo_update_installer
             RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
         )
@@ -1832,6 +1836,8 @@ if(APPLE AND ALCEDO_MACOS_BUNDLE AND TARGET ${ALCEDO_MAIN_BIN})
          endif()
         "
     )
+
+    install_python_actions("${_alcedo_macos_app_bundle}/Contents/Resources")
 
     # Sign only after all bundle mutations are complete.
     if(NOT "${ALCEDO_MACOS_CODESIGN_IDENTITY}" STREQUAL "")

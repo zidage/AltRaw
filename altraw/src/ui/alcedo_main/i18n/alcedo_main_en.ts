@@ -6058,6 +6058,8 @@ Create a new layer above it and draw the Mask there?</source>
 </context>
 <context>
     <name>SettingDialog</name>
+    <message><source>Python</source><translation>Python</translation></message>
+    <message><source>Check downloads and verifies NumPy and Pillow without installing them. Only AltRaw uses this index.</source><translation>Check downloads and verifies NumPy and Pillow without installing them. Only AltRaw uses this index.</translation></message>
     <message>
         <location filename="../qml/SettingDialog.qml" line="+164"/>
         <source>Settings applied</source>
@@ -7973,5 +7975,23 @@ The verified backup was restored and reopened.</translation>
     <message><source>Could not find a source</source><translation>Could not find a source</translation></message>
     <message><source>Retry</source><translation>Retry</translation></message>
     <message><source>Discard</source><translation>Discard</translation></message>
+</context>
+<context>
+    <name>PythonSettingsPanel</name>
+    <message><source>pip index URL</source><translation>pip index URL</translation></message>
+    <message><source>Reset</source><translation>Reset</translation></message>
+    <message><source>Checking…</source><translation>Checking…</translation></message>
+    <message><source>Save and check</source><translation>Save and check</translation></message>
+    <message><source>Check</source><translation>Check</translation></message>
+    <message><source>NumPy and Pillow downloads verified.</source><translation>NumPy and Pillow downloads verified.</translation></message>
+</context>
+<context>
+    <name>altraw::PythonActionsRuntime</name>
+    <message><source>Enter one HTTPS index URL without credentials, query or fragment.</source><translation>Enter one HTTPS index URL without credentials, query or fragment.</translation></message>
+    <message><source>Cannot save the pip index.</source><translation>Cannot save the pip index.</translation></message>
+    <message><source>Cannot start packaged Python: %1</source><translation>Cannot start packaged Python: %1</translation></message>
+    <message><source>Download timed out for %1.</source><translation>Download timed out for %1.</translation></message>
+    <message><source>Cannot download %1. %2</source><translation>Cannot download %1. %2</translation></message>
+    <message><source>Missing file or incorrect SHA-256 for %1.</source><translation>Missing file or incorrect SHA-256 for %1.</translation></message>
 </context>
 </TS>

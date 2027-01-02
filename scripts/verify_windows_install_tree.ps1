@@ -57,6 +57,8 @@ $shortcutIconName = 'altraw_bluebar_02.ico'
 $requiredFiles = @(
     'alcedo_main.exe',
     'alcedo-cli.exe',
+    'python\python.exe',
+    'python\python313.dll',
     $shortcutIconName,
     'alcedo_mind.exe',
     'DirectML.dll',
