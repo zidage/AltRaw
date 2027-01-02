@@ -402,7 +402,7 @@ void EditorNodeController::RestoreAdjustmentPage() { SyncSessionAdjustmentNode(f
 
 auto EditorNodeController::has_selected_mixer() const -> bool {
   const auto* node = NodeFor(selected_node_id_);
-  return selected_node_count() == 1 && node && !node->mixer_inputs.empty();
+  return selected_node_count() == 1 && node && node->IsMixer();
 }
 
 void EditorNodeController::SyncSessionAdjustmentNode(bool seal_open_sequence) {
@@ -417,7 +417,7 @@ void EditorNodeController::SyncSessionAdjustmentNode(bool seal_open_sequence) {
     (void)session_->enqueueNodeSwitchBoundary();
   }
   const auto* node = NodeFor(selected_node_id_);
-  if (!node || (!node->mixer_inputs.empty() && !has_selected_mixer())) {
+  if (!node || (node->IsMixer() && !has_selected_mixer())) {
     session_->ApplySelectedAdjustmentNode({}, EditorNodeKind::ColorGrade);
     return;
   }
@@ -486,7 +486,7 @@ auto EditorNodeController::selected_node_deletion_protected() const -> bool {
 
 auto EditorNodeController::supported_adjustment_panels() const -> QStringList {
   const auto* node = NodeFor(selected_node_id_);
-  if (!node || (!node->mixer_inputs.empty() && !has_selected_mixer())) return {};
+  if (!node || (node->IsMixer() && !has_selected_mixer())) return {};
   QStringList panels;
   for (const auto panel : SupportedAdjustmentPanels(node->node_kind)) {
     panels.push_back(QString::fromUtf8(panel.data(), static_cast<int>(panel.size())));
@@ -528,7 +528,8 @@ auto EditorNodeController::can_delete_selected_nodes() const -> bool {
   return std::all_of(selected_node_ids_.begin(), selected_node_ids_.end(),
                      [this](const NodeId& node_id) {
                        const auto* node = NodeFor(node_id);
-                       return node != nullptr && node->node_kind == EditorNodeKind::ColorGrade &&
+                       return node &&
+                              (node->node_kind == EditorNodeKind::ColorGrade || node->IsMixer()) &&
                               !node->deletion_protected;
                      });
 }
@@ -540,6 +541,11 @@ auto EditorNodeController::incomplete_draft() const -> bool {
 auto EditorNodeController::incomplete_draft_instruction() const -> QString {
   if (!incomplete_draft()) {
     return {};
+  }
+  for (const auto& node : draft_->Nodes()) {
+    if (node.IsMixer() && node.mixer_inputs.size() < 2)
+      return tr(
+          "Drag two different outputs onto the Mixer. The preview keeps the last complete edit.");
   }
   return tr("Connect every required input and complete each path from Develop to DRT.");
 }
@@ -1126,7 +1132,11 @@ bool EditorNodeController::duplicateColorGrade(const QString& node_id) {
   return SubmitConnected({selected_node_id_, DuplicateGrade{}}, {});
 }
 
-bool EditorNodeController::addCleanColorGrade() {
+bool EditorNodeController::addCleanColorGrade() { return addManualNode("nodes.addSerial", {}); }
+
+bool EditorNodeController::addManualNode(const QString& command, const QVariant& position) {
+  const bool grade = command == "nodes.addSerial";
+  if (!grade && command != "nodes.addParallel" && command != "nodes.addLayer") return false;
   if (!ValidateCommandState()) {
     return false;
   }
@@ -1134,10 +1144,12 @@ bool EditorNodeController::addCleanColorGrade() {
     return false;
   }
   const auto   uuid = QUuid::createUuid().toString(QUuid::WithoutBraces).toLower().toStdString();
-  const NodeId new_id{"grade." + uuid};
+  const NodeId new_id{(grade ? "grade." : "mixer.") + uuid};
   SetCommandActive(true);
   const auto reset_active = qScopeGuard([this] { SetCommandActive(false); });
-  auto       mutation     = draft_->AddColorGrade(new_id);
+  const auto kind =
+      command == "nodes.addParallel" ? EditorNodeKind::ParallelMixer : EditorNodeKind::LayerMixer;
+  auto mutation = grade ? draft_->AddColorGrade(new_id) : draft_->AddMixer(new_id, kind);
   if (!mutation.succeeded) {
     SetLastError(PresentNodeGraphDraftMutation(mutation));
     return false;
@@ -1146,7 +1158,10 @@ bool EditorNodeController::addCleanColorGrade() {
     return false;
   }
   if (layout_store_ != nullptr) {
-    layout_store_->AssignStagingPosition(new_id, snapshot_);
+    if (position.canConvert<QPointF>())
+      layout_store_->PlaceNear(new_id, position.toPointF(), draft_->CurrentSnapshot());
+    else
+      layout_store_->AssignStagingPosition(new_id, snapshot_);
     const auto pos = layout_store_->NodePosition(new_id);
     if (graph_adapter_ != nullptr && pos.has_value()) {
       graph_adapter_->SetNodeItemPosition(new_id, *pos);
@@ -1280,11 +1295,10 @@ bool EditorNodeController::deleteSelectedNodes() {
     SetLastError(tr("No node is selected"));
     return false;
   }
-  // Validate the whole selection before touching the draft so a rejected set
-  // leaves selection, draft, visuals, and history unchanged.
-  for (const auto& node_id : selected_node_ids_) {
-    if (!IsColorGrade(node_id)) {
-      SetLastError(tr("Only a Color Grade can be deleted"));
+  for (const auto& id : selected_node_ids_) {
+    const auto* node = NodeFor(id);
+    if (!node || (node->node_kind != EditorNodeKind::ColorGrade && !node->IsMixer())) {
+      SetLastError(tr("The selection contains a protected node"));
       return false;
     }
   }
@@ -1563,7 +1577,8 @@ bool EditorNodeController::editMaskRow(const QString& node_id, const QString& ma
 }
 
 QVariantMap EditorNodeController::selected_mixer() const {
-  if (!has_selected_mixer() || draft_) return {};
+  if (!has_selected_mixer()) return {};
+  if (draft_) return PresentMixer(draft_->CurrentSnapshot(), *NodeFor(selected_node_id_));
   return PresentMixer(snapshot_, *NodeFor(selected_node_id_));
 }
 
@@ -1593,10 +1608,39 @@ QVariantMap EditorNodeController::previewMixerChange(const QString& owner, const
   }
 }
 
+bool EditorNodeController::setMixerKind(bool layer) {
+  if (!ValidateCommandState() || !has_selected_mixer()) return false;
+  const auto* node = NodeFor(selected_node_id_);
+  if (layer == node->layer_mode.has_value()) return false;
+  if (!draft_)
+    return SubmitConnected(
+        {selected_node_id_, ConvertMixer{layer ? MixerKind::Layer : MixerKind::Parallel}}, {});
+  SetCommandActive(true);
+  const auto reset    = qScopeGuard([this] { SetCommandActive(false); });
+  auto       mutation = draft_->EditMixer(
+      selected_node_id_, layer ? EditorNodeKind::LayerMixer : EditorNodeKind::ParallelMixer,
+      layer ? std::optional{LayerMode::Normal} : std::nullopt, node->mixer_inputs);
+  if (!FinishWiring(mutation)) return false;
+  SyncSessionAdjustmentNode(false);
+  return true;
+}
+
 bool EditorNodeController::changeMixer(const QString& owner, const QString& action,
                                        const QString& port, const QVariantList& sources) {
+  if (draft_ && action == "mode" && has_selected_mixer() && owner == selected_node_id_string() &&
+      ValidateCommandState()) {
+    bool        valid = false;
+    const auto  mode  = port.toInt(&valid);
+    const auto* node  = NodeFor(selected_node_id_);
+    if (!valid || mode < 0 || mode > int(LayerMode::Difference) || !node->layer_mode) return false;
+    SetCommandActive(true);
+    const auto reset = qScopeGuard([this] { SetCommandActive(false); });
+    return FinishWiring(draft_->EditMixer(selected_node_id_, node->node_kind,
+                                          static_cast<LayerMode>(mode), node->mixer_inputs));
+  }
   if (!ValidateCommandState() || draft_ || !has_selected_mixer() ||
-      owner != selected_node_id_string() || session_->active_adjustment_panel() != "mixer")
+      owner != selected_node_id_string() ||
+      (session_->active_adjustment_panel() != "mixer" && NodeFor(selected_node_id_)->layer_mode))
     return false;
   const auto document = session_->pipeline_document();
   if (!document) return false;
@@ -1613,21 +1657,17 @@ bool EditorNodeController::changeMixer(const QString& owner, const QString& acti
 bool EditorNodeController::moveLayerInput(const QString& mixer, const QString& port,
                                           const QString& target_mixer, const QString& target_port) {
   if (!ValidateCommandState()) return false;
-  if (draft_) {
+  if (draft_ && (selected_node_id_string() != mixer || !has_selected_mixer())) {
     SetLastError(tr("Finish the node graph before changing Mask Groups"));
     return false;
   }
-  const auto  id       = NodeIdFromQString(mixer);
-  const auto  document = session_->pipeline_document();
-  const auto* owner =
-      document ? dynamic_cast<const MixerNodeModel*>(document->Graph().FindNode(id)) : nullptr;
-  if (mixer != target_mixer || !owner || !owner->Mode()) {
+  const auto id = NodeIdFromQString(mixer);
+  const auto* owner = NodeFor(id);
+  if (mixer != target_mixer || !owner || !owner->layer_mode) {
     SetLastError(tr("Move inputs within the same Layer Mixer"));
     return false;
   }
-  // Both handles name ports. Move directly in saved order, even for a foreground drop.
-  ReorderMixerInputs move;
-  for (const auto& input : owner->InputPorts()) move.order.push_back(input.id);
+  ReorderMixerInputs move{owner->mixer_inputs};
   auto&      order = move.order;
   const auto from  = std::find(order.begin(), order.end(), PortId{port.toStdString()});
   const auto to    = std::find(order.begin(), order.end(), PortId{target_port.toStdString()});
@@ -1642,6 +1682,12 @@ bool EditorNodeController::moveLayerInput(const QString& mixer, const QString& p
     std::rotate(from, from + 1, to + 1);
   else
     std::rotate(to, from, from + 1);
+  if (draft_) {
+    SetCommandActive(true);
+    const auto reset = qScopeGuard([this] { SetCommandActive(false); });
+    return FinishWiring(
+        draft_->EditMixer(id, owner->node_kind, owner->layer_mode, std::move(order)));
+  }
   return SubmitConnected({id, std::move(move)}, {});
 }
 
@@ -1882,49 +1928,37 @@ auto EditorNodeController::FinishConnected(const EditorSessionResult& result) ->
 bool EditorNodeController::requestConnect(const QString& source_node_id,
                                           const QString& destination_node_id,
                                           const QString& input) {
-  if (!ValidateCommandState()) {
-    if (graph_adapter_ != nullptr) {
-      graph_adapter_->hideConnectorPreview();
-    }
-    return false;
-  }
-  const auto* owner    = NodeFor(NodeIdFromQString(destination_node_id));
-  const auto* producer = NodeFor(NodeIdFromQString(source_node_id));
-  // A disconnected Grade still needs its input. Keep that incomplete wire in the draft.
-  if (!draft_ && producer && !producer->detached && owner && !owner->mixer_inputs.empty()) {
-    if (graph_adapter_) graph_adapter_->hideConnectorPreview();
-    const PortId port{input.toStdString()};
-    if (input.isEmpty() || std::find(owner->mixer_inputs.begin(), owner->mixer_inputs.end(),
-                                     port) == owner->mixer_inputs.end()) {
-      SetLastError(tr("Mixer %1 no longer has input %2").arg(destination_node_id, input));
-      return false;
-    }
-    const auto source = NodeIdFromQString(source_node_id);
-    for (const auto& edge : ActiveEdges()) {
-      if (edge.destination_node_id == owner->node_id && edge.destination_port_id == port &&
-          edge.source_node_id == source) {
-        SetLastError({});
-        return true;
-      }
-    }
-    return SubmitConnected({owner->node_id, ReconnectMixerInput{port, source}}, {});
-  }
-  if (!EnsureDraft()) {
-    if (graph_adapter_ != nullptr) {
-      graph_adapter_->hideConnectorPreview();
-    }
-    return false;
-  }
+  return editWire(source_node_id, destination_node_id, input, {});
+}
+
+bool EditorNodeController::editWire(const QString& source_id, const QString& destination_id,
+                                    const QString& input, const QVariantMap& previous) {
+  if (graph_adapter_) graph_adapter_->hideConnectorPreview();
+  if (!ValidateCommandState() || !EnsureDraft()) return false;
   SetCommandActive(true);
   const auto reset_active = qScopeGuard([this] { SetCommandActive(false); });
-  const auto source       = NodeIdFromQString(source_node_id);
-  const auto destination  = NodeIdFromQString(destination_node_id);
-  auto       mutation     = input.isNull()
-                                ? draft_->Connect(source, destination)
-                                : draft_->Connect(source, destination, PortId{input.toStdString()});
-  if (graph_adapter_ != nullptr) {
-    graph_adapter_->hideConnectorPreview();
+  const auto                              source       = NodeIdFromQString(source_id);
+  const auto                              destination  = NodeIdFromQString(destination_id);
+  std::optional<EditorNodeEdgeProjection> prior;
+  if (!previous.isEmpty()) {
+    prior = EditorNodeEdgeProjection{NodeIdFromQString(previous.value("source").toString()),
+                                     PortId{"image"},
+                                     NodeIdFromQString(previous.value("destination").toString()),
+                                     PortId{previous.value("input").toString().toStdString()}};
   }
+  const auto mutation = destination.Empty() && prior
+                            ? draft_->Disconnect(*prior)
+                            : draft_->Wire(source, destination, PortId{input.toStdString()}, prior);
+  if (layout_store_ && mutation.succeeded && !mutation.no_op) {
+    for (const auto& id : {source, destination}) {
+      if (const auto pos = layout_store_->NodePosition(id))
+        layout_store_->SetNodePosition(id, *pos);
+    }
+  }
+  return FinishWiring(mutation);
+}
+
+bool EditorNodeController::FinishWiring(const EditorNodeGraphDraftMutation& mutation) {
   if (!mutation.succeeded || mutation.no_op) {
     if (draft_->DeltaEmpty()) DiscardDraft();
     if (!mutation.succeeded) {
@@ -1937,13 +1971,7 @@ bool EditorNodeController::requestConnect(const QString& source_node_id,
   if (!ApplyDraftMutationToAdapter(mutation)) {
     return false;
   }
-  // A manual wire preserves its two endpoints, even when it reverses their rank.
-  if (layout_store_) {
-    for (const auto& id : {source, destination}) {
-      if (const auto pos = layout_store_->NodePosition(id))
-        layout_store_->SetNodePosition(id, *pos);
-    }
-  }
+  if (mutation.mixer_layout_changed) emit SelectionChanged();
   emit DraftStateChanged();
   emit ActionAvailabilityChanged();
   return MaybeSubmitDraft();
@@ -2047,6 +2075,17 @@ auto EditorNodeController::ApplyDraftMutationToAdapter(
     const altraw::EditorNodeGraphDraftMutation& mutation) -> bool {
   if (graph_adapter_ == nullptr || graph_adapter_->graph() == nullptr) {
     return true;
+  }
+  if (mutation.mixer_layout_changed) {
+    if (applyToGraph(graph_adapter_.data())) {
+      ApplyLayoutToAdapter();
+      ApplyLiveSelectionToAdapter();
+      return true;
+    }
+    draft_->RestoreLastMutation();
+    ApplyLayoutToAdapter();
+    if (draft_->DeltaEmpty()) DiscardDraft();
+    return false;
   }
   const auto result = graph_adapter_->ApplyMutation(mutation);
   if (result.succeeded) {

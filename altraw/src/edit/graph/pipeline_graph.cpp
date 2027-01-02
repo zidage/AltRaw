@@ -14,6 +14,7 @@
 #include "edit/graph/copy_on_write.hpp"
 #include "edit/graph/mixer_node_model.hpp"
 #include "edit/graph/scene_topology.hpp"
+#include "edit/graph/topology_position.hpp"
 #include "edit/operators/models/builtin_type_ids.hpp"
 
 namespace altraw {
@@ -201,7 +202,13 @@ auto PipelineGraph::ApplyTopologyDelta(const std::vector<TopologyNodeRemoval>&  
         const auto* before =
             dynamic_cast<const MixerNodeModel*>(nodes_[removal.original_index].get());
         const auto* after = dynamic_cast<const MixerNodeModel*>(insertion.node.get());
-        if (!before || !after || removal.original_index != insertion.final_index ||
+        if (!before || !after ||
+            !RetainsMixerPosition(
+                removal.original_index, insertion.final_index, removed_nodes, inserted_nodes,
+                [](const auto& item) { return std::pair{item.original_index, item.id}; },
+                [](const auto& item) {
+                  return std::pair{item.final_index, item.node ? item.node->Id() : NodeId{}};
+                }) ||
             before->ToJson() == after->ToJson()) {
           return error("Only a changed Mixer can replace a node at its original index");
         }

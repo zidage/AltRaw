@@ -551,7 +551,7 @@ TEST_F(EditorNodesPanelQmlTest, ReduceMotionMakesRelatedFoldsImmediate) {
   EXPECT_NEAR(drawer->property("foldProgress").toReal(), 0.0, 0.001);
 }
 
-TEST_F(EditorNodesPanelQmlTest, SwitchContextMenuOffersConnectedChoicesWithoutEditing) {
+TEST_F(EditorNodesPanelQmlTest, SwitchContextMenuOffersNodeTypesWithoutEditing) {
   OpenNodesPage();
   WaitUntilGraphReady();
   auto* toggle = Find("editorShowLayers");
@@ -590,7 +590,7 @@ TEST_F(EditorNodesPanelQmlTest, BulkDrawerCommandsUseTheMenuAndLeaveHistoryAlone
   }
 }
 
-TEST_F(EditorNodesPanelQmlTest, AddChordAndMenuProduceTheSameConnections) {
+TEST_F(EditorNodesPanelQmlTest, AddChordAndMenuPlaceIndependentNodes) {
   OpenNodesPage();
   WaitUntilGraphReady();
   auto* body = Find("editorNodesPageBody");
@@ -607,30 +607,29 @@ TEST_F(EditorNodesPanelQmlTest, AddChordAndMenuProduceTheSameConnections) {
                                           Q_ARG(QVariant, QVariant(int(key))),
                                           Q_ARG(QVariant, QVariant(int(Qt::AltModifier)))));
     ASSERT_TRUE(handled.toBool());
-    ASSERT_EQ(backend_.edit_node_graph_count(), before + 1) << nodes->last_error().toStdString();
-    const auto chord   = nodes->selected_node_id_string();
-    const auto outputs = nodes->insertionTargets(chord);
-    ASSERT_EQ(outputs.size(), 1);
+    const auto expected = key == Qt::Key_S   ? "colorGrade"
+                          : key == Qt::Key_P ? "parallelMixer"
+                                             : "layerMixer";
+    const auto writes   = key == Qt::Key_S ? 1 : 0;
+    ASSERT_EQ(backend_.edit_node_graph_count(), before + writes)
+        << nodes->last_error().toStdString();
+    const auto chord = nodes->selected_node_id_string();
+    EXPECT_EQ(nodes->selected_node_kind(), expected);
+    EXPECT_EQ(nodes->ActiveEdges().size(), 2u);
     nodes->selectDrt();
     OpenViewMenu();
     auto* row = Find(id);
     ASSERT_NE(row, nullptr);
     Click(window_, row);
-    ASSERT_EQ(backend_.edit_node_graph_count(), before + 2) << nodes->last_error().toStdString();
+    ASSERT_EQ(backend_.edit_node_graph_count(), before + 2 * writes);
     EXPECT_NE(nodes->selected_node_id_string(), chord);
-    EXPECT_EQ(nodes->selected_node_kind(), "colorGrade");
-    auto next = nodes->insertionTargets(nodes->selected_node_id_string());
-    ASSERT_EQ(next.size(), 1);
-    if (key == Qt::Key_S) {
-      EXPECT_EQ(next.first().toMap().value("destination"), "drt");
-    } else {
-      nodes->selectNextBackboneNode();
-      EXPECT_EQ(nodes->selected_node_kind(), key == Qt::Key_P ? "parallelMixer" : "layerMixer");
-    }
+    EXPECT_EQ(nodes->selected_node_kind(), expected);
+    EXPECT_EQ(nodes->ActiveEdges().size(), 2u);
+    if (key != Qt::Key_S) ASSERT_TRUE(nodes->cancelDraft());
   }
 }
 
-TEST_F(EditorNodesPanelQmlTest, SharedOutputAsksForDestinationAndClosesWhenItsEdgeChanges) {
+TEST_F(EditorNodesPanelQmlTest, AddingAGradeKeepsBothReadersOfASharedOutput) {
   OpenNodesPage();
   WaitUntilGraphReady();
   auto*      nodes   = Controller();
@@ -648,18 +647,12 @@ TEST_F(EditorNodesPanelQmlTest, SharedOutputAsksForDestinationAndClosesWhenItsEd
                                         Q_ARG(QVariant, QVariant(int(Qt::Key_S))),
                                         Q_ARG(QVariant, QVariant(int(Qt::AltModifier)))));
   ASSERT_TRUE(handled.toBool());
-  auto* menu = window_->findChild<QObject*>("editorNodesDestinations");
-  ASSERT_NE(menu, nullptr);
-  EXPECT_TRUE(menu->property("visible").toBool());
-  EXPECT_EQ(menu->property("count").toInt(), 2);
-  EXPECT_EQ(backend_.edit_node_graph_count(), before);
-  ASSERT_TRUE(nodes->insertConnected("nodes.addSerial", targets.last().toMap(), {}));
-  ProcessEvents();
-  EXPECT_FALSE(menu->property("visible").toBool());
+  EXPECT_EQ(nodes->insertionTargets("develop"), targets);
+  EXPECT_TRUE(nodes->insertionTargets(nodes->selected_node_id_string()).empty());
   EXPECT_EQ(backend_.edit_node_graph_count(), before + 1);
 }
 
-TEST_F(EditorNodesPanelQmlTest, CanvasPickCancelsWithoutAnEditAndKeepsGraphCoordinates) {
+TEST_F(EditorNodesPanelQmlTest, CanvasAddKeepsGraphCoordinatesAndExistingConnections) {
   OpenNodesPage();
   WaitUntilGraphReady();
   auto* nodes = Controller();
@@ -681,14 +674,9 @@ TEST_F(EditorNodesPanelQmlTest, CanvasPickCancelsWithoutAnEditAndKeepsGraphCoord
   ASSERT_EQ(menu->property("origin").toString(), "canvas");
   EXPECT_EQ(menu->property("placement").toPointF(), expected);
   Click(window_, Find("nodes.addSerial"));
-  EXPECT_EQ(menu->property("picking").toString(), "nodes.addSerial");
-  QVariant handled;
-  ASSERT_TRUE(QMetaObject::invokeMethod(body, "dispatchGraphKey", Q_RETURN_ARG(QVariant, handled),
-                                        Q_ARG(QVariant, QVariant(int(Qt::Key_Escape))),
-                                        Q_ARG(QVariant, QVariant(0))));
-  EXPECT_TRUE(handled.toBool());
-  EXPECT_TRUE(menu->property("picking").toString().isEmpty());
-  EXPECT_EQ(backend_.edit_node_graph_count(), 0);
+  EXPECT_EQ(nodes->selected_node_kind(), "colorGrade");
+  EXPECT_EQ(nodes->ActiveEdges().size(), 2u);
+  EXPECT_EQ(backend_.edit_node_graph_count(), 1);
 }
 
 TEST_F(EditorNodesPanelQmlTest, OpenNodesPageBindsTheLiveQanAdapterOnTheController) {
@@ -881,7 +869,7 @@ TEST_F(EditorNodesPanelQmlTest, ConnectorMovePromotesPermanentEdgesFromAcceptedP
   ASSERT_TRUE(nodes->requestConnect(QStringLiteral("develop"), NodeIdToQString(extra)));
   ASSERT_TRUE(nodes->requestConnect(NodeIdToQString(extra), QStringLiteral("grade.primary")));
   ASSERT_TRUE(nodes->requestConnect(QStringLiteral("grade.primary"), QStringLiteral("drt")));
-  QTRY_COMPARE_WITH_TIMEOUT(backend_.edit_node_graph_count(), 1, 2000);
+  QTRY_COMPARE_WITH_TIMEOUT(backend_.edit_node_graph_count(), 2, 2000);
   EXPECT_EQ(adapter->topology_replace_count(), replace_count);
   EXPECT_FALSE(nodes->incomplete_draft());
   EXPECT_NE(adapter->EdgeFor(EditorNodeEdgeProjection{NodeId{"develop"}, PortId{"image"}, extra,
@@ -1259,7 +1247,7 @@ TEST_F(EditorNodesPanelQmlTest, OrdinaryDraftEditsDoNotReplaceQanTopology) {
   ProcessEvents();
   const auto applies  = nodes->completed_projection_apply_count();
   const auto replaces = adapter->topology_replace_count();
-  // Wiring the detached grade after Develop is a draft edit: grade.primary is half connected.
+  // The new Grade still needs an output. The primary path remains connected.
   ASSERT_TRUE(nodes->requestConnect(QStringLiteral("develop"),
                                     QString::fromUtf8(extra.Value().data(),
                                                       static_cast<int>(extra.Value().size()))));
@@ -1610,6 +1598,87 @@ TEST_F(EditorNodesPanelQmlTest, FirstNodesLoaderShowsDefaultGraphDelegates) {
   ASSERT_NE(view, nullptr);
   EXPECT_TRUE(view->isVisible());
   EXPECT_LT(loader_ms, 100);
+}
+
+TEST_F(EditorNodesPanelQmlTest, DragToMixerBodyAppendsAndDragFromInputToCanvasRemovesOneWire) {
+  OpenNodesPage();
+  WaitUntilGraphReady();
+  auto* nodes = Controller();
+  auto* view  = Find("editorNodesGraphView");
+  ASSERT_NE(view, nullptr);
+  ASSERT_TRUE(nodes->addManualNode("nodes.addLayer", QPointF(12, 16)));
+  const auto mixer = nodes->selected_node_id();
+  const auto name  = nodes->selected_node_id_string();
+  auto*      graph = Adapter();
+  auto       place = [&] {
+    graph->setNodePosition("develop", 12, 16);
+    graph->setNodePosition("grade.primary", 12, 104);
+    graph->setNodePosition(name, 12, 256);
+    graph->setNodePosition("drt", 12, 368);
+    ProcessEvents();
+  };
+  const auto center = [](QQuickItem* item) {
+    return item->mapToScene(item->boundingRect().center()).toPoint();
+  };
+  auto drag = [&](QPoint start, QPoint end) {
+    QTest::mousePress(window_, Qt::LeftButton, Qt::NoModifier, start);
+    QTest::mouseMove(window_, (start + end) / 2, 12);
+    QTest::mouseMove(window_, end, 12);
+    QTest::mouseRelease(window_, Qt::LeftButton, Qt::NoModifier, end);
+    ProcessEvents();
+  };
+  for (const auto& source : {NodeId{"develop"}, NodeId{"grade.primary"}}) {
+    place();
+    auto* port = graph->OutputPortFor(source, PortId{"image"});
+    ASSERT_NE(port, nullptr);
+    ASSERT_TRUE(graph->NodeFor(mixer));
+    drag(center(port), center(graph->NodeFor(mixer)->getItem()));
+    ASSERT_TRUE(nodes->last_error().isEmpty()) << nodes->last_error().toStdString();
+  }
+  ASSERT_EQ(graph->inputIds(name).size(), 2) << warnings_.join('\n').toStdString();
+  EXPECT_EQ(nodes->ActiveEdges().size(), 4u);
+  place();
+  const auto input = graph->inputIds(name).back();
+  auto*      port  = graph->InputPortFor(mixer, PortId{input.toStdString()});
+  ASSERT_NE(port, nullptr);
+  drag(center(port), view->mapToScene(QPointF(view->width() - 24, 70)).toPoint());
+  EXPECT_EQ(graph->inputIds(name).size(), 1);
+  EXPECT_EQ(nodes->ActiveEdges().size(), 3u);
+  EXPECT_TRUE(nodes->incomplete_draft());
+  EXPECT_TRUE(nodes->cancelDraft());
+  EXPECT_EQ(backend_.edit_node_graph_count(), 0);
+}
+
+TEST_F(EditorNodesPanelQmlTest, DeleteOnThirdGradeRemovesItsPortAndCommitsImmediately) {
+  OpenNodesPage();
+  WaitUntilGraphReady();
+  auto* nodes = Controller();
+  auto* view  = Find("editorNodesGraphView");
+  ASSERT_NE(view, nullptr);
+  ASSERT_TRUE(nodes->addManualNode("nodes.addParallel", {}));
+  const auto mixer = nodes->selected_node_id_string();
+  ASSERT_TRUE(nodes->requestConnect("develop", mixer));
+  ASSERT_TRUE(nodes->requestConnect("grade.primary", mixer));
+  ASSERT_TRUE(nodes->requestConnect(mixer, "drt"));
+  ProcessEvents();
+  const auto first_two = Adapter()->inputIds(mixer);
+  ASSERT_EQ(first_two.size(), 2);
+  ASSERT_TRUE(nodes->addCleanColorGrade());
+  const auto third = nodes->selected_node_id_string();
+  ASSERT_TRUE(nodes->requestConnect("develop", third));
+  ASSERT_TRUE(nodes->requestConnect(third, mixer));
+  ProcessEvents();
+  ASSERT_EQ(Adapter()->inputIds(mixer).size(), 3);
+  const auto writes = backend_.edit_node_graph_count();
+  nodes->selectNode(third);
+  view->forceActiveFocus();
+  QTest::keyClick(window_, Qt::Key_Delete);
+  ProcessEvents();
+  EXPECT_FALSE(nodes->has_draft());
+  EXPECT_EQ(backend_.edit_node_graph_count(), writes + 1);
+  EXPECT_EQ(Adapter()->inputIds(mixer), first_two);
+  EXPECT_EQ(nodes->ActiveEdges().size(), 4u);
+  EXPECT_FALSE(Adapter()->NodeFor(NodeId{third.toStdString()}));
 }
 
 TEST_F(EditorNodesPanelQmlTest, ManualConnectKeepsEveryNodePosition) {
@@ -3724,10 +3793,10 @@ TEST_F(EditorNodesPanelQmlTest, AddRowsFollowRebindClearAndReset) {
   ASSERT_TRUE(zh.installed());
   engine_.retranslate();
   ASSERT_NE(Find(command), nullptr);
-  EXPECT_EQ(Find(command)->property("text").toString(), "添加并行节点");
+  EXPECT_EQ(Find(command)->property("text").toString(), "添加并行混合器");
   zh.FlipToEnglish();
   ASSERT_NE(Find(command), nullptr);
-  EXPECT_EQ(Find(command)->property("text").toString(), "Add Parallel Node");
+  EXPECT_EQ(Find(command)->property("text").toString(), "Add Parallel Mixer");
 }
 
 TEST_F(EditorNodesPanelQmlTest, FocusedParallelAndGlobalProbeNeverBothFire) {
@@ -3750,20 +3819,21 @@ TEST_F(EditorNodesPanelQmlTest, FocusedParallelAndGlobalProbeNeverBothFire) {
   QTest::keyClick(window_, Qt::Key_P, Qt::AltModifier);
   ProcessEvents();
   EXPECT_EQ(probes, 0);
-  ASSERT_EQ(backend_.edit_node_graph_count(), 1);
+  ASSERT_EQ(backend_.edit_node_graph_count(), 0);
+  EXPECT_EQ(Controller()->selected_node_kind(), "parallelMixer");
   QKeyEvent repeat(QEvent::KeyPress, Qt::Key_P, Qt::AltModifier, QString(), true);
   QCoreApplication::sendEvent(window_, &repeat);
   ProcessEvents();
-  EXPECT_EQ(backend_.edit_node_graph_count(), 1);
+  EXPECT_EQ(backend_.edit_node_graph_count(), 0);
   QTest::keyClick(window_, Qt::Key_P, Qt::AltModifier | Qt::ShiftModifier);
-  EXPECT_EQ(backend_.edit_node_graph_count(), 1);
+  EXPECT_EQ(backend_.edit_node_graph_count(), 0);
   ASSERT_TRUE(reserved(Qt::AltModifier));
   EXPECT_FALSE(reserved(Qt::AltModifier | Qt::ShiftModifier));
   Find("editorShowLayers")->forceActiveFocus();
   EXPECT_FALSE(reserved(Qt::AltModifier));
   QTest::keyClick(window_, Qt::Key_P, Qt::AltModifier);
   EXPECT_EQ(probes, 1);
-  EXPECT_EQ(backend_.edit_node_graph_count(), 1);
+  EXPECT_EQ(backend_.edit_node_graph_count(), 0);
   view->forceActiveFocus();
   auto* registry = engine_.singletonInstance<ShortcutRegistry*>("Alcedo.Main", "ShortcutRegistry");
   ASSERT_TRUE(registry->clearBinding("editor.toggleColorProbe").value("succeeded").toBool());
@@ -3775,7 +3845,7 @@ TEST_F(EditorNodesPanelQmlTest, FocusedParallelAndGlobalProbeNeverBothFire) {
   ASSERT_TRUE(registry->restoreDefault("nodes.addParallel").value("succeeded").toBool());
   body->setProperty("renameVisible", true);
   EXPECT_FALSE(reserved(Qt::AltModifier));
-  EXPECT_EQ(backend_.edit_node_graph_count(), 1);
+  EXPECT_EQ(backend_.edit_node_graph_count(), 0);
 }
 
 TEST_F(EditorNodesPanelQmlTest, SimplifiedChineseCatalogRetranslatesNodesAndMaskGroupsInPlace) {

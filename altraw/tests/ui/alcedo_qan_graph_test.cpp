@@ -527,8 +527,10 @@ TEST_F(AlcedoQanGraph, MixerPortsFollowDeclarationOrderAndShareOneOutput) {
     QSignalSpy rejected(&adapter, &ui::AlcedoQanGraph::ConnectorRequestRejected);
     ASSERT_TRUE(QMetaObject::invokeMethod(connector, "connectorReleased", Qt::DirectConnection,
                                           Q_ARG(QQuickItem*, adapter.NodeFor(id)->getItem())));
-    EXPECT_EQ(rejected.size(), 1);
-    EXPECT_EQ(moved.size(), 1);
+    EXPECT_TRUE(rejected.empty());
+    ASSERT_EQ(moved.size(), 2);
+    EXPECT_EQ(moved.at(1).at(1).toString(), "mix");
+    EXPECT_TRUE(moved.at(1).at(3).toString().isEmpty());
     EXPECT_EQ(connector->getEdgeItem()->objectName(), "editorNodeEdge");
     EXPECT_TRUE(connector->getEdgeItem()->property("candidate").toBool());
   }

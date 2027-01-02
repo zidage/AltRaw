@@ -738,7 +738,7 @@ TEST(EditorNodeController, ActiveCommandRejectsNestedAddBeforeDraftMutation) {
   EXPECT_EQ(backend.edit_node_graph_count(), 1);
 }
 
-TEST(EditorNodeController, ExclusivePortConnectCommitsOnceTheBypassedGradeIsDetached) {
+TEST(EditorNodeController, NewOutputKeepsThePreviousReaderUntilItsInputIsDisconnected) {
   DocumentSessionBackend backend;
   backend.SetGeneration(30);
   EditorSessionController session(&backend);
@@ -747,8 +747,12 @@ TEST(EditorNodeController, ExclusivePortConnectCommitsOnceTheBypassedGradeIsDeta
   const auto extra = AddAndStartWiringAfterDevelop(controller);
   EXPECT_EQ(backend.edit_node_graph_count(), 1);
 
-  // grade.primary loses its last edge: it is detached and the draft commits.
   ASSERT_TRUE(controller.requestConnect(NodeIdToQString(extra), QStringLiteral("drt")));
+  EXPECT_TRUE(controller.incomplete_draft());
+  EXPECT_EQ(controller.ActiveEdges().size(), 3u);
+  ASSERT_TRUE(controller.editWire(
+      "develop", "", "",
+      {{"source", "develop"}, {"destination", "grade.primary"}, {"input", "image"}}));
   EXPECT_EQ(backend.edit_node_graph_count(), 2);
   EXPECT_FALSE(controller.incomplete_draft());
   EXPECT_TRUE(backend.Document().Graph().IsDetachedColorGrade(NodeId{"grade.primary"}));
@@ -841,8 +845,10 @@ TEST(EditorNodeController, ReturningADraftToTheBaseExitsEditingWithoutACommit) {
   EditorNodeController    controller;
   controller.set_editor_session(&session);
   const auto extra = AddAndStartWiringAfterDevelop(controller);
-  // Wiring Develop back to grade.primary returns the draft to the committed graph.
-  ASSERT_TRUE(controller.requestConnect(QStringLiteral("develop"), QStringLiteral("grade.primary")));
+  // Only the new reader needs to disconnect.
+  ASSERT_TRUE(controller.editWire(
+      "develop", "", "",
+      {{"source", "develop"}, {"destination", NodeIdToQString(extra)}, {"input", "image"}}));
   EXPECT_FALSE(controller.incomplete_draft());
   EXPECT_FALSE(controller.has_draft());
   EXPECT_EQ(backend.edit_node_graph_count(), 1);
@@ -910,14 +916,14 @@ TEST(EditorNodeController, OnlyMixerSelectionExposesMixerControls) {
   EXPECT_TRUE(nodes.supported_adjustment_panels().empty());
   EXPECT_EQ(session.active_adjustment_panel(), "look");
   nodes.selectNode("inner");
-  EXPECT_EQ(session.active_adjustment_panel(), "mixer");
+  EXPECT_EQ(session.active_adjustment_panel(), "look");
   EXPECT_EQ(nodes.selected_mixer()["mode"], -1);
   backend.comparison.status = EditorComparisonStatus::Ready;
   backend.PublishStateChange();
   EXPECT_EQ(session.active_adjustment_panel(), "compare");
   backend.comparison = {};
   backend.PublishStateChange();
-  EXPECT_EQ(session.active_adjustment_panel(), "mixer");
+  EXPECT_EQ(session.active_adjustment_panel(), "look");
   backend.comparison.status = EditorComparisonStatus::Ready;
   backend.PublishStateChange();
   nodes.selectNode("Lake");
@@ -1267,6 +1273,67 @@ TEST(EditorNodeController, PortOnlyMoveRefreshesBothViews) {
   EXPECT_EQ(controller.projection_revision(), revision + 2);
   EXPECT_EQ(layout.NodePosition(mix), QPointF(83, 167));
   EXPECT_EQ(reads, 5);
+}
+
+TEST(EditorNodeController, ManualMixerStartsEmptyAndPublishesOnlyWhenConnected) {
+  using namespace altraw;
+  DocumentSessionBackend  backend;
+  EditorSessionController session(&backend);
+  EditorNodeController    nodes;
+  nodes.set_editor_session(&session);
+  const auto original = nodes.snapshot();
+  ASSERT_TRUE(nodes.addManualNode("nodes.addLayer", QPointF(140, 80)));
+  const auto mixer = nodes.selected_node_id_string();
+  ASSERT_EQ(nodes.selected_node_kind(), "layerMixer");
+  ASSERT_EQ(nodes.ActiveEdges(), original.edges);
+  EXPECT_TRUE(nodes.selected_mixer()["inputs"].toList().empty());
+  EXPECT_TRUE(nodes.incomplete_draft());
+  ASSERT_TRUE(nodes.requestConnect("develop", mixer));
+  ASSERT_TRUE(nodes.requestConnect("grade.primary", mixer));
+  ASSERT_TRUE(nodes.changeMixer(mixer, "mode", "2", {}));
+  const auto rows = nodes.selected_mixer()["inputs"].toList();
+  ASSERT_EQ(rows.size(), 2);
+  EXPECT_EQ(rows.front().toMap()["id"], "grade.primary");
+  ASSERT_TRUE(nodes.moveLayerInput(mixer, rows.front().toMap()["port"].toString(), mixer,
+                                   rows.back().toMap()["port"].toString()));
+  EXPECT_EQ(nodes.selected_mixer()["inputs"].toList().front().toMap()["id"], "develop");
+  EXPECT_EQ(backend.edit_node_graph_count(), 0);
+  ASSERT_TRUE(nodes.requestConnect(mixer, "drt")) << nodes.last_error().toStdString();
+  EXPECT_FALSE(nodes.has_draft());
+  EXPECT_EQ(backend.edit_node_graph_count(), 1);
+  EXPECT_EQ(nodes.selected_mixer()["mode"], 2);
+  ASSERT_TRUE(nodes.setMixerKind(false));
+  EXPECT_NE(session.active_adjustment_panel(), "mixer");
+  ASSERT_TRUE(nodes.setMixerKind(true));
+  EXPECT_EQ(session.active_adjustment_panel(), "mixer");
+}
+
+TEST(EditorNodeController, WireDeletionAndNodeDeletionReleaseMixerPortsInOneEdit) {
+  using namespace altraw;
+  DocumentSessionBackend backend;
+  auto&                  doc = backend.Document();
+  test::EditGroup(doc, test::CreateGroup());
+  EditorSessionController session(&backend);
+  EditorNodeController    nodes;
+  nodes.set_editor_session(&session);
+  ASSERT_TRUE(nodes.addManualNode("nodes.addSerial", {}));
+  const auto grade = nodes.selected_node_id_string();
+  ASSERT_TRUE(nodes.requestConnect("develop", grade));
+  ASSERT_TRUE(nodes.requestConnect(grade, "mix"));
+  ASSERT_EQ(test::MixerPorts(doc).size(), 3u);
+  const auto before = backend.edit_node_graph_count();
+  nodes.selectNode(grade);
+  ASSERT_TRUE(nodes.deleteSelectedNodes()) << nodes.last_error().toStdString();
+  EXPECT_EQ(backend.edit_node_graph_count(), before + 1);
+  ASSERT_EQ(test::MixerPorts(doc).size(), 2u);
+  const auto wire = nodes.insertionTargets("develop").last().toMap();
+  ASSERT_EQ(wire["destination"], "mix");
+  ASSERT_TRUE(nodes.editWire("develop", "", "", wire));
+  EXPECT_TRUE(nodes.incomplete_draft());
+  EXPECT_EQ(backend.edit_node_graph_count(), before + 1);
+  ASSERT_TRUE(nodes.requestConnect("develop", "mix"));
+  EXPECT_FALSE(nodes.has_draft());
+  EXPECT_EQ(backend.edit_node_graph_count(), before + 2);
 }
 
 TEST(EditorNodeController, OnlyACompleteNamedConnectionPublishesLayers) {
@@ -2052,11 +2119,9 @@ TEST(EditorNodeController, MaskGroupCommandsRejectDraftEndpointsAndFailures) {
   EXPECT_EQ(backend.insert_grade_top_count(), 0);
   EXPECT_EQ(backend.remove_grade_count(), 0);
 
-  // Locate switches the tool panel to Nodes and selects the unfinished node. The
-  // half-connected grade.primary and the DRT past the break keep the draft open.
+  // The original path remains connected. Only the new branch needs an output.
   const auto unfinished = controller.unfinished_draft_node_ids();
-  ASSERT_EQ(unfinished,
-            (QStringList{QStringLiteral("grade.primary"), QStringLiteral("drt")}));
+  ASSERT_EQ(unfinished, QStringList{NodeIdToQString(extra)});
   ASSERT_TRUE(controller.locateNodeInGraph(unfinished[0]));
   EXPECT_EQ(session.editor_tool_panel_page(), QStringLiteral("nodes"));
   EXPECT_EQ(controller.selected_node_id_string(), unfinished[0]);
@@ -2101,7 +2166,7 @@ TEST(EditorNodeController, PanelSwitchKeepsTheIncompleteDraftAndCommittedGroups)
   session.set_editor_tool_panel_page(QStringLiteral("history"));
   session.set_editor_tool_panel_page(QStringLiteral("nodes"));
   EXPECT_TRUE(controller.incomplete_draft());
-  EXPECT_EQ(controller.unfinished_draft_node_ids().size(), 2);
+  EXPECT_EQ(controller.unfinished_draft_node_ids(), QStringList{NodeIdToQString(extra)});
   EXPECT_EQ(controller.mask_groups(), committed_groups);
   EXPECT_EQ(backend.edit_node_graph_count(), 1);
 }
@@ -2447,7 +2512,7 @@ TEST(EditorNodeController, RejectedMultiDeleteLeavesSelectionDraftAndHistoryUnto
   controller.selectNode(QStringLiteral("grade.primary"));
   controller.toggleNodeSelection(QStringLiteral("develop"));
   EXPECT_FALSE(controller.deleteSelectedNodes());
-  EXPECT_EQ(controller.last_error(), QStringLiteral("Only a Color Grade can be deleted"));
+  EXPECT_EQ(controller.last_error(), QStringLiteral("The selection contains a protected node"));
   EXPECT_EQ(controller.selected_node_ids(),
             (QStringList{QStringLiteral("grade.primary"), QStringLiteral("develop")}));
   EXPECT_EQ(backend.edit_node_graph_count(), 0);

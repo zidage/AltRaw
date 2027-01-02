@@ -589,7 +589,6 @@ auto AlcedoQanGraph::InsertNodePorts(qan::Node& qan_node, const EditorNodeProjec
   const PortId image{"image"};
   if (node.node_kind == EditorNodeKind::ParallelMixer ||
       node.node_kind == EditorNodeKind::LayerMixer) {
-    if (node.mixer_inputs.size() < 2) return QStringLiteral("A Mixer requires at least two inputs");
     for (const auto& input : node.mixer_inputs) {
       if (input.Value().empty() || InputPortFor(node.node_id, input) ||
           !InsertPort(qan_node, node.node_id, input, true)) {
@@ -1253,7 +1252,7 @@ auto AlcedoQanGraph::PromoteCommittedSnapshot(const EditorNodeGraphSnapshot& sna
     return result;
   }
   for (const auto& node : snapshot.nodes) {
-    if (!node.mixer_inputs.empty()) {
+    if (node.IsMixer()) {
       const auto* current = NodeProjection(node.node_id);
       if (!current || current->node_kind != node.node_kind ||
           current->mixer_inputs != node.mixer_inputs) {
@@ -1319,7 +1318,7 @@ void AlcedoQanGraph::ApplyNodePresentation(qan::Node& qan_node, const EditorNode
   }
   item->setResizable(false);
   item->setProperty("nodeKind", NodeKindKey(node.node_kind));
-  if (!node.mixer_inputs.empty()) {
+  if (node.IsMixer()) {
     QStringList inputs;
     for (const auto& input : node.mixer_inputs) inputs.append(ToQString(input.Value()));
     item->setProperty("inputIds", inputs);
@@ -1576,8 +1575,8 @@ void AlcedoQanGraph::OnConnectorRequestEdgeCreation(qan::Node* src, QObject* dst
     for (const auto& id : target->mixer_inputs) {
       if (dst_port && InputPortFor(*destination_id, id) == dst_port) input = ToQString(id.Value());
     }
-    if (input.isEmpty()) {
-      emit ConnectorRequestRejected(tr("Select a Mixer input port"));
+    if (dst_port && input.isEmpty()) {
+      emit ConnectorRequestRejected(tr("The input is no longer available"));
       return;
     }
   }
@@ -1835,15 +1834,30 @@ auto AlcedoQanGraph::inputIds(const QString& nodeId) const -> QStringList {
   return ids;
 }
 
+auto AlcedoQanGraph::outputCenter(const QString& node) const -> QPointF {
+  auto* port = OutputPortFor(NodeId{node.toStdString()}, PortId{"image"});
+  return port ? port->mapToScene(port->boundingRect().center()) : QPointF{};
+}
+
 auto AlcedoQanGraph::contextAtScene(QPointF point) const -> QVariantMap {
   const auto inside = [point](QQuickItem* item) {
     return item && item->isVisible() && item->boundingRect().contains(item->mapFromScene(point));
   };
   for (const auto& [id, ports] : ports_by_node_) {
     for (const auto& [port, item] : ports.inputs)
-      if (inside(item)) return {{"node", ToQString(id.Value())}};
+      if (inside(item)) {
+        QVariantMap hit{{"node", ToQString(id.Value())}, {"input", ToQString(port.Value())}};
+        for (const auto& edge : applied_.edges) {
+          if (edge.destination_node_id == id && edge.destination_port_id == port) {
+            hit["producer"] = ToQString(edge.source_node_id.Value());
+            break;
+          }
+        }
+        return hit;
+      }
     for (const auto& [port, item] : ports.outputs)
-      if (inside(item)) return {{"node", ToQString(id.Value())}};
+      if (inside(item))
+        return {{"node", ToQString(id.Value())}, {"output", ToQString(port.Value())}};
   }
   for (const auto& [id, node] : node_by_id_) {
     if (!node || !inside(node->getItem())) continue;

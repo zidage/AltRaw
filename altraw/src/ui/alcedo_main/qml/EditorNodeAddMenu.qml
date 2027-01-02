@@ -18,31 +18,15 @@ AppContextMenu {
     property string anchorId: ""
     property var edge: ({})
     property var placement: null
-    property string picking: ""
-    property string captured: ""
-    property string pendingAction: ""
-    property var destinations: []
-    readonly property string current: controller
-        ? identity + ":" + controller.topologyRevision + ":" + controller.incompleteDraft : ""
-    readonly property string refusal: {
-        if (!controller) return ""
-        if (editingTool) return qsTr("Finish the active tool before changing connections")
-        const active = controller.commandActive
-        const editable = controller.canAddColorGrade
-        const draft = controller.incompleteDraft
-        return controller.insertionRefusal(anchorId)
-    }
+    readonly property bool writable: !editingTool && controller?.canAddColorGrade === true
     readonly property bool editingGrade: origin === "node" && controller
         && (controller.selectedNodeKind === "colorGrade" || controller.selectedNodeCount > 1)
-    readonly property bool mixer: origin === "node" && anchorId.length > 0
-        && adapter.inputIds(anchorId).length > 0
+    readonly property bool mixer: origin === "node" && controller?.selectedNodeCount === 1
+        && ["parallelMixer", "layerMixer"].includes(controller.selectedNodeKind)
     readonly property var actions: [
-        {command: "nodes.addSerial", icon: "adjustments", label: qsTr("Add Serial Node"),
-         hint: qsTr("Insert a clean Grade on this connection.")},
-        {command: "nodes.addParallel", icon: "columns-3", label: qsTr("Add Parallel Node"),
-         hint: qsTr("Add an equal branch to a new or existing Parallel Mixer.")},
-        {command: "nodes.addLayer", icon: "nodes", label: qsTr("Add Layer Node"),
-         hint: qsTr("Add a foreground layer. It can cover earlier adjustments.")}
+        {command: "nodes.addSerial", icon: "adjustments", label: qsTr("Add Color Grade")},
+        {command: "nodes.addParallel", icon: "columns-3", label: qsTr("Add Parallel Mixer")},
+        {command: "nodes.addLayer", icon: "nodes", label: qsTr("Add Layer Mixer")}
     ]
     readonly property var drawers: controller?.maskGroups.filter(group => group.masks.length) ?? []
     function canSetDrawers(open) {
@@ -57,79 +41,23 @@ AppContextMenu {
     signal renameRequested()
     signal deleteRequested()
     signal fitRequested()
-    signal detachedRequested()
 
     fitRowWidth: true
     margins: appTheme.spaceXs
-    onCurrentChanged: if (captured && captured !== current) cancel()
-    onClosed: if (!destinationsMenu.visible && view.visible) view.forceActiveFocus()
-
-    function cancel() {
-        captured = ""
-        picking = ""
-        pendingAction = ""
-        close()
-        destinationsMenu.close()
-        adapter.highlightEdge({})
-    }
-
-    function capture(where, hit, point) {
-        origin = where
-        anchorId = hit.node || hit.source || (controller.selectedNodeCount === 1
-                                              ? controller.selectedNodeId : "")
-        edge = hit.source ? hit : ({})
-        placement = where === "canvas" && point ? view.containerItem.mapFromItem(null, point) : null
-        captured = current
-    }
+    onIdentityChanged: if (visible) close()
+    onClosed: if (view.visible) view.forceActiveFocus()
 
     function showAt(where, hit, point) {
-        if (visible || destinationsMenu.visible) return
-        picking = ""
-        capture(where, hit, point)
+        if (visible) return
+        origin = where
+        anchorId = hit.node || ""
+        edge = hit.source ? hit : ({})
+        placement = where === "canvas" ? view.containerItem.mapFromItem(null, point) : null
         popup(parent.mapFromItem(null, point))
     }
-
-    function activate(command) {
-        if (!captured || captured !== current) return
-        if (editingTool) return
-        if (refusal.length || command === "input") {
-            controller.insertConnected(command, {source: anchorId}, placement)
-            return
-        }
-        if (edge.source) {
-            controller.insertConnected(command, edge, placement)
-            return
-        }
-        if (!anchorId) {
-            picking = command
-            view.forceActiveFocus()
-            return
-        }
-        const targets = controller.insertionTargets(anchorId)
-        if (targets.length === 1) {
-            controller.insertConnected(command, targets[0], placement)
-        } else if (targets.length > 1) {
-            pendingAction = command
-            destinations = targets
-            destinationsMenu.popup()
-        } else {
-            controller.insertConnected(command, {source: anchorId}, placement)
-        }
-    }
-
-    function pick(hit) {
-        if (!picking || (!hit.node && !hit.source)) return
-        const command = picking
-        picking = ""
-        anchorId = hit.node || hit.source
-        edge = hit.source ? hit : ({})
-        activate(command)
-    }
-
     function runKey(command) {
-        capture("keyboard", {}, null)
-        picking = ""
-        activate(command)
+        if (writable && controller.addManualNode(command, null))
+            Qt.callLater(view.revealNewNode)
     }
 
     Instantiator {
@@ -140,12 +68,21 @@ AppContextMenu {
             text: modelData.label
             iconSrc: "qrc:/panel_icons/" + modelData.icon + ".svg"
             commandId: modelData.command
-            enabled: !addMenu.refusal.length
-            toolTipText: addMenu.refusal || modelData.hint
-            onTriggered: addMenu.activate(commandId)
+            enabled: addMenu.writable
+            onTriggered: {
+                if (addMenu.controller.addManualNode(commandId, addMenu.placement))
+                    Qt.callLater(addMenu.view.revealNewNode)
+            }
         }
         onObjectAdded: function(index, item) { addMenu.insertItem(index, item) }
         onObjectRemoved: function(index, item) { addMenu.removeItem(item) }
+    }
+    AppMenuItem {
+        visible: !!addMenu.edge.source
+        height: visible ? implicitHeight : 0
+        text: qsTr("Disconnect")
+        enabled: addMenu.writable
+        onTriggered: addMenu.controller.editWire(addMenu.edge.source, "", "", addMenu.edge)
     }
     AppMenuSeparator {
         visible: addMenu.drawers.length > 0
@@ -170,28 +107,10 @@ AppContextMenu {
     AppMenuItem {
         visible: addMenu.mixer
         height: visible ? implicitHeight : 0
-        enabled: !addMenu.refusal.length
-        text: qsTr("Add Input")
-        onTriggered: addMenu.activate("input")
-    }
-    AppMenuItem {
-        visible: addMenu.refusal.length > 0
-        height: visible ? implicitHeight : 0
-        enabled: false
-        text: addMenu.refusal
-    }
-    AppMenuSeparator {
-        visible: addMenu.editingGrade || addMenu.origin === "canvas" || addMenu.controller?.incompleteDraft === true
-        height: visible ? implicitHeight : 0
-    }
-    AppIconMenuItem {
-        objectName: "editorNodesDetachedMenuItem"
-        visible: addMenu.origin === "canvas"
-        height: visible ? implicitHeight : 0
-        text: qsTr("Add Detached Grade")
-        commandId: "nodes.addColorGrade"
-        enabled: !addMenu.editingTool && addMenu.controller && addMenu.controller.canAddColorGrade
-        onTriggered: addMenu.detachedRequested()
+        enabled: addMenu.writable
+        text: addMenu.controller?.selectedNodeKind === "parallelMixer"
+              ? qsTr("Convert to Layer Mixer") : qsTr("Convert to Parallel Mixer")
+        onTriggered: addMenu.controller.setMixerKind(addMenu.controller.selectedNodeKind === "parallelMixer")
     }
     AppIconMenuItem {
         objectName: "editorNodesFitMenuItem"
@@ -209,7 +128,7 @@ AppContextMenu {
         text: qsTr("Duplicate Color Grade")
         toolTipText: qsTr("Create a detached copy with independent adjustments and masks.")
         enabled: !addMenu.editingTool && addMenu.controller?.canAddColorGrade === true
-                 && !addMenu.controller.incompleteDraft && addMenu.captured === addMenu.current
+                 && !addMenu.controller.incompleteDraft
         onTriggered: addMenu.controller.duplicateColorGrade(addMenu.anchorId)
     }
     AppIconMenuItem {
@@ -223,10 +142,10 @@ AppContextMenu {
     }
     AppIconMenuItem {
         objectName: "editorNodesDeleteMenuItem"
-        visible: addMenu.editingGrade
+        visible: addMenu.editingGrade || addMenu.mixer
         height: visible ? implicitHeight : 0
         text: addMenu.controller && addMenu.controller.selectedNodeCount > 1
-              ? qsTr("Delete Selected Nodes") : qsTr("Delete Color Grade")
+              ? qsTr("Delete Selected Nodes") : addMenu.mixer ? qsTr("Delete Node") : qsTr("Delete Color Grade")
         commandId: "nodes.deleteSelection"
         enabled: !addMenu.editingTool && addMenu.controller && addMenu.controller.canDeleteSelectedNodes
         onTriggered: addMenu.deleteRequested()
@@ -243,29 +162,5 @@ AppContextMenu {
         height: visible ? implicitHeight : 0
         text: qsTr("Cancel Connections")
         onTriggered: addMenu.controller.cancelDraft()
-    }
-
-    property AppContextMenu destinationsMenu: AppContextMenu {
-        objectName: "editorNodesDestinations"
-        parent: addMenu.parent
-        fitRowWidth: true
-        margins: appTheme.spaceXs
-        onClosed: {
-            addMenu.adapter.highlightEdge({})
-            addMenu.view.forceActiveFocus()
-        }
-        Instantiator {
-            model: addMenu.destinations
-            delegate: AppMenuItem {
-                required property var modelData
-                text: qsTr("%1    Input %2").arg(modelData.name).arg(modelData.position)
-                Accessible.description: modelData.destination + " " + modelData.input
-                onHighlightedChanged: if (highlighted) addMenu.adapter.highlightEdge(modelData)
-                onTriggered: if (addMenu.captured && addMenu.current === addMenu.captured)
-                    addMenu.controller.insertConnected(addMenu.pendingAction, modelData, addMenu.placement)
-            }
-            onObjectAdded: function(index, item) { addMenu.destinationsMenu.insertItem(index, item) }
-            onObjectRemoved: function(index, item) { addMenu.destinationsMenu.removeItem(item) }
-        }
     }
 }

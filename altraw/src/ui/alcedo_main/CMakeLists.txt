@@ -1222,7 +1222,6 @@ set(ALCEDO_MAIN_QML_FILES
     "${ALCEDO_UI_SHELL_ROOT}/qml/EditorNodesPanel.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/EditorGraphViewSwitch.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/EditorMixerPanel.qml"
-    "${ALCEDO_UI_SHELL_ROOT}/qml/EditorMixerChange.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/EditorMixerGroupRow.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/EditorMaskGroupsPanel.qml"
     "${ALCEDO_UI_SHELL_ROOT}/qml/EditorMaskGroupDelegate.qml"

@@ -184,9 +184,10 @@ void CheckLayerDrag(ApplicationModuleHost& host, QQuickWindow* window) {
   session->Undo();
   ASSERT_TRUE(WaitUntil([&] { return ready() && nodes->selected_mixer() == card; },
                         std::chrono::seconds(10)));
-  const auto buttons = visibleItems("mixerParallel");
-  ASSERT_EQ(buttons.size(), 1);
-  QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center(buttons.front()));
+  const auto arrows = visibleItems("firstLayerArrow");
+  ASSERT_EQ(arrows.size(), 1);
+  EXPECT_EQ(arrows.front()->rotation(), 180);
+  ASSERT_TRUE(nodes->setMixerKind(false));
   ASSERT_TRUE(WaitUntil(
       [&] {
         return ready() && nodes->selected_node_kind() == "parallelMixer" &&
@@ -200,34 +201,10 @@ void CheckLayerDrag(ApplicationModuleHost& host, QQuickWindow* window) {
 
   const auto panels = visibleItems("editorAdjustmentPanel_mixer");
   ASSERT_EQ(panels.size(), 1);
-  auto* dialog = panels.front()->findChild<QObject*>("mixerChange");
-  ASSERT_NE(dialog, nullptr);
-  ASSERT_TRUE(QMetaObject::invokeMethod(dialog, "showChange", Q_ARG(QVariant, QVariant("remove")),
-                                        Q_ARG(QVariant, QVariant(QVariantMap{}))));
-  ProcessEvents(300);
-  const auto choices = visibleItems("mixerReplacement");
-  const auto confirm = visibleItems("confirmMixerChange");
-  const auto cancel  = visibleItems("cancelMixerChange");
-  ASSERT_EQ(choices.size(), 1);
-  ASSERT_EQ(confirm.size(), 1);
-  ASSERT_EQ(cancel.size(), 1);
-  EXPECT_FALSE(confirm.front()->isEnabled());
-  const auto candidates = card["choices"].toList();
-  int        index      = 0;
-  for (const auto& row : candidates) {
-    ++index;
-    if (row.toMap()["id"] == "grade.primary") break;
-  }
-  ASSERT_GT(index, 0);
-  ASSERT_EQ(candidates[index - 1].toMap()["id"], "grade.primary");
-  ASSERT_TRUE(QMetaObject::invokeMethod(choices.front(), "activated", Q_ARG(int, index)));
-  ProcessEvents(200);
-  const auto result = dialog->property("result").toMap();
-  EXPECT_TRUE(confirm.front()->isEnabled()) << result["error"].toString().toStdString();
-  EXPECT_EQ(result["detached"].toStringList().size(), 1);
-  QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center(cancel.front()));
-  ASSERT_TRUE(
-      WaitUntil([&] { return !dialog->property("visible").toBool(); }, std::chrono::seconds(2)));
+  ASSERT_TRUE(nodes->deleteSelectedNodes());
+  ASSERT_TRUE(nodes->incomplete_draft());
+  ASSERT_TRUE(nodes->cancelDraft());
+  nodes->selectNode(card["id"].toString());
   EXPECT_EQ(nodes->selected_mixer(), card);
   EXPECT_FALSE(nodes->command_active());
 }
@@ -283,8 +260,8 @@ void CheckBranchEditing(ApplicationModuleHost& host, QQuickWindow* window) {
   };
   const bool        chinese = qEnvironmentVariableIsSet("ALCEDO_TEST_TRANSLATION");
   const QStringList labels =
-      chinese ? QStringList{"添加串行节点", "添加并行节点", "添加图层节点"}
-              : QStringList{"Add Serial Node", "Add Parallel Node", "Add Layer Node"};
+      chinese ? QStringList{"添加调色节点", "添加并行混合器", "添加图层混合器"}
+              : QStringList{"Add Color Grade", "Add Parallel Mixer", "Add Layer Mixer"};
   std::cout << "Window scale " << window->devicePixelRatio() << std::endl;
   for (int width : {260, 320, 460}) {
     ASSERT_TRUE(window->setProperty("editorToolPanelWidth", width));
@@ -320,13 +297,24 @@ void CheckBranchEditing(ApplicationModuleHost& host, QQuickWindow* window) {
     QTest::keyClick(window, width == 460 ? Qt::Key_Return : Qt::Key_Escape);
     ASSERT_TRUE(WaitUntil([&] { return !menu->property("visible").toBool(); }, 3s));
   }
+  ASSERT_TRUE(nodes->incomplete_draft());
+  ASSERT_EQ(nodes->selected_node_kind(), "parallelMixer");
+  const auto mixer_id = nodes->selected_node_id_string();
+  ASSERT_EQ(nodes->ActiveEdges().size(), 2u);
+  ASSERT_TRUE(nodes->requestConnect("grade.primary", mixer_id));
+  ASSERT_TRUE(nodes->requestConnect(mixer_id, "drt"));
   const auto branches = [&] {
     for (const auto& node : nodes->snapshot().nodes)
       if (!node.mixer_inputs.empty() && !node.layer_mode) return node.mixer_inputs.size();
     return std::size_t{0};
   };
   for (int count = 2; count <= 8; ++count) {
-    if (count > 2) QTest::keyClick(window, Qt::Key_P, Qt::AltModifier);
+    ASSERT_TRUE(nodes->addManualNode("nodes.addSerial", {}));
+    ASSERT_TRUE(
+        WaitUntil([&] { return ready() && nodes->selected_node_kind() == "colorGrade"; }, 30s));
+    const auto grade = nodes->selected_node_id_string();
+    ASSERT_TRUE(nodes->requestConnect("develop", grade));
+    ASSERT_TRUE(nodes->requestConnect(grade, mixer_id));
     ASSERT_TRUE(WaitUntil([&] { return ready() && branches() == count; }, 30s))
         << count << " " << nodes->last_error().toStdString();
   }
@@ -341,7 +329,7 @@ void CheckBranchEditing(ApplicationModuleHost& host, QQuickWindow* window) {
   const auto applied  = nodes->completed_projection_apply_count();
   const auto count    = [&] { return scheduler->last_scheduled().size(); };
   const auto before   = session->history_snapshot();
-  ASSERT_EQ(before.commits.size(), 7u);
+  ASSERT_EQ(before.commits.size(), 13u);
   auto* viewport = qobject_cast<editor_rhi::EditorViewportItem*>(session->presentation_viewport());
   ASSERT_TRUE(viewport);
   auto*      histogram = session->curve_histogram_controller();
@@ -405,7 +393,7 @@ void CheckBranchEditing(ApplicationModuleHost& host, QQuickWindow* window) {
   }
   QTest::keyClick(window, Qt::Key_Down);
   EXPECT_EQ(nodes->selected_node_kind(), "parallelMixer");
-  ASSERT_TRUE(WaitUntil([&] { return item("editorAdjustmentPanel_mixer"); }, 3s));
+  EXPECT_FALSE(item("editorAdjustmentPanel_mixer"));
   nodes->selectNode(ids[3]);
   ASSERT_TRUE(WaitUntil([&] { return presented(ids[3]); }, 30s));
   EXPECT_EQ(count(), scheduled.size());
@@ -431,7 +419,7 @@ void CheckBranchEditing(ApplicationModuleHost& host, QQuickWindow* window) {
         },
         60s));
     ProcessEvents(700);
-    EXPECT_EQ(session->history_snapshot().commits.size(), hover ? 9u : 8u);
+    EXPECT_EQ(session->history_snapshot().commits.size(), before.commits.size() + (hover ? 2u : 1u));
     EXPECT_EQ(nodes->topology_revision(), topology);
     EXPECT_EQ(nodes->completed_projection_apply_count(), applied);
     if (hover) EXPECT_TRUE(memory->Reading().contains("full"));

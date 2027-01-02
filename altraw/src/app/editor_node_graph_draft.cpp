@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <random>
 #include <set>
 #include <stdexcept>
 #include <type_traits>
@@ -195,6 +196,7 @@ auto EditorNodeGraphDraft::MatchesBase(const PipelineDocument& document) const -
       document.NextColorGradeNameNumber() != base_next_name_number_) {
     return false;
   }
+  const bool changed = !DeltaEmpty();
   for (std::size_t index = 0; index < graph.Nodes().size(); ++index) {
     const auto* node = graph.Nodes()[index].get();
     if (node == nullptr) {
@@ -204,18 +206,24 @@ auto EditorNodeGraphDraft::MatchesBase(const PipelineDocument& document) const -
     if (found == base_node_index_.end() || found->second != index) {
       return false;
     }
-    // Only Grades can leave a draft. Mixer order is independent of edge storage.
-    const auto* projected = FindNode(node->Id());
-    if (!projected) {
-      if (EditorNodeGraphProjection::KindOf(*node) != EditorNodeKind::ColorGrade) return false;
-      continue;
-    }
-    if (projected->node_kind != EditorNodeGraphProjection::KindOf(*node)) return false;
-    if (!projected->mixer_inputs.empty() &&
-        !std::equal(projected->mixer_inputs.begin(), projected->mixer_inputs.end(),
-                    node->InputPorts().begin(), node->InputPorts().end(),
-                    [](const PortId& id, const auto& port) { return id == port.id; }))
+    // Compare with the bound payload. The draft can already have a different port order.
+    if (dynamic_cast<const MixerNodeModel*>(node)) {
+      const auto  removed = removed_.find(node->Id());
+      const auto& base =
+          removed == removed_.end() ? node_json_.at(node->Id()) : removed->second.json;
+      const auto* projected = FindNode(node->Id());
+      if (!projected || changed) {
+        if (base != node->ToJson()) return false;
+      } else if (projected->node_kind != EditorNodeGraphProjection::KindOf(*node) ||
+                 !std::equal(projected->mixer_inputs.begin(), projected->mixer_inputs.end(),
+                             node->InputPorts().begin(), node->InputPorts().end(),
+                             [](const PortId& id, const auto& port) { return id == port.id; })) {
+        return false;
+      }
+    } else if (const auto* projected = FindNode(node->Id());
+               projected && projected->node_kind != EditorNodeGraphProjection::KindOf(*node)) {
       return false;
+    }
   }
   for (std::size_t index = 0; index < graph.Edges().size(); ++index) {
     const auto& edge = graph.Edges()[index];
@@ -349,6 +357,9 @@ void EditorNodeGraphDraft::RestoreLastMutation() {
     InsertEdgeAt(reversal_.removed_edge_indexes[i - 1], reversal_.removed_edges[i - 1]);
   }
 
+  for (auto& [id, prior] : reversal_.prior_mixers) {
+    nodes_.at(node_index_.at(id)) = std::move(prior);
+  }
   RestoreMap(&node_json_, reversal_.prior_node_json);
   RestoreMap(&inserted_json_, reversal_.prior_inserted_json);
   RestoreMap(&removed_, reversal_.prior_removed);
@@ -360,8 +371,17 @@ void EditorNodeGraphDraft::RestoreLastMutation() {
 }
 
 auto EditorNodeGraphDraft::DeltaEmpty() const -> bool {
-  return inserted_json_.empty() && removed_.empty() && disconnected_.empty() &&
-         connected_edge_.empty() && draft_next_name_number_ == base_next_name_number_;
+  if (!inserted_json_.empty() || !removed_.empty() || !disconnected_.empty() ||
+      !connected_edge_.empty() || draft_next_name_number_ != base_next_name_number_)
+    return false;
+  // A rewire can restore every original edge after the user changed the Layer order or mode.
+  for (const auto& node : nodes_) {
+    if (node.IsMixer() &&
+        MixerNodeModel(node.node_id, node.mixer_inputs, node.layer_mode).ToJson() !=
+            node_json_.at(node.node_id))
+      return false;
+  }
+  return true;
 }
 
 auto EditorNodeGraphDraft::WouldCreateCycle(const NodeId& source_id,
@@ -447,7 +467,7 @@ auto EditorNodeGraphDraft::RemoveColorGrades(const PipelineDocument&    document
       result.error = "That node is not in the current graph";
       return result;
     }
-    if (node->node_kind != EditorNodeKind::ColorGrade) {
+    if (node->node_kind != EditorNodeKind::ColorGrade && !node->IsMixer()) {
       result.issue = NodeGraphDraftIssue::OnlyColorGradeCanBeDeleted;
       result.error = "Only a Color Grade can be deleted";
       return result;
@@ -471,6 +491,9 @@ auto EditorNodeGraphDraft::RemoveColorGrades(const PipelineDocument&    document
       remove_keys.push_back({source, {node_id, port}});
     }
     DisconnectDraftKeys(remove_keys, &result);
+    for (const auto& key : remove_keys) {
+      if (key.second.first != node_id) RemoveMixerPort(key.second, result);
+    }
 
     const auto node_pos = node_index_.at(node_id);
     const auto json     = node_json_.at(node_id);
@@ -496,6 +519,92 @@ auto EditorNodeGraphDraft::RemoveColorGrades(const PipelineDocument&    document
   return FinishMutation(std::move(result));
 }
 
+auto EditorNodeGraphDraft::AddMixer(NodeId id, EditorNodeKind kind)
+    -> EditorNodeGraphDraftMutation {
+  EditorNodeGraphDraftMutation result;
+  EditorNodeProjection         node;
+  node.node_id   = id;
+  node.node_kind = kind;
+  if (!node.IsMixer() || id.Empty() || FindNode(id) || removed_.contains(id)) {
+    result.error = "Invalid Mixer type or identity";
+    return result;
+  }
+  const bool layer = kind == EditorNodeKind::LayerMixer;
+  if (layer) node.layer_mode = LayerMode::Normal;
+  node.display_name = layer ? "Layer Mixer" : "Parallel Mixer";
+  BeginReversal();
+  Remember(&reversal_.prior_node_json, node_json_, id);
+  Remember(&reversal_.prior_inserted_json, inserted_json_, id);
+  reversal_.added_node_ids.push_back(id);
+  InsertNodeAt(nodes_.size(), node);
+  // The draft owns the port list. Serialize only after all inputs have been connected.
+  node_json_[id]     = nullptr;
+  inserted_json_[id] = nullptr;
+  result.inserted_nodes.push_back(std::move(node));
+  return FinishMutation(std::move(result));
+}
+
+auto EditorNodeGraphDraft::EditMixer(const NodeId& id, EditorNodeKind kind,
+                                     std::optional<LayerMode> mode, std::vector<PortId> order)
+    -> EditorNodeGraphDraftMutation {
+  EditorNodeGraphDraftMutation result;
+  const auto*                  mixer = FindNode(id);
+  if (!mixer || !mixer->IsMixer() ||
+      kind != (mode ? EditorNodeKind::LayerMixer : EditorNodeKind::ParallelMixer) ||
+      (mode && *mode > LayerMode::Difference) ||
+      !std::is_permutation(order.begin(), order.end(), mixer->mixer_inputs.begin(),
+                           mixer->mixer_inputs.end())) {
+    result.error = "Invalid Mixer or input order";
+    return result;
+  }
+  BeginReversal();
+  reversal_.prior_mixers.emplace(id, *mixer);
+  auto& node                  = nodes_.at(node_index_.at(id));
+  node.node_kind              = kind;
+  node.layer_mode             = mode;
+  node.display_name           = mode ? "Layer Mixer" : "Parallel Mixer";
+  node.mixer_inputs           = std::move(order);
+  result.mixer_layout_changed = true;
+  return FinishMutation(std::move(result));
+}
+
+void EditorNodeGraphDraft::RemoveMixerPort(const Input&                  input,
+                                           EditorNodeGraphDraftMutation& result) {
+  auto& node = nodes_.at(node_index_.at(input.first));
+  if (!node.IsMixer()) return;
+  reversal_.prior_mixers.try_emplace(input.first, node);
+  std::erase(node.mixer_inputs, input.second);
+  result.mixer_layout_changed = true;
+}
+
+auto EditorNodeGraphDraft::Disconnect(const EditorNodeEdgeProjection& edge)
+    -> EditorNodeGraphDraftMutation {
+  EditorNodeGraphDraftMutation result;
+  const auto                   key = EdgeKey(edge);
+  if (!FindEdgeIndex(key)) {
+    result.error = "The selected connection has changed";
+    return result;
+  }
+  BeginReversal();
+  DisconnectDraftKeys({key}, &result);
+  RemoveMixerPort(key.second, result);
+  return FinishMutation(std::move(result));
+}
+
+auto EditorNodeGraphDraft::Wire(const NodeId& source, const NodeId& destination, PortId input,
+                                std::optional<EditorNodeEdgeProjection> previous)
+    -> EditorNodeGraphDraftMutation {
+  const auto* target = FindNode(destination);
+  const bool  append = target && target->IsMixer() && input.Empty();
+  if (append) {
+    std::random_device random;
+    input = PortId{"in." + std::to_string(random()) + "." + std::to_string(random())};
+  } else if (input.Empty()) {
+    input = ImagePort();
+  }
+  return ConnectInput(source, destination, input, false, append, previous);
+}
+
 auto EditorNodeGraphDraft::Connect(const NodeId& source, const NodeId& destination)
     -> EditorNodeGraphDraftMutation {
   return ConnectInput(source, destination, ImagePort(), true);
@@ -507,7 +616,8 @@ auto EditorNodeGraphDraft::Connect(const NodeId& source, const NodeId& destinati
 }
 
 auto EditorNodeGraphDraft::ConnectInput(const NodeId& source_id, const NodeId& destination_id,
-                                        const PortId& input, bool move_serial)
+                                        const PortId& input, bool move_serial, bool append,
+                                        std::optional<EditorNodeEdgeProjection> previous)
     -> EditorNodeGraphDraftMutation {
   using Issue = NodeGraphDraftIssue;
   auto reject = [](Issue issue, std::string message) {
@@ -528,8 +638,9 @@ auto EditorNodeGraphDraft::ConnectInput(const NodeId& source_id, const NodeId& d
     return reject(Issue::DevelopHasNoIncomingPort, "Develop has no incoming image port");
   const auto& ports  = destination->mixer_inputs;
   const auto  target = std::string{destination_id.Value()} + "/" + std::string{input.Value()};
-  if (ports.empty() ? input != ImagePort()
-                    : std::find(ports.begin(), ports.end(), input) == ports.end()) {
+  if (!destination->IsMixer()
+          ? input != ImagePort()
+          : (std::find(ports.begin(), ports.end(), input) == ports.end()) != append) {
     return reject(Issue::None, "Unknown input port: " + target);
   }
   const auto&                  bindings = incoming_.at(destination_id);
@@ -547,6 +658,11 @@ auto EditorNodeGraphDraft::ConnectInput(const NodeId& source_id, const NodeId& d
 
   EditorNodeEdgeProjection proposed{source_id, ImagePort(), destination_id, input};
   std::vector<Binding>     remove_keys;
+  if (previous) {
+    if (previous->source_node_id != source_id || !FindEdgeIndex(EdgeKey(*previous)))
+      return reject(Issue::None, "The selected connection has changed");
+    remove_keys.push_back(EdgeKey(*previous));
+  }
   const auto&              readers = outgoing_.at(source_id);
   if (move_serial && readers.size() == 1 && readers.begin()->second == ImagePort()) {
     remove_keys.push_back({{source_id, ImagePort()}, *readers.begin()});
@@ -557,6 +673,13 @@ auto EditorNodeGraphDraft::ConnectInput(const NodeId& source_id, const NodeId& d
   auto prior = std::move(reversal_);
   BeginReversal();
   DisconnectDraftKeys(remove_keys, &result);
+  if (previous) RemoveMixerPort(EdgeKey(*previous).second, result);
+  if (append) {
+    auto& node = nodes_.at(node_index_.at(destination_id));
+    reversal_.prior_mixers.try_emplace(destination_id, node);
+    node.mixer_inputs.push_back(input);
+    result.mixer_layout_changed = true;
+  }
 
   const auto key = EdgeKey(proposed);
   Remember(&reversal_.prior_connected, connected_edge_, key);
@@ -617,7 +740,7 @@ auto EditorNodeGraphDraft::CheckConnections(std::vector<NodeId>* unfinished,
     else
       for (const auto& port : node.mixer_inputs) add(port);
     if (inputs[id].size() != bound.size()) return false;
-    remaining[id] = node.mixer_inputs.empty() ? 1 : node.mixer_inputs.size();
+    remaining[id] = node.IsMixer() ? std::max<std::size_t>(2, node.mixer_inputs.size()) : 1;
   }
   if (ready.size() != 1 || drts != 1) return false;
   for (std::size_t i = 0; i < ready.size(); ++i) {
@@ -669,9 +792,20 @@ auto EditorNodeGraphDraft::MakeChange() const -> NodeGraphTopologyChange {
   }
   for (const auto& [id, json] : inserted_json_) {
     NodeGraphInsertedNode item;
-    item.node             = json;
+    const auto&           node = *FindNode(id);
+    item.node =
+        node.IsMixer() ? MixerNodeModel(id, node.mixer_inputs, node.layer_mode).ToJson() : json;
     item.final_node_index = node_order.at(id);
     change.inserted_nodes.push_back(std::move(item));
+  }
+  for (const auto& node : nodes_) {
+    const auto& id = node.node_id;
+    if (!node.IsMixer() || inserted_json_.contains(id)) continue;
+    auto updated = MixerNodeModel(id, node.mixer_inputs, node.layer_mode).ToJson();
+    if (updated == node_json_.at(id)) continue;
+    change.removed_nodes.push_back(
+        {node_json_.at(id), static_cast<std::uint32_t>(base_node_index_.at(id))});
+    change.inserted_nodes.push_back({std::move(updated), node_order.at(id)});
   }
   for (const auto& [id, record] : removed_) {
     NodeGraphRemovedNode item;

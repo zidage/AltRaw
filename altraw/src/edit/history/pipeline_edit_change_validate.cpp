@@ -10,9 +10,11 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 
 #include "edit/graph/mixer_node_model.hpp"
 #include "edit/graph/pipeline_document.hpp"
+#include "edit/graph/topology_position.hpp"
 #include "edit/history/pipeline_edit_change.hpp"
 #include "edit/history/pipeline_edit_json.hpp"
 #include "edit/mask/mask_model.hpp"
@@ -188,7 +190,18 @@ void ValidateNodeGraphTopology(const NodeGraphTopologyChange& change) {
       const auto& replacement = *it->second;
       if (!MixerNodeModel::IsMixer(node.at("type").get_ref<const std::string&>()) ||
           !MixerNodeModel::IsMixer(replacement.node.at("type").get_ref<const std::string&>()) ||
-          replacement.final_node_index != item.original_node_index || replacement.node == node) {
+          !RetainsMixerPosition(
+              item.original_node_index, replacement.final_node_index, change.removed_nodes,
+              change.inserted_nodes,
+              [](const auto& old) {
+                return std::pair{old.original_node_index,
+                                 old.node.at("id").template get<std::string_view>()};
+              },
+              [](const auto& added) {
+                return std::pair{added.final_node_index,
+                                 added.node.at("id").template get<std::string_view>()};
+              }) ||
+          replacement.node == node) {
         Fail("NodeGraphTopologyChange: only a changed Mixer can replace " + id +
              " at its original index");
       }

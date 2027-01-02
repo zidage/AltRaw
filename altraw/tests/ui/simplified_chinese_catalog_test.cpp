@@ -59,8 +59,8 @@ const QMap<QString, int>& ExpectedContextMessageCounts() {
       {QStringLiteral("EditorMaskGroupMaskRow"), 19},
       {QStringLiteral("EditorMaskGroupsPanel"), 11},
       {QStringLiteral("EditorGraphViewSwitch"), 2},
-      {QStringLiteral("EditorMixerPanel"), 26},
-      {QStringLiteral("EditorMixerChange"), 12},
+      {QStringLiteral("EditorMixerPanel"), 16},
+      {QStringLiteral("EditorNodeAddMenu"), 17},
       {QStringLiteral("EditorNodeGraphPresentation"), 5},
       {QStringLiteral("EditorMixerGroupRow"), 8},
       {QStringLiteral("EditorMasksContextPanel"), 31},
@@ -68,19 +68,19 @@ const QMap<QString, int>& ExpectedContextMessageCounts() {
       {QStringLiteral("EditorNodeMaskDrawer"), 3},
       {QStringLiteral("EditorNodeMaskTypeRow"), 9},
       {QStringLiteral("EditorNodePortDelegate"), 3},
-      {QStringLiteral("EditorNodesPanel"), 19},
+      {QStringLiteral("EditorNodesPanel"), 20},
       {QStringLiteral("EditorPostProcessPanel"), 11},
       {QStringLiteral("EditorWhiteBalanceSection"), 6},
       {QStringLiteral("EditorWorkspaceRail"), 18},
       {QStringLiteral("InspectorToggleButton"), 4},
       {QStringLiteral("TopToolbar"), 8},
       {QStringLiteral("altraw::ui::EditorAiMaskTool"), 22},
-      {QStringLiteral("altraw::ui::EditorNodeController"), 41},
+      {QStringLiteral("altraw::ui::EditorNodeController"), 43},
   };
   return counts;
 }
 
-constexpr int kExpectedTargetMessageTotal = 527;
+constexpr int kExpectedTargetMessageTotal = 525;
 
 /// Parses a Qt TS catalog into context -> messages. Numerus translations keep
 /// their combined <numerusform> text so placeholder checks stay meaningful.
