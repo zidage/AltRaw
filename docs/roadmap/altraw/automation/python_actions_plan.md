@@ -5,14 +5,15 @@
 2027-01-02 | PA1 through PA5 complete, PA6 planned | [Feature #1781](https://github.com/zidage/AltRaw/issues/1781)
 | [Roadmap](../../README.md)
 
-Track both PRs in #1781. Commit each phase separately in its assigned PR.
+Track all work in #1781. The maintainer requested the merge of #1783 after PA5.
 
 | PR | Scope | Issue handling |
 | --- | --- | --- |
 | [#1782](https://github.com/zidage/AltRaw/pull/1782) on `feature/python-actions`, above [#1780](https://github.com/zidage/AltRaw/pull/1780) for #1779 | PA1 through PA4c. Deliver the SDK, extension host and extensible UI. | Reference #1781. Keep it open after merge. |
-| One new PR for both official extensions | PA5 Portrait Retouch and PA6 EdgePrint, packaging and release checks. Start from the completed PA4c code. | Only this PR includes `Closes #1781`. |
+| [#1783](https://github.com/zidage/AltRaw/pull/1783) on `feature/portrait-actions`, above #1782 | PA5 Portrait Retouch | Keep #1781 open. |
+| PA6 after #1783 | EdgePrint, packaging and release checks | Include `Closes #1781` when PA6 is complete. |
 
-Use a new branch for PA5 and PA6. Base it on main if #1782 has merged. Otherwise stack it on #1782.
+Start PA6 from main after #1783 merges.
 Keep test packages out of the product. Add each real package to the build list with its implementation.
 The original audit used `fd0c27067`. The PA4 revision uses `4f47421cf`.
 Read AGENTS.md, the applicable skills and the current development guides again before implementation.
@@ -163,8 +164,8 @@ Recheck the actual totals after each phase. Count additions and deletions for th
 | [PA4a](#pa4a) | Validate packages and execute commands independently of any UI | PA1–3 | 1,350–1,800 |
 | [PA4b](#pa4b) | Share native views across Library, Inspector, export and Settings | PA4a | 1,500–1,900 |
 | [PA4c](#pa4c) | Integrate editor navigation, tool state and floating panels. Verify the complete host. | PA4b | 1,500–1,900 |
-| [PA5](#pa5) | First package in the new PR exercises editor actions | PA4c | 1,450–1,950 |
-| [PA6](#pa6) | Second package in the same new PR exercises export and completes distribution | PA4c, PA5 | 1,250–1,800 |
+| [PA5](#pa5) | Portrait Retouch exercises editor actions | PA4c | 1,450–1,950 |
+| [PA6](#pa6) | EdgePrint exercises export and completes distribution | PA4c, PA5 | 1,250–1,800 |
 
 Use the build recipe below with each phase's target list. A phase ends only after its named checks pass.
 Record any change to the approach and its reason in the phase. Split work before it exceeds 2,000 lines.
@@ -1013,7 +1014,7 @@ selection. The two CMake lists, translation catalog and plan remain shared files
 
 ## PA5
 
-**Portrait Retouch.** Start the shared PA5–6 PR from PA4c. Use the approved basic panel
+**Portrait Retouch.** Build on PA4c in #1783. Use the approved basic panel
 (2027-01-02). The seven actions edit the active version. Exclude observation modes,
 automatic blemish detection, feature-specific brushes and combined routines. A combined
 routine must first branch from the active commit and check out that new version.
@@ -1137,9 +1138,26 @@ shared build lists and this plan. No full suite, other OS, release package, exte
 session or live package index. Desktop tests used the production panels with a test window
 and Vulkan session. The photo checks used rendered previews. PA6 remains open.
 
+### CI after PA5
+
+The macOS runs for [#1782](https://github.com/zidage/AltRaw/actions/runs/53268468952/job/164963427896)
+and [#1783](https://github.com/zidage/AltRaw/actions/runs/53275668229/job/164986389739) reported
+18 and 20 failures in PythonActionsHostTest. The temporary root used the macOS alias `/var`.
+The registry requires a canonical path. The tests now supply that path and retain all package checks.
+
+Both runs also reported `Busy` in `LostReplyIsReconciledBeforeTheNextWrite`. The history can show
+the new mask before the frame completes. The test now waits for the commit and `state.get` to
+report an idle session. It sends each edit once and checks the mask ID and history.
+
+Windows Debug combined #1767 with the full stack through PA5. Serial CTest passed all 22 host
+and lost-reply checks. The 21 host tests also passed with TEMP and TMP set to a directory
+junction. All 285 selected integration checks passed, including the editor and Library views,
+portrait actions, brush and repair operations, rendering, memory planning and automation.
+These runs used the Windows desktop and Vulkan. They did not include the full suite.
+
 ## PA6
 
-**EdgePrint and release.** Continue in the PA5 PR. Add the second production package under `plugins/`.
+**EdgePrint and release.** Add the second production package under `plugins/`.
 Register its export section and processor through the manifest. Use PA4c and the PA5 host checks.
 Extend ExportRecipe, ExportRecipeBuilder,
 ExportService and ImageWriter. Keep the Python implementation outside the writer.
