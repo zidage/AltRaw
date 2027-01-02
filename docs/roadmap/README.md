@@ -79,6 +79,7 @@ use their own top-level category.
 
 ## AltRaw — Automation
 
+- [AltRaw 0.4.0 Python SDK and two official extensions](altraw/automation/python_actions_plan.md)
 - [CLI, MCP, and Shared-Session Automation Plan](altraw/automation/cli_mcp_automation_plan.md)
 
 ## External website

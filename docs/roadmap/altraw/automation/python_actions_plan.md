@@ -1,0 +1,386 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# AltRaw 0.4.0 Python SDK and two official extensions
+
+2027-01-02 | Planned | [Feature #1781](https://github.com/zidage/AltRaw/issues/1781)
+| [Roadmap](../../README.md)
+
+Use one branch, `feature/python-actions`, and one draft PR above
+[#1780](https://github.com/zidage/AltRaw/pull/1780) for #1779. Audit revision `fd0c27067`.
+Keep the issue open until this PR merges. Commit each phase on this branch.
+Read AGENTS.md, the applicable skills and the current development guides again before implementation.
+
+## Release decision
+
+A photographer can start Dodge and Burn with one click, or apply masked Skin Retouch.
+The normal export panel can add an EdgePrint border to the developed photo.
+An external Python user can control the same application and obtain rendered pixels.
+These three outcomes define the release. Finish them and stop adding features.
+
+- Ship two trusted extensions with the application. Accept no user packages, scripts or project entry points.
+  External Python clients use the public local API. They cannot install code in the host.
+- Use only `read` and `write`. One writer controls each application instance, including headless instances.
+  Export owns write access for the whole job. It releases editor GPU resources and restores them before handover.
+- Keep the current history of each command. On failure stop at the first error and retain completed edits.
+  Do not add transactions, rollback across commands, groups, an action recorder or a new project format.
+- Leave third-party loading and its trust model to 0.4.1. HTML, docking, arbitrary pip installs,
+  live Python render operators and finer locks do not delay 0.4.0. Add no unused framework for these features.
+
+## Source and dependencies
+
+Paths below `src/` and `tests/` are relative to `altraw/`. UI paths start at `src/ui/alcedo_main/`.
+The following plans remain independent.
+
+- [Automation](cli_mcp_automation_plan.md) supplies sessions and commands.
+  `src/ui/alcedo_cli/cli_commands.cpp` sends ordered JSON lines over one connection in RunBatch.
+  `automation/automation_command_registry.cpp` checks changes_state.
+  `automation/commands/control_commands.cpp` checks held state and releases without caller identity.
+  `album_backend/agent_control_owner.cpp` accepts the same display name twice. Headless skips the check.
+- [Skin Retouch](../edit/skin_retouch_plan.md) supplies the native filter and skin selection.
+  The node, mask and editor commands already insert grades, select AI skin and apply Soft.
+  `automation/commands/mask_commands.cpp` requires at least one stroke for a new brush.
+  A brush with zero coverage and a selected paint tool need explicit support.
+- [Photoshop handoff](../ui/edit_in_photoshop_handoff_plan.md) shares export infrastructure.
+  Keep its output separate. `qml/ExportInspectorPanel.qml` supplies recipe options.
+  `album_backend/application_module_host.cpp` suspends the editor and reports restoration.
+  `src/app/export_service.cpp` verifies and commits temporary files.
+  `src/io/image/image_writer.cpp` resizes before encoding and writes the final dimensions.
+- [EdgePrint a3bb009](https://github.com/zidage/altraw-edgeprint/tree/a3bb009102fdd8ba6822d454d8c23204f5aa5c1b)
+  supplies swaths, frame, mark and printscan. Its standalone CLI also uses ExifTool.
+  `automation/commands/library_commands.cpp` already supplies the needed shooting data through library.info.
+  Use the owner's pinned modules and record redistribution terms before packaging. This revision has no license file.
+- Root CMakeLists.txt installs the CLI and desktop binaries. Register focused tests in
+  `tests/automation/CMakeLists.txt`, `tests/ui/CMakeLists.txt` and `tests/app/CMakeLists.txt`.
+  Existing targets are listed in the phase checks. Names beginning with PythonActions below are proposed.
+
+## Small, stable interfaces
+
+### One writer
+
+Extend AgentControlOwner and the registry. Keep all admission decisions on the session owner thread.
+Use the same policy for user input, CLI, external SDK, official actions and export.
+A pure query can read committed state. A read cannot change selection, start export or start another write.
+Classify methods on the server. Keep Stop, status and task progress available.
+An incoming writer waits for unfinished human input to end. A competing writer gets Busy immediately.
+
+Reproduce the current race first. Client A acquires control. Client B sends editor.set or control.release.
+Today held state alone admits B. A name is display text. Bind writes and release to the actual acquisition.
+Use the live connection for SDK and host calls. For separate CLI invocations, return a private
+control credential at acquire and accept it via the CLI environment on later calls.
+Do not expose it through status, events, command arguments or logs. Document the CLI migration.
+Keep a one-command headless write exclusive until its work ends. Support explicit acquisition for sequences.
+Test two clients with the same name and separate CLI processes. Reject a prior holder after reacquisition.
+
+An action owns control only during execution. A caller that already owns control can run a child action.
+The host admits that child within the same call and suspends other writes from the parent.
+Never acquire twice. Do not accept a plugin-supplied owner name as authority.
+On stop, disconnect of a bound client, timeout or child exit, refuse further writes.
+Finish or cancel admitted work before handing back control. A deliberate short CLI connection close
+keeps an explicitly acquired cross-command session until release or user Stop.
+Keep existing refusal codes and task UI. Do not automatically retry a stopped command.
+
+Export is one write, including normal export without a border. Hold it across all photos, even
+after export.run returns a task ID. Neither the caller nor a child can interleave another edit.
+Reuse the editor release hooks. Wait for restoration when an editor was suspended.
+On restore failure report the error and keep unavailable editor controls disabled.
+A cancelled export must stop the child, discard unpublished output and restore the editor.
+Preserve files already committed. Return control to the initiating owner if still active, otherwise the user.
+
+### Package and views
+
+Use a versioned JSON manifest as data. For example, the portrait package declares one view.
+
+```json
+{
+  "manifest_version": 1,
+  "id": "org.altraw.portrait",
+  "version": "1.0.0",
+  "api": 1,
+  "entry": "main.py",
+  "commands": [
+    {"id": "dodge_burn", "access": "write"},
+    {"id": "skin", "access": "write"}
+  ],
+  "views": [
+    {"point": "editor.panels", "type": "native", "source": "tools.json"}
+  ]
+}
+```
+
+Qualify local IDs with the package ID. Never use labels as keys. Keep format, package and SDK
+versions independent. Reject unknown major versions, required features, duplicate IDs, unsafe paths
+and unknown command references before launch. Allow additive optional metadata.
+Resolve only the two build-listed packages and their verified resources under the installed root.
+Reject path escapes and changed executable content. Discovery reads data only.
+The host starts a private Python child per action or export job. Use an absolute executable,
+isolated imports and a private pipe. Keep diagnostics separate from JSON lines.
+Limit message sizes and waits. Never evaluate a command string. Process isolation is not a sandbox.
+
+Keep four small interfaces. Names below are proposed. Only the SDK and public commands need
+external compatibility in 0.4.0. Do not publish the internal manifest as a third-party API.
+
+| Interface | Request and result | Owner and lifetime |
+| --- | --- | --- |
+| `plugins.execute` | Qualified command ID and validated JSON arguments → result object or existing RPC error | Registry resolves a fixed handler for one call. No file paths or code in requests. |
+| `run(ctx, command, params)` | Bound SDK client and validated arguments → grade and mask IDs | Python action runs once. The host closes the child channel on return. |
+| `process(ctx, image, settings)` | Private input and output paths, dimensions and shooting data → output dimensions or error | Export owns both paths per photo. The child never chooses a final destination. |
+| `view` | Ordered controls with stable IDs, types, labels and typed defaults → values keyed by ID | Native host validates choices and ranges on edit and submission. No Python objects in QML. |
+
+An export manifest references `export.settings.sections` and one `export.image_processors` handler
+by ID. It declares `write`. Pass the resolved parameters to that handler inside the export call.
+Keep the active selection and edit graph in their existing owners. Persist only native edits in
+the project. A saved recipe with a missing enabled processor must report its ID before export.
+
+| Native location | Content and state owner | Trigger |
+| --- | --- | --- |
+| Editor tools button, movable nonmodal panel | Portrait Retouch, two buttons in a grid. The shell owns focus and placement. | Run a command against the active editor. |
+| Export after HDR, before Queue | EdgePrint, off by default. ExportRecipe owns the submitted options. | Apply the registered processor before final encoding. |
+| Settings, Python | Application preference for the pip index URL and a check button. | Save locally or explicitly check the mirror. |
+
+Render only section, grid, button, switch, choice and slider from static data. Use AppTheme,
+CollapsibleSection, ThemeSwitch, AdjustmentSlider and existing button controls.
+Keep parameter changes local. Starting a process requires a command or a submitted job.
+Use translated labels, keyboard focus, accessible names and visible errors.
+Wrap to one column in narrow panels. Clamp the panel after resize. Escape closes the panel and returns focus.
+Closing a panel does not cancel work. Disable conflicting actions while busy. Keep Stop available.
+Show errors in the existing task or export row. Return focus to the canvas for painting.
+Confirm the two native layouts with a mock before product UI edits. Follow DESIGN.md and docs/VI.
+
+## Phase budget
+
+All phases are planned. Estimates include tests, integration, resources and documentation.
+Keep the shared PR below 10,000 added lines. Recheck actual totals after each phase.
+
+| Phase | Owner and split reason | Needs | Changed lines |
+| --- | --- | --- | ---: |
+| PA1 | Packaging and settings isolate runtime dependencies | Base | 650–950 |
+| PA2 | Session control isolates concurrent writes and GPU restoration | Base | 1,150–1,650 |
+| PA3 | SDK separates external clients from the UI | PA1–2 | 750–1,100 |
+| PA4 | Host and native views share two fixed registrations | PA1–3 | 1,150–1,650 |
+| PA5 | Portrait actions exercise the editor | PA4 | 750–1,200 |
+| PA6 | EdgePrint exercises the writer and completes distribution | PA4–5 | 1,250–1,800 |
+
+Use the build recipe below with each phase's target list. A phase ends only after its named checks pass.
+Record any change to the approach and its reason in the phase. Split work before it exceeds 2,000 lines.
+
+## PA1
+
+**Runtime and mirror.** Start from the existing installation rules. Add proposed
+`scripts/python_actions/` locks, staging and package checks. Use the existing settings owner.
+
+1. Pin standard CPython **3.13.18**, [standalone build 20261215](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215),
+   NumPy **2.6.0** and Pillow **13.0.0**. Pin archive and wheel hashes per shipping target.
+   Include pip from the pinned archive. Stage native libraries and notices. PA3 adds the SDK wheel.
+   Follow current platform signing rules. Never search PATH for Python or use a user environment.
+2. Use packaged files offline. Add one pip mirror preference. Default to `https://pypi.org/simple`.
+   Accept one absolute HTTPS index URL without credentials, query or fragment. Reset restores PyPI.
+   Keep this separate from AI model sources and system pip settings.
+3. The Check button downloads the locked dependencies to private temporary storage.
+   Pass the saved URL as the sole `--index-url` for this and every AltRaw pip download.
+   Do not modify pip settings for external SDK users.
+   Use [pip hash checks](https://pip.pypa.io/en/stable/topics/secure-installs/), isolated configuration,
+   one explicit index, no cache, no extra indexes, no source builds and no dependency resolution.
+   Report the failed package and reason. Remove temporary files. Do not change installed libraries.
+   Do not contact a mirror at startup or silently try a second index.
+
+Success: settings → validated index → explicit check → verified wheels → cleanup.
+Failure: invalid input keeps the prior setting. TLS, missing wheel or hash failure stops the check.
+
+- [ ] Run PythonActionsRuntimeTest and the installed interpreter with `-I -B`.
+  Imports must use the packaged versions with no system Python. Test offline startup, reset,
+  persistence, hostile environment variables, bad URLs and a wrong hash.
+- [ ] Record the package size change and paths on each shipping platform.
+
+Planning evidence only. On Windows x64 the standalone archive SHA-256 was
+`92289fa6f7d1a60d0f2d16518af4e18061a6a2f9408876ff8b74a7c7e87c212b`.
+The isolated interpreter ran all 11 EdgeprintTest cases at a3bb009 with those wheels.
+This checks algorithm compatibility only. The AltRaw package still needs verification.
+
+Completion record: pending.
+
+## PA2
+
+**Exclusive control.** Use the current automation server, CLI, AgentControlOwner,
+command registry, ImportExportHandler and application module host. No SDK dependency.
+
+1. Add the two-client failure test above. Pass caller identity to admission and release.
+   Check writes from the GUI, including selection, project changes and shortcuts.
+2. Apply the one-writer rules to GUI and headless calls. Keep control.get and task reads available.
+   Route child calls through the host. Stop further writes when the user takes control.
+3. Attach the busy period to export completion and restoration. Cover editor, library and RPC export.
+   Wait asynchronously. Never hold a GUI mutex while waiting for a child or GPU release.
+
+Success: acquire → validate caller → run owner operation → finish dependent work → release.
+Failure: foreign caller → Busy or control refusal → no change. Stop during an asynchronous edit →
+finish or cancel it → reject late writes → hand back control.
+
+- [ ] Run AgentControlOwnerTest, AutomationCommandRegistryTest, AutomationGuiSessionTest,
+  AutomationHeadlessSessionTest, ImportExportHandlerTest and AutomationExportE2ETest.
+- [ ] Prove that B cannot edit or release A. Cover open slider input, short CLI calls, disconnect,
+  same-name clients and Stop during a write. Pause export after its task ID and before restoration.
+  Assert that edits fail at both points. Inject cancellation, encode failure and restore failure.
+
+Completion record: pending.
+
+## PA3
+
+**Public Python SDK.** Build the proposed `python/altraw/` distribution from PA1 and PA2.
+Use one wheel for official scripts and external clients. Keep the transport private to the SDK.
+
+1. Implement `connect(session)` and `launch(project)` context managers with the existing CLI batch
+   transport and JSON-RPC registry. Connect to an explicit session. Close only processes the SDK owns.
+   Never stop the user's GUI. Use a host pipe for the child of an official action.
+2. Provide `call(method, **params)`, `control.acquire(name)`, task waits and typed errors.
+   Preserve error code, reason, committed IDs and task state. Expose session.describe.
+   Use the same field names and units as the CLI. Do not wrap every command twice.
+3. Provide `photo.info()` and `photo.render()` for shooting data and full-size rendered pixels.
+   Use the committed version and an explicit SDR sRGB RGB8 PNG export in a private directory.
+   Wait for completion before opening the file. This operation takes write access because it exports.
+   Expose its path for Pillow and NumPy until context exit. Reject incompatible output.
+   Delete only SDK-owned files. Keep binary data out of JSON.
+4. Build the `altraw` wheel with API major 1, a short guide and runnable examples.
+   Check package ownership before release. Document the required AltRaw installation and supported versions.
+
+Success: client → selected session → command → owner result or completed task → Python value.
+Failure: unknown session, incompatible API, revoked control or failed task → exception → close owned
+resources. Do not retry a write after a lost reply. Preserve the original error.
+
+- [ ] Run AutomationServerTest, AutomationGuiSessionTest and AutomationHeadlessSessionTest.
+  Run `python -m unittest discover -s python/tests` in an isolated environment with the built wheel.
+- [ ] Read camera and ISO, change one grade, render full-size pixels and verify dimensions.
+  Check that GUI exit leaves the GUI running and headless exit stops its own process.
+  Test missing metadata, partial success, timeout and temporary file cleanup.
+
+Completion record: pending.
+
+## PA4
+
+**Official actions and views.** Use PA1–3. Add a small registry and process runner in
+`src/app/`, with the GUI adapter in `album_backend/`. Register proposed QML components in
+`src/ui/alcedo_main/CMakeLists.txt`. Keep the Python packages in proposed `plugins/`.
+
+1. Validate the two manifests and native views at startup. Use fixtures in tests only until PA5 and PA6 supply the real handlers.
+   Register only editor.panels, export.settings.sections and export.image_processors.
+   A processor runs under export write access. There is no third access mode.
+2. Render the two native locations above. Let the host manage position, focus and busy state.
+   Keep QML object names private. The shell must not branch on either package ID.
+3. Register `plugins.execute(command, params)` in the shared registry. Resolve the qualified command,
+   check context and access, then send validated values to the interpreter. A read action cannot write.
+   Redirect diagnostics to the current task. Reap children on all terminal paths.
+
+Success: button or RPC → registry → current owner → Python → SDK calls → result → return control.
+Failure: bad package → disable that extension with a diagnostic. Child exit or timeout → stop
+accepting calls → report the failed step and completed edits → release once safe.
+
+- [ ] Run PythonActionsHostTest, AutomationCommandRegistryTest and AgentControlOwnerTest.
+  Reject duplicate IDs, unsupported versions, tampered files, path escapes and unlisted packages.
+  Verify no Python process on discovery. Test a nested call, competing write, crash and Stop.
+- [ ] Check both native locations manually with the approved mock. Verify resizing, focus,
+  keyboard navigation, localization, disabled states and errors. Record skipped UI checks.
+
+Completion record: pending.
+
+## PA5
+
+**Portrait Retouch.** Use PA4, the current node, brush and mask owners and the existing Skin Retouch
+commands. Add only the missing empty-brush and GUI tool-selection operations to the shared API.
+
+1. Register Dodge and Burn and Skin Retouch in the floating panel. Resolve the active photo
+   and one valid insertion edge after acquisition. Reject an ambiguous edge before adding a grade.
+2. Insert Dodge and Burn on parallel branches with a common input. Return both grade IDs.
+   Create real zero-coverage brush masks before setting +0.5 and −0.5 EV.
+   Do not synthesize a stroke. In the GUI select Dodge and activate a soft brush at 5% flow.
+   Leave Burn selectable in the existing controls. Headless returns IDs without tool changes.
+3. For Skin Retouch use a new grade, AI Skin and Soft. Check model availability before editing.
+   Await the mask result before applying Soft. Preserve other grades and existing history.
+
+Success: action → insert and mask → set fields → select tool → release → user paints.
+Failure: unsupported brush, no skin or failed command → stop and name the step.
+Keep prior changes visible and undoable. Never apply unmasked skin smoothing on failure.
+
+- [ ] Run AutomationNodeCommandsTest, AutomationMaskCommandsTest, AutomationGuiSessionTest
+  and PythonActionsPortraitTest. Check zero coverage and unchanged pixels before painting.
+  Verify that the first stroke changes only its support. Check opposite exposure directions.
+- [ ] In a real portrait project verify separate Undo and Redo, save, reopen, mask IDs and output.
+  Test missing models, interruption between grades and an Agent invoking the same action.
+
+Completion record: pending.
+
+## PA6
+
+**EdgePrint and release.** Use PA4 and the PA5 host checks. Extend ExportRecipe, ExportRecipeBuilder,
+ExportService and ImageWriter. Keep the Python implementation outside the writer.
+
+1. Register an optional section with material (industrial, technical, metallic), scan (off,
+   reflection, transmission), strength (0–2) and file number. Defaults are technical, reflection,
+   1 and on. Show that printed camera data is visible even when EXIF output is off.
+   Store the qualified processor ID, parameter format version and values in the recipe.
+   Preserve them in presets and retries. Older recipes have the effect off.
+2. Validate each enabled target before rendering. Support opaque 8-bit sRGB JPEG and PNG.
+   Require at least 600 pixels of resized photo width, supported camera text and positive ISO.
+   Reject incompatible HDR, profiles, depths and unavailable processors explicitly.
+   The selected dimensions describe the photo inside the frame. The border expands the canvas.
+3. Use the existing metadata owner behind library.info. Map camera, ISO and optional exposure fields
+   and the source filename stem to EdgePrint. Pass no GPS, serial numbers or original RAW bytes.
+   Call the pinned swaths and frame functions without ExifTool. Use the developed image.
+4. Let the application supply a narrow image callback to the writer after resize and before
+   final dimensions and encoding. Exchange lossless RGB8 files in a private job directory.
+   Convert between the writer's float representation and RGB8 only at this boundary.
+   Validate the returned file, format and dimensions. Compute side = round(width × 0.021)
+   and band = round((width + 2 × side) × 0.058) with Python rounding.
+   Pass the expanded image to the normal encoder once. Keep ICC, metadata, naming and collisions.
+5. Verify both installed extensions without a network connection. Build the release wheel once.
+   Check a clean install from that artifact before merge. Publish that wheel to PyPI with 0.4.0.
+   Check the published version and record its URL and hash in the release evidence.
+   Do not make PR verification depend on an already published release.
+
+Success: submit recipe → exclusive export → suspend editor → render → resize → frame →
+encode → verify → commit → restore editor → release. Disabled recipes skip the callback.
+Failure: missing data, child failure, invalid dimensions, cancellation or write error →
+discard temporary files → restore → report the failed stage in the existing queue row.
+Never publish an unframed substitute. Retain successful outputs of other photos.
+
+- [ ] Run ExportRecipeTest, ExportRecipeBuilderTest, ExportQueueTest, ExportServiceTest,
+  AutomationExportE2ETest and PythonActionsEdgePrintTest. Run the 11 upstream tests.
+- [ ] Inspect a real JPEG and PNG. Verify rounded corners, unchanged interior before encoding,
+  camera text, histogram, dimensions and ICC. Check EXIF off and file number off.
+  Test two photos, preset reload, old recipes, retry, wrong output size, missing camera data,
+  Stop and the full export lock. Verify the release wheel against a packaged host.
+
+Completion record: pending.
+
+## Build and evidence
+
+Use the Windows wrapper from the repository root. Set `$targets` to the test names in the
+current phase. This example selects PA5. Build one target at a time and limit linker threads.
+Use the matching platform preset on other release systems. Use [the build guide](../../../dev/build_and_test.md)
+for install and package checks in PA1 and PA6. Do not start the full suite.
+
+```powershell
+$targets = @('AutomationNodeCommandsTest','AutomationMaskCommandsTest',
+             'AutomationGuiSessionTest','PythonActionsPortraitTest')
+cmd /c scripts\msvc_env.cmd --preset win_debug
+if ($LASTEXITCODE) { throw 'Configure failed' }
+foreach ($target in (@('alcedo_main','alcedo_cli') + $targets)) {
+    cmd /c scripts\msvc_env.cmd --build --preset win_debug --target $target --parallel 4
+    if ($LASTEXITCODE) { throw $target }
+}
+$env:PATH = "$PWD/build/debug/vcpkg_installed/x64-windows/debug/bin;$env:PATH"
+$pattern = '^(' + ($targets -join '|') + ')\.'
+ctest --test-dir build/debug -N -R $pattern
+ctest --test-dir build/debug -R $pattern -j 1 --output-on-failure
+```
+
+Confirm discovery for each target. Use C++ owner tests for state changes and a real desktop
+for input. Keep temporary work under `build/tmp/python-actions/`. Record evidence before cleanup.
+
+| Release check | Required observation |
+| --- | --- |
+| PA1 + PA3 | Installed host runs offline. External wheel connects without changing system Python. |
+| PA2 + PA4 + PA5 | One action controls the photo. Other writers fail. Stop preserves completed edits. |
+| PA2 + PA4 + PA6 | Export excludes all other writers until restore. No failed job publishes a substitute. |
+| PA3 + PA5 + PA6 | GUI and SDK use the same commands, parameters, recipe and errors. |
+
+Replace each pending record with date, revision, actual diff, behavior, success and failure paths,
+commands, exit codes, discovered and passed counts, failures, skips, manual observations and evidence.
+Record unavailable platforms and defects in #1781. Update the same issue and PR body after each phase.
