@@ -104,6 +104,10 @@ This example shows the proposed Portrait Retouch package for PA5.
 {
   "manifest_version": 1,
   "id": "org.altraw.portrait",
+  "name": "Portrait Retouch",
+  "author": "AltRaw",
+  "description": "Create Dodge and Burn grades or apply Skin Retouch.",
+  "icon": "icons/portrait.svg",
   "version": "1.0.0",
   "api": 1,
   "entry": "main.py",
@@ -148,7 +152,7 @@ the project. A saved recipe with a missing enabled processor must report its ID 
 | --- | --- | --- |
 | Editor rail entry, movable nonmodal panel | Portrait Retouch, two buttons in a grid. The shell owns focus and placement. | Run a command against the active editor. |
 | Export after HDR, before Queue | EdgePrint, off by default. ExportRecipe owns the submitted options. | Apply the registered processor before final encoding. |
-| Settings, Extensions | Package list, enable controls, details and diagnostics. The PA1 Python page owns the pip index. | Change availability, open package preferences or check the saved mirror. |
+| Settings, Extensions | Installed shows four cards per page. Python contains the PA1 pip index controls. | Change availability, open declared preferences or check the saved mirror. |
 
 Render only section, grid, button, switch, choice and slider from static data. Use AppTheme,
 CollapsibleSection, ThemeSwitch, AdjustmentSlider and existing button controls.
@@ -658,7 +662,7 @@ Paths below refer to `qml/` unless a different directory appears. Names in the l
 | Library Inspector | `InspectorPanel.qml` uses numeric pages for Album, Image, Export and the temporary Photoshop tab. | `library.inspector.tabs` for permanent or temporary tabs. `library.inspector.sections` for a named page. |
 | Library utilities | `CollectionsPanel.qml` dispatches fixed IDs below the logo. `CollectionsRail.qml` lists folded actions separately. | `library.utilities` for a command or a view in both layouts. |
 | Export | `ExportInspectorPanel.qml` places Queue directly after HDR. | `export.settings.sections` for controls and `export.image_processors` for a handler inside export. |
-| Preferences and menus | `SettingDialog.qml` uses numeric categories. `PythonSettingsPanel.qml` edits the PA1 index. | `settings.pages`, `settings.sections` and `menus.items` for package preferences and commands in named menus. |
+| Preferences and menus | `SettingDialog.qml` uses numeric categories. `PythonSettingsPanel.qml` edits the PA1 index. | Prefer `settings.overlays`. Use `settings.pages`, `settings.sections` or `menus.items` only where a package requests them. |
 | Editor adjustments | `EditorAdjustmentStack.qml` lists pages and tool entries. Each panel owns its sections. | `editor.adjustments.panels` with a navigation entry, `editor.adjustments.sections` with a panel ID and `editor.context.panels` for active tools. |
 | Editor left rail | `EditorWorkspaceRail.qml` selects a page, toggles Inspect or opens Tasks. `EditorVersionsPanel.qml` contains presets. | `editor.rail.items`, `editor.rail.panels` and `editor.inspect.cards`. Keep commands, pages and independent cards distinct. |
 | Editor overlay | `EditorWorkspace.qml` has no general host for floating tools. | `editor.floating.panels` for movable, nonmodal views. |
@@ -677,6 +681,10 @@ Use the same registry in GUI and headless sessions. A headless session creates n
 1. Read the build list once at startup. Validate manifests, resources and typed controls as specified
    in [Package and views](#package-and-views). Reject an unknown point, target, condition or reference.
    Qualify local IDs before resolving references. Reserve built-in IDs.
+   Validate each package icon against the build list. Use a relative path to a static PNG or SVG.
+   Limit the file to 256 KiB and each dimension to 1–512 pixels before rasterization.
+   Check the PNG dimensions or the SVG size and viewBox. Reject external resources and active content.
+   Report the package ID and invalid field. Never read a replacement image from an unverified path.
 2. Order contributions within a target by stable `before` and `after` IDs.
    Preserve the built-in order. Break ties by qualified ID. Reject missing anchors and cycles.
    Publish all entries of a valid package together. Retain a diagnostic for an invalid package.
@@ -699,6 +707,7 @@ A bad package publishes no entries. A child failure names the failed step and re
   unsafe paths, changed files, unlisted packages, missing references and cycles without partial registration.
 - [ ] Count zero children on discovery. Test read refusal, nested calls, a competing writer, crash,
   timeout, disconnect and Stop. Verify no orphan process or write after release.
+- [ ] Test both icon formats, exact limits, excess bytes or dimensions, corrupt data and external references.
 
 Completion record: pending.
 
@@ -722,9 +731,20 @@ Use the Library, export and Settings hosts in the table above. Obtain mock appro
    Bind each export section to its processor ID. Pass typed values to the recipe builder on submission.
    Test resolution and rejection of missing processors with a test handler under export control.
    PA6 adds recipe persistence and invokes the real processor from the writer.
-5. Add Extensions to Settings. Show installed packages, author, version, description, enabled state,
-   entries, dependency status and load errors. Keep management available for disabled or invalid packages.
-   Reuse the PA1 Python page and mirror check. Let packages supply pages or sections for their own defaults.
+5. Give Extensions a plug SVG in the Settings sidebar. Use two sections in this order.
+   - **Installed** uses the AI Models `PackageCard.qml` grid. Show four packages per page in two rows
+     of two square cards. Use one column at narrow widths. Keep four items per page.
+     Put previous, page count and next beside the section title. Hide pagination for one page.
+     Keep the last row aligned. Do not fill unused slots with placeholder packages.
+     Show the verified manifest icon before the name. Include author, version, description and enable control.
+     Show dependency and load errors on the affected card. Keep disabled packages visible.
+     Do not add a separate expandable details area for Portrait Retouch or any other package.
+   - **Python** embeds the PA1 index field, Reset and Check directly below Installed.
+     Keep Save and check, validation and error reporting. Use the existing index owner.
+     Remove the standalone Python category and the link to a separate runtime or mirror page.
+   Let each package choose where to expose its preferences. Recommend a native overlay from the card.
+   Show its settings action only when declared. Return focus to the card on close.
+   Do not generate a Settings page for each package. Honor explicit page, section or menu placement.
 6. Store enabled state and validated preferences by qualified ID in application settings.
    Apply on Done. Discard drafts on close. Report a failed save and keep the previous values.
    Reject disabling a package in use with a visible reason. Otherwise remove its commands, views and
@@ -738,6 +758,9 @@ A failed validation keeps the draft visible and leaves the prior settings and ac
   PhotoshopHandoffExportTest, ExportRecipeBuilderTest, SettingsAboutQmlTest and PythonActionsRuntimeTest.
 - [ ] Cover tab return, project change, folded utilities, menu and button parity, section order,
   invalid input, rejected save, discard, reopen, disable while busy and disable after completion.
+- [ ] Test 0, 1, 4, 5 and 8 installed packages. Verify page bounds, icon identity and retained state
+  across pages. Check the overlay, explicit placement and a package without preferences.
+  Verify that the Python controls work inside Extensions without a separate sidebar entry.
 - [ ] Verify no child on view creation or parameter edits. Check the approved layouts at minimum width,
   translated labels, tab order, accessible names, empty lists and errors on a desktop.
 
@@ -767,7 +790,7 @@ Complete #1782 here. Leave the two production packages to the next PR.
    or the canvas for painting. Recheck context on photo change. Release editor views on editor close.
 5. Keep tasks independent of views. Disable conflicting commands while busy. Keep Stop available.
    Exercise a test package through the build list alone. Give it a rail entry, floating view, adjustment
-   section, Settings page and a command shared by UI and RPC. Use separate fixtures for the other points.
+   section, preferences overlay and a command shared by UI and RPC. Use separate fixtures for the other points.
    Do not add test IDs to production code or ship test packages.
 
 Success opens a view by ID, executes its command once and restores the prior editor on close.
